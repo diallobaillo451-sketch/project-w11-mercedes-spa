@@ -13,7 +13,7 @@
  *    passage de rapport, vent. Déverrouillage iOS au premier geste, reprise auto après interruption (appel, Siri). */
 interface Sample { id: string; load: 'on' | 'off'; rpm_measured: number; file: string }
 interface Loop { rpm: number; src: AudioBufferSourceNode; g: GainNode }
-export type AudioCam = 'cockpit' | 'tcam' | 'close' | 'chase' | 'tv' | 'free'
+export type AudioCam = 'cockpit' | 'tcam' | 'nose' | 'wheel' | 'rear' | 'close' | 'chase' | 'tv' | 'free' | 'cine'
 export interface AudioFrame {
   rpm: number; throttle: number; speed: number; slip: number; kerb: number; gravel: number; scrape: number; impact: number
   /** type de barrière touchée (1 pneus, 2 rail, 3 béton, 4 objet) */
@@ -33,6 +33,10 @@ const live = (c: BaseAudioContext): c is AudioContext => typeof OfflineAudioCont
 const PROFILE: Record<AudioCam, { lp: number; low: number; intake: number; wind: number; wet: number; trans: number; gain: number }> = {
   cockpit: { lp: 4200, low: 6, intake: 0.55, wind: 1.0, wet: 0.04, trans: 0.9, gain: 0.95 },
   tcam:    { lp: 9000, low: 3, intake: 1.0, wind: 0.6, wet: 0.05, trans: 0.5, gain: 1.0 },
+  nose:    { lp: 8000, low: 2, intake: 0.9, wind: 0.85, wet: 0.05, trans: 0.4, gain: 1.0 },
+  wheel:   { lp: 7000, low: 2.5, intake: 0.5, wind: 0.5, wet: 0.06, trans: 0.7, gain: 1.0 },
+  rear:    { lp: 9000, low: 3, intake: 0.4, wind: 0.5, wet: 0.08, trans: 0.3, gain: 1.0 },
+  cine:    { lp: 12000, low: 1, intake: 0.15, wind: 0.2, wet: 0.16, trans: 0.1, gain: 1.0 }, // cinématiques : mixage « extérieur », comme la poursuite
   close:   { lp: 12000, low: 2, intake: 0.25, wind: 0.35, wet: 0.1, trans: 0.2, gain: 1.0 },
   chase:   { lp: 12000, low: 1, intake: 0.15, wind: 0.25, wet: 0.14, trans: 0.12, gain: 1.0 },
   free:    { lp: 12000, low: 1, intake: 0.2, wind: 0.2, wet: 0.18, trans: 0.15, gain: 1.0 },

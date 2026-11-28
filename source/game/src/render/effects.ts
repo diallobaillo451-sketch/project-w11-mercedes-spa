@@ -7,7 +7,7 @@ attribute float aLife; attribute float aSize;
 varying float vLife;
 uniform float uScale;
 void main(){ vLife = aLife; vec4 mv = modelViewMatrix * vec4(position,1.0);
-  gl_PointSize = aLife > 0.0 ? aSize * uScale / max(0.1, -mv.z) : 0.0; gl_Position = projectionMatrix * mv; }`
+  gl_PointSize = aLife > 0.0 ? min(aSize * uScale / max(0.1, -mv.z), 150.0) : 0.0; gl_Position = projectionMatrix * mv; }`
 const FS_SPARK = /* glsl */`
 varying float vLife;
 void main(){ vec2 p = gl_PointCoord*2.0-1.0; float r = dot(p,p); if (r>1.0) discard;
@@ -73,8 +73,8 @@ export class Effects {
     const sm = this.stones.points.material as THREE.ShaderMaterial
     sm.uniforms.uColor.value.setRGB(0.36, 0.33, 0.3); sm.uniforms.uAlpha.value = 1; sm.uniforms.uHard.value = 1
     // gerbes d'eau (« rooster tail ») : brume claire, grossit vite, ~1,2 s
-    this.spray = new Pool(Math.max(96, budget), FS_TINT, false, 1.5, 1.4, 0.85, 5.5)
-    { const u = (this.spray.points.material as THREE.ShaderMaterial).uniforms; u.uColor.value.setRGB(0.78, 0.8, 0.82); u.uAlpha.value = 0.16 }
+    this.spray = new Pool(Math.max(96, budget), FS_TINT, false, 1.5, 1.4, 1.1, 3.4)
+    { const u = (this.spray.points.material as THREE.ShaderMaterial).uniforms; u.uColor.value.setRGB(0.78, 0.8, 0.82); u.uAlpha.value = 0.13 }
     this.group.add(this.sparks.points, this.smoke.points, this.dust.points, this.stones.points, this.spray.points)
   }
   /** surface sous la roue : 5 gravier (poussière beige + cailloux), 4 herbe (terre sombre + mottes vertes) */

@@ -3,6 +3,7 @@
  *  Les prototypes d'équipe sont chargés pendant l'écran de démarrage (preload) : la grille est pleine
  *  avant les feux. Ancres Ty consommées si elles sont dans la scène, ignorées sinon. */
 import * as THREE from 'three'
+import type { RearGlow } from './rearGlow.ts'
 import type { RaceSim, Racer } from '../race/sim.ts'
 import { disposeTree, loadGLB, type Renderer } from './renderer.ts'
 import { carOfTeam, teamAccent } from '../data/drivers.ts'
@@ -14,7 +15,7 @@ import { paintLight, shouldCreateFallbackMarshalBoards } from './signals.ts'
 
 type Mat = THREE.MeshStandardMaterial
 interface WheelRef { spin: THREE.Object3D; steer: THREE.Object3D | null; front: boolean; spin0: number; steer0: number }
-interface CarView { r: Racer; obj: THREE.LOD; wheels: WheelRef[]; tyreMaterials: THREE.MeshStandardMaterial[]; tyreCompound: Racer['tyre']['c']; blob: THREE.Mesh; pitch: number; roll: number; spin: number; hasHi: boolean; drsPivots: THREE.Object3D[]; drsPos: number }
+interface CarView { brk: boolean; r: Racer; obj: THREE.LOD; wheels: WheelRef[]; tyreMaterials: THREE.MeshStandardMaterial[]; tyreCompound: Racer['tyre']['c']; blob: THREE.Mesh; pitch: number; roll: number; spin: number; hasHi: boolean; drsPivots: THREE.Object3D[]; drsPos: number }
 const TEAMS = ['mercedes', 'ferrari', 'redbull', 'mclaren', 'renault', 'alphatauri', 'racingpoint', 'alfaromeo', 'haas', 'williams']
 /** Distances (m). Les voitures les plus proches de la caméra utilisent le modèle HD (≈ 47 k tris, UV et textures d'origine,
  *  livrée complète) ; ensuite LOD1 (≈ 21 k) puis LOD2 (≈ 6 k). Le LOD1/LOD2 n'a pas d'UV propres : sa livrée est approximée,
@@ -317,7 +318,7 @@ export class FieldView {
       const wheels = parts.flatMap(collectWheels), drsPivots = parts.flatMap(collectDrs)
       const tyreMaterials = cloneTyreMaterials(parts); setTyreCompoundColor(tyreMaterials, r.tyre.c)
       const blob = new THREE.Mesh(bg, bm); blob.matrixAutoUpdate = false; blob.renderOrder = 1
-      this.root.add(lod, blob); this.views.push({ r, obj: lod, wheels, tyreMaterials, tyreCompound: r.tyre.c, blob, pitch: 0, roll: 0, spin: 0, hasHi: !!h, drsPivots, drsPos: 0 })
+      this.root.add(lod, blob); this.views.push({ brk: false, r, obj: lod, wheels, tyreMaterials, tyreCompound: r.tyre.c, blob, pitch: 0, roll: 0, spin: 0, hasHi: !!h, drsPivots, drsPos: 0 })
     }
   }
   /** Remplace le modèle de safety car (GLB affiché + GLB haute définition pour les matériaux). */
@@ -395,6 +396,7 @@ export class FieldView {
       if (v.tyreCompound !== r.tyre.c) { v.tyreCompound = r.tyre.c; setTyreCompoundColor(v.tyreMaterials, v.tyreCompound) }
       const goneAt = (r as Racer & { _goneAt?: number })._goneAt
       const gone = !!(r as Racer & { _gone?: boolean })._gone || (goneAt !== undefined && sim.t > goneAt)
+      { const pv = (r as Racer & { _bv?: number })._bv; v.brk = pv != null && (pv - r.v) / Math.max(0.016, dt) > 3; (r as Racer & { _bv?: number })._bv = r.v } // décélération > 3 m/s² = freinage (feux plus vifs)
       const hide = r.mode === 'garage' || (!!r.out && r.mode === 'dnf' && r.v < 0.5 && gone)
       v.obj.visible = !hide; v.blob.visible = !hide && r.v > 2
       if (hide) continue
@@ -467,6 +469,16 @@ export class FieldView {
       const target = base + (up ? (name.endsWith('rear') ? -0.16 : 0.16) : 0)
       n.rotation.x += (target - n.rotation.x) * Math.min(1, dt * 8)
     }
+  }
+  /** feux arrière des IA sous la pluie (emplacements 1..19 de RearGlow ; 0 = joueur, géré par le renderer) */
+  glows(rg: RearGlow, cam: THREE.Vector3, wet: number) {
+    let k = 1
+    for (const v of this.views) {
+      const r = v.r; if (!v.obj.visible || r.v < 2) continue
+      const h = Math.hypot(r.hx, r.hz) || 1, fx = r.hx / h, fz = r.hz / h
+      rg.set(k++, r.wx - fx * 2.6, r.wy + 0.03, r.wz - fz * 2.6, fx, fz, wet * (0.45 + (v.brk ? 1.1 : 0)), cam)
+    }
+    rg.hideFrom(k)
   }
   gpuBytes() {
     const geos = new Set<THREE.BufferGeometry>(), src = new Set<unknown>(); let tex = 0, geo = 0

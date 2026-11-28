@@ -26,6 +26,8 @@ import { applyWeathering } from './weathering.ts'
 import { SkyDome, loadSky } from './skydome.ts'
 import { NightLamps, loadLamps } from './night.ts'
 import { loadDetail, applyDetail, type DetailSet } from './detail.ts'
+import { RearGlow } from './rearGlow.ts'
+import { loadAsphalt, applyAsphalt, annotateSD, TrackState, asphaltU, setAsphaltFull, type AsphaltSet } from './asphalt.ts'
 import { applyBakedAO, stripBakedAO, BAKED_AO_DEFAULT } from './bakedAO.ts'
 import { ReflectionProbe } from './probe.ts'
 import { TREE_RE, prepTreeGeometry, prepTreeMaterial, treeUniforms } from './trees.ts'
@@ -167,6 +169,7 @@ function tileLoader(): GLTFLoader {
 const CAS = (() => { const v = new URLSearchParams(location.search).get('cas'); return v !== null ? Number(v) : 0.16 })()
 const DBG_OVR = new URLSearchParams(location.search).get('ovr')
 const P0trees = () => new URLSearchParams(location.search).get('trees') !== '0'
+const tmpGlow = new THREE.Vector3(), tmpGlow2 = new THREE.Vector3()
 export class Renderer {
   canvas: HTMLCanvasElement; r: THREE.WebGLRenderer; scene = new THREE.Scene()
   q: QualityPreset; sun = new THREE.DirectionalLight(0xfff1e0, 3.1); hemi = new THREE.HemisphereLight(0xbfd6ff, 0x4a4632, 0.25)
@@ -306,6 +309,12 @@ export class Renderer {
     if (q.name !== 'low' && new URLSearchParams(location.search).get('det') !== '0') {
       try { this.detail = await loadDetail('./assets/detail/', KTX, an); dlog('détail gravier/herbe actif') } catch (e) { dlog('détail indisponible : ' + (e as Error).message) }
     }
+    // asphalte 2.0 : grain PBR + état de piste de la physique envoyé au GPU ; chargé avant les tuiles pour être appliqué dès la première
+    this.surf = track
+    if (q.name !== 'low') { this.rearGlow = new RearGlow(20); this.scene.add(this.rearGlow.group) }
+    if (q.name !== 'low' && new URLSearchParams(location.search).get('asph') !== '0') {
+      try { this.asph = await loadAsphalt('./assets/asphalt/', KTX, an, q.name); this.trkState = new TrackState(game.env); dlog(`asphalte 2.0 actif (${this.asph.format}, état de piste ${this.trkState.NS}×26)`) } catch (e) { dlog('asphalte 2.0 indisponible : ' + (e as Error).message) }
+    }
     this.memLog('avant chargement')
     const [cg] = await Promise.all([(KTX ? loadGLB(cuK, f => { fc = f; upd() }, KTX).catch(e => { dlog('voiture KTX2 → repli WebP : ' + (e as Error).message); return loadGLB(cu, f => { fc = f; upd() }) }) : loadGLB(cu, f => { fc = f; upd() })),
       ...first.map(t => this.loadTile(t).then(() => { ft += w(t); upd() }))])
@@ -434,6 +443,10 @@ export class Renderer {
     } else stripBakedAO(root)
     if (this.detail && !lod) { const det = this.detail; root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) applyDetail(mt as THREE.MeshStandardMaterial, det) }) }
+    if (this.asph && this.surf) { // coordonnées de piste (s, d) par sommet de route, puis shader d'asphalte 2.0 (aussi sur les tuiles LOD : mêmes matériaux partagés)
+      annotateSD(root, this.surf)
+      root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyAsphalt(mt as THREE.MeshStandardMaterial) })
+    }
     root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyWet(mt as THREE.MeshStandardMaterial) })
     if (new URLSearchParams(location.search).get('weather') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyWeathering(mt as THREE.MeshStandardMaterial) })
@@ -458,23 +471,47 @@ export class Renderer {
   lodIn = new Map<string, THREE.Object3D>(); dbgDone = false
   skK = [0, 0, 0, 0]
   skid!: SkidMarks; rain!: RainStreaks; drops!: LensDrops; debrisV!: DebrisView
-  private wx: { sid: number; base: { skyI: number; haze: number; fog: number; fogC: THREE.Color; sun: number; env: number; hemi: number } | null; cloud: number; nDeb: number; w?: string } = { sid: -1, base: null, cloud: -1, nDeb: 0 }
+  private wx: { sid: number; base: { skyI: number; sunI: number; haze: number; fog: number; fogC: THREE.Color; sun: number; env: number; hemi: number } | null; cloud: number; nDeb: number; w?: string } = { sid: -1, base: null, cloud: -1, nDeb: 0 }
   /** météo visuelle : ciel couvert, brouillard, soleil voilé, chaussée mouillée ; traces, gerbes, pluie, gouttes, débris */
+  private skyEnvCov = 0; private skyEnvT = 0
+  /** recalcule la lumière ambiante / les reflets (IBL) à partir du ciel ACTUEL quand la couverture nuageuse a changé de façon sensible
+   *  (au plus une fois toutes les 4 s ; le générateur PMREM est conservé donc sans recompilation de shaders) */
+  private refreshSkyEnv(co: number) {
+    const now = performance.now()
+    if (!this.dome || this.q.name === 'low' || Math.abs(co - this.skyEnvCov) < 0.07 || now - this.skyEnvT < 4000) return
+    this.skyEnvCov = co; this.skyEnvT = now
+    this.scene.environment = this.dome.envMap(this.r, 0x2c2e26, this.mobile ? 96 : 128) // cube réduit : le ciel est lisse, le coût d'un rafraîchissement reste de l'ordre de la milliseconde
+  }
   private weatherFrame(game: Game, dt: number) {
     const e = game.env, c = game.car, X = this.wx
     if (X.sid !== game.sessionId) { X.sid = game.sessionId; this.skid.clear(); X.nDeb = 0 }
     if (!X.base) { const fog = this.scene.fog as THREE.FogExp2 | null
-      X.base = { skyI: this.dome?.mat.uniforms.uI.value ?? 1, haze: this.dome?.mat.uniforms.uHaze.value ?? 0.35, fog: fog?.density ?? 0.0003, fogC: fog ? fog.color.clone() : new THREE.Color(0.6, 0.65, 0.7), sun: this.sun.intensity, env: this.scene.environmentIntensity, hemi: this.hemi.intensity } }
+      X.base = { skyI: this.dome?.mat.uniforms.uI.value ?? 1, sunI: this.dome?.mat.uniforms.uSunI.value ?? 1, haze: this.dome?.mat.uniforms.uHaze.value ?? 0.35, fog: fog?.density ?? 0.0003, fogC: fog ? fog.color.clone() : new THREE.Color(0.6, 0.65, 0.7), sun: this.sun.intensity, env: this.scene.environmentIntensity, hemi: this.hemi.intensity } }
     const B = X.base
     const snap = X.w !== e.weather; X.w = e.weather // changement de météo (réglage) : ciel et chaussée basculent tout de suite
     X.cloud = X.cloud < 0 || snap ? e.cloud : X.cloud + (e.cloud - X.cloud) * Math.min(1, dt * 0.5)
     const co = Math.max(0, (X.cloud - 0.3) / 0.7)
-    if (this.dome) { this.dome.mat.uniforms.uI.value = B.skyI * (1 - 0.55 * co); this.dome.mat.uniforms.uHaze.value = B.haze + 0.5 * co }
+    if (this.dome) {
+      const U = this.dome.mat.uniforms
+      U.uI.value = B.skyI * (1 - 0.55 * co); U.uHaze.value = B.haze + 0.5 * co
+      // ciel 2.0 : nuages procéduraux animés (seulement quand le temps se couvre), plus sombres sous la pluie ; le disque solaire disparaît derrière
+      U.uCov.value = co; U.uDark.value = Math.min(1, 0.2 * co + 0.6 * Math.min(1, e.rainRate / 6)); U.uCT.value = (performance.now() / 1000) % 3600
+      U.uSunI.value = B.sunI * (1 - 0.97 * co)
+      this.refreshSkyEnv(co)
+    }
     const fog = this.scene.fog as THREE.FogExp2 | null
     if (fog) { fog.density = B.fog * (1 + 2 * co * co + 2.5 * Math.min(1, e.rainRate / 9)); fog.color.copy(B.fogC).lerp(new THREE.Color(0.36, 0.38, 0.41), co) }
     this.sun.intensity = B.sun * (1 - 0.9 * co); this.scene.environmentIntensity = B.env * (1 - 0.5 * co); this.hemi.intensity = B.hemi * (1 + 1.1 * co)
     const wetT = Math.min(1, Math.max(e.wetness / 0.35, e.rainRate > 0 ? 0.55 + e.rainRate / 20 : 0))
     wetU.uWet.value = snap ? wetT : wetU.uWet.value + (wetT - wetU.uWet.value) * Math.min(1, dt * 0.3)
+    if (this.rearGlow) { // feu arrière du joueur : actif seulement quand la piste est mouillée
+      const wet = wetU.uWet.value, rg = this.rearGlow, on = wet > 0.25; rg.group.visible = on
+      if (on) {
+        const f = tmpGlow.set(0, 0, -1).applyQuaternion(this.car.quaternion), p = tmpGlow2.set(0, 0.03, 2.6).applyMatrix4(this.car.matrixWorld)
+        rg.set(0, p.x, p.y, p.z, f.x, f.z, THREE.MathUtils.smoothstep(wet, 0.25, 0.7) * (0.45 + 1.1 * Math.min(1, game.car.brakeApplied)), this.cams.cam.position)
+      }
+    }
+    { const AU = asphaltU.uAR.value; AU.x = Math.min(1, e.rainRate / 9); AU.y = (performance.now() / 1000) % 1000; this.trkState?.update(e, dt) } // asphalte 2.0 : pluie, rides, état de piste (4 Hz)
     // traces / gerbes par roue
     const wetK = 1 - 0.8 * Math.min(1, e.wetness / 0.3)
     for (let i = 0; i < 4; i++) { const w = c.wheels[i]; if (!w.contact) { this.skid.add(i, [0, 0, 0], 0, 0, 0); continue }
@@ -581,6 +618,11 @@ export class Renderer {
   /** libère les voitures en cache au départ en course (mémoire iPhone) */
   releaseCarCache() { for (const [, v] of this.park) disposeTree(v.rig.root); this.park.clear() }
   detail: DetailSet | null = null
+  /** asphalte 2.0 (grain PBR + état de piste simulé : gomme, eau, gravillons) ; ?asph=0 pour comparer */
+  speedPass: ShaderPass | null = null
+  /** reflets des feux arrière sur piste mouillée (joueur ici ; IA via FieldView.glows) */
+  rearGlow: RearGlow | null = null
+  asph: AsphaltSet | null = null; trkState: TrackState | null = null; surf: TrackSurface | null = null
   grass: Grass | null = null
   crowd: Crowd | null = null
   /** remplace les textures provisoires dont la vraie version est arrivée (y compris les clones « texture transform ») */
@@ -676,6 +718,7 @@ export class Renderer {
     if (this.mobile && !this.upgraded) sm = Math.min(1024, sm) // iPhone : ombre ≤ 1024 tant que la montée en qualité n'est pas faite
     if (s.mapSize.x !== sm) { s.mapSize.set(sm, sm); s.map?.dispose(); s.map = null }
     this.probe?.setEvery(level >= 3 ? this.q.probeEvery * 2 : this.q.probeEvery)
+    setAsphaltFull(level < 3 && this.q.name !== 'medium') // asphalte : fissures, réparations et rides seulement tant que le budget le permet
   }
   setupPost() {
     const q = this.q
@@ -694,6 +737,13 @@ export class Renderer {
       this.gtao.blendIntensity = 0.85
       this.composer.addPass(this.gtao)
     }
+    // sensation de vitesse : flou radial périphérique (6 lectures), activé seulement à grande vitesse et tant que le budget d'effets le permet
+    this.speedPass = new ShaderPass({
+      uniforms: { tDiffuse: { value: null }, uK: { value: 0 }, uAsp: { value: 1 } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'uniform sampler2D tDiffuse; uniform float uK, uAsp; varying vec2 vUv; void main(){ vec2 d = vUv - 0.5; float w = smoothstep(0.16, 0.9, length(d * vec2(uAsp, 1.0))) * uK; vec3 a = vec3(0.0); for (int i = 0; i < 6; i++) a += texture2D(tDiffuse, 0.5 + d * (1.0 - w * 0.1 * float(i) / 5.0)).rgb; gl_FragColor = vec4(a / 6.0, 1.0); }',
+    })
+    this.speedPass.enabled = false; this.composer.addPass(this.speedPass)
     // garde-fou HDR : NaN/Inf (spéculaires extrêmes, soleil) → sinon le flou du bloom contamine tout l'écran
     this.composer.addPass(new ShaderPass({
       uniforms: { tDiffuse: { value: null }, sat: { value: this.look.sat }, con: { value: this.look.con }, cas: { value: CAS } },
@@ -750,6 +800,7 @@ export class Renderer {
     this.cams.shake = shake
     const follow = this.camFollow ?? this.car
     this.cams.update(follow, this.rig.eye, this.rig.tcam, c.speed, dt, c.gLat, c.gLong)
+    if (this.speedPass) { const k = this.cams.speedFx; this.speedPass.enabled = k > 0.03 && this.fxLevel < 2; this.speedPass.uniforms.uK.value = k; this.speedPass.uniforms.uAsp.value = this.cams.cam.aspect }
     this.night?.update(this.car.position, this.cams.cam, this.canvas.height)
     this.crowd?.update(this.cams.cam.position)
     this.grass?.update(this.cams.cam.position, Math.max(0, this.grass.lastI), performance.now() / 1000)

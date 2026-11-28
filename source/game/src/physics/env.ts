@@ -24,6 +24,8 @@ export const WEATHER: Record<Weather, { rain: number; water: number; air: number
 export const EVAC: Record<TyreKind, number> = { slick: 4, inter: 30, wet: 85 }
 const NB = 26, D0 = -9.75, DD = 0.75 // cases latérales de 0,75 m de −9,75 à +9,75 m
 const SS = 8                           // cases longitudinales de 8 m
+/** dimensions de la grille de piste (s, d), lues par le rendu (src/render/asphalt.ts) pour afficher gomme, eau et gravillons au bon endroit */
+export const TRACK_GRID = { NB, D0, DD, SS } as const
 const DRAIN = 0.0017                    // s⁻¹ : drainage du film par le dévers (E : équilibre ≈ 0,5 mm sous 3 mm/h, ≈ 1,5 mm sous 9 mm/h)
 const TRAFFIC = 19                      // autres voitures (trafic virtuel du plateau)
 

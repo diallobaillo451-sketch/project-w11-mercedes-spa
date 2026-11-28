@@ -30,6 +30,7 @@ import { applyCarPhysics, CARS2020 } from './physics/cars2020.ts'
 import { Weekend, WK_LABEL, WK_SHORT, WK_ORDER, newTelemetry, sampleTelemetry, sessionKind, sessionMinutes, type SessionResult, type Telemetry, type WkSessionId, type WeekendPlan } from './core/weekend.ts'
 import { fmtClock } from './ui/kit.ts'
 import { FieldView } from './render/fieldView.ts'
+import { wetU } from './render/weatherfx.ts'
 import { loadSpaPits, openGarageDoors, updateGarageAnims } from './render/pitYard.ts'
 import { readPitAnchors } from './render/anchors.ts'
 import { PitScreens } from './render/pitScreens.ts'
@@ -121,7 +122,7 @@ function applySettings() {
   menuMusic.setVolume(settings.musicVol)
   saveSettings(settings)
 }
-const CAM_SHORT: Record<CamMode, string> = { chase: 'Poursuite', close: 'Proche', tcam: 'T-cam', cockpit: 'Cockpit', tv: 'TV', free: 'Libre', garage: 'Garage' }
+const CAM_SHORT: Record<CamMode, string> = { chase: 'Poursuite', close: 'Proche', tcam: 'T-cam', cockpit: 'Cockpit', nose: 'Aileron', wheel: 'Roue', rear: 'Arrière', tv: 'TV', free: 'Libre', garage: 'Garage', cine: 'Cinéma' }
 function setCam(m: CamMode) { ren.cams.setMode(m); $('bCam').textContent = CAM_SHORT[m]; $('bCam').title = CAM_LABEL[m] }
 /** lot 8 C : plateau de 19 IA + direction de course pour la séance (course rapide, séances du week-end) */
 function setupField(k: SessionKind | 'demo') {
@@ -188,7 +189,7 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   $('hSess').hidden = !run
   if (run) { game.car.fuel = run.fuel; run.started = true; run.goT = game.time; run.pen0 = game.penalties; run.tel = newTelemetry() }
   lapsDone = 0; if (k === 'timetrial') { radio.say('radio_check', 0); radio.say('script_timetrial_start', 0) } else if (k === 'practice') { radio.say('radio_check', 0); radio.say('script_practice_start', 0) }
-  if (k === 'race') { radio.say('radio_check', 0); radio.say('script_race_start', 0); hud.toast('Course · tour de formation terminé, place aux feux', 2600) }
+  if (k === 'race') { radio.say('radio_check', 0); radio.say('script_race_start', 0); hud.toast('Course · tour de formation terminé, place aux feux', 2600); setCam('cine'); ren.cams.startCine('intro', 7, settings.camera) } // survol de la grille puis retour à la caméra choisie
   else if (k === 'qualifying') { radio.say('radio_check', 0); radio.say('script_qualifying_start', 0); hud.toast((run?.id ? WK_LABEL[run.id] : 'Qualifications') + ' · départ des stands') }
   else hud.toast(k === 'timetrial' ? 'Contre-la-montre · tour lancé' : k === 'practice' ? (run?.id ? WK_LABEL[run.id] : 'Essais libres') + ' · départ des stands' : 'Démo : pilote automatique')
 }
@@ -387,7 +388,8 @@ function frame(now: number) {
   const spd = c.speed
   const shake = Math.min(1, kerb * Math.min(1, spd / 30) * 0.8 + gravel * Math.min(1, spd / 20) + game.maxImpact * 0.3)
   ren.frame(game, dt, shake)
-  if (fview && game.field) fview.update(game.field, dt, ren.cams.cam)
+  { const ce = ren.cams.cineEnded; if (ce) { ren.cams.cineEnded = null; setCam(ce) } } // fin de cinématique : le bouton caméra retrouve son libellé
+  if (fview && game.field) { fview.update(game.field, dt, ren.cams.cam); if (ren.rearGlow && ren.rearGlow.group.visible) fview.glows(ren.rearGlow, ren.cams.cam.position, THREE.MathUtils.smoothstep(wetU.uWet.value, 0.25, 0.7)) }
   tower?.update(dt)
   // audio : position de la voiture relative à la caméra
   const cam = ren.cams.cam
@@ -396,7 +398,7 @@ function frame(now: number) {
   const radialV = dt > 0 ? -(dist - prevDist) / dt : 0; prevDist = dist
   tmp.copy(carW).sub(cam.position).normalize()
   const right = rightV.set(1, 0, 0).applyQuaternion(cam.quaternion)
-  const inside = ren.cams.mode === 'cockpit' || ren.cams.mode === 'tcam'
+  const inside = ren.cams.mode === 'cockpit' || ren.cams.mode === 'tcam' || ren.cams.mode === 'nose' || ren.cams.mode === 'wheel' || ren.cams.mode === 'rear'
   let grassA = 0, gravelA = 0
   for (const w of c.wheels) { if (!w.contact) continue; if (w.type === 4) grassA += 0.25; else if (w.type === 5) gravelA += 0.25 }
   camF.set(0, 0, -1).applyQuaternion(cam.quaternion); camU.set(0, 1, 0).applyQuaternion(cam.quaternion); carF.set(0, 0, -1).applyQuaternion(ren.car.quaternion)
@@ -652,13 +654,13 @@ function runPost(dt: number) {
     if (r.lightsDone) r.raceT += dt
     const txt = !r.lightsDone ? 'Tour de formation' : `P${p.pos} · Tour ${Math.min(p.laps + 1, r.laps)}/${r.laps}`; if (sc.textContent !== txt) sc.textContent = txt; sc.hidden = false
     if (p.laps !== r.lapsSeen) { r.lapsSeen = p.laps; if (p.laps === r.laps - 1 && r.laps > 1 && !F.chequered) hud.toast('Dernier tour !', 2000) }
-    if (F.chequered && !r.chequered && (p.finished || p.laps >= r.laps)) { r.chequered = true; game.session.setFlag('chequered', 999); hud.toast(`Drapeau à damier · P${p.pos}`, 3000); setTimeout(endSession, 2600) }
+    if (F.chequered && !r.chequered && (p.finished || p.laps >= r.laps)) { r.chequered = true; game.session.setFlag('chequered', 999); hud.toast(`Drapeau à damier · P${p.pos}`, 3000); setCam('cine'); ren.cams.startCine('finish', 7, settings.camera); setTimeout(endSession, 7000) }
   } else if (k === 'race') {
     if (r.lightsDone) r.raceT += dt
     const done = game.session.timing.laps.length
     const txt = `Tour ${Math.min(done + 1, r.laps)}/${r.laps}`; if (sc.textContent !== txt) sc.textContent = txt; sc.hidden = false
     if (done !== r.lapsSeen) { r.lapsSeen = done; if (done === r.laps - 1 && r.laps > 1) hud.toast('Dernier tour !', 2000) }
-    if (done >= r.laps && !r.chequered) { game.session.setFlag('chequered', 999); r.chequered = true; hud.toast('Drapeau à damier · P1', 3000); setTimeout(endSession, 2600) }
+    if (done >= r.laps && !r.chequered) { game.session.setFlag('chequered', 999); r.chequered = true; hud.toast('Drapeau à damier · P1', 3000); setCam('cine'); ren.cams.startCine('finish', 7, settings.camera); setTimeout(endSession, 7000) }
   } else if (r.kind === 'weekend') {
     r.remaining = Math.max(0, r.remaining - dt)
     const txt = `${WK_SHORT[r.id!]} · ${fmtClock(r.remaining)}`; if (sc.textContent !== txt) sc.textContent = txt; sc.hidden = false
