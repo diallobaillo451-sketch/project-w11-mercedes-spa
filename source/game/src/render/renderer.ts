@@ -311,7 +311,8 @@ export class Renderer {
     }
     // asphalte 2.0 : grain PBR + état de piste de la physique envoyé au GPU ; chargé avant les tuiles pour être appliqué dès la première
     this.surf = track
-    if (q.name !== 'low') { this.rearGlow = new RearGlow(20); this.scene.add(this.rearGlow.group) }
+    // En qualité basse, conserver le reflet du joueur (1 quad) ; les reflets IA restent désactivés pour limiter le coût.
+    this.rearGlow = new RearGlow(q.name === 'low' ? 1 : 20); this.scene.add(this.rearGlow.group)
     if (q.name !== 'low' && new URLSearchParams(location.search).get('asph') !== '0') {
       try { this.asph = await loadAsphalt('./assets/asphalt/', KTX, an, q.name); this.trkState = new TrackState(game.env); dlog(`asphalte 2.0 actif (${this.asph.format}, état de piste ${this.trkState.NS}×26)`) } catch (e) { dlog('asphalte 2.0 indisponible : ' + (e as Error).message) }
     }
