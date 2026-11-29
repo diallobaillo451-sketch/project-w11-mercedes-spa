@@ -97,7 +97,7 @@ export class Menu {
   push(id: PageId, anim = true) {
     const p = this.build(id), prev = this.pages[this.pages.length - 1]
     this.pages.push(p); this.stack.append(p.el)
-    if (anim && prev) { p.el.classList.add('out-r'); void p.el.offsetWidth; requestAnimationFrame(() => { p.el.classList.remove('out-r'); prev.el.classList.add('out-l') }) }
+    if (anim && prev) { p.el.classList.add('out-r'); void p.el.offsetWidth; p.el.classList.remove('out-r'); prev.el.classList.add('out-l') }
     else if (prev) prev.el.classList.add('out-l')
     this.chrome()
   }

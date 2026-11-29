@@ -44,6 +44,13 @@ const enterMenu = async () => {
 const openCircuitPicker = async () => {
   const row = page.locator('#menu .ap-page').last().locator('.ap-row').filter({ hasText: 'Circuit' }).first()
   await row.click()
+  await page.waitForFunction(() => {
+    const active = document.querySelector('#menu .ap-page:last-child')
+    const stack = active?.parentElement
+    if (!active || !stack) return false
+    const a = active.getBoundingClientRect(), s = stack.getBoundingClientRect()
+    return Math.abs(a.left - s.left) < 2 && Math.abs(a.right - s.right) < 2
+  }, null, { timeout: 10000 })
   await page.locator('#menu .ap-page').last().locator('.ap-row').first().waitFor({ state: 'visible' })
 }
 const choose = async (name, event, reload = true) => {
