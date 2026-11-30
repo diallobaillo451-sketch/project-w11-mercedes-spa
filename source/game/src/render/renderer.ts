@@ -27,6 +27,7 @@ import { SkyDome, loadSky } from './skydome.ts'
 import { NightLamps, loadLamps } from './night.ts'
 import { loadDetail, applyDetail, type DetailSet } from './detail.ts'
 import { RearGlow } from './rearGlow.ts'
+import { applyMirrors, restoreMirrors } from './mirrors.ts'
 import { loadAsphalt, applyAsphalt, annotateSD, TrackState, asphaltU, setAsphaltFull, type AsphaltSet } from './asphalt.ts'
 import { applyBakedAO, stripBakedAO, BAKED_AO_DEFAULT } from './bakedAO.ts'
 import { ReflectionProbe } from './probe.ts'
@@ -311,8 +312,7 @@ export class Renderer {
     }
     // asphalte 2.0 : grain PBR + état de piste de la physique envoyé au GPU ; chargé avant les tuiles pour être appliqué dès la première
     this.surf = track
-    // En qualité basse, conserver le reflet du joueur (1 quad) ; les reflets IA restent désactivés pour limiter le coût.
-    this.rearGlow = new RearGlow(q.name === 'low' ? 1 : 20); this.scene.add(this.rearGlow.group)
+    if (q.name !== 'low') { this.rearGlow = new RearGlow(20); this.scene.add(this.rearGlow.group) }
     if (q.name !== 'low' && new URLSearchParams(location.search).get('asph') !== '0') {
       try { this.asph = await loadAsphalt('./assets/asphalt/', KTX, an, q.name); this.trkState = new TrackState(game.env); dlog(`asphalte 2.0 actif (${this.asph.format}, état de piste ${this.trkState.NS}×26)`) } catch (e) { dlog('asphalte 2.0 indisponible : ' + (e as Error).message) }
     }
@@ -348,7 +348,8 @@ export class Renderer {
     // herbe 3D en bord de piste (pas en qualité basse ; ?grass=0 pour comparer)
     if (CIRCUIT.optionalAssets.grassmask && q.name !== 'low' && new URLSearchParams(location.search).get('grass') !== '0') {
       const gm = await fetch(CIRCUIT.trackDir + 'grassmask.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null)
-      if (gm) this.grass = new Grass(track, gm, q.name === 'medium' ? 0.6 : 1.0, q.name === 'medium' ? 8000 : 14000, 34, this.detail?.tex.grass ?? null); if (this.grass) { this.scene.add(this.grass.mesh)
+      // ultra : herbe 3D plus dense (×1,6) et plus loin (42 m) : les brins masquent le sol vu en rasant
+      if (gm) this.grass = new Grass(track, gm, q.name === 'medium' ? 0.6 : q.name === 'ultra' ? 1.6 : 1.0, q.name === 'medium' ? 8000 : q.name === 'ultra' ? 28000 : 14000, q.name === 'ultra' ? 42 : 34, this.detail?.tex.grass ?? null); if (this.grass) { this.scene.add(this.grass.mesh)
       dlog(`herbe 3D : ${this.grass.n} touffes (fenêtre ≤ ${this.grass.cap})`) }
     }
     // public des tribunes (toutes qualités : ≤ 36 triangles par personne près, 4 loin)
@@ -389,10 +390,10 @@ export class Renderer {
     const pr = new ReflectionProbe(size, this.q.probeEvery), ei = this.look.env * this.q.envIntensity
     const setEnv = (t: THREE.Texture | null, i: number) => this.rig!.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) if ('envMap' in mt) { mt.envMap = t; mt.envMapIntensity = i; mt.needsUpdate = true } })
-    pr.onFail = () => { dlog('sonde de reflets invalide ' + JSON.stringify(pr.check) + ' → reflets du ciel'); this.probe = null; setEnv(null, 1) }
+    pr.onFail = () => { dlog('sonde de reflets invalide ' + JSON.stringify(pr.check) + ' → reflets du ciel'); this.probe = null; if (this.rig) restoreMirrors(this.rig.root); setEnv(null, 1) }
     this.probe = pr
     pr.update(this.r, this.scene, this.car.position, [this.car, this.fx.group], true)
-    if (this.probe) setEnv(pr.texture, ei)
+    if (this.probe) { setEnv(pr.texture, ei); if (new URLSearchParams(location.search).get('mirrors') !== '0') dlog('rétroviseurs réels : ' + applyMirrors(this.rig.root, pr.rt.texture) + ' glaces') }
   }
   /** estimation mémoire GPU des objets dans la scène (textures uniques par source, géométries, cibles, ombre). */
   gpuEstimate() {
@@ -503,6 +504,7 @@ export class Renderer {
     const fog = this.scene.fog as THREE.FogExp2 | null
     if (fog) { fog.density = B.fog * (1 + 2 * co * co + 2.5 * Math.min(1, e.rainRate / 9)); fog.color.copy(B.fogC).lerp(new THREE.Color(0.36, 0.38, 0.41), co) }
     this.sun.intensity = B.sun * (1 - 0.9 * co); this.scene.environmentIntensity = B.env * (1 - 0.5 * co); this.hemi.intensity = B.hemi * (1 + 1.1 * co)
+    treeUniforms.uFill.value = 0.1 * this.scene.environmentIntensity
     const wetT = Math.min(1, Math.max(e.wetness / 0.35, e.rainRate > 0 ? 0.55 + e.rainRate / 20 : 0))
     wetU.uWet.value = snap ? wetT : wetU.uWet.value + (wetT - wetU.uWet.value) * Math.min(1, dt * 0.3)
     if (this.rearGlow) { // feu arrière du joueur : actif seulement quand la piste est mouillée
@@ -602,11 +604,13 @@ export class Renderer {
     }
     if (seq !== this.carSeq) { if (id !== 'w11') this.stash(id, rig!, seat); return }
     const old = this.rig
+    if (old !== rig!) restoreMirrors(old.root)
     if (old !== this.w11Rig && old !== rig!) { if (prevId !== 'w11' && prevId !== id) this.stash(prevId, old, prevSeat) }
     rig!.adoptDriver(old); rig!.onPartLost = old.onPartLost
     this.car.remove(old.root); this.car.add(rig!.root); this.rig = rig!
     if (this.probe) { const t = this.probe.texture, ei = this.look.env * this.q.envIntensity; rig!.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) if ('envMap' in mt) { mt.envMap = t; mt.envMapIntensity = ei; mt.needsUpdate = true } }) }
+    if (this.probe && new URLSearchParams(location.search).get('mirrors') !== '0') applyMirrors(rig!.root, this.probe.rt.texture)
     if (this.show.active) { rig!.setCockpit(false); this.show.refit(this.car) }
     this.carId = id; this.inflight = this.inflight === id ? null : this.inflight
     dlog('voiture : ' + id); this.onCarChanged?.()

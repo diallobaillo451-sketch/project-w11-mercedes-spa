@@ -31,6 +31,7 @@ import { Weekend, WK_LABEL, WK_SHORT, WK_ORDER, newTelemetry, sampleTelemetry, s
 import { fmtClock } from './ui/kit.ts'
 import { FieldView } from './render/fieldView.ts'
 import { wetU } from './render/weatherfx.ts'
+import { MarshalCrew } from './render/marshalCrew.ts'
 import { loadSpaPits, openGarageDoors, updateGarageAnims } from './render/pitYard.ts'
 import { readPitAnchors } from './render/anchors.ts'
 import { PitScreens } from './render/pitScreens.ts'
@@ -55,7 +56,7 @@ const menuMusic = new MenuMusic()
 const adapt = new AdaptiveResolution()
 let hud: Hud
 /** lot 8 C : plateau IA (rendu), tour de chronométrage, postes des commissaires (marshals.json de New Bot) */
-let fview: FieldView | null = null, tower: Tower | null = null, marshals: unknown = null, ffPending = 0
+let fview: FieldView | null = null, tower: Tower | null = null, marshals: unknown = null, ffPending = 0, crew: MarshalCrew | null = null
 let screens: PitScreens | null = null
 let engineer: Engineer | null = null
 let career: CareerState | null = null
@@ -389,6 +390,7 @@ function frame(now: number) {
   const shake = Math.min(1, kerb * Math.min(1, spd / 30) * 0.8 + gravel * Math.min(1, spd / 20) + game.maxImpact * 0.3)
   ren.frame(game, dt, shake)
   { const ce = ren.cams.cineEnded; if (ce) { ren.cams.cineEnded = null; setCam(ce) } } // fin de cinématique : le bouton caméra retrouve son libellé
+  if (crew) crew.update(game.field?.ctrl.posts ?? [], dt, ren.cams.cam.position, ren.surf?.length ?? 6998.256)
   if (fview && game.field) { fview.update(game.field, dt, ren.cams.cam); if (ren.rearGlow && ren.rearGlow.group.visible) fview.glows(ren.rearGlow, ren.cams.cam.position, THREE.MathUtils.smoothstep(wetU.uWet.value, 0.25, 0.7)) }
   tower?.update(dt)
   // audio : position de la voiture relative à la caméra
@@ -755,6 +757,8 @@ async function main() {
     hud = new Hud()
     tower = new Tower()
     marshals = CIRCUIT.marshals ? await fetch(CIRCUIT.marshals).then(r => r.ok ? r.json() : null).catch(() => null) : null
+    // commissaires animés : uniquement si les assets du circuit existent déjà ; aucune donnée de circuit ajoutée ici
+    if (marshals && CIRCUIT.marshals && ren.q.name !== 'low' && new URLSearchParams(location.search).get('marshals') !== '0') { crew = new MarshalCrew(ren.scene); void crew.load(marshals, CIRCUIT.marshals, ren.ktxAny(), ren.q.name === 'medium' ? 160 : 260).catch(e => dlog('commissaires : ' + (e as Error).message)) }
     wireSkipButton(() => game.field, skipFormation, (message, duration) => hud.toast(message, duration), () => setScreen('drive'))
     void radio.load().then(() => dlog('radio : banque chargée')).catch(e => dlog('radio indisponible : ' + (e as Error).message))
     wireRadio()
