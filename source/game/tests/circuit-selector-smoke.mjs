@@ -17,6 +17,8 @@ const tracks = [
   { dir: 'track_interlagos_2023_v2', title: 'Interlagos' },
   { dir: 'track_imola_2024', title: 'Imola' },
   { dir: 'track_albert_park_2018', title: 'Albert Park' },
+  { dir: 'track_nurburgring', title: 'Nürburgring' },
+  { dir: 'track_shanghai', title: 'Shanghai' },
 ]
 const selectableEvents = [
   ['Red Bull Ring', 'Autriche'], ['Red Bull Ring', 'Styrie'], ['Hungaroring', 'Hongrie'],
@@ -24,6 +26,7 @@ const selectableEvents = [
   ['Spa-Francorchamps', 'Belgique'], ['Monza', 'Italie'], ['Imola', 'Émilie-Romagne'],
   ['Sakhir', 'Bahreïn'], ['Albert Park', 'Australie'], ['Interlagos', 'Brésil'],
   ['Marina Bay', 'Singapour'], ['Sepang', 'Malaisie'],
+  ['Nürburgring', 'Eifel'], ['Shanghai', 'Chine'],
 ]
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome',
@@ -96,14 +99,14 @@ try {
   await openCircuitPicker()
   const rows = await page.locator('#menu .ap-page').last().locator('.ap-row').evaluateAll(nodes => nodes.map(node => ({ text: node.innerText, disabled: node.classList.contains('dis') })))
   const enabled = rows.filter(row => !row.disabled)
-  assert.equal(enabled.length, selectableEvents.length, 'Les 14 manches reliées aux 12 circuits doivent être sélectionnables')
+  assert.equal(enabled.length, selectableEvents.length, 'Les manches reliées aux 14 circuits livrés doivent être sélectionnables')
   for (const [name, event] of selectableEvents) {
     assert.ok(enabled.some(row => row.text.includes(name) && row.text.includes(event)), `Option active manquante: ${name} / ${event}`)
   }
   assert.ok(rows.some(row => row.disabled && row.text.includes('Yas Marina')), 'Les manches sans piste livrée restent désactivées')
 
   let surfaces = await checkSurfaceFiles()
-  assert.ok(surfaces.every(result => result.ok), `Les fichiers physiques des 12 circuits doivent être présents: ${JSON.stringify(surfaces)}`)
+  assert.ok(surfaces.every(result => result.ok), `Les fichiers physiques des 14 circuits doivent être présents: ${JSON.stringify(surfaces)}`)
 
   await choose('Red Bull Ring', 'Autriche')
   await waitBoot()
@@ -144,9 +147,29 @@ try {
   assert.equal(state.profileCircuit, 'bel')
   assert.ok(state.title.includes('Spa-Francorchamps'))
   surfaces = await checkSurfaceFiles()
-  assert.ok(surfaces.every(result => result.ok), 'Les 12 fichiers de surface restent accessibles après les changements')
+  assert.ok(surfaces.every(result => result.ok), 'Les 14 fichiers de surface restent accessibles après les changements')
+
+  await enterMenu()
+  await openCircuitPicker()
+  await choose('Nürburgring', 'Eifel')
+  await waitBoot()
+  state = await loadedState()
+  assert.equal(state.circuit, 'nurburgring')
+  assert.equal(state.profileCircuit, 'eif')
+  assert.ok(state.title.includes('Nürburgring'))
+
+  await enterMenu()
+  await openCircuitPicker()
+  await choose('Shanghai', 'Chine')
+  await waitBoot()
+  state = await loadedState()
+  assert.equal(state.circuit, 'shanghai')
+  assert.equal(state.profileCircuit, 'chn')
+  assert.ok(state.title.includes('Shanghai'))
+  surfaces = await checkSurfaceFiles()
+  assert.ok(surfaces.every(result => result.ok), 'Les 14 pistes restent chargeables après sélection Eifel et Chine')
   assert.equal(errors.length, 0, `Aucune erreur JavaScript ou console: ${errors.join(' | ')}`)
-  console.log(JSON.stringify({ base, camera: cam, activeMenuRows: enabled.length, assetSurfaces: surfaces.length, switches: ['Spa → Red Bull Ring', 'Red Bull Ring/Styrie → Silverstone/70e', 'Silverstone → Monza', 'Monza → Spa'], errors }, null, 2))
+  console.log(JSON.stringify({ base, camera: cam, activeMenuRows: enabled.length, assetSurfaces: surfaces.length, switches: ['Spa → Red Bull Ring', 'Red Bull Ring/Styrie → Silverstone/70e', 'Silverstone → Monza', 'Monza → Spa', 'Spa → Nürburgring/Eifel', 'Nürburgring → Shanghai/Chine'], errors }, null, 2))
 } finally {
   await browser.close()
 }

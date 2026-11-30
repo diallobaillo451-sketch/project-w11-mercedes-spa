@@ -2,7 +2,7 @@
  *  Hors navigateur (tests Node) : Spa. Configurations reprises du bundle live gh-pages, sans réestimation des valeurs. */
 import type { NightLook } from '../render/night.ts'
 
-export type CircuitId = 'spa' | 'monza' | 'barcelona' | 'sepang' | 'silverstone' | 'marina' | 'redbull' | 'bahrain' | 'hungaroring' | 'interlagos' | 'imola' | 'albertpark'
+export type CircuitId = 'spa' | 'monza' | 'barcelona' | 'sepang' | 'silverstone' | 'marina' | 'redbull' | 'bahrain' | 'hungaroring' | 'interlagos' | 'imola' | 'albertpark' | 'nurburgring' | 'shanghai'
 
 export interface Circuit {
   id: CircuitId
@@ -106,12 +106,26 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
     pit: { limitFromS: 0, limitToS: 0 }, gates: [1766, 3531],
     drs: length => { const k = length / 5297.4; return [[5043 * k, length], [0, 430 * k], [820 * k, 1170 * k], [3030 * k, 3470 * k]] },
   },
+  nurburgring: {
+    id: 'nurburgring', name: 'Nürburgring GP', trackDir: './track_nurburgring/', sceneDir: './assets/nurburgring/', marshals: null, spaPits: false,
+    optionalAssets: { barriers: true, pitlane: false, grassmask: true, crowd: true }, hasLods: false,
+    pit: { limitFromS: 0, limitToS: 0 }, gates: [1716, 3432],
+    // zones DRS (m, de la piste de 5 148,6 m) : ligne droite des stands après la dernière chicane, et ligne droite du haut avant le dernier virage
+    drs: length => { const k = length / 5148.6; return [[30 * k, 510 * k], [3970 * k, 4690 * k]] },
+  },
+  shanghai: {
+    id: 'shanghai', name: 'Shanghai International Circuit', trackDir: './track_shanghai/', sceneDir: './assets/shanghai/', marshals: null, spaPits: false,
+    optionalAssets: { barriers: false, pitlane: false, grassmask: true, crowd: false }, hasLods: false,
+    pit: { limitFromS: 0, limitToS: 0 }, gates: [1817, 3635],
+    // zones DRS (m, de la piste de 5 452,3 m) : ligne droite des stands (elle franchit la ligne) et ligne droite arrière (virage 13 → épingle)
+    drs: length => { const k = length / 5452.3; return [[5050 * k, length], [0, 480 * k], [3400 * k, 4570 * k]] },
+  },
 }
 
 /** code GP 2020 utilisé par la simulation IA ; valeurs inconnues conservées avec le fallback existant de Spa. */
 export const CIRCUIT_GP_CODE: Record<CircuitId, string> = {
   spa: 'bel', monza: 'ita', barcelona: 'esp', sepang: 'mys', silverstone: 'gbr', marina: 'sgp',
-  redbull: 'aut', bahrain: 'bhr', hungaroring: 'hun', interlagos: 'bra', imola: 'emi', albertpark: 'mel',
+  redbull: 'aut', bahrain: 'bhr', hungaroring: 'hun', interlagos: 'bra', imola: 'emi', albertpark: 'mel', nurburgring: 'eif', shanghai: 'chn',
 }
 
 const GP_TO_CIRCUIT: Partial<Record<string, CircuitId>> = Object.fromEntries(
@@ -129,6 +143,7 @@ const ENABLED: Record<CircuitId, boolean> = {
   sepang: ENV.VITE_SEPANG === '1', silverstone: ENV.VITE_SILVERSTONE === '1', marina: ENV.VITE_MARINA === '1',
   redbull: ENV.VITE_REDBULL === '1', bahrain: ENV.VITE_BAHRAIN === '1', hungaroring: ENV.VITE_HUNGARORING === '1',
   interlagos: ENV.VITE_INTERLAGOS === '1', imola: ENV.VITE_IMOLA === '1', albertpark: ENV.VITE_ALBERT_PARK === '1',
+  nurburgring: ENV.VITE_NURBURGRING === '1', shanghai: ENV.VITE_SHANGHAI === '1',
 }
 /** Piste physique correspondant au code d’une manche du calendrier 2020. */
 export function trackForGrandPrix(gp: string): CircuitId | null { return GP_TO_CIRCUIT[gp] ?? null }
