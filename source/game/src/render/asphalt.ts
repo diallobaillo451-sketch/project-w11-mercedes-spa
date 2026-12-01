@@ -28,11 +28,18 @@ const KIND: [RegExp, AsphaltKind][] = [
   [/^(kerb_new|CURB_B)(\.\d+)?$/, 'kerb'],
   [/^(line|doted_line)(\.\d+)?$/, 'paint'],
 ]
-export function asphaltKind(name: string): AsphaltKind | null { for (const [re, k] of KIND) if (re.test(name)) return k; return null }
+const NURBURGRING_TRACK = new Set(['asph', 'asph_mid', 'asph_old', 'asph_ext_new'])
+export function asphaltKind(name: string, circuitId?: string): AsphaltKind | null {
+  for (const [re, k] of KIND) if (re.test(name)) return k
+  if (circuitId === 'nurburgring' && NURBURGRING_TRACK.has(name.replace(/\.\d+$/, ''))) return 'track'
+  return null
+}
 /** familles qui reçoivent l'état de piste (coordonnées s, d par sommet) : tout ce qui est dans le couloir de la piste */
 const USES_SD = (k: AsphaltKind) => k === 'track' || k === 'kerb' || k === 'paint'
 /** force du grain (normale, albédo) par famille */
 const KS: Record<AsphaltKind, [number, number]> = { track: [1.0, 1.0], pit: [0.85, 0.85], kerb: [0.55, 0.5], paint: [0.45, 0.4] }
+/** grain de la piste du Nürburgring : même texture PBR, relief/contraste plus doux pour éviter un aspect gravillonné */
+const NURBURGRING_TRACK_GRAIN: [number, number] = [0.65, 0.72]
 
 /** uniformes communs à tous les matériaux d'asphalte (modifiés en direct : pluie, temps, qualité) */
 export const asphaltU = {
@@ -96,13 +103,13 @@ export class TrackState {
 
 /** Coordonnées de piste (s, d, 1) de chaque sommet des routes d'une tuile (attribut aSD). s est déroulé autour du premier
  *  sommet (pas de saut au passage de la ligne de départ : la texture d'état se répète en s). Retourne le nombre de sommets. */
-export function annotateSD(root: THREE.Object3D, surf: TrackSurface): number {
+export function annotateSD(root: THREE.Object3D, surf: TrackSurface, circuitId?: string): number {
   const tmp = newSample(), v = new THREE.Vector3(), L = surf.length; let nv = 0
   root.updateMatrixWorld(true)
   root.traverse(o => {
     const m = o as THREE.Mesh; if (!m.isMesh) return
     const mats = (Array.isArray(m.material) ? m.material : [m.material]) as THREE.Material[]
-    if (!mats.some(mt => { const k = asphaltKind(mt.name); return !!k && USES_SD(k) })) return
+    if (!mats.some(mt => { const k = asphaltKind(mt.name, circuitId); return !!k && USES_SD(k) })) return
     const g = m.geometry as THREE.BufferGeometry, pos = g.getAttribute('position')
     if (!pos || g.getAttribute('aSD')) return
     const a = new Float32Array(pos.count * 3); let hint = -1, s0 = 0
@@ -135,8 +142,11 @@ vec2 aRip(vec2 p, float t) {
 }
 float aFade, aWetM, aPud, aWmm, aRub, aMb, aDirt, aDist; vec4 aMic;`
 
-function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind) {
-  const trk = USES_SD(kind), [KN, KA] = KS[kind]
+function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circuitId?: string) {
+  const trk = USES_SD(kind), [baseKN, baseKA] = KS[kind]
+  const [KN, KA] = circuitId === 'nurburgring' && kind === 'track'
+    ? [baseKN * NURBURGRING_TRACK_GRAIN[0], baseKA * NURBURGRING_TRACK_GRAIN[1]]
+    : [baseKN, baseKA]
   const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
   mt.onBeforeCompile = (sh, r) => {
     prev.call(mt, sh, r)
@@ -222,14 +232,15 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind) {
         }
       }`)
   }
-  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|asph' + kind
+  const circuitVariant = circuitId === 'nurburgring' && kind === 'track' ? '|nurburgring-natural' : ''
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|asph' + kind + circuitVariant
   mt.needsUpdate = true
 }
 
 /** branche l'asphalte 2.0 sur un matériau de route (une fois) ; retourne la famille ou null */
-export function applyAsphalt(mt: THREE.MeshStandardMaterial): AsphaltKind | null {
-  const kind = asphaltKind(mt.name); if (!kind || mt.userData.asph) return null
+export function applyAsphalt(mt: THREE.MeshStandardMaterial, circuitId?: string): AsphaltKind | null {
+  const kind = asphaltKind(mt.name, circuitId); if (!kind || mt.userData.asph) return null
   mt.userData.asph = kind
-  patchMaterial(mt, kind)
+  patchMaterial(mt, kind, circuitId)
   return kind
 }
