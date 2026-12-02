@@ -2,6 +2,9 @@
 const T0 = performance.now()
 export const diag = {
   log: [] as string[], lastError: '', safe: false, safeReason: '', preset: '', fps: 0, bootMs: 0,
+  screen: 'boot', paused: true,
+  frame: null as null | { targetFps: number; fps: number; meanMs: number; p50Ms: number; p95Ms: number; p99Ms: number; maxMs: number; overBudget: number; samples: number },
+  context: { state: 'ready' as 'ready' | 'lost' | 'restored', lost: 0, restored: 0, lastEvent: '' },
   drop: 0, ktx: false, texBytes: 0, mobile: false, lastProgress: T0, ready: false,
   gpu: null as null | { tex: number; geo: number; rt: number; sh: number; total: number },
 }
@@ -55,13 +58,34 @@ export function decideSafe(params: URLSearchParams) {
 export function setSafe(on: boolean) { if (on) ls.set(SAFE, '1'); else { ls.del(SAFE); ls.del(DROP) } }
 /** plantage GPU : on baisse d'UN cran seulement (haute → moyenne → basse → sans échec) */
 function bumpDrop(why: string) { const n = Math.min(3, (Number(ls.get(DROP) || 0) | 0) + 1); ls.set(DROP, String(n)); ls.set(DROP + '.why', why + ' · ' + new Date().toISOString()); dlog('plantage → qualité −1 cran (' + n + ') : ' + why) }
-/** contexte WebGL perdu : journal, −1 cran, rechargement automatique */
+let gpuReloadTimer: ReturnType<typeof setTimeout> | null = null
+let reloadAfterRestore = false
+function scheduleGpuReload(ms: number) {
+  if (gpuReloadTimer) clearTimeout(gpuReloadTimer)
+  ls.del(ALIVE)
+  gpuReloadTimer = setTimeout(() => { gpuReloadTimer = null; location.reload() }, ms)
+}
+/** Contexte perdu : laisser à Three.js quelques secondes pour le restaurer avant de recharger la page. */
 export function gpuLost() {
   // 1re perte : rechargement à la MÊME qualité (souvent un pic passager) ; 2e perte en moins de 10 min : −1 cran
   const prev = Number(ls.get('w11.lost') || 0), now = Date.now(); ls.set('w11.lost', String(now))
-  if (now - prev < 600000) { dlog('contexte WebGL perdu (2e fois) → un cran de qualité en moins'); bumpDrop('contexte WebGL perdu · ' + diag.log.slice(-3).join(' | ')) }
-  else dlog('contexte WebGL perdu → rechargement à la même qualité')
-  ls.del(ALIVE); setTimeout(() => location.reload(), 600)
+  reloadAfterRestore = now - prev < 600000
+  if (reloadAfterRestore) { dlog('contexte WebGL perdu (2e fois) → un cran de qualité en moins'); bumpDrop('contexte WebGL perdu · ' + diag.log.slice(-3).join(' | ')) }
+  else dlog('contexte WebGL perdu → attente de restauration avant rechargement')
+  if (!gpuReloadTimer) scheduleGpuReload(3000)
+}
+/** Three.js a restauré le contexte : annuler le rechargement si c’est la première perte; une perte répétée redémarre en qualité réduite. */
+export function gpuRestored() {
+  if (gpuReloadTimer) { clearTimeout(gpuReloadTimer); gpuReloadTimer = null }
+  const now = Date.now()
+  if (reloadAfterRestore) {
+    dlog('contexte WebGL restauré après pertes répétées → redémarrage avec qualité réduite')
+    scheduleGpuReload(600)
+  } else {
+    ls.set(ALIVE, String(now)); ls.set(HB, String(now))
+    dlog('contexte WebGL restauré → redémarrage annulé')
+  }
+  reloadAfterRestore = false
 }
 export function reloadSafe(on: boolean) {
   setSafe(on); ls.del(ALIVE)
