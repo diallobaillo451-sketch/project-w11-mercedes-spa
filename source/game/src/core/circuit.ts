@@ -149,6 +149,8 @@ const ENABLED: Record<CircuitId, boolean> = {
 export function trackForGrandPrix(gp: string): CircuitId | null { return GP_TO_CIRCUIT[gp] ?? null }
 /** Vrai seulement si la piste et ses ressources sont incluses dans ce build. */
 export function isCircuitEnabled(id: CircuitId): boolean { return ENABLED[id] }
+/** Mémorise le circuit utilisé par la carrière sans modifier le sélecteur ni forcer une navigation. */
+export function rememberCircuit(id: CircuitId) { try { localStorage.setItem(KEY, id) } catch { /* stockage indisponible */ } }
 /** Utilisé par le menu de sélection (distinct de la carrière, qui peut simuler une manche). */
 export function isGrandPrixSelectable(gp: string): boolean {
   const id = trackForGrandPrix(gp)

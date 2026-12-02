@@ -8,7 +8,7 @@
 import * as THREE from 'three'
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
 import type { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
-import { loadGLB } from './renderer.ts'
+import { disposeTree, loadGLB } from './renderer.ts'
 import { dlog } from '../diag.ts'
 import type { Post } from '../race/control.ts'
 
@@ -30,6 +30,7 @@ const ALL_FLAGS = ['flag_R_yellow', 'flag_R_blue', 'flag_R_red', 'flag_R_green',
 export class MarshalCrew {
   readonly group = new THREE.Group()
   private crew: M[] = []; private anims: THREE.AnimationClip[] = []; private scale = 1; private cheer = false
+  private generation = 0
   nearD = 110; farD = 260
   /** debug / tests : impose un état de drapeau à tous les commissaires ('yellow', 'double', 'blue', 'red', 'green', 'off') */
   force: string | null = null
@@ -37,10 +38,12 @@ export class MarshalCrew {
   setCheer(on: boolean) { this.cheer = on }
 
   async load(json: unknown, jsonUrl: string, ktx: KTX2Loader | null, farD = 260) {
+    const generation = ++this.generation
     const J = json as MarshalsJson, booths = J.booths ?? []
     if (!booths.length) return
     this.farD = farD; this.nearD = Math.min(110, farD * 0.45)
     const dir = jsonUrl.replace(/[^/]*$/, ''), src = await loadGLB(dir + (J.file_marshal_npc ?? 'npc_marshal.glb'), () => {}, ktx)
+    if (generation !== this.generation) { disposeTree(src.scene); return }
     this.anims = (src as unknown as { animations?: THREE.AnimationClip[] }).animations ?? []
     let k = 0
     for (const b of booths) for (const sp of b.marshal_spots ?? []) {
@@ -83,5 +86,10 @@ export class MarshalCrew {
       if (d2 < near2) m.mx.update(dt)
     }
   }
-  dispose() { this.group.removeFromParent() }
+  dispose() {
+    this.generation++
+    for (const m of this.crew) { m.mx.stopAllAction(); m.mx.uncacheRoot(m.root) }
+    this.group.removeFromParent(); disposeTree(this.group)
+    this.crew = []; this.anims = []
+  }
 }

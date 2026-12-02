@@ -219,9 +219,11 @@ export class FieldView {
   tvBoost = false
   ready = false
   private ren: Renderer
+  private circuitToken = 0
   private shared = new Set<THREE.Material>()
   stats = { tris0: 0, tris1: 0, tris2: 0, texMB: 0 }
   constructor(ren: Renderer) { this.ren = ren; this.root.name = 'field'; ren.scene.add(this.root) }
+  rebindRenderer(ren: Renderer) { this.ren = ren; ren.scene.add(this.root) }
 
   /** modèle HD au repos (pas la voiture du joueur, qui a déjà bougé) : sert d'atlas d'UV puis sa géométrie est jetée */
   private async teamHi(team: string): Promise<THREE.Object3D> {
@@ -278,25 +280,31 @@ export class FieldView {
   }
   /** instances du plateau. Si preload a fini, c'est un clonage. */
   async load(sim: RaceSim) {
+    const token = this.circuitToken
     const t0 = performance.now()
     const teams = TEAMS.filter(t => !this.protos.has(t) && sim.cars.some(r => !r.player && r.team === t))
     for (let i = 0; i < teams.length; i += 2) await Promise.all(teams.slice(i, i + 2).map(t => this.proto(t).catch(e => dlog('IA ' + t + ' : ' + (e as Error).message))))
+    if (token !== this.circuitToken) return
     this.buildViews(sim)
-    await this.ensureSC()
+    await this.ensureSC(token)
+    if (token !== this.circuitToken) return
     this.ready = true
     const gb = this.gpuBytes()
     dlog(`plateau : ${this.views.length} voitures, ${this.protos.size} équipes en ${Math.round(performance.now() - t0)} ms · HD ${this.stats.tris0 | 0} tris, LOD1 ${this.stats.tris1 | 0} tris, LOD2 ${this.stats.tris2 | 0} · GPU ≈ ${(gb.tex / 1048576).toFixed(1)} + ${(gb.geo / 1048576).toFixed(1)} Mo`)
   }
   /** Vide les instances et accessoires du circuit précédent sans détruire les prototypes d’IA déjà en mémoire. */
   resetCircuit() {
+    this.circuitToken++
     const geos = new Set<THREE.BufferGeometry>(), mats = new Set<THREE.Material>(), tx = new Set<THREE.Texture>()
+    const instances = new Set<THREE.Object3D>()
     for (const v of this.views) {
+      instances.add(v.obj); instances.add(v.blob)
       v.obj.removeFromParent(); v.blob.removeFromParent(); geos.add(v.blob.geometry)
       for (const m of v.tyreMaterials) mats.add(m)
       for (const m of [v.blob.material].flat()) { mats.add(m); for (const val of Object.values(m)) if ((val as THREE.Texture)?.isTexture) tx.add(val as THREE.Texture) }
     }
     for (const m of mats) m.dispose(); for (const g of geos) g.dispose(); for (const t of tx) t.dispose()
-    for (const child of [...this.root.children]) { this.root.remove(child); disposeTree(child) }
+    for (const child of [...this.root.children]) { this.root.remove(child); if (!instances.has(child)) disposeTree(child) }
     this.views = []; this.ready = false; this.sc = null; this.scLights = []; this.scBar = []
     this.lamps.clear(); this.anchors.clear(); this.jack0.clear(); this.pitGantry = null; this.pitRed = null; this.pitGreen = null; this.boards = null; this.lampState.clear()
     this.marshalBoardFallback = true; this.pitExitLampFallback = true
@@ -323,16 +331,19 @@ export class FieldView {
   }
   /** Remplace le modèle de safety car (GLB affiché + GLB haute définition pour les matériaux). */
   setSafetyCar(lodUrl: string, hiUrl?: string) { this.scLodUrl = lodUrl; this.scHiUrl = hiUrl ?? lodUrl; if (this.sc) { this.sc.removeFromParent(); this.sc = null; this.scLights = []; this.scBar = [] } }
-  private async ensureSC() {
+  private async ensureSC(token = this.circuitToken) {
     if (this.sc) return
     try {
       const g = await loadGLB(this.scLodUrl, () => {})
+      if (token !== this.circuitToken) { disposeTree(g.scene); return }
       const mats: Mat[] = []
       try {
         const hi = await loadGLB(this.scHiUrl, () => {}, this.ren.ktxAny())
+        if (token !== this.circuitToken) { disposeTree(hi.scene); disposeTree(g.scene); return }
         hi.scene.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of [m.material].flat() as Mat[]) if (!mats.includes(mt)) mats.push(mt); m.geometry.dispose() })
       } catch (e) { dlog('safety car HD : ' + (e as Error).message) }
       if (mats.length) bindLivery(g.scene, mats, this.shared)
+      if (token !== this.circuitToken) { disposeTree(g.scene); return }
       const sc = new THREE.Group(); sc.add(g.scene); sc.matrixAutoUpdate = false; sc.name = 'safety_car'
       g.scene.traverse(o => { if (/safelight|sc_light|^led/i.test(o.name)) this.scLights.push(o) })
       if (!this.scLights.length) {
@@ -345,7 +356,9 @@ export class FieldView {
   /** panneaux + ancres. Les noms contractuels sont relevés, les alias Spa aussi. */
   async loadLamps(url: string, _sim: RaceSim) {
     try {
+      const token = this.circuitToken
       const g = await loadGLB(url, () => {}, this.ren.ktxAny())
+      if (token !== this.circuitToken) { disposeTree(g.scene); return }
       g.scene.traverse(o => { const m = /^marshal_(\d+)_(yellow|blue|red|green)$/.exec(o.name); if (!m) return
         const n = Number(m[1]), rec = this.lamps.get(n) ?? {}
         const mesh = (o as THREE.Mesh).isMesh ? o as THREE.Mesh : o.getObjectByProperty('isMesh', true) as THREE.Mesh

@@ -9,7 +9,7 @@ import { Session, type SessionKind, type Flag } from './session.ts'
 import { EventBus } from './events.ts'
 import type { Pitlane, PitAnchors } from '../track/pitlane.ts'
 import { RaceSim } from '../race/sim.ts'
-import { CIRCUIT, CIRCUIT_GP_CODE } from './circuit.ts'
+import { CIRCUIT, CIRCUIT_GP_CODE, type Circuit } from './circuit.ts'
 import { PIT_CREW } from '../race/data.ts'
 import type { SurfaceSample } from '../track/surface.ts'
 
@@ -23,6 +23,7 @@ export interface GameEvents { lap?: { time: number; valid: boolean; best: boolea
 
 export class Game {
   track: TrackSurface; line: RacingLine; car: Vehicle; session: Session
+  readonly circuit: Circuit
   auto: Autopilot; autopilot = false
   prev: Pose = { pos: [0, 0, 0], q: [0, 0, 0, 1] }
   prevWheels: { c: number; angle: number; steer: number }[] = []
@@ -124,21 +125,22 @@ export class Game {
   /** météo vers laquelle le film d'eau converge (carrière, averse) ; null = figée */
   weatherTarget: Weather | null = null
   startField(o: { kind: SessionKind; laps: number; player: string; grid?: string[]; sessionLen?: number; seed?: number; posts?: unknown; exclude?: string[] }) {
-    const F = new RaceSim({ track: this.track, line: this.line, pit: this.pit, kind: o.kind, circuit: CIRCUIT_GP_CODE[CIRCUIT.id], gates: CIRCUIT.gates, physBase: this.track.length < 5000 ? 1.10 * Math.sqrt(0.9) : 1.06, laps: o.laps, player: o.player, grid: o.grid, sessionLen: o.sessionLen, seed: o.seed, exclude: o.exclude })
+    const F = new RaceSim({ track: this.track, line: this.line, pit: this.pit, kind: o.kind, circuit: CIRCUIT_GP_CODE[this.circuit.id], gates: this.circuit.gates, physBase: this.track.length < 5000 ? 1.10 * Math.sqrt(0.9) : 1.06, laps: o.laps, player: o.player, grid: o.grid, sessionLen: o.sessionLen, seed: o.seed, exclude: o.exclude })
     F.vehicle = this.car; F.wetness = () => this.env.wetness
     if (o.posts) F.ctrl.buildPosts(o.posts as Parameters<typeof F.ctrl.buildPosts>[0])
     if (o.kind === 'race') { const g = F.gridPos(F.player.slot); this.car.placeAt(g.s, g.d, 0); this.car.fuel = F.player.fuel; this.snapshot() }
     this.field = F
     return F
   }
-  constructor(track: TrackSurface, kind: SessionKind = 'timetrial') {
+  constructor(track: TrackSurface, kind: SessionKind = 'timetrial', circuit: Circuit = CIRCUIT) {
+    this.circuit = circuit
     this.track = track
     const isBarcelona = track.length < 5000
     this.line = buildRacingLine(track, 1600, isBarcelona ? 0.9 : 1.0)
     this.car = new Vehicle(track)
     this.env = new TrackEnv(track.length, s => this.lineOffset(s)); this.car.env = this.env
     this.auto = new Autopilot(this.line, isBarcelona ? 1.10 : 1.06) // Barcelone ajusté après reset reproductible; Spa/Monza conservent 1,06.
-    this.session = new Session(track.length, kind)
+    this.session = new Session(track.length, kind, circuit)
     try { const b = localStorage.getItem(this.bestKey); this.storedBest = b ? Number(b) : null } catch { this.storedBest = null }
     this.start(kind)
   }
@@ -153,7 +155,7 @@ export class Game {
       this.stuckT = 0; this.weatherTarget = null; this.envAcc = 0
       this.auto.reset(); this.env.resetWind()
     }
-    this.session = new Session(this.track.length, kind)
+    this.session = new Session(this.track.length, kind, this.circuit)
     const L = this.track.length
     if (kind === 'timetrial') { const s0 = L - 200; this.car.placeAt(s0, this.lineOffset(s0), 55) }
     // course : pole position, sur la grille (E : ~25 m avant la ligne, côté gauche à Spa), à l'arrêt

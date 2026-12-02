@@ -4,6 +4,7 @@ import { CIRCUITS, DRIVERS, carOfTeam, type Circuit } from '../data/drivers.ts'
 import { CARS2020 } from '../physics/cars2020.ts'
 import { POINTS, SKILL, SPA_Q } from '../race/data.ts'
 import type { Weather } from './weekend.ts'
+import { isCircuitEnabled, trackForGrandPrix, type CircuitId } from './circuit.ts'
 
 export interface RoundResult { circuit: string; pos: number; fl: boolean; dnf: boolean; simulated: boolean; weather: Weather }
 export interface CareerState {
@@ -13,6 +14,11 @@ export interface CareerState {
 }
 const KEY = 'w11.career.v1'
 export const careerCalendar = () => CIRCUITS.filter(c => c.career)
+/** Piste physique associée à une manche, uniquement si elle est incluse dans le build courant. */
+export function careerTrack(gp: string, enabled: (id: CircuitId) => boolean = isCircuitEnabled): CircuitId | null {
+  const id = trackForGrandPrix(gp)
+  return id && enabled(id) ? id : null
+}
 
 export function newCareer(driver: string, difficulty: number, seed = Date.now() & 0xffffff): CareerState {
   const points: Record<string, number> = {}; const constructors: Record<string, number> = {}
@@ -80,6 +86,20 @@ export function award(st: CareerState, circuit: string, rows: { id: string; pos:
   st.results.push({ circuit, pos: me?.pos ?? 20, fl: !!me?.fl, dnf: !!me?.dnf, simulated: opts.simulated, weather: opts.weather })
   st.round++
   saveCareer(st)
+}
+/** Saute d’un seul coup les manches sans piste jouable et s’arrête sur la prochaine épreuve physique. */
+export function simulateUnavailableRounds(st: CareerState, enabled: (id: CircuitId) => boolean = isCircuitEnabled): number {
+  const calendar = careerCalendar()
+  let count = 0
+  while (st.round < calendar.length) {
+    const c = calendar[st.round]
+    if (careerTrack(c.id, enabled)) break
+    const rng = new Rng((st.seed + st.round * 17) >>> 0)
+    const weather = rollWeather(c, rng)
+    award(st, c.id, simulateRound(st, c), { weather, simulated: true })
+    count++
+  }
+  return count
 }
 export function table(points: Record<string, number>) {
   return Object.entries(points).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))

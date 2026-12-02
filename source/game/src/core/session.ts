@@ -2,10 +2,10 @@
  *  limites de piste. Indépendant du rendu (testable sous Node). */
 import { Timing } from '../timing/timing.ts'
 import type { Vehicle } from '../physics/vehicle.ts'
-import { CIRCUIT } from './circuit.ts'
+import { CIRCUIT, type Circuit } from './circuit.ts'
 
 /** Zones DRS du circuit actif (voir circuit.ts). */
-export function drsZones(length: number): [number, number][] { return CIRCUIT.drs(length) }
+export function drsZones(length: number, circuit: Circuit = CIRCUIT): [number, number][] { return circuit.drs(length) }
 export type SessionKind = 'practice' | 'qualifying' | 'timetrial' | 'race'
 /** drapeaux FIA affichés sur le volant (LEDs latérales + écran) et dans le HUD */
 export type Flag = 'none' | 'green' | 'yellow' | 'double' | 'red' | 'blue' | 'chequered' | 'blackwhite' | 'sc' | 'vsc'
@@ -16,8 +16,8 @@ export class Session {
   flag: Flag = 'green'; private flagT = 4; private stopT = 0
   /** force un drapeau pendant `sec` secondes (démonstration, tests) */
   setFlag(f: Flag, sec = 6) { this.flag = f; this.flagT = sec }
-  constructor(length: number, kind: SessionKind = 'timetrial') {
-    this.timing = new Timing(length, 1, CIRCUIT.gates[0], CIRCUIT.gates[1]); this.zones = drsZones(length); this.kind = kind
+  constructor(length: number, kind: SessionKind = 'timetrial', circuit: Circuit = CIRCUIT) {
+    this.timing = new Timing(length, 1, circuit.gates[0], circuit.gates[1]); this.zones = drsZones(length, circuit); this.kind = kind
   }
   update(car: Vehicle, t: number, dt: number) {
     const s = car.s

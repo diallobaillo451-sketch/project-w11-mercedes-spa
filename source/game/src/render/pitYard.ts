@@ -4,7 +4,7 @@
 import * as THREE from 'three'
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
 import type { Game } from '../core/game.ts'
-import { loadGLB, type Renderer } from './renderer.ts'
+import { disposeTree, loadGLB, type Renderer } from './renderer.ts'
 import type { FieldView } from './fieldView.ts'
 import { dlog } from '../diag.ts'
 
@@ -17,8 +17,15 @@ interface PitFile {
 }
 
 const mixers: THREE.AnimationMixer[] = []
+let spaPitRoot: THREE.Group | null = null, spaPitGeneration = 0
 /** PNJ du garage (clips Mixamo) : à appeler à chaque image */
 export function updateGarageAnims(dt: number) { for (const m of mixers) m.update(dt) }
+export function resetSpaPits() {
+  spaPitGeneration++
+  for (const m of mixers) { m.stopAllAction(); m.uncacheRoot(m.getRoot()) }
+  mixers.length = 0
+  if (spaPitRoot) { spaPitRoot.removeFromParent(); disposeTree(spaPitRoot); spaPitRoot = null }
+}
 
 const doneDoors = new WeakSet<THREE.Object3D>()
 const isDoor = (o: THREE.Object3D) => { let p: THREE.Object3D | null = o; for (let i = 0; p && i < 3; i++, p = p.parent) if (/box-door/i.test(p.name)) return true; return false }
@@ -51,13 +58,14 @@ export function openGarageDoors(root: THREE.Object3D, g: { x: number; z: number;
 }
 
 export async function loadSpaPits(game: Game, ren: Renderer, fview: FieldView, team: string) {
+  const generation = ++spaPitGeneration
   const res = await fetch('./assets/spa_pits/pits.json')
-  if (!res.ok || !game.pit) return
+  if (generation !== spaPitGeneration || !res.ok || !game.pit) return
   const pits = await res.json() as PitFile
   const ktx = ren.ktxAny()
-  const root = new THREE.Group(); root.name = 'spa_pits'; ren.scene.add(root)
+  const root = new THREE.Group(); root.name = 'spa_pits'; spaPitRoot = root; ren.scene.add(root)
   const add = async (url: string) => {
-    try { const g = await loadGLB(url, () => {}, ktx); root.add(g.scene); return g.scene }
+    try { const g = await loadGLB(url, () => {}, ktx); if (generation !== spaPitGeneration) { disposeTree(g.scene); return null }; root.add(g.scene); return g.scene }
     catch (e) { dlog('stands ' + url + ' : ' + (e as Error).message); return null }
   }
   const [lod, lights] = await Promise.all([
@@ -65,9 +73,11 @@ export async function loadSpaPits(game: Game, ren: Renderer, fview: FieldView, t
     add('./assets/spa_pits/pit_exit_lights.glb'),
     add('./assets/spa_pits/pitwall_stands.glb'),
   ])
+  if (generation !== spaPitGeneration) return
   if (lights) fview.adoptScene(lights)
   const mine = pits.garages?.find(g => g.team === team) ?? pits.garages?.[0]
   const garage = await add('./assets/spa_pits/garage_player.glb')
+  if (generation !== spaPitGeneration) return
   if (garage && mine?.frame) {
     garage.position.set(mine.frame.pos[0], mine.frame.pos[1], mine.frame.pos[2])
     garage.rotation.y = mine.frame.yaw
@@ -93,6 +103,7 @@ export async function loadSpaPits(game: Game, ren: Renderer, fview: FieldView, t
       if (!list.length) continue
       try {
         const src = await loadGLB(`./assets/spa_pits/npc_${kind}.glb`, () => {}, ktx)
+        if (generation !== spaPitGeneration) { disposeTree(src.scene); return }
         const anims = (src as unknown as { animations?: THREE.AnimationClip[] }).animations ?? []
         for (const s of list) {
           const npc = SkeletonUtils.clone(src.scene) as THREE.Object3D
@@ -123,6 +134,7 @@ export async function loadSpaPits(game: Game, ren: Renderer, fview: FieldView, t
   }
   try {
     const src = await loadGLB('./assets/spa_pits/npc_mechanic.glb', () => {}, ktx)
+    if (generation !== spaPitGeneration) { disposeTree(src.scene); return }
     for (const g of pits.garages ?? []) {
       if (!g.pit_stop || g.team === mine?.team) continue // la case du joueur reste libre : la voiture y arrive
       const npc = SkeletonUtils.clone(src.scene) as THREE.Object3D

@@ -6,13 +6,13 @@ import { TrackSurface } from './track/surface.ts'
 import { Barriers } from './track/barriers.ts'
 import { Pitlane, type PitlaneData } from './track/pitlane.ts'
 import { Game } from './core/game.ts'
-import { CIRCUIT, CIRCUIT_GP_CODE, isCircuitEnabled, switchCircuit, trackForGrandPrix } from './core/circuit.ts'
+import { CIRCUIT, CIRCUITS, CIRCUIT_GP_CODE, isCircuitEnabled, rememberCircuit, switchCircuit, trackForGrandPrix, type Circuit, type CircuitId } from './core/circuit.ts'
 import { Renderer } from './render/renderer.ts'
 import { CAM_LABEL, CAM_ORDER, type CamMode } from './render/cameras.ts'
 import { Input } from './controls/input.ts'
 import { AudioEngine, type AudioFrame } from './audio/audio.ts'
 import { MenuMusic } from './audio/menuMusic.ts'
-import { AdaptiveResolution } from './quality/quality.ts'
+import { AdaptiveResolution, type QualityName } from './quality/quality.ts'
 import { loadSettings, saveSettings } from './ui/settings.ts'
 import { aboutPanel, optionsPanel, setupPanel } from './ui/panels.ts'
 import { Hud } from './ui/hud.ts'
@@ -32,21 +32,25 @@ import { fmtClock } from './ui/kit.ts'
 import { FieldView } from './render/fieldView.ts'
 import { wetU } from './render/weatherfx.ts'
 import { MarshalCrew } from './render/marshalCrew.ts'
-import { loadSpaPits, openGarageDoors, updateGarageAnims } from './render/pitYard.ts'
+import { loadSpaPits, openGarageDoors, resetSpaPits, updateGarageAnims } from './render/pitYard.ts'
 import { readPitAnchors } from './render/anchors.ts'
 import { PitScreens } from './render/pitScreens.ts'
 import { syncRaceSkipButton, wireSkipButton } from './ui/skip.ts'
 import { Engineer } from './race/engineer.ts'
-import { award, careerCalendar, loadCareer, newCareer, playerPos, rollEvents, rollWeather, saveCareer, simulateRound, Rng as CareerRng, type CareerState } from './core/career.ts'
+import { award, careerCalendar, careerTrack, loadCareer, newCareer, playerPos, rollEvents, rollWeather, saveCareer, simulateUnavailableRounds, Rng as CareerRng, type CareerState } from './core/career.ts'
 import { Tower } from './ui/tower.ts'
 import { Session } from './core/session.ts'
 import { excludedFor, approxSession, startingGrid } from './core/quali.ts'
 import { fmtT } from './race/control.ts'
+import { clearTrackLoadingMap, drawTrackLoadingMap } from './ui/trackLoadingMap.ts'
 
 const $ = (id: string) => document.getElementById(id)!
 const show = (id: string, on: boolean) => { $(id).hidden = !on }
+const params = new URLSearchParams(location.search)
+const preserveProfileCircuit = params.has('careerAuto') || params.has('careerReturn') || params.has('careerCircuit')
 const settings = loadSettings()
-if (trackForGrandPrix(settings.profile.circuit) !== CIRCUIT.id) settings.profile.circuit = CIRCUIT_GP_CODE[CIRCUIT.id]
+let activeCircuit: Circuit = CIRCUIT
+if (!preserveProfileCircuit && trackForGrandPrix(settings.profile.circuit) !== CIRCUIT.id) settings.profile.circuit = CIRCUIT_GP_CODE[CIRCUIT.id]
 document.title = 'PROJECT W11 — ' + CIRCUIT.name
 const brandSub = document.getElementById('brandSub'); if (brandSub) brandSub.textContent = 'Mercedes-AMG F1 W11 EQ Performance · ' + CIRCUIT.name
 let game: Game, ren: Renderer
@@ -67,20 +71,47 @@ let wheel: WheelDisplay | null = null
 const ws = { pitLim: false, ot: false, otT: 0, prevErs: 'hotlap' as string }
 type Screen = 'boot' | 'menu' | 'drive' | 'pause' | 'garage' | 'results'
 let screen: Screen = 'boot'
+let transitioning = false, rendererKtx = false
 let mode: SessionKind | 'demo' = 'demo'
-const params = new URLSearchParams(location.search)
 decideSafe(params)
 
 let lastLabel = ''
+let bootProgressValue = 0
+let bootMapTrack: TrackSurface | null = null
 function setBootMessage(text: string) {
   const msg = document.getElementById('bootMsg') ?? document.getElementById('bootText')
   if (msg) msg.textContent = text
 }
+function setBootMap(track: TrackSurface | null) {
+  bootMapTrack = track
+  const canvas = document.getElementById('bootMap') as HTMLCanvasElement | null
+  if (!canvas) return
+  if (track) drawTrackLoadingMap(canvas, track)
+  else clearTrackLoadingMap(canvas)
+}
+function resetBootScreen(circuit: Circuit) {
+  bootProgressValue = 0; lastLabel = ''
+  $('bootCircuitName').textContent = circuit.name
+  $('bootCircuitCode').textContent = circuit.id.replace(/-/g, ' ').toUpperCase()
+  $('bootCircuitSub').textContent = 'Carte du tracé issue des données du jeu'
+  $('bootLoadingZone').setAttribute('aria-busy', 'true')
+  const progress = $('bootBar') as HTMLProgressElement
+  progress.value = 0; progress.setAttribute('aria-valuenow', '0')
+  $('bootPercent').textContent = '0%'
+  setBootMessage('Préparation du circuit…')
+  setBootMap(null)
+}
+window.addEventListener('resize', () => { if (bootMapTrack) drawTrackLoadingMap($('bootMap') as HTMLCanvasElement, bootMapTrack) }, { passive: true })
 function bootProgress(label: string, f: number) {
   diag.lastProgress = performance.now(); if (label !== lastLabel) { lastLabel = label; dlog(label) }
   setBootMessage(label + (diag.safe ? ' · mode sans échec' : ''))
-  const bar = $('bootBar') as HTMLElement
-  bar.style.width = Math.round(f * 100) + '%'
+  const next = Number.isFinite(f) ? Math.max(0, Math.min(1, f)) : 0
+  bootProgressValue = Math.max(bootProgressValue, next)
+  const percent = Math.round(bootProgressValue * 100)
+  const bar = $('bootBar') as HTMLProgressElement
+  bar.value = percent; bar.setAttribute('aria-valuenow', String(percent))
+  $('bootPercent').textContent = percent + '%'
+  $('bootLoadingZone').setAttribute('aria-busy', percent >= 100 ? 'false' : 'true')
 }
 
 let pitData: PitlaneData | null = null
@@ -92,13 +123,20 @@ function mountCircuitButton() {
   b.addEventListener('click', () => switchCircuit())
   document.body.appendChild(b)
 }
-async function loadTrack(): Promise<TrackSurface> {
+async function loadTrack(circuit: Circuit = activeCircuit): Promise<TrackSurface> {
   bootProgress('Surface de piste…', 0.02)
-  const [meta, bin, bar] = await Promise.all([fetch(CIRCUIT.trackDir + 'surface.json').then(r => r.json()), fetch(CIRCUIT.trackDir + 'surface.bin').then(r => r.arrayBuffer()),
-    CIRCUIT.optionalAssets.barriers ? fetch(CIRCUIT.trackDir + 'barriers.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null) : Promise.resolve(null)])
+  const [meta, bin, bar] = await Promise.all([fetch(circuit.trackDir + 'surface.json').then(r => r.json()), fetch(circuit.trackDir + 'surface.bin').then(r => r.arrayBuffer()),
+    circuit.optionalAssets.barriers ? fetch(circuit.trackDir + 'barriers.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null) : Promise.resolve(null)])
   const t = new TrackSurface(meta, new Uint16Array(bin)); if (bar) t.barriers = new Barriers(bar)
-  pitData = CIRCUIT.optionalAssets.pitlane ? await fetch(CIRCUIT.trackDir + 'pitlane.json').then(r => r.ok ? r.json() : null).catch(() => null) : null
+  setBootMap(t)
+  pitData = circuit.optionalAssets.pitlane ? await fetch(circuit.trackDir + 'pitlane.json').then(r => r.ok ? r.json() : null).catch(() => null) : null
   return t
+}
+function bindPit(root: THREE.Object3D) {
+  if (!game.pit) return
+  const a = readPitAnchors(root)
+  if (game.adoptPitAnchors(a)) dlog('voie des stands : ancres du circuit (' + (game.pit.anchored ? 'chemin ' + game.pit.n + ' pts' : '') + ')')
+  fview?.adoptScene(root); openGarageDoors(root, game.garage)
 }
 let appliedTyres = '', lastPunct = '00000000'
 function applySettings() {
@@ -153,7 +191,7 @@ function setupField(k: SessionKind | 'demo') {
   void audio.usePU(pu).catch(e => dlog('audio PU : ' + (e as Error).message))
   ren.releaseCarCache()
   void fv.load(F).then(async () => {
-    if (CIRCUIT.spaPits && !fv.lamps.size) await fv.loadLamps('./assets/spa_pits/marshal_lamps.glb', F)
+    if (game.circuit.spaPits && !fv.lamps.size) await fv.loadLamps('./assets/spa_pits/marshal_lamps.glb', F)
     screens?.bind(fv.anchors)
     ren.memLog('plateau IA chargé')
   }).catch(e => dlog('plateau IA : ' + (e as Error).message))
@@ -263,7 +301,7 @@ function wireUi() {
     }
     else if (a === 'restart') { if (run?.kind === 'quick') startQuick(); else startSession(mode) }
     else if (a === 'reset') { game.resetCar(); setScreen('drive') }
-    else if (a === 'menu') { if (run?.kind === 'weekend') saveRun(); run = null; game.autopilot = true; setCam('tv'); menu.reset(); setScreen('menu') }
+    else if (a === 'menu') menuFromSession()
   }))
   $('panelClose').addEventListener('click', closePanel)
   $('bPause').addEventListener('click', () => setScreen(screen === 'pause' ? 'drive' : 'pause'))
@@ -348,6 +386,7 @@ function frameStats() {
 let skipAcc = 0
 function frame(now: number) {
   requestAnimationFrame(frame)
+  if (transitioning) { last = now; skipAcc = 0; return }
   // 2K · 30 i/s : une image sur deux sur un écran 60 Hz (cadence régulière, sans à-coups)
   const fps30 = ren.q.fps <= 30 || adapt.lock30
   if (fps30 && !(window as unknown as { __w11?: { fixedDt?: number } }).__w11?.fixedDt) { skipAcc += now - last; if (skipAcc < 30) { last = now; return } }
@@ -485,38 +524,181 @@ function startQuick() {
   const P = settings.profile; run = newRun('quick', P.laps, 0, raceFuel(P.laps))
   settings.damage = settings.damage ?? 'real'; startSession('race', true); setScreen('drive')
 }
-function startCareer() {
+interface RuntimeGraphics { quality: QualityName; safe: boolean; mobile: boolean; ktx: boolean }
+function updateRuntimeCircuitRoute(circuit: Circuit, inCareer: boolean) {
+  rememberCircuit(circuit.id)
+  const u = new URL(location.href)
+  u.searchParams.set('circuit', circuit.id)
+  for (const k of ['auto', 'careerAuto', 'careerReturn', 'careerCircuit']) u.searchParams.delete(k)
+  if (inCareer) u.searchParams.set('careerCircuit', '1')
+  history.replaceState(history.state, '', u.toString())
+  document.title = 'PROJECT W11 — ' + circuit.name
+  const sub = document.getElementById('brandSub'); if (sub) sub.textContent = 'Mercedes-AMG F1 W11 EQ Performance · ' + circuit.name
+}
+async function loadCircuitAccessories() {
+  marshals = activeCircuit.marshals ? await fetch(activeCircuit.marshals).then(r => r.ok ? r.json() : null).catch(() => null) : null
+  if (activeCircuit.spaPits && fview) {
+    try { await loadSpaPits(game, ren, fview, carOfTeam(driverById(settings.profile.driver).team)) }
+    catch (e) { dlog('stands : ' + (e as Error).message) }
+  }
+  if (marshals && activeCircuit.marshals && ren.q.name !== 'low' && new URLSearchParams(location.search).get('marshals') !== '0') {
+    crew = new MarshalCrew(ren.scene)
+    try { await crew.load(marshals, activeCircuit.marshals, ren.ktxAny(), ren.q.name === 'medium' ? 160 : 260) }
+    catch (e) { dlog('commissaires : ' + (e as Error).message); crew.dispose(); crew = null }
+  } else crew = null
+  screens?.bind(fview?.anchors ?? new Map())
+}
+async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: Game, graphics: RuntimeGraphics, rewireBus: boolean) {
+  activeCircuit = circuit; game = g
+  game.pit = pitData ? new Pitlane(pitData, circuit.pit) : null
+  game.garage = null
+  const canvas = document.getElementById('c') ?? document.getElementById('gl')
+  if (!canvas) throw new Error('Canvas de rendu introuvable')
+  ren = new Renderer(canvas as HTMLCanvasElement, graphics.quality, graphics, circuit)
+  ren.onTile = bindPit
+  ren.onCarChanged = () => { wheel = ren.rig ? new WheelDisplay(ren.rig.root) : null }
+  fview?.rebindRenderer(ren)
+  await ren.load(game, track, (label, f) => bootProgress(label, 0.05 + 0.80 * f))
+  bootProgress('Tuiles de départ prêtes', 0.86)
+  void ren.streamTiles(game)
+  if (ren.track) { bindPit(ren.track); fview?.adoptScene(ren.track) }
+  tower?.bind(game.field)
+  applyCarPhysics(settings.profile.car)
+  bootProgress('Préparation de la voiture…', 0.88)
+  if (settings.profile.car !== 'w11') await ren.setCar(settings.profile.car).catch(e => dlog('voiture ' + settings.profile.car + ' : ' + (e as Error).message))
+  const driver = settings.profile.driver, d = driverById(driver)
+  bootProgress('Préparation du pilote…', 0.91)
+  if (driver !== 'ham') await ren.setDriver(driver, d.team !== 'mercedes').catch(e => dlog('pilote ' + driver + ' : ' + (e as Error).message))
+  radio.driver = driver
+  wheel = ren.rig ? new WheelDisplay(ren.rig.root) : null
+  bootProgress('Éléments du week-end…', 0.94)
+  if (game.field && fview) await fview.load(game.field)
+  await loadCircuitAccessories()
+  if (rewireBus) wireRadio()
+  adapt.baseMs = adapt.targetMs = 1000 / ren.q.fps
+  applySettings()
+  bootProgress('Circuit prêt', 1)
+}
+async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promise<boolean> {
+  const target = CIRCUITS[id]
+  if (!target || !isCircuitEnabled(id)) return false
+  if (transitioning) return false
+  if (id === activeCircuit.id) { updateRuntimeCircuitRoute(target, inCareer); return true }
+  transitioning = true
+  const oldCircuit = activeCircuit, oldGame = game, oldRenderer = ren, oldPitData = pitData, oldScreen = screen
+  const graphics: RuntimeGraphics = { quality: ren.q.name, safe: diag.safe, mobile: ren.mobile, ktx: rendererKtx }
+  const oldCareerRoute = wk?.st.plan.careerRound != null || params.has('careerCircuit')
+  let oldDisposed = false
+  resetBootScreen(target); show('boot', true); $('bootGo').hidden = true; setBootMessage('Préparation du changement de piste…')
+  try {
+    await oldRenderer.stopStreaming()
+    const track = await loadTrack(target), targetPitData = pitData
+    pitData = oldPitData
+    fview?.root.removeFromParent(); fview?.resetCircuit()
+    crew?.dispose(); crew = null; resetSpaPits(); tower?.bind(null); screens?.bind(new Map()); garage = null; marshals = null
+    oldDisposed = true
+    await oldRenderer.dispose()
+    activeCircuit = target; pitData = targetPitData
+    applyCarPhysics(settings.profile.car)
+    const nextGame = new Game(track, 'timetrial', target); nextGame.autopilot = true
+    await installCircuitRuntime(target, track, nextGame, graphics, true)
+    updateRuntimeCircuitRoute(target, inCareer)
+    setScreen(oldScreen)
+    dlog('transition runtime terminée : ' + oldCircuit.id + ' → ' + target.id)
+    return true
+  } catch (e) {
+    dlog('transition runtime échouée : ' + (e as Error).message)
+    try {
+      if (oldDisposed) {
+        resetBootScreen(oldCircuit); setBootMap(oldGame.track)
+        fview?.root.removeFromParent(); fview?.resetCircuit()
+        crew?.dispose(); crew = null; resetSpaPits()
+        if (ren !== oldRenderer) await ren.dispose().catch(() => {})
+        activeCircuit = oldCircuit; pitData = oldPitData; game = oldGame
+        applyCarPhysics(settings.profile.car)
+        await installCircuitRuntime(oldCircuit, oldGame.track, oldGame, graphics, false)
+        updateRuntimeCircuitRoute(oldCircuit, oldCareerRoute)
+      } else {
+        resetBootScreen(oldCircuit); setBootMap(oldGame.track)
+        activeCircuit = oldCircuit; pitData = oldPitData; game = oldGame; ren = oldRenderer
+        void oldRenderer.streamTiles(oldGame)
+        bootProgress('Piste précédente conservée', 1)
+      }
+      setScreen(oldScreen)
+    } catch (restoreError) {
+      show('boot', true)
+      fatal('Changement de piste interrompu', 'La piste précédente n’a pas pu être restaurée : ' + (restoreError as Error).message)
+    }
+    return false
+  } finally {
+    transitioning = false; last = performance.now(); skipAcc = 0
+  }
+}
+function clearCareerRoute() {
+  const u = new URL(location.href); u.searchParams.delete('careerAuto'); u.searchParams.delete('careerReturn')
+  history.replaceState(history.state, '', u.toString())
+}
+function finishCareerMenu() { run = null; game.autopilot = true; setCam('tv'); menu.reset(); setScreen('menu') }
+function returnCareerToMenu(clearWeekend = false) {
+  if (clearWeekend) { Weekend.clear(); wk = null; run = null }
+  const selected = trackForGrandPrix(settings.profile.circuit)
+  if (clearWeekend && selected && isCircuitEnabled(selected) && selected !== activeCircuit.id) {
+    void transitionRuntimeCircuit(selected, false).then(() => finishCareerMenu()); return
+  }
+  if (clearWeekend) updateRuntimeCircuitRoute(activeCircuit, false)
+  finishCareerMenu()
+}
+function menuFromSession() {
+  if (run?.kind === 'weekend') saveRun()
+  const careerWeekend = wk?.st.plan.careerRound != null
+  run = null; game.autopilot = true
+  if (careerWeekend) { returnCareerToMenu(); return }
+  setCam('tv'); menu.reset(); setScreen('menu')
+}
+function startCareer(): boolean {
   const P = settings.profile
   career = career ?? loadCareer()
   if (!career || career.driver !== P.driver) career = newCareer(P.driver, P.difficulty)
   career.difficulty = P.difficulty
+  saveCareer(career)
+  const skipped = simulateUnavailableRounds(career)
   const cal = careerCalendar()
-  if (career.round >= cal.length) { hud.toast('Championnat terminé · P' + playerPos(career) + ' pilotes'); menu.refresh(); return }
+  if (career.round >= cal.length) {
+    hud.toast(`Championnat terminé · P${playerPos(career)} pilotes`, 4600); menu.refresh()
+    if (screen === 'results') returnCareerToMenu(true)
+    return true
+  }
   const c = cal[career.round]
+  const track = careerTrack(c.id)
+  if (!track) { menu.refresh(); return true }
+  if (track !== activeCircuit.id) {
+    saveCareer(career); run = null
+    void transitionRuntimeCircuit(track, true).then(ok => {
+      if (ok) { if (startCareer()) clearCareerRoute() }
+      else menu.refresh()
+    })
+    return false
+  }
+  updateRuntimeCircuitRoute(activeCircuit, true)
   const rng = new CareerRng((career.seed + career.round * 17) >>> 0)
   const weather = rollWeather(c, rng)
   careerEvents = rollEvents(c, rng)
   careerFired = ''
-  if (!c.available) {
-    const rows = simulateRound(career, c)
-    const me = rows.find(r => r.id === career!.driver)
-    award(career, c.id, rows, { weather, simulated: true })
-    saveCareer(career)
-    hud.toast(`${c.gp} simulé (${weather}) · P${me?.pos ?? '—'} · championnat P${playerPos(career)}`, 4600)
-    menu.refresh()
-    return
-  }
-  settings.weather = weather
+  const resume = wk?.st.plan.careerRound === career.round && wk.st.plan.circuit === c.id && wk.st.plan.driver === P.driver
+  settings.weather = resume ? wk!.st.plan.weather : weather
   settings.damage = 'real'
-  game.setWeather(weather)
-  game.weatherTarget = careerEvents.includes('averse') ? (weather === 'dry' || weather === 'damp' ? 'wet' : 'rain') : null
-  const plan: WeekendPlan = {
-    circuit: c.id, car: P.car, driver: P.driver, fpMin: [...P.fpMin] as [number, number, number], qMin: [...P.qMin] as [number, number, number],
-    raceLaps: Math.min(c.laps, P.raceLaps), weather, damage: 'real', skip: P.shortWeekend ? ['FP1', 'FP2'] : [],
+  game.setWeather(settings.weather)
+  game.weatherTarget = careerEvents.includes('averse') ? (settings.weather === 'dry' || settings.weather === 'damp' ? 'wet' : 'rain') : null
+  if (!resume) {
+    const plan: WeekendPlan = {
+      circuit: c.id, car: P.car, driver: P.driver, fpMin: [...P.fpMin] as [number, number, number], qMin: [...P.qMin] as [number, number, number],
+      raceLaps: Math.min(c.laps, P.raceLaps), weather, damage: 'real', careerRound: career.round, skip: P.shortWeekend ? ['FP1', 'FP2'] : [],
+    }
+    wk = Weekend.create(plan)
   }
-  wk = Weekend.create(plan)
-  hud.toast(`${c.gp} · ${weather}${c.night ? ' · nuit' : ''} · ${careerEvents.join(', ') || 'rien à signaler'}`, 4200)
+  hud.toast(`${skipped ? `${skipped} manche${skipped > 1 ? 's' : ''} sans piste simulée${skipped > 1 ? 's' : ''} · ` : ''}${c.gp} · ${settings.weather}${c.night ? ' · nuit' : ''} · ${careerEvents.join(', ') || 'rien à signaler'}`, 5200)
   startWeekend(false)
+  return true
 }
 function startWeekend(fresh: boolean) {
   const P = settings.profile
@@ -566,7 +748,7 @@ function makeGarage() {
       if (!run!.started) { startSession(sessionKind(run!.id!), true) } else { applySettings(); game.car.fitTyres(settings.setup.compound, settings.blanketF, settings.blanketR); setScreen('drive'); if (game.beginGarageExit()) setCam('garage') }
       run!.tel = newTelemetry(); saveRun()
     },
-    endSession: () => endSession(), menu: () => { saveRun(); run = null; menu.reset(); setScreen('menu') }, save: () => { applySettings(); saveRun() },
+    endSession: () => endSession(), menu: () => menuFromSession(), save: () => { applySettings(); saveRun() },
     shot: s => ren.show.setShot(s), lift: on => { ren.show.lift = on ? 1 : 0 }, say: () => {},
   })
 }
@@ -585,6 +767,11 @@ function endSession() {
   let table: ReturnType<typeof fieldTable> | undefined
   const F = game.field
   if (F) {
+    // En championnat, laisse le plateau finir après le damier avant de figer les points.
+    if (run.kind === 'weekend' && wk?.st.plan.careerRound != null && F.kind === 'race' && F.ctrl.phase === 'chequered') {
+      let guard = 0
+      while (F.ctrl.phase === 'chequered' && guard++ < 600) F.advance(1)
+    }
     // qualif : on laisse le plateau finir ses tours lancés (avance rapide jusqu'au drapeau + 100 s)
     if (F.kind === 'qualifying') { let guard = 0; while (F.t < F.sessionLen + 100 && guard++ < 2000) F.advance(1) }
     const race = F.kind === 'race'
@@ -606,10 +793,39 @@ function endSession() {
     const out = id === 'Q1' ? r.pos > 15 : id === 'Q2' ? r.pos > 10 : false
     const note = id === 'Q1' || id === 'Q2' ? (out ? `Éliminé en ${id} (P${r.pos}) — tu pars ${r.pos}e sur la grille (hors pénalités).` : `Qualifié pour ${id === 'Q1' ? 'Q2 (15 premiers)' : 'Q3 (10 premiers)'} · P${r.pos}.`) + (id === 'Q2' && !out ? ' Règle 2020 : départ avec les pneus de ton meilleur tour de Q2.' : '')
       : id === 'Q3' ? (r.pos === 1 ? 'POLE POSITION !' : `P${r.pos} sur la grille (hors pénalités).`) : undefined
-    showResults($('results'), { title: WK_LABEL[id], eyebrow: `Résultats · Grand Prix de Belgique`, r, driver: wk.st.plan.driver, race: id === 'RACE', note, table,
+    let careerFinished = false, careerSimulated = 0, careerPoints = 0
+    let nextCareer: ReturnType<typeof careerCalendar>[number] | null = null
+    if (id === 'RACE' && career && wk.st.plan.careerRound === career.round) {
+      const round = careerCalendar()[career.round]
+      if (round) {
+        const finishTable = table ?? []
+        const fastest = F?.cars.filter(x => Number.isFinite(x.best) && x.best > 0 && !x.out).sort((a, b) => a.best - b.best)[0]?.id
+        const rows = finishTable.map((row, i) => {
+          const racer = F?.cars.find(x => x.code === row.code)
+          return { id: racer?.id ?? row.code.toLowerCase(), pos: i + 1, dnf: !racer || !!racer.out || !racer.finished || row.pos === 'AB', fl: racer?.id === fastest }
+        })
+        if (!rows.length) rows.push({ id: career.driver, pos: r.pos, dnf: !!r.dnf, fl: false })
+        const before = career.points[career.driver] ?? 0
+        award(career, round.id, rows, { weather: wk.st.plan.weather, simulated: false })
+        careerPoints = (career.points[career.driver] ?? 0) - before
+        careerSimulated = simulateUnavailableRounds(career)
+        careerFinished = true
+        nextCareer = careerCalendar()[career.round] ?? null
+        menu.refresh()
+      }
+    }
+    const careerNote = careerFinished
+      ? `Championnat · ${careerPoints} pt${careerPoints === 1 ? '' : 's'} marqué${careerPoints === 1 ? '' : 's'}${careerSimulated ? ` · ${careerSimulated} manche${careerSimulated > 1 ? 's' : ''} indisponible${careerSimulated > 1 ? 's' : ''} simulée${careerSimulated > 1 ? 's' : ''}` : ''} · classement P${playerPos(career!)}`
+      : undefined
+    const resultNote = [note, careerNote].filter(Boolean).join(' ') || undefined
+    const careerActions = careerFinished ? [
+      nextCareer ? { label: `Manche suivante · ${nextCareer.gp}`, on: () => { startCareer() } } : { label: 'Terminer le championnat', on: () => returnCareerToMenu(true) },
+      { label: 'Menu', sec: true, on: () => returnCareerToMenu(true) },
+    ] : null
+    showResults($('results'), { title: WK_LABEL[id], eyebrow: careerFinished ? `Championnat · ${careerCalendar().find(c => c.id === wk!.st.plan.circuit)?.gp ?? wk.st.plan.circuit}` : `Résultats · Grand Prix de Belgique`, r, driver: wk.st.plan.driver, race: id === 'RACE', note: resultNote, table,
       summary: nx ? undefined : wk.st.results,
-      actions: nx ? [{ label: `Continuer · ${WK_LABEL[nx]}`, on: () => { newSessionRun(); openGarage() } }, { label: 'Menu', sec: true, on: () => { run = null; menu.reset(); setScreen('menu') } }]
-        : [{ label: 'Terminer le week-end', on: () => { Weekend.clear(); wk = null; run = null; menu.reset(); setScreen('menu') } }] })
+      actions: careerActions ?? (nx ? [{ label: `Continuer · ${WK_LABEL[nx]}`, on: () => { newSessionRun(); openGarage() } }, { label: 'Menu', sec: true, on: () => menuFromSession() }]
+        : [{ label: 'Terminer le week-end', on: () => { Weekend.clear(); wk = null; run = null; menu.reset(); setScreen('menu') } }]) })
   }
   setScreen('results'); ren.show.setShot('hero')
 }
@@ -629,7 +845,7 @@ function runPre(dt: number) {
       r.lightsDone = true; document.querySelectorAll('#lights i').forEach(e => e.classList.remove('on')); $('lights').hidden = true; show('bSkipF', false); hud.toast('Extinction des feux !', 1600)
       r.raceT = 0; r.goT = game.time
       // chronométrage du joueur remis à zéro à l'extinction des feux (le tour de formation ne compte pas)
-      const fl = game.session.flag; game.session = new Session(game.track.length, 'race'); game.session.setFlag(fl === 'none' ? 'green' : fl, 2)
+      const fl = game.session.flag; game.session = new Session(game.track.length, 'race', game.circuit); game.session.setFlag(fl === 'none' ? 'green' : fl, 2)
     }
     return
   }
@@ -722,33 +938,29 @@ async function main() {
   watchdog(60, 300)
   dlog(`démarrage · ${navigator.userAgent} · écran ${innerWidth}×${innerHeight} @${devicePixelRatio}`)
   try {
+    resetBootScreen(activeCircuit)
     const track = await loadTrack()
     bootProgress('Trajectoire…', 0.05)
     await new Promise(r => setTimeout(r, 0))
-    game = new Game(track, 'timetrial')
-    if (pitData) game.pit = new Pitlane(pitData, CIRCUIT.pit)
-    const bindPit = (root: THREE.Object3D) => {
-      if (!game.pit) return
-      const a = readPitAnchors(root)
-      if (game.adoptPitAnchors(a)) dlog('voie des stands : ancres du circuit (' + (game.pit.anchored ? 'chemin ' + game.pit.n + ' pts' : '') + ')')
-      fview?.adoptScene(root); openGarageDoors(root, game.garage)
-    }
+    game = new Game(track, 'timetrial', activeCircuit)
+    if (pitData) game.pit = new Pitlane(pitData, activeCircuit.pit)
     game.autopilot = true
     const QL = ['low', 'medium', 'high', 'ultra'] as const, q0 = (params.get('q') as typeof settings.quality) || settings.quality
     const qn = (params.has('q') ? q0 : QL[Math.max(0, QL.indexOf(q0 as typeof QL[number]) - diag.drop)]) as typeof settings.quality
     // KTX2 (textures compressées GPU) sur mobile, ou forcé par ?ktx=1 ; ?ktx=0 pour le désactiver
     const ktx = params.has('ktx') ? params.get('ktx') !== '0' : diag.mobile
+    rendererKtx = ktx
     const canvas = document.getElementById('c') ?? document.getElementById('gl')
     if (!canvas) throw new Error('Canvas de rendu introuvable')
-    ren = new Renderer(canvas as HTMLCanvasElement, qn, { safe: diag.safe, mobile: diag.mobile, ktx, onLost: () => gpuLost() })
+    ren = new Renderer(canvas as HTMLCanvasElement, qn, { safe: diag.safe, mobile: diag.mobile, ktx, onLost: () => gpuLost() }, activeCircuit)
     ren.onTile = root => bindPit(root)
     diag.preset = (diag.safe ? 'sans échec (' + ren.q.name + ')' : ren.q.name) + ' · DPR max ' + ren.q.dprMax + (ktx ? ' · KTX2' : ' · WebP')
     dlog('préréglage ' + diag.preset)
-    await ren.load(game, track, bootProgress)
+    await ren.load(game, track, (label, f) => bootProgress(label, 0.05 + 0.80 * f))
     void ren.streamTiles(game) // reste de la piste en arrière-plan (tuiles proches d'abord)
     fview = new FieldView(ren)
     if (ren.track) { bindPit(ren.track); fview.adoptScene(ren.track) }
-    if (CIRCUIT.spaPits) void loadSpaPits(game, ren, fview, carOfTeam(driverById(settings.profile.driver).team)).catch(e => dlog('stands : ' + (e as Error).message))
+    if (activeCircuit.spaPits) void loadSpaPits(game, ren, fview, carOfTeam(driverById(settings.profile.driver).team)).catch(e => dlog('stands : ' + (e as Error).message))
     screens = new PitScreens()
     engineer = new Engineer()
     career = loadCareer()
@@ -756,9 +968,9 @@ async function main() {
     await fview.preload((done, total, team) => bootProgress('Voitures · ' + team, 0.9 + 0.08 * done / Math.max(1, total)))
     hud = new Hud()
     tower = new Tower()
-    marshals = CIRCUIT.marshals ? await fetch(CIRCUIT.marshals).then(r => r.ok ? r.json() : null).catch(() => null) : null
+    marshals = activeCircuit.marshals ? await fetch(activeCircuit.marshals).then(r => r.ok ? r.json() : null).catch(() => null) : null
     // commissaires animés : uniquement si les assets du circuit existent déjà ; aucune donnée de circuit ajoutée ici
-    if (marshals && CIRCUIT.marshals && ren.q.name !== 'low' && new URLSearchParams(location.search).get('marshals') !== '0') { crew = new MarshalCrew(ren.scene); void crew.load(marshals, CIRCUIT.marshals, ren.ktxAny(), ren.q.name === 'medium' ? 160 : 260).catch(e => dlog('commissaires : ' + (e as Error).message)) }
+    if (marshals && activeCircuit.marshals && ren.q.name !== 'low' && new URLSearchParams(location.search).get('marshals') !== '0') { crew = new MarshalCrew(ren.scene); void crew.load(marshals, activeCircuit.marshals, ren.ktxAny(), ren.q.name === 'medium' ? 160 : 260).catch(e => dlog('commissaires : ' + (e as Error).message)) }
     wireSkipButton(() => game.field, skipFormation, (message, duration) => hud.toast(message, duration), () => setScreen('drive'))
     void radio.load().then(() => dlog('radio : banque chargée')).catch(e => dlog('radio indisponible : ' + (e as Error).message))
     wireRadio()
@@ -805,22 +1017,28 @@ async function main() {
     bootDone()
     $('bootGo').hidden = false
     setBootMessage('Prêt · mode paysage recommandé')
-    const go = async () => {
-      $('bootGo').removeEventListener('click', go)
+    const go = async (automatic = false) => {
+      $('bootGo').removeEventListener('click', bootClick)
       // dans le geste, SANS attendre : déverrouillage audio iOS puis autorisation gyroscope (les deux appels partent
       // synchrones dans le toucher). Le menu s'affiche tout de suite ; le son arrive quand il est décodé.
       dlog('toucher pour démarrer')
       void audio.init().then(() => { audio.setVolume(settings.volume); dlog('audio prêt'); if (audio.ctx && audio.radioIn) { radio.attach(audio.ctx, audio.radioIn); radio.setVolume(settings.radioVol) } }).catch(e => derr(e, 'audio'))
       menuMusic.arm()
-      const gp = settings.input.steerMode === 'gyro' ? input.enableGyro() : null
+      const gp = !automatic && settings.input.steerMode === 'gyro' ? input.enableGyro() : null
       setScreen('menu')
       // iPhone : démarrage léger, puis montée en qualité si aucune perte de contexte après 12 s
       if (gp && !(await gp)) { settings.input.steerMode = 'touch'; applySettings() }
     }
-    $('bootGo').addEventListener('click', go)
+    const bootClick = () => { void go() }
+    $('bootGo').addEventListener('click', bootClick)
     last = performance.now(); requestAnimationFrame(frame)
     if (params.has('auto')) { await go(); const k = params.get('auto') as SessionKind | 'demo'; if (k) startSession(k) }
-    ;(window as unknown as { __w11: unknown }).__w11 = { game, ren, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, wheel, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get tower() { return tower }, skipFormation, get screen() { return screen }, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
+    else if (params.has('careerAuto') || params.has('careerReturn')) {
+      await go(true)
+      if (params.has('careerAuto')) { if (startCareer()) clearCareerRoute() }
+      else clearCareerRoute()
+    }
+    ;(window as unknown as { __w11: unknown }).__w11 = { get game() { return game }, get ren() { return ren }, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, wheel, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get tower() { return tower }, skipFormation, get screen() { return screen }, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
     ;(window as unknown as { __w11diag: unknown }).__w11diag = diag
   } catch (e) {
     console.error(e)
