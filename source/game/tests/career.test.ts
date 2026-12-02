@@ -1,6 +1,7 @@
-/** Tests du championnat : mapping circuit, simulation des manches indisponibles, points et progression. npx tsx tests/career.test.ts */
-import { award, careerCalendar, careerTrack, newCareer, playerPos, simulateUnavailableRounds } from '../src/core/career.ts'
-import { trackForGrandPrix } from '../src/core/circuit.ts'
+/** Tests du championnat : saison sur les pistes jouables, totaux pilotes/constructeurs et champions. npx tsx tests/career.test.ts */
+import { award, careerCalendar, careerTrack, leaders, newCareer, playerPos, loadCareer } from '../src/core/career.ts'
+import { CIRCUITS as TRACKS, type CircuitId, trackForGrandPrix } from '../src/core/circuit.ts'
+import { DRIVERS, TEAMS } from '../src/data/drivers.ts'
 let fails = 0
 const check = (name: string, ok: boolean, info = '') => { console.log((ok ? 'OK   ' : 'ÉCHEC ') + name + (info ? ' — ' + info : '')); if (!ok) fails++ }
 const g = globalThis as unknown as { localStorage: Storage }
@@ -11,26 +12,41 @@ check('mapping Spa vers la manche de Belgique', careerTrack('bel', () => true) =
 check('mapping circuit hors assets reste indisponible', careerTrack('can', () => true) === null, String(careerTrack('can', () => true)))
 check('mapping de la 2e manche Styrie vers Red Bull Ring', careerTrack('sty', () => true) === 'redbull', String(careerTrack('sty', () => true)))
 
-const calendar = careerCalendar()
-const state = newCareer('ham', 75, 1234)
-const target = trackForGrandPrix(calendar[10].id)
-const skipped = simulateUnavailableRounds(state, id => id === target)
-check('simulation saute uniquement jusqu’à la prochaine piste activée', skipped === 10 && state.round === 10 && state.results.length === 10, `${skipped} manches, progression ${state.round}/${calendar.length}`)
-check('toutes les manches sautées sont marquées simulées', state.results.length === 10 && state.results.every(r => r.simulated), String(state.results.filter(r => r.simulated).length))
+const expected = ['spa', 'monza', 'barcelona', 'sepang', 'silverstone', 'marina', 'redbull', 'bahrain', 'hungaroring', 'interlagos', 'imola', 'albertpark'] as CircuitId[]
+const enabled = new Set(expected)
+const calendar = careerCalendar(id => enabled.has(id))
+const scheduledTracks = calendar.map(c => c.trackId)
+check('la saison compte les 12 circuits activés du jeu', calendar.length === 12 && expected.every(id => scheduledTracks.includes(id)), scheduledTracks.join(', '))
+check('chaque circuit activé apparaît une seule fois et aucune piste inactive ne s’ajoute', new Set(scheduledTracks).size === 12 && scheduledTracks.every(id => enabled.has(id)))
+check('chaque manche du calendrier conduit à la bonne piste physique', calendar.every(c => trackForGrandPrix(c.id) === c.trackId && !!TRACKS[c.trackId]))
+check('les alias Styrian GP et 70e anniversaire ne créent pas de doublons', calendar.filter(c => c.trackId === 'redbull').length === 1 && calendar.filter(c => c.trackId === 'silverstone').length === 1)
 
-const beforeHam = state.points.ham ?? 0
-const beforeBot = state.points.bot ?? 0
-award(state, calendar[state.round].id, [
+const state = newCareer('ham', 75, 1234)
+check('les 20 pilotes commencent tous à zéro', Object.keys(state.points).length === DRIVERS.length && Object.values(state.points).every(pts => pts === 0))
+check('les 10 constructeurs commencent tous à zéro', Object.keys(state.constructors).length === Object.keys(TEAMS).length && Object.values(state.constructors).every(pts => pts === 0))
+award(state, calendar[0].id, [
   { id: 'ham', pos: 1, dnf: false, fl: true },
   { id: 'bot', pos: 2, dnf: false, fl: false },
-  { id: 'max', pos: 11, dnf: false, fl: false },
+  { id: 'ver', pos: 3, dnf: false, fl: false },
+  { id: 'lat', pos: 11, dnf: false, fl: false },
 ], { weather: 'dry', simulated: false })
-check('points du vainqueur avec meilleur tour et progression de manche', state.points.ham - beforeHam === 26 && state.round === 11, `${state.points.ham - beforeHam} pts, manche ${state.round}`)
-check('points du deuxième et aucun point au-delà du top 10', state.points.bot - beforeBot === 18 && (state.points.max ?? 0) === 0, `BOT +${state.points.bot - beforeBot}, MAX ${state.points.max ?? 0}`)
-check('position championnat recalculée depuis les points', playerPos(state) >= 1, `P${playerPos(state)}`)
+check('le vainqueur reçoit 26 points avec le meilleur tour', state.points.ham === 26, String(state.points.ham))
+check('les points d’un pilote IA sont cumulés', state.points.bot === 18 && state.points.ver === 15, `BOT ${state.points.bot}, VER ${state.points.ver}`)
+check('chaque équipe reçoit les points de ses pilotes classés', state.constructors.mercedes === 44 && state.constructors.redbull === 15, `Mercedes ${state.constructors.mercedes}, Red Bull ${state.constructors.redbull}`)
+check('aucun point au-delà du top 10', state.points.lat === 0)
+check('la position championnat est recalculée depuis les points', playerPos(state) >= 1, `P${playerPos(state)}`)
+check('la sauvegarde recharge le même état avec tous les constructeurs', loadCareer()?.constructors.williams === 0 && loadCareer()?.points.ham === 26)
 
-const allSim = newCareer('ham', 75, 5678)
-const total = simulateUnavailableRounds(allSim, () => false)
-check('championnat sans aucune piste activée se termine par simulation', total === calendar.length && allSim.round === calendar.length && allSim.results.every(r => r.simulated), `${total}/${calendar.length} manches`)
+const fullSeason = newCareer('ham', 75, 5678)
+calendar.forEach((round, roundIndex) => {
+  const rows = DRIVERS.map((driver, i) => ({ id: driver.id, pos: (i + roundIndex * 7) % DRIVERS.length + 1, dnf: false, fl: i === roundIndex % DRIVERS.length }))
+  award(fullSeason, round.id, rows, { weather: 'dry', simulated: false })
+})
+const driverChampions = leaders(fullSeason.points), constructorChampions = leaders(fullSeason.constructors)
+const totalDriverPoints = Object.values(fullSeason.points).reduce((sum, pts) => sum + pts, 0)
+const totalConstructorPoints = Object.values(fullSeason.constructors).reduce((sum, pts) => sum + pts, 0)
+check('toute la saison se dispute sur les pistes du calendrier', fullSeason.round === calendar.length && fullSeason.results.length === calendar.length && fullSeason.results.every(r => !r.simulated), `${fullSeason.round}/${calendar.length}`)
+check('la fin de saison détermine un champion pilote et un constructeur', driverChampions.length > 0 && constructorChampions.length > 0, `${driverChampions[0]?.[0]} / ${constructorChampions[0]?.[0]}`)
+check('le total constructeur égale les points attribués aux pilotes', totalDriverPoints === totalConstructorPoints, `${totalDriverPoints} pts`)
 console.log(fails ? `${fails} échec(s)` : 'tous les tests carrière passent')
 process.exit(fails ? 1 : 0)

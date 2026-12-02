@@ -25,7 +25,7 @@ import { diagPanel } from './ui/diagPanel.ts'
 import type { SessionKind } from './core/session.ts'
 import { Menu } from './ui/menu.ts'
 import { Garage, showResults } from './ui/garage.ts'
-import { driverById, carOfTeam } from './data/drivers.ts'
+import { driverById, carOfTeam, TEAMS } from './data/drivers.ts'
 import { applyCarPhysics, CARS2020 } from './physics/cars2020.ts'
 import { Weekend, WK_LABEL, WK_SHORT, WK_ORDER, newTelemetry, sampleTelemetry, sessionKind, sessionMinutes, type SessionResult, type Telemetry, type WkSessionId, type WeekendPlan } from './core/weekend.ts'
 import { fmtClock } from './ui/kit.ts'
@@ -37,7 +37,7 @@ import { readPitAnchors } from './render/anchors.ts'
 import { PitScreens } from './render/pitScreens.ts'
 import { syncRaceSkipButton, wireSkipButton } from './ui/skip.ts'
 import { Engineer } from './race/engineer.ts'
-import { award, careerCalendar, careerTrack, loadCareer, newCareer, playerPos, rollEvents, rollWeather, saveCareer, simulateUnavailableRounds, Rng as CareerRng, type CareerState } from './core/career.ts'
+import { award, careerCalendar, careerTrack, leaders, loadCareer, newCareer, playerPos, rollEvents, rollWeather, saveCareer, Rng as CareerRng, type CareerState } from './core/career.ts'
 import { Tower } from './ui/tower.ts'
 import { Session } from './core/session.ts'
 import { excludedFor, approxSession, startingGrid } from './core/quali.ts'
@@ -672,16 +672,20 @@ function menuFromSession() {
   if (careerWeekend) { returnCareerToMenu(); return }
   setCam('tv'); menu.reset(); setScreen('menu')
 }
-function startCareer(): boolean {
+function startCareer(fresh = false): boolean {
   const P = settings.profile
-  career = career ?? loadCareer()
-  if (!career || career.driver !== P.driver) career = newCareer(P.driver, P.difficulty)
-  career.difficulty = P.difficulty
+  const saved = fresh ? null : career ?? loadCareer()
+  career = saved ?? newCareer(P.driver, P.difficulty)
+  const driver = driverById(career.driver)
+  P.driver = driver.id; P.car = carOfTeam(driver.team); P.difficulty = career.difficulty
+  saveSettings(settings); applyDriver(P.driver); applyCarPhysics(P.car)
+  void ren.setCar(P.car).catch(e => dlog('voiture ' + P.car + ' : ' + (e as Error).message))
   saveCareer(career)
-  const skipped = simulateUnavailableRounds(career)
   const cal = careerCalendar()
   if (career.round >= cal.length) {
-    hud.toast(`Championnat terminé · P${playerPos(career)} pilotes`, 4600); menu.refresh()
+    const driverChampions = leaders(career.points).map(([id]) => { const d = driverById(id); return `${d.first} ${d.last}` }).join(' / ')
+    const teamChampions = leaders(career.constructors).map(([id]) => TEAMS[id]?.name ?? id).join(' / ')
+    hud.toast(`Saison terminée · champion pilote : ${driverChampions} · champion constructeur : ${teamChampions}`, 7000); menu.refresh()
     if (screen === 'results') returnCareerToMenu(true)
     return true
   }
@@ -713,7 +717,7 @@ function startCareer(): boolean {
     }
     wk = Weekend.create(plan)
   }
-  hud.toast(`${skipped ? `${skipped} manche${skipped > 1 ? 's' : ''} sans piste simulée${skipped > 1 ? 's' : ''} · ` : ''}${c.gp} · ${settings.weather}${c.night ? ' · nuit' : ''} · ${careerEvents.join(', ') || 'rien à signaler'}`, 5200)
+  hud.toast(`${c.gp} · ${settings.weather}${c.night ? ' · nuit' : ''} · ${careerEvents.join(', ') || 'rien à signaler'}`, 5200)
   startWeekend(false)
   return true
 }
@@ -810,7 +814,7 @@ function endSession() {
     const out = id === 'Q1' ? r.pos > 15 : id === 'Q2' ? r.pos > 10 : false
     const note = id === 'Q1' || id === 'Q2' ? (out ? `Éliminé en ${id} (P${r.pos}) — tu pars ${r.pos}e sur la grille (hors pénalités).` : `Qualifié pour ${id === 'Q1' ? 'Q2 (15 premiers)' : 'Q3 (10 premiers)'} · P${r.pos}.`) + (id === 'Q2' && !out ? ' Règle 2020 : départ avec les pneus de ton meilleur tour de Q2.' : '')
       : id === 'Q3' ? (r.pos === 1 ? 'POLE POSITION !' : `P${r.pos} sur la grille (hors pénalités).`) : undefined
-    let careerFinished = false, careerSimulated = 0, careerPoints = 0
+    let careerFinished = false, careerPoints = 0
     let nextCareer: ReturnType<typeof careerCalendar>[number] | null = null
     if (id === 'RACE' && career && wk.st.plan.careerRound === career.round) {
       const round = careerCalendar()[career.round]
@@ -825,14 +829,14 @@ function endSession() {
         const before = career.points[career.driver] ?? 0
         award(career, round.id, rows, { weather: wk.st.plan.weather, simulated: false })
         careerPoints = (career.points[career.driver] ?? 0) - before
-        careerSimulated = simulateUnavailableRounds(career)
         careerFinished = true
         nextCareer = careerCalendar()[career.round] ?? null
         menu.refresh()
       }
     }
+    const seasonChampions = careerFinished && !nextCareer && career ? ` · champion pilote : ${leaders(career.points).map(([id]) => { const d = driverById(id); return `${d.first} ${d.last}` }).join(' / ')} · champion constructeur : ${leaders(career.constructors).map(([id]) => TEAMS[id]?.name ?? id).join(' / ')}` : ''
     const careerNote = careerFinished
-      ? `Championnat · ${careerPoints} pt${careerPoints === 1 ? '' : 's'} marqué${careerPoints === 1 ? '' : 's'}${careerSimulated ? ` · ${careerSimulated} manche${careerSimulated > 1 ? 's' : ''} indisponible${careerSimulated > 1 ? 's' : ''} simulée${careerSimulated > 1 ? 's' : ''}` : ''} · classement P${playerPos(career!)}`
+      ? `Championnat · ${careerPoints} pt${careerPoints === 1 ? '' : 's'} marqué${careerPoints === 1 ? '' : 's'} · classement pilote P${playerPos(career!)}${seasonChampions}`
       : undefined
     const resultNote = [note, careerNote].filter(Boolean).join(' ') || undefined
     const careerActions = careerFinished ? [
@@ -1020,9 +1024,14 @@ async function main() {
       careerLabel: () => {
         const c = career ?? loadCareer(); if (!c) return null
         const cal = careerCalendar(); const gp = cal[Math.min(c.round, cal.length - 1)]
-        return c.round >= cal.length ? `Terminé · P${playerPos(c)}` : `P${playerPos(c)} · ${gp?.gp ?? ''} (${c.round + 1}/${cal.length})`
+        if (c.round >= cal.length) {
+          const dc = leaders(c.points).map(([id]) => { const d = driverById(id); return `${d.first} ${d.last}` }).join(' / ')
+          const tc = leaders(c.constructors).map(([id]) => TEAMS[id]?.short ?? id).join(' / ')
+          return `Terminé · ${dc} / ${tc}`
+        }
+        return `P${playerPos(c)} · ${gp?.gp ?? ''} (${c.round + 1}/${cal.length})`
       },
-      startCareer: () => startCareer(),
+      startCareer: fresh => startCareer(fresh),
     })
     setCam('tv')
     // mobile : départ sans GTAO et à 90 % de résolution ; l'adaptation remonte si l'iPhone tient 60 i/s

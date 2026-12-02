@@ -3,7 +3,7 @@
 import { CARS, CIRCUITS, DRIVERS, TEAMS, driverById, teamAccent, carOfTeam } from '../data/drivers.ts'
 import { BACK, CHEV, alertBox, ctl, ctlCol, footnote, fmtTime, group, h, haptic, header, row, seg, stepper, toggle } from './kit.ts'
 import { REAL_MIN, WK_LABEL, WK_SHORT, type Weather } from '../core/weekend.ts'
-import { loadCareer, playerPos, table, careerCalendar } from '../core/career.ts'
+import { loadCareer, playerPos, table, leaders, careerCalendar } from '../core/career.ts'
 import type { ShowShot } from '../render/showroom.ts'
 import { isGrandPrixSelectable } from '../core/circuit.ts'
 
@@ -29,18 +29,18 @@ export interface MenuHost {
   bestLap(): number | null
   /** carrière : libellé court (manche en cours) ou null si pas commencée */
   careerLabel(): string | null
-  startCareer(): void
+  startCareer(fresh?: boolean): void
 }
 const FLAG: Record<string, string> = { GBR: 'GB', FIN: 'FI', NED: 'NL', THA: 'TH', MON: 'MC', GER: 'DE', ESP: 'ES', AUS: 'AU', FRA: 'FR', MEX: 'MX', CAN: 'CA', RUS: 'RU', ITA: 'IT', DEN: 'DK' }
 export const flagEmoji = (nat: string) => [...(FLAG[nat] ?? '')].map(c => String.fromCodePoint(0x1f1a5 + c.charCodeAt(0))).join('')
 const LAP_STEPS = [1, 2, 3, 5, 8, 10, 12, 15, 22, 30, 44]
 const MIN_STEPS = [3, 5, 8, 10, 12, 15, 18, 20, 25, 30, 45, 60, 90]
-type PageId = 'home' | 'mode' | 'driver' | 'circuit' | 'car' | 'quick' | 'weekend' | 'career'
+type PageId = 'home' | 'mode' | 'driver' | 'circuit' | 'car' | 'quick' | 'weekend' | 'career' | 'careerTeam' | 'careerDriver'
 interface Page { id: PageId; el: HTMLElement; title: string; shot: ShowShot }
 
 export class Menu {
   root: HTMLElement; private panel: HTMLElement; private nav: HTMLElement; private stack: HTMLElement; private foot: HTMLElement; private hero: HTMLElement; private top: HTMLElement
-  private pages: Page[] = []; private flow: PageId[] | null = null
+  private pages: Page[] = []; private flow: PageId[] | null = null; private careerTeam = ''
   dragEl: HTMLElement
   private H: MenuHost
   constructor(root: HTMLElement, H: MenuHost) {
@@ -78,10 +78,22 @@ export class Menu {
   private footer(id: PageId) {
     const F = this.foot; F.innerHTML = ''
     const P = this.H.profile
-    if (!this.flow || id === 'home' || id === 'mode') return
+    if (!this.flow || id === 'home' || id === 'mode' || id === 'careerTeam') return
     const i = this.flow.indexOf(id), last = i === this.flow.length - 1
     if (i < 0) { const b = h('button', 'ap-btn', 'OK'); b.addEventListener('click', () => { haptic(); this.pop() }); F.append(b); return }
     if (last) {
+      if (id === 'careerDriver') {
+        const d = driverById(P.driver), team = this.careerTeam || d.team, cal = careerCalendar()
+        const s = h('div', 'sum'); s.textContent = `${TEAMS[team]?.name ?? team} · ${d.first} ${d.last} · ${cal.length} circuits jouables`
+        const b = h('button', 'ap-btn', 'Démarrer la carrière')
+        b.addEventListener('click', () => {
+          haptic()
+          const start = () => this.H.startCareer(true)
+          if (loadCareer()) alertBox('Nouvelle carrière ?', 'La progression actuelle sera remplacée. Cette saison repartira avec 0 point pour les pilotes et les constructeurs.', [{ label: 'Annuler' }, { label: 'Repartir à zéro', red: true, on: start }])
+          else start()
+        })
+        F.append(s, b); return
+      }
       const s = h('div', 'sum'), d = driverById(P.driver), circuit = CIRCUITS.find(x => x.id === P.circuit)
       s.textContent = P.mode === 'quick' ? `${d.first[0]}. ${d.last} · ${circuit?.name ?? 'Circuit'} · ${P.laps} tour${P.laps > 1 ? 's' : ''}` : `${d.first[0]}. ${d.last} · ${circuit?.name ?? 'Circuit'} · EL ${P.shortWeekend ? '3' : '1-2-3'} · Q1-Q3 · ${P.raceLaps} tours`
       const b = h('button', 'ap-btn', P.mode === 'quick' ? 'Démarrer la course' : 'Commencer le week-end')
@@ -104,7 +116,7 @@ export class Menu {
   pop() {
     if (this.pages.length < 2) return
     const p = this.pages.pop()!, prev = this.pages[this.pages.length - 1]
-    if (prev.id === 'home') this.flow = null
+    if (prev.id === 'home' || prev.id === 'career') this.flow = null
     p.el.classList.add('out-r'); prev.el.classList.remove('out-l')
     setTimeout(() => p.el.remove(), 550)
     // la page précédente reflète les choix faits (pilote, circuit…)
@@ -230,29 +242,80 @@ export class Menu {
         void WK_SHORT
         return { id, el, title: 'Week-end', shot: 'rear' }
       }
+      case 'careerTeam': {
+        title('Étape 1 sur 2', 'Choisis ton équipe', 'Les deux pilotes et la voiture de l’écurie seront disponibles.')
+        const teams = Object.entries(TEAMS).map(([team, T]) => {
+          const drivers = DRIVERS.filter(d => d.team === team).map(d => `${d.first} ${d.last}`).join(' · ')
+          const car = CARS.find(c => c.team === team)
+          return row({ title: T.name, sub: `${drivers}${car ? ` · ${car.name}` : ''}`, value: T.short, check: team === this.careerTeam, onTap: () => {
+            this.careerTeam = team
+            const d = DRIVERS.find(x => x.team === team && x.id === P.driver) ?? DRIVERS.find(x => x.team === team)
+            if (d) { P.driver = d.id; P.car = carOfTeam(team); save(); H.setDriver(d.id); H.setCar(P.car); this.updHero() }
+            this.push('careerDriver')
+          } })
+        })
+        el.append(group(...teams))
+        return { id, el, title: 'Équipe', shot: 'rear' }
+      }
+      case 'careerDriver': {
+        const team = this.careerTeam || driverById(P.driver).team
+        title('Étape 2 sur 2', 'Choisis ton pilote', TEAMS[team]?.name ?? team)
+        const g = h('div', 'ap-drivers')
+        for (const d of DRIVERS.filter(x => x.team === team)) {
+          const b = h('button', 'ap-drv' + (d.id === P.driver ? ' sel' : ''))
+          b.style.setProperty('--tc', teamAccent(team))
+          b.innerHTML = `<img alt="" loading="lazy" src="./drivers/thumb/${d.id}.webp"><span class="nm"><small>${flagEmoji(d.nat)} ${d.first}</small><b></b></span><span class="no">${d.num}</span>`
+          b.querySelector('b')!.textContent = d.last
+          b.addEventListener('click', () => {
+            haptic(); P.driver = d.id; P.car = carOfTeam(team); save(); H.setDriver(d.id); H.setCar(P.car)
+            g.querySelectorAll('.ap-drv').forEach(x => x.classList.remove('sel')); b.classList.add('sel'); this.updHero(); H.shot('helmet')
+          })
+          g.append(b)
+        }
+        el.append(g, footnote('Tu piloteras cette voiture pendant toute la saison. Les points de ses deux pilotes compteront pour le même constructeur.'))
+        return { id, el, title: 'Pilote', shot: 'driver' }
+      }
       case 'career': {
-        title('Championnat', 'Carrière', 'Tu ne choisis pas la météo. Les aléas (pluie, safety car, panne) sont tirés.')
+        const cal = careerCalendar()
+        title('Championnat', 'Carrière', `Choisis une équipe et dispute les ${cal.length} circuits jouables du jeu.`)
         el.append(group(
           row({ title: 'Baquet', value: `${driverById(P.driver).last} · ${TEAMS[driverById(P.driver).team].name}` }),
           row({ title: 'Difficulté', value: `${P.difficulty} %` }),
           row({ title: 'État', value: H.careerLabel() ?? 'Pas commencée' }),
         ))
-        el.append(footnote('Points 2020 : 25-18-15-12-10-8-6-4-2-1 et 1 point du meilleur tour s’il est dans les 10. Spa se court vraiment. Les autres manches du calendrier disponible sont simulées tant que leur piste n’est pas livrée. Mugello, Sotchi, Portimão, Istanbul et Sakhir Outer ne sont pas au calendrier.'))
         const saved = loadCareer()
         if (saved) {
-          const pilots = table(saved.points).slice(0, 8)
-          const teams = table(saved.constructors).slice(0, 5)
+          const pilots = table(saved.points)
+          const teams = table(saved.constructors)
+          const completed = saved.round >= cal.length
+          if (completed) {
+            const dp = leaders(saved.points), tp = leaders(saved.constructors)
+            const driverNames = dp.map(([id]) => { const d = driverById(id); return `${d.first} ${d.last}` }).join(' / ')
+            const teamNames = tp.map(([id]) => TEAMS[id]?.name ?? id).join(' / ')
+            el.append(header('Champions de la saison'), group(
+              row({ title: 'Champion pilotes', sub: driverNames, value: `${dp[0]?.[1] ?? 0} pts` }),
+              row({ title: 'Champion constructeurs', sub: teamNames, value: `${tp[0]?.[1] ?? 0} pts` }),
+            ))
+          }
           el.append(header('Pilotes'))
-          el.append(group(...pilots.map(([id, pts], i) => row({ title: `${i + 1}. ${driverById(id).last}`, value: `${pts} pt${pts > 1 ? 's' : ''}`, check: id === saved.driver }))))
+          el.append(group(...pilots.map(([id, pts], i) => { const d = driverById(id); return row({ title: `${i + 1}. ${d.first} ${d.last}`, sub: TEAMS[d.team].name, value: `${pts} pt${pts === 1 ? '' : 's'}`, check: id === saved.driver }) })))
           el.append(header('Constructeurs'))
-          el.append(group(...teams.map(([id, pts], i) => row({ title: `${i + 1}. ${TEAMS[id]?.name ?? id}`, value: String(pts) }))))
-          const cal = careerCalendar()
+          el.append(group(...teams.map(([id, pts], i) => row({ title: `${i + 1}. ${TEAMS[id]?.name ?? id}`, value: `${pts} pt${pts === 1 ? '' : 's'}`, check: id === leaders(saved.constructors)[0]?.[0] }))))
           const nxt = cal[saved.round]
-          if (nxt) el.append(footnote(`Prochaine manche : ${nxt.gp}${nxt.available ? '' : ' (simulée)'} · toi P${playerPos(saved)}.`))
+          if (nxt) el.append(footnote(`Prochaine manche : ${nxt.gp} · ${saved.round + 1}/${cal.length} · toi P${playerPos(saved)}.`))
         }
-        const b = h('button', 'ap-btn', H.careerLabel() ? 'Manche suivante' : 'Commencer la carrière')
-        b.addEventListener('click', () => { haptic(); H.startCareer() })
-        el.append(b)
+        const openNewCareer = () => { haptic(); this.careerTeam = ''; this.flow = ['careerTeam', 'careerDriver']; this.push('careerTeam') }
+        if (saved && saved.round < cal.length) {
+          const resume = h('button', 'ap-btn', 'Reprendre la saison')
+          resume.addEventListener('click', () => { haptic(); H.startCareer() })
+          const fresh = h('button', 'ap-btn sec', 'Nouvelle carrière · choisir une équipe')
+          fresh.addEventListener('click', openNewCareer)
+          el.append(resume, fresh)
+        } else {
+          const fresh = h('button', 'ap-btn', 'Choisir une équipe et commencer')
+          fresh.addEventListener('click', openNewCareer)
+          el.append(fresh)
+        }
         return { id, el, title: 'Carrière', shot: 'side' }
       }
       default: return this.build('home')
