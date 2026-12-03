@@ -20,7 +20,7 @@ import { WheelDisplay } from './ui/wheel.ts'
 import { FLAG_LABEL } from './core/session.ts'
 import { fmt } from './timing/timing.ts'
 import { Radio } from './audio/radio.ts'
-import { diag, dlog, derr, decideSafe, watchdog, bootDone, fatal, reloadSafe, gpuLost, gpuRestored } from './diag.ts'
+import { diag, dlog, derr, decideSafe, watchdog, bootDone, fatal, reloadSafe, gpuLost } from './diag.ts'
 import { diagPanel } from './ui/diagPanel.ts'
 import type { SessionKind } from './core/session.ts'
 import { Menu } from './ui/menu.ts'
@@ -234,7 +234,6 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
 }
 function setScreen(s: Screen) {
   screen = s
-  diag.screen = s
   // écran Garage : le vrai garage 3D du joueur (voiture à sa place, caméra à l'intérieur) ; sans garage 3D, la vitrine studio
   const g3d = s === 'garage' && !!game?.garage
   const studio = s === 'menu' || s === 'results' || (s === 'garage' && !g3d)
@@ -253,7 +252,6 @@ function setScreen(s: Screen) {
   show('panel', false)
   if (s === 'menu') menu?.refresh()
   if (game) game.paused = s !== 'drive'
-  diag.paused = game?.paused ?? true
 }
 let panelBack: Screen = 'menu', panelQ = ''
 function openPanel(which: 'setup' | 'options' | 'about' | 'diag') {
@@ -274,8 +272,7 @@ function openPanel(which: 'setup' | 'options' | 'about' | 'diag') {
   else if (which === 'diag') diagPanel(body, () => ren, () => adapt, reloadSafe)
   else aboutPanel(body)
   show('menu', false); show('pause', false); show('panel', true)
-  diag.screen = 'panel'
-  if (game) { game.paused = true; diag.paused = true }
+  if (game) game.paused = true
 }
 function closePanel() {
   show('panel', false)
@@ -379,37 +376,23 @@ let last = performance.now(), fpsAcc = 0, fpsN = 0, prevDist = 0
 const frameTimes = new Float32Array(120)
 let frameTimeN = 0
 function trackFrame(ms: number) { frameTimes[frameTimeN++ % frameTimes.length] = Math.min(ms, 1000) }
-function frameStats(targetFps: number) {
+function frameStats() {
   const n = Math.min(frameTimeN, frameTimes.length)
   if (n < 10) return ''
   const a = Array.from(frameTimes.subarray(0, n)).sort((x, y) => x - y)
-  const percentile = (p: number) => a[Math.min(n - 1, Math.max(0, Math.ceil(n * p) - 1))]
-  const meanMs = a.reduce((sum, v) => sum + v, 0) / n, threshold = 1000 / targetFps
-  let overBudget = 0; for (const v of a) if (v > threshold) overBudget++
-  diag.frame = { targetFps, fps: 1000 / meanMs, meanMs, p50Ms: percentile(0.5), p95Ms: percentile(0.95), p99Ms: percentile(0.99), maxMs: a[n - 1], overBudget, samples: n }
-  return `p95 ${percentile(0.95).toFixed(0)} / p99 ${percentile(0.99).toFixed(0)} / max ${a[n - 1].toFixed(0)} ms · >${threshold.toFixed(0)} ms ×${overBudget}/${n}`
+  let spikes = 0; for (const v of a) if (v > 25) spikes++
+  return `p95 ${a[Math.floor(n * 0.95)].toFixed(0)} ms · pire ${a[n - 1].toFixed(0)} · >25 ms ×${spikes}`
 }
-let skipAcc = 0, elapsedSinceRender = 0
+let skipAcc = 0
 function frame(now: number) {
   requestAnimationFrame(frame)
-  const elapsed = Math.max(0, now - last); last = now
-  if (transitioning) { skipAcc = 0; elapsedSinceRender = 0; return }
-  // En pause (ou panneau ouvert depuis la conduite), conserver l’image affichée sans continuer les passes GPU coûteuses.
-  if (screen === 'pause' || (screen === 'drive' && game.paused && !$('panel').hidden)) { skipAcc = 0; elapsedSinceRender = 0; return }
-  // Plafond à la cadence visée : éviter 120 rendus/s sur les écrans ProMotion, et garder 30 i/s pour l’ultra / lock30.
+  if (transitioning) { last = now; skipAcc = 0; return }
+  // 2K · 30 i/s : une image sur deux sur un écran 60 Hz (cadence régulière, sans à-coups)
   const fps30 = ren.q.fps <= 30 || adapt.lock30
+  if (fps30 && !(window as unknown as { __w11?: { fixedDt?: number } }).__w11?.fixedDt) { skipAcc += now - last; if (skipAcc < 30) { last = now; return } }
+  const dtMs = fps30 ? skipAcc + 0 : now - last; skipAcc = 0; last = now
   // tests : pas d'image imposé (rendu logiciel lent → simulation en temps « image par image »)
   const fixed = (window as unknown as { __w11?: { fixedDt?: number } }).__w11?.fixedDt
-  const targetFps = fps30 ? 30 : Math.min(60, ren.q.fps), frameBudget = 1000 / targetFps
-  let dtMs: number
-  if (fixed) { dtMs = elapsed; skipAcc = 0; elapsedSinceRender = 0 }
-  else {
-    skipAcc += elapsed; elapsedSinceRender += elapsed
-    if (skipAcc + 0.05 < frameBudget) return
-    dtMs = elapsedSinceRender; elapsedSinceRender = 0
-    skipAcc = Math.max(0, skipAcc - frameBudget)
-    if (skipAcc >= frameBudget) skipAcc %= frameBudget
-  }
   const dt = fixed ?? Math.min(0.1, dtMs / 1000)
   menuMusic.update(dt)
   if (ren.show.active && (screen === 'menu' || screen === 'garage' || screen === 'results')) { ren.showroomFrame(Math.min(dt, 0.05)); garageTick(); if (screen === 'garage' && game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt); return }
@@ -522,7 +505,7 @@ function frame(now: number) {
   if (de.textContent !== dtxt) { de.textContent = dtxt; de.hidden = !dtxt || !fe.hidden; de.className = 'deltachip ' + (dl <= 0 ? 'neg' : 'pos') }
   if (settings.adaptive && adapt.sample(dtMs)) { if (ren.scale !== adapt.scale) ren.setScale(adapt.scale); ren.setFx(adapt.fx) }
   fpsAcc += dtMs; fpsN++; trackFrame(dtMs)
-  if (fpsN >= 30) { diag.fps = 1000 * fpsN / fpsAcc; const stats = frameStats(targetFps); if (settings.perf) $('perf').textContent = `${(1000 * fpsN / fpsAcc).toFixed(0)} i/s · ${ren.r.info.render.calls} appels · éch. ${adapt.scale.toFixed(2)} · fx ${adapt.fx} · piste ${ren.tiles?.loaded.size ?? 0}/${ren.tiles?.total ?? 0} · ${stats}`; fpsAcc = 0; fpsN = 0 }
+  if (fpsN >= 30) { diag.fps = 1000 * fpsN / fpsAcc; if (settings.perf) $('perf').textContent = `${(1000 * fpsN / fpsAcc).toFixed(0)} i/s · ${ren.r.info.render.calls} appels · éch. ${adapt.scale.toFixed(2)} · fx ${adapt.fx} · piste ${ren.tiles?.loaded.size ?? 0}/${ren.tiles?.total ?? 0} · ${frameStats()}`; fpsAcc = 0; fpsN = 0 }
   const ka = $('steerKnob'); ka.style.setProperty('--s', String(st.steer))
 }
 
@@ -571,7 +554,7 @@ async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: G
   game.garage = null
   const canvas = document.getElementById('c') ?? document.getElementById('gl')
   if (!canvas) throw new Error('Canvas de rendu introuvable')
-  ren = new Renderer(canvas as HTMLCanvasElement, graphics.quality, { ...graphics, onLost: gpuLost, onRestored: gpuRestored }, circuit)
+  ren = new Renderer(canvas as HTMLCanvasElement, graphics.quality, graphics, circuit)
   ren.onTile = bindPit
   ren.onCarChanged = () => { wheel = ren.rig ? new WheelDisplay(ren.rig.root) : null }
   fview?.rebindRenderer(ren)
@@ -973,7 +956,7 @@ async function main() {
     rendererKtx = ktx
     const canvas = document.getElementById('c') ?? document.getElementById('gl')
     if (!canvas) throw new Error('Canvas de rendu introuvable')
-    ren = new Renderer(canvas as HTMLCanvasElement, qn, { safe: diag.safe, mobile: diag.mobile, ktx, onLost: gpuLost, onRestored: gpuRestored }, activeCircuit)
+    ren = new Renderer(canvas as HTMLCanvasElement, qn, { safe: diag.safe, mobile: diag.mobile, ktx, onLost: () => gpuLost() }, activeCircuit)
     ren.onTile = root => bindPit(root)
     diag.preset = (diag.safe ? 'sans échec (' + ren.q.name + ')' : ren.q.name) + ' · DPR max ' + ren.q.dprMax + (ktx ? ' · KTX2' : ' · WebP')
     dlog('préréglage ' + diag.preset)

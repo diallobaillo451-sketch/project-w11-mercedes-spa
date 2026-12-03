@@ -204,7 +204,6 @@ export class Renderer {
   private prefetchTask: Promise<void> | null = null
   private prefetchAbort = new AbortController()
   private contextLostHandler: ((e: Event) => void) | null = null
-  private contextRestoredHandler: ((e: Event) => void) | null = null
   q: QualityPreset; sun = new THREE.DirectionalLight(0xfff1e0, 3.1); hemi = new THREE.HemisphereLight(0xbfd6ff, 0x4a4632, 0.25)
   sunDir = new THREE.Vector3()
   composer: EffectComposer | null = null; gtao: GTAOPass | null = null; bloom: UnrealBloomPass | null = null
@@ -230,7 +229,7 @@ export class Renderer {
   private cgOff = new THREE.Vector3(); private v3 = new THREE.Vector3()
   private ckPrev = false
   private wheelsBuf: { c: number; angle: number; steer: number }[] = []
-  constructor(canvas: HTMLCanvasElement, quality: QualityName, opt: { safe?: boolean; mobile?: boolean; ktx?: boolean; onLost?: () => void; onRestored?: () => void } = {}, circuit: Circuit = CIRCUIT) {
+  constructor(canvas: HTMLCanvasElement, quality: QualityName, opt: { safe?: boolean; mobile?: boolean; ktx?: boolean; onLost?: () => void } = {}, circuit: Circuit = CIRCUIT) {
     this.canvas = canvas
     this.circuit = circuit
     this.cacheNamespace = `${circuit.id}:${++rendererSerial}`
@@ -244,10 +243,8 @@ export class Renderer {
     this.mobile = !!opt.mobile
     LAZY = false // plus de textures grises provisoires : une tuile n'entre dans la scène qu'avec ses vraies textures
     onLazyReady = () => { if (this.track) this.swapPlaceholders(this.track) }
-    this.contextLostHandler = e => { e.preventDefault(); diag.context.lost++; diag.context.state = 'lost'; diag.context.lastEvent = new Date().toISOString(); dlog('contexte WebGL perdu'); opt.onLost?.() }
-    this.contextRestoredHandler = () => { diag.context.restored++; diag.context.state = 'restored'; diag.context.lastEvent = new Date().toISOString(); dlog('contexte WebGL restauré'); opt.onRestored?.() }
+    this.contextLostHandler = e => { e.preventDefault(); dlog('contexte WebGL perdu'); opt.onLost?.() }
     canvas.addEventListener('webglcontextlost', this.contextLostHandler)
-    canvas.addEventListener('webglcontextrestored', this.contextRestoredHandler)
     if (opt.ktx) {
       try { KTX = new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(opt.mobile ? 3 : 4); KTX.detectSupport(this.r) } catch (e) { KTX = null; dlog('KTX2 indisponible : ' + (e as Error).message) }
     }
@@ -889,7 +886,6 @@ export class Renderer {
     await this.stopStreaming()
     this.disposed = true
     if (this.contextLostHandler) this.canvas.removeEventListener('webglcontextlost', this.contextLostHandler)
-    if (this.contextRestoredHandler) this.canvas.removeEventListener('webglcontextrestored', this.contextRestoredHandler)
     if (this.show.active) this.exitShowroom()
     else { this.studioEnv?.dispose(); this.studioEnv = null }
     this.releaseCarCache()
