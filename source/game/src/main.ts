@@ -30,6 +30,7 @@ import { applyCarPhysics, CARS2020 } from './physics/cars2020.ts'
 import { Weekend, WK_LABEL, WK_SHORT, WK_ORDER, newTelemetry, sampleTelemetry, sessionKind, sessionMinutes, type SessionResult, type Telemetry, type WkSessionId, type WeekendPlan } from './core/weekend.ts'
 import { fmtClock } from './ui/kit.ts'
 import { FieldView } from './render/fieldView.ts'
+import type { CarSpray } from './render/carSpray.ts'
 import { wetU } from './render/weatherfx.ts'
 import { MarshalCrew } from './render/marshalCrew.ts'
 import { loadSpaPits, openGarageDoors, resetSpaPits, updateGarageAnims } from './render/pitYard.ts'
@@ -61,6 +62,7 @@ const adapt = new AdaptiveResolution()
 let hud: Hud
 /** lot 8 C : plateau IA (rendu), tour de chronométrage, postes des commissaires (marshals.json de New Bot) */
 let fview: FieldView | null = null, tower: Tower | null = null, marshals: unknown = null, ffPending = 0, crew: MarshalCrew | null = null
+const pushAiSpray = (s: CarSpray) => { fview?.pushSpray(s, game.env) } // callback stable : pas d’allocation par image
 let screens: PitScreens | null = null
 let engineer: Engineer | null = null
 let career: CareerState | null = null
@@ -431,6 +433,7 @@ function frame(now: number) {
   { const ce = ren.cams.cineEnded; if (ce) { ren.cams.cineEnded = null; setCam(ce) } } // fin de cinématique : le bouton caméra retrouve son libellé
   if (crew) crew.update(game.field?.ctrl.posts ?? [], dt, ren.cams.cam.position, ren.surf?.length ?? 6998.256)
   if (fview && game.field) { fview.update(game.field, dt, ren.cams.cam); if (ren.rearGlow && ren.rearGlow.group.visible) fview.glows(ren.rearGlow, ren.cams.cam.position, THREE.MathUtils.smoothstep(wetU.uWet.value, 0.25, 0.7)) }
+  ren.sprayFrame(game, dt, fview && game.field ? pushAiSpray : null)
   tower?.update(dt)
   // audio : position de la voiture relative à la caméra
   const cam = ren.cams.cam

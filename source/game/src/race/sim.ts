@@ -53,6 +53,8 @@ export interface Racer {
   gap: number; int: number; pos: number; finished: boolean; finishT: number; blueT: number; slot: number
   runs: number[]; runIdx: number; pushLeft: number
   wx: number; wy: number; wz: number; hx: number; hz: number; nx: number; ny: number; nz: number; steer: number; spin: number
+  /** angle réel des roues avant en radians (+ = droite), défini par la physique hybride */
+  steerRad?: number
   /** orientation du corps rigide (physique hybride) ; null = pose piste + couche visuelle */
   q: number[] | null
   pitPhase: string; sepT: number; pitLat: number
@@ -361,7 +363,7 @@ export class RaceSim {
     const ds = r.v * dt
     if (!ghost) { r.s = this.wrapS(r.s + ds); r.dist += ds }
     this.lastE.set(r.i, ln.e[this.idxOf(r.s)])
-    r.steer = Math.max(-1, Math.min(1, ln.k[i] * 9 + r.lat * 0.05)); r.spin += r.v * dt / 0.33
+    r.steer = Math.max(-1, Math.min(1, ln.k[i] * 9 + r.lat * 0.05)); r.steerRad = undefined; r.spin += r.v * dt / 0.33
     // ─ pneus : chauffe (tour de sortie ≈ 1 tour pour atteindre la fenêtre), usure, carburant
     const ty = TYRE[r.tyre.c], warmRate = ty.warm * (0.5 + r.v / 80) / this.L * 1.4
     r.tyre.temp = Math.min(1, r.tyre.temp + ds * warmRate * (r.mode === 'formation' || r.mode === 'sc' ? 1.6 : 1)) - (r.v < 30 ? dt * 0.004 : 0)

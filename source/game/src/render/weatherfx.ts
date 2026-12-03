@@ -82,7 +82,7 @@ export class SkidMarks {
 
 /** pluie : traits autour de la caméra (boîte de 40 m qui suit), vent compris */
 export class RainStreaks {
-  mesh: THREE.LineSegments; private n = 2400; private p: Float32Array; private base: Float32Array
+  mesh: THREE.LineSegments; private n = 4200; private p: Float32Array; private base: Float32Array
   constructor() {
     this.p = new Float32Array(this.n * 6); this.base = new Float32Array(this.n * 3)
     for (let i = 0; i < this.n; i++) { this.base[i * 3] = Math.random() * 40 - 20; this.base[i * 3 + 1] = Math.random() * 24; this.base[i * 3 + 2] = Math.random() * 40 - 20 }
@@ -93,8 +93,9 @@ export class RainStreaks {
   update(cam: THREE.Vector3, t: number, rate: number, wind: number[], carV: number[]) {
     this.mesh.visible = rate > 0.2; if (!this.mesh.visible) return
     const n = Math.min(this.n, Math.round(this.n * Math.min(1, rate / 9))), fall = 9, P = this.p
+    ;(this.mesh.material as THREE.LineBasicMaterial).opacity = 0.24 + 0.2 * Math.min(1, rate / 9) // averse : plus dense et visible
     // traits étirés par la vitesse relative (pluie + vent − voiture), longueur = 1/30 s
-    const vx = wind[0] - carV[0], vy = -fall, vz = wind[2] - carV[2], k = Math.min(1 / 30, 1.2 / Math.max(1, Math.hypot(vx, vy, vz))) // longueur ≤ 1,2 m
+    const vx = wind[0] - carV[0], vy = -fall, vz = wind[2] - carV[2], k = Math.min(1 / 24, 1.2 / Math.max(1, Math.hypot(vx, vy, vz))) // longueur ≤ 1,2 m
     for (let i = 0; i < this.n; i++) {
       const o = i * 6
       if (i >= n) { P[o] = P[o + 3] = 0; P[o + 1] = P[o + 4] = -9999; P[o + 2] = P[o + 5] = 0; continue }

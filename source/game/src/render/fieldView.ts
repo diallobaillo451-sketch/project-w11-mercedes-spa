@@ -11,11 +11,12 @@ import { dlog } from '../diag.ts'
 import { bindLivery, readableLivery } from './livery.ts'
 import { collectAnchors, type Anchor } from './anchors.ts'
 import { cloneTyreMaterials, setTyreCompoundColor } from './tyreColor.ts'
+import { collectWheels, wheelSteerAngle, type WheelRef } from './wheelRig.ts'
+import type { CarSpray } from './carSpray.ts'
 import { paintLight, shouldCreateFallbackMarshalBoards } from './signals.ts'
 
 type Mat = THREE.MeshStandardMaterial
-interface WheelRef { spin: THREE.Object3D; steer: THREE.Object3D | null; front: boolean; spin0: number; steer0: number }
-interface CarView { brk: boolean; r: Racer; obj: THREE.LOD; wheels: WheelRef[]; tyreMaterials: THREE.MeshStandardMaterial[]; tyreCompound: Racer['tyre']['c']; blob: THREE.Mesh; pitch: number; roll: number; spin: number; hasHi: boolean; drsPivots: THREE.Object3D[]; drsPos: number }
+interface CarView { brk: boolean; r: Racer; obj: THREE.LOD; wheels: WheelRef[]; tyreMaterials: THREE.MeshStandardMaterial[]; tyreCompound: Racer['tyre']['c']; blob: THREE.Mesh; pitch: number; roll: number; spin: number; steerVis: number; hasHi: boolean; drsPivots: THREE.Object3D[]; drsPos: number }
 const TEAMS = ['mercedes', 'ferrari', 'redbull', 'mclaren', 'renault', 'alphatauri', 'racingpoint', 'alfaromeo', 'haas', 'williams']
 /** Distances (m). Les voitures les plus proches de la caméra utilisent le modèle HD (≈ 47 k tris, UV et textures d'origine,
  *  livrée complète) ; ensuite LOD1 (≈ 21 k) puis LOD2 (≈ 6 k). Le LOD1/LOD2 n'a pas d'UV propres : sa livrée est approximée,
@@ -40,15 +41,6 @@ function dropTopMip(t: THREE.Texture, keep = 256) {
   const m0 = ct.mipmaps[0] as { width: number; height: number }; if (m0.width <= keep) return
   ct.mipmaps = ct.mipmaps.slice(1); const m1 = ct.mipmaps[0] as { width: number; height: number }
   ;(ct.image as { width: number; height: number }) = { width: m1.width, height: m1.height } as never; ct.needsUpdate = true
-}
-function collectWheels(root: THREE.Object3D): WheelRef[] {
-  const wheels: WheelRef[] = []
-  for (const w of ['FL', 'FR', 'RL', 'RR']) {
-    const st = root.getObjectByName('W_' + w) ?? root.getObjectByName('W_' + w + '.L1')
-    const sp = root.getObjectByName('W_' + w + '_spin') ?? root.getObjectByName('W_' + w + '_spin.L1')
-    if (sp) wheels.push({ spin: sp, steer: w[0] === 'F' ? st ?? null : null, front: w[0] === 'F', spin0: sp.rotation.x, steer0: st?.rotation.y ?? 0 })
-  }
-  return wheels
 }
 /** Volet DRS : le nœud « DRS_pivot » (bord de fuite du volet, vérifié sur les 9 voitures) tourne autour de X ; +25° = volet à plat, comme le W11 du joueur. */
 const DRS_RAD = 25 * Math.PI / 180
@@ -211,6 +203,16 @@ export class FieldView {
       this.root.add(g); this.boards.push({ n: p.n, mat })
     }
   }
+  /** voitures IA visibles et en mouvement → émetteurs d’embruns, selon la pose, la vitesse et l’eau sous la voiture */
+  pushSpray(spray: CarSpray, env: { water: ArrayLike<number>; idx(s: number, d: number): number }) {
+    if (!this.ready || !this.root.visible) return
+    for (const v of this.views) {
+      const r = v.r
+      if (!v.obj.visible || r.v < 10) continue
+      const hl = Math.hypot(r.hx, r.hz); if (hl < 1e-6) continue
+      spray.push(r.i, r.wx, r.wy, r.wz, r.hx / hl, r.hz / hl, r.v, env.water[env.idx(r.s, r.d)] ?? 0)
+    }
+  }
   private lampState = new Map<number, string>()
   private protos = new Map<string, { l0: THREE.Object3D | null; l1: THREE.Object3D; l2: THREE.Object3D }>()
   private camPos = new THREE.Vector3()
@@ -326,7 +328,7 @@ export class FieldView {
       const wheels = parts.flatMap(collectWheels), drsPivots = parts.flatMap(collectDrs)
       const tyreMaterials = cloneTyreMaterials(parts); setTyreCompoundColor(tyreMaterials, r.tyre.c)
       const blob = new THREE.Mesh(bg, bm); blob.matrixAutoUpdate = false; blob.renderOrder = 1
-      this.root.add(lod, blob); this.views.push({ brk: false, r, obj: lod, wheels, tyreMaterials, tyreCompound: r.tyre.c, blob, pitch: 0, roll: 0, spin: 0, hasHi: !!h, drsPivots, drsPos: 0 })
+      this.root.add(lod, blob); this.views.push({ brk: false, r, obj: lod, wheels, tyreMaterials, tyreCompound: r.tyre.c, blob, pitch: 0, roll: 0, spin: 0, steerVis: 0, hasHi: !!h, drsPivots, drsPos: 0 })
     }
   }
   /** Remplace le modèle de safety car (GLB affiché + GLB haute définition pour les matériaux). */
@@ -434,7 +436,8 @@ export class FieldView {
       v.blob.matrix.copy(m4); v.blob.matrix.elements[13] = r.wy + 0.03; v.blob.matrixWorldNeedsUpdate = true
       v.obj.update(cam)
       v.spin -= r.v / 0.33 * dt
-      const steer = Math.max(-0.42, Math.min(0.42, r.steer ?? 0))
+      v.steerVis += (wheelSteerAngle(r) - v.steerVis) * Math.min(1, dt * 14)
+      const steer = v.steerVis
       const wheelsOff = phase === 'off'
       for (const w of v.wheels) { w.spin.visible = !wheelsOff; w.spin.rotation.x = w.spin0 + v.spin; if (w.steer) w.steer.rotation.y = w.steer0 + steer }
       // DRS : ouvert quand il est accordé ET que la voiture est dans une zone ; ouverture / fermeture ≈ 0,12 s

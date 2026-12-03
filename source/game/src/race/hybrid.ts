@@ -132,6 +132,7 @@ export class HybridBank {
       r.nx = v.R[3]; r.ny = v.R[4]; r.nz = v.R[5]
       r.q = [v.q[0], v.q[1], v.q[2], v.q[3]]
       r.steer = ctl.steer
+      r.steerRad = (v.wheels[0].steer + v.wheels[1].steer) / 2 // angle des roues avant (+ = droite), pincement inclus
       r.dmg.fw = v.damage.frontWing; r.dmg.rw = v.damage.rearWing; r.dmg.floor = v.damage.floor
       // l'ERS du modèle physique se recharge à la ligne (sinon plus de déploiement après le 1er tour : ≈ −10 % de puissance)
       if (r.s < prevS - sim.L * 0.5) { v.ers.newLap(); v.ers.soc = Math.max(v.ers.soc, 3.4e6) }

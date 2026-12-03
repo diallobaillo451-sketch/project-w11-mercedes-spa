@@ -33,6 +33,7 @@ import { applyBakedAO, stripBakedAO, BAKED_AO_DEFAULT } from './bakedAO.ts'
 import { ReflectionProbe } from './probe.ts'
 import { TREE_RE, prepTreeGeometry, prepTreeMaterial, treeUniforms } from './trees.ts'
 import { applyWet, wetU, SkidMarks, RainStreaks, LensDrops, DebrisView } from './weatherfx.ts'
+import { CarSpray, SPRAY_PLAYER } from './carSpray.ts'
 import { W11 } from '../physics/params.ts'
 import type { Game, Pose } from '../core/game.ts'
 import type { TrackSurface } from '../track/surface.ts'
@@ -207,7 +208,7 @@ export class Renderer {
   q: QualityPreset; sun = new THREE.DirectionalLight(0xfff1e0, 3.1); hemi = new THREE.HemisphereLight(0xbfd6ff, 0x4a4632, 0.25)
   sunDir = new THREE.Vector3()
   composer: EffectComposer | null = null; gtao: GTAOPass | null = null; bloom: UnrealBloomPass | null = null
-  car = new THREE.Group(); rig: CarRig | null = null; cams!: CameraRig; fx!: Effects
+  car = new THREE.Group(); rig: CarRig | null = null; cams!: CameraRig; fx!: Effects; carSpray: CarSpray | null = null
   track: THREE.Group | null = null
   /** tuile ajoutée : le jeu y cherche les ancres de la voie des stands */
   onTile: ((root: THREE.Object3D) => void) | null = null
@@ -377,6 +378,7 @@ export class Renderer {
     this.r.setPixelRatio(this.basePR())
     this.cams = new CameraRig(innerWidth / innerHeight, q.drawDistance, track)
     this.fx = new Effects(q.particles); this.scene.add(this.fx.group)
+    this.carSpray = new CarSpray(q.particles * 6); this.scene.add(this.carSpray.group) // embruns de pluie et feux arrière des IA / joueur
     this.skid = new SkidMarks(); this.rain = new RainStreaks(); this.drops = new LensDrops(); this.debrisV = new DebrisView()
     this.scene.add(this.skid.mesh, this.rain.mesh, this.debrisV.group)
     this.rig.onPartLost = (_w, p) => { for (let i = 0; i < 4; i++) this.fx.spark([p.x, p.y, p.z], game.car.vel, 2) }
@@ -524,7 +526,7 @@ export class Renderer {
   }
   private weatherFrame(game: Game, dt: number) {
     const e = game.env, c = game.car, X = this.wx
-    if (X.sid !== game.sessionId) { X.sid = game.sessionId; this.skid.clear(); X.nDeb = 0 }
+    if (X.sid !== game.sessionId) { X.sid = game.sessionId; this.skid.clear(); this.carSpray?.clear(); X.nDeb = 0 }
     if (!X.base) { const fog = this.scene.fog as THREE.FogExp2 | null
       X.base = { skyI: this.dome?.mat.uniforms.uI.value ?? 1, sunI: this.dome?.mat.uniforms.uSunI.value ?? 1, haze: this.dome?.mat.uniforms.uHaze.value ?? 0.35, fog: fog?.density ?? 0.0003, fogC: fog ? fog.color.clone() : new THREE.Color(0.6, 0.65, 0.7), sun: this.sun.intensity, env: this.scene.environmentIntensity, hemi: this.hemi.intensity } }
     const B = X.base
@@ -563,8 +565,6 @@ export class Renderer {
       const k0 = off ? (c.speed > 3 ? 0.7 : 0) : Math.max(lockK, slideK, spinK) * wetK
       const k = this.skK[i] = c.speed < 1 ? 0 : Math.max(k0, this.skK[i] - dt * 5) // maintien ~0,15 s : la roue qui bloque/débloque laisse une trace continue
       this.skid.add(i, [w.px, w.py, w.pz], w.front ? W11.tyreWidthF : W11.tyreWidthR, k, off ? (w.type === 5 ? 1 : 2) : 0)
-      const water = e.water[e.idx(w.sample.s, w.sample.d)]
-      if (water > 0.08 && c.speed > 12 && !w.front) this.fx.sprayAt(w.px, w.py, w.pz, c.vel, Math.min(1.5, water * 1.2) * Math.min(1, c.speed / 60))
     }
     this.rain.update(this.cams.cam.position, performance.now() / 1000, e.rainRate, e.wind, c.vel)
     this.drops.update(dt, this.cams.mode === 'cockpit' && !game.paused, e.rainRate, c.speed)
@@ -572,6 +572,17 @@ export class Renderer {
     if (game.debris.length > X.nDeb) { for (const d of game.debris.slice(X.nDeb)) { this.fx.spark(d.pos, c.vel, 2.5); this.fx.burst(d.pos, c.vel, 6) } }
     X.nDeb = game.debris.length
     this.debrisV.update(game)
+  }
+  /** embruns + feux de pluie du diffuseur (joueur et IA), après la mise à jour de la caméra */
+  sprayFrame(game: Game, dt: number, pushAi: ((s: CarSpray) => void) | null) {
+    const S = this.carSpray; if (!S) return
+    const e = game.env, c = game.car
+    S.begin()
+    const hl = Math.hypot(c.R[6], c.R[8]) || 1
+    S.push(SPRAY_PLAYER, c.pos[0], c.pos[1], c.pos[2], -c.R[6] / hl, -c.R[8] / hl, c.speed, e.water[e.idx(c.s, c.d)] ?? 0)
+    pushAi?.(S)
+    const co = Math.max(0, (this.wx.cloud - 0.3) / 0.7)
+    S.update(game.paused ? 0 : dt, this.cams.cam.position, e, (this.circuit.night ? 0.3 : 1) * (1 - 0.25 * co))
   }
   show = new Showroom(); showPanel = 0.46
   private studioEnv: THREE.WebGLRenderTarget | null = null
@@ -822,6 +833,7 @@ export class Renderer {
     if (this.composer) { this.composer.setPixelRatio(pr); this.composer.setSize(w, h) }
     if (this.gtao) this.gtao.setSize(Math.round(w * pr * this.q.gtaoScale), Math.round(h * pr * this.q.gtaoScale))
     if (this.fx) this.fx.setScale(h * pr)
+    this.carSpray?.setScale(h * pr)
   }
   /** densité de pixels : natif plafonné par le budget de pixels du préréglage (1080p ou 2K) et par dprMax */
   basePR() { const n = window.devicePixelRatio || 1, px = innerWidth * innerHeight; return Math.max(1, Math.min(n, this.q.dprMax, Math.sqrt(this.q.pxBudget / Math.max(1, px)))) }
@@ -899,6 +911,7 @@ export class Renderer {
       for (const pass of this.composer.passes) (pass as unknown as { dispose?: () => void }).dispose?.()
       this.composer.dispose(); this.composer = null
     }
+    this.carSpray?.dispose(); this.carSpray = null
     disposeTree(this.scene); this.scene.clear()
     clearSharedAssets(this.cacheNamespace); this.ctex.clear()
     this.r.dispose()
