@@ -257,3 +257,7 @@ marshals placeholders) · D stands (assets New Bot `spa_pits` apparus dans w11-s
   feux sortie, PNJ, commissaires animés) → Monza → **Carrière / Championnat 2020** (en tête du menu : 17 manches dans l'ordre réel,
   circuits non livrés « bientôt », week-end complet ou court, barème 25-18-15-12-10-8-6-4-2-1 + meilleur tour dans le top 10,
   classements pilotes/constructeurs, résultats IA simulés, sauvegarde/reprise, écran de fin de saison).
+
+
+## 2026-12-03 — Intégration locale des pneus
+- Bande Pirelli : la couleur du composé remplace maintenant la peinture pigmentée jaune ou bleue d’origine, sans recolorer le caoutchouc. Test `source/game/tests/tyre_colors.test.ts` réussi en local ; cette modification n’est pas publiée.
