@@ -3,15 +3,15 @@
 import { CARS, CIRCUITS, DRIVERS, TEAMS, driverById, teamAccent, carOfTeam } from '../data/drivers.ts'
 import { BACK, CHEV, alertBox, ctl, ctlCol, footnote, fmtTime, group, h, haptic, header, row, seg, stepper, toggle } from './kit.ts'
 import { REAL_MIN, WK_LABEL, WK_SHORT, type Weather } from '../core/weekend.ts'
-import { loadCareer, playerPos, table, leaders, careerCalendar } from '../core/career.ts'
+import { loadCareer, playerPos, table, leaders, careerCalendar, type CareerWeather } from '../core/career.ts'
 import type { ShowShot } from '../render/showroom.ts'
 import { isGrandPrixSelectable } from '../core/circuit.ts'
 
 export interface Profile {
   driver: string; circuit: string; car: string; mode: 'quick' | 'weekend'; laps: number
-  fpMin: [number, number, number]; qMin: [number, number, number]; raceLaps: number; shortWeekend: boolean; difficulty: number
+  fpMin: [number, number, number]; qMin: [number, number, number]; raceLaps: number; shortWeekend: boolean; difficulty: number; careerWeather: CareerWeather
 }
-export const defaultProfile = (): Profile => ({ driver: 'ham', circuit: 'bel', car: 'w11', mode: 'quick', laps: 5, fpMin: [20, 20, 15], qMin: [12, 10, 8], raceLaps: 10, shortWeekend: false, difficulty: 85 })
+export const defaultProfile = (): Profile => ({ driver: 'ham', circuit: 'bel', car: 'w11', mode: 'quick', laps: 5, fpMin: [20, 20, 15], qMin: [12, 10, 8], raceLaps: 10, shortWeekend: false, difficulty: 85, careerWeather: 'dynamic' })
 export interface MenuHost {
   profile: Profile; weather: Weather; damage: 'off' | 'visual' | 'real'
   save(): void
@@ -143,7 +143,7 @@ export class Menu {
         tiles.append(t1, t2); el.append(tiles)
         el.append(header('Championnat'), group(row({
           icon: 'flag', color: '#00d2be', title: 'Carrière 2020',
-          sub: H.careerLabel() ?? 'Pilotes et constructeurs · la météo n’est pas choisie',
+          sub: H.careerLabel() ?? 'Pilotes et constructeurs · météo au choix',
           chev: true, onTap: () => { this.flow = null; this.push('career') },
         })))
         if (wk) el.append(group(row({ icon: 'cal', color: '#5e5ce6', title: 'Nouveau week-end', sub: 'Repartir de l’EL1', chev: true, onTap: () => { P.mode = 'weekend'; save(); this.flow = ['driver', 'circuit', 'car', 'weekend']; this.push('driver') } })))
@@ -283,6 +283,9 @@ export class Menu {
           row({ title: 'Difficulté', value: `${P.difficulty} %` }),
           row({ title: 'État', value: H.careerLabel() ?? 'Pas commencée' }),
         ))
+        el.append(header('Météo du championnat'), group(ctlCol('Conditions', seg<CareerWeather>([
+          ['dynamic', 'Dynamique'], ['dry', 'Sec'], ['damp', 'Humide'], ['wet', 'Pluie légère'], ['rain', 'Forte pluie'],
+        ], P.careerWeather, v => { P.careerWeather = v; save() }))), footnote('Dynamique : météo tirée selon le climat du circuit, avec averses possibles. Un preset fixe s’applique à tout le week-end.'))
         const saved = loadCareer()
         if (saved) {
           const pilots = table(saved.points)

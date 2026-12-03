@@ -1,5 +1,5 @@
 /** Tests du championnat : saison sur les pistes jouables, totaux pilotes/constructeurs et champions. npx tsx tests/career.test.ts */
-import { award, careerCalendar, careerTrack, leaders, newCareer, playerPos, loadCareer } from '../src/core/career.ts'
+import { award, careerCalendar, careerTrack, leaders, newCareer, playerPos, loadCareer, resolveCareerConditions } from '../src/core/career.ts'
 import { CIRCUITS as TRACKS, type CircuitId, trackForGrandPrix } from '../src/core/circuit.ts'
 import { DRIVERS, TEAMS } from '../src/data/drivers.ts'
 let fails = 0
@@ -11,6 +11,9 @@ g.localStorage = { getItem: key => mem.get(key) ?? null, setItem: (key, value) =
 check('mapping Spa vers la manche de Belgique', careerTrack('bel', () => true) === 'spa', String(careerTrack('bel', () => true)))
 check('mapping circuit hors assets reste indisponible', careerTrack('can', () => true) === null, String(careerTrack('can', () => true)))
 check('mapping de la 2e manche Styrie vers Red Bull Ring', careerTrack('sty', () => true) === 'redbull', String(careerTrack('sty', () => true)))
+check('le mode dynamique suit le tirage climatique et garde les événements météo', resolveCareerConditions('dynamic', 'wet', ['averse', 'safety car']).weather === 'wet' && resolveCareerConditions('dynamic', 'wet', ['averse', 'safety car']).events.includes('averse'))
+check('un preset fixe impose la météo du week-end et neutralise les averses aléatoires', resolveCareerConditions('rain', 'dry', ['averse', 'safety car']).weather === 'rain' && resolveCareerConditions('rain', 'dry', ['averse', 'safety car']).events.join(',') === 'safety car')
+check('chaque preset carrière est transmis tel quel', (['dry', 'damp', 'wet', 'rain'] as const).every(w => resolveCareerConditions(w, 'dry', []).weather === w))
 
 const expected = ['spa', 'monza', 'barcelona', 'sepang', 'silverstone', 'marina', 'redbull', 'bahrain', 'hungaroring', 'interlagos', 'imola', 'albertpark'] as CircuitId[]
 const enabled = new Set(expected)

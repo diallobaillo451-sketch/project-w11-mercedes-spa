@@ -66,6 +66,15 @@ export function rollWeather(c: SeasonCircuit, rng: Rng): Weather {
   if (u < c.rain + 0.12) return 'damp'
   return 'dry'
 }
+export type CareerWeather = 'dynamic' | Weather
+/** Météo retenue pour le week-end : tirage climatique ou preset choisi par le joueur. */
+export function resolveCareerWeather(choice: CareerWeather, automatic: Weather): Weather {
+  return choice === 'dynamic' ? automatic : choice
+}
+/** Les averses aléatoires restent actives en dynamique, mais ne contournent pas un preset fixe. */
+export function resolveCareerConditions(choice: CareerWeather, automatic: Weather, events: string[]) {
+  return { weather: resolveCareerWeather(choice, automatic), events: choice === 'dynamic' ? events : events.filter(event => event !== 'averse') }
+}
 /** aléas annoncés au départ (SC, averse, panne, drapeau rouge) — la course les joue vraiment quand la piste est là */
 export function rollEvents(c: SeasonCircuit, rng: Rng): string[] {
   const ev: string[] = []

@@ -22,10 +22,11 @@ try {
   await page.evaluate(async () => {
     const { Menu, defaultProfile } = await import('/src/ui/menu.ts')
     const profile = defaultProfile()
+    window.__careerProfileForTest = profile
     const host = {
       profile, weather: 'dry', damage: 'real', save() {}, setDriver() {}, selectCircuit() { return false }, setCar() {}, shot() {},
       startQuick() {}, startWeekend() {}, weekendInProgress() { return null }, startLegacy() {}, openPanel() {}, bestLap() { return null },
-      careerLabel() { return 'P1 · manche 1' }, startCareer() {},
+      careerLabel() { return null }, startCareer() {},
     }
     const menu = new Menu(document.querySelector('#menu'), host)
     menu.push('career')
@@ -42,6 +43,13 @@ try {
   assert.equal(standings.teams, 10, 'le classement affiche les 10 constructeurs')
   assert.ok(!standings.text.includes('Tu ne choisis pas la météo'), 'le texte météo demandé est retiré')
   assert.ok(!standings.text.includes('Points 2020 :'), 'l’ancien texte points/calendrier est retiré')
+  const homeText = await page.locator('#menu .ap-page').first().evaluate(el => el.textContent || '')
+  assert.ok(homeText.includes('météo au choix') && !homeText.includes('la météo n’est pas choisie'), 'l’accueil présente la météo comme un choix disponible')
+  const weatherButtons = careerPage.locator('.ap-seg').last().locator('button')
+  assert.deepEqual(await weatherButtons.allTextContents(), ['Dynamique', 'Sec', 'Humide', 'Pluie légère', 'Forte pluie'], 'la carrière propose météo dynamique et presets fixes')
+  assert.equal(await weatherButtons.first().evaluate(el => el.classList.contains('on')), true, 'la météo dynamique est sélectionnée par défaut')
+  await weatherButtons.nth(1).click()
+  assert.equal(await page.evaluate(() => window.__careerProfileForTest.careerWeather), 'dry', 'le choix fixe est enregistré dans le profil')
   await careerPage.locator('button.ap-btn', { hasText: 'Nouvelle carrière' }).click()
   assert.equal(await page.locator('#menu .ap-page').last().locator('.ap-row').count(), 10, 'l’écran équipe propose les 10 écuries')
   assert.equal(await page.locator('#menu .ap-foot .ap-btn').count(), 0, 'le choix d’équipe ne peut pas être contourné par Continuer')

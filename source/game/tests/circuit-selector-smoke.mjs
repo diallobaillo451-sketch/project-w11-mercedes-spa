@@ -93,7 +93,7 @@ try {
   })
   assert.ok(cam, 'La caméra et le rig doivent être disponibles après le chargement')
   assert.equal(cam.tcamFovAt90ms, 62, 'La T-cam conserve son ancien champ fixe de 62°')
-  assert.equal(cam.cockpitFovAt90ms, 59, 'Le réglage dynamique du cockpit est conservé')
+  assert.equal(cam.cockpitFovAt90ms, 55, 'Le FOV cockpit reste modéré et s’élargit légèrement à vitesse élevée')
 
   await enterMenu()
   await openCircuitPicker()

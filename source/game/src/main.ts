@@ -38,7 +38,7 @@ import { readPitAnchors } from './render/anchors.ts'
 import { PitScreens } from './render/pitScreens.ts'
 import { syncRaceSkipButton, wireSkipButton } from './ui/skip.ts'
 import { Engineer } from './race/engineer.ts'
-import { award, careerCalendar, careerTrack, leaders, loadCareer, newCareer, playerPos, rollEvents, rollWeather, saveCareer, Rng as CareerRng, type CareerState } from './core/career.ts'
+import { award, careerCalendar, careerTrack, leaders, loadCareer, newCareer, playerPos, resolveCareerConditions, rollEvents, rollWeather, saveCareer, Rng as CareerRng, type CareerState } from './core/career.ts'
 import { Tower } from './ui/tower.ts'
 import { Session } from './core/session.ts'
 import { excludedFor, approxSession, startingGrid } from './core/quali.ts'
@@ -688,18 +688,21 @@ function startCareer(fresh = false): boolean {
   }
   updateRuntimeCircuitRoute(activeCircuit, true)
   const rng = new CareerRng((career.seed + career.round * 17) >>> 0)
-  const weather = rollWeather(c, rng)
-  careerEvents = rollEvents(c, rng)
+  const weatherChoice = P.careerWeather ?? 'dynamic'
+  const conditions = resolveCareerConditions(weatherChoice, rollWeather(c, rng), rollEvents(c, rng))
+  const weather = conditions.weather
+  careerEvents = conditions.events
   careerFired = ''
   const resume = wk?.st.plan.careerRound === career.round && wk.st.plan.circuit === c.id && wk.st.plan.driver === P.driver
-  settings.weather = resume ? wk!.st.plan.weather : weather
+  settings.weather = resume && weatherChoice === 'dynamic' ? wk!.st.plan.weather : weather
+  if (resume && wk!.st.plan.weather !== settings.weather) { wk!.st.plan.weather = settings.weather; wk!.save() }
   settings.damage = 'real'
   game.setWeather(settings.weather)
   game.weatherTarget = careerEvents.includes('averse') ? (settings.weather === 'dry' || settings.weather === 'damp' ? 'wet' : 'rain') : null
   if (!resume) {
     const plan: WeekendPlan = {
       circuit: c.id, car: P.car, driver: P.driver, fpMin: [...P.fpMin] as [number, number, number], qMin: [...P.qMin] as [number, number, number],
-      raceLaps: Math.min(c.laps, P.raceLaps), weather, damage: 'real', careerRound: career.round, skip: P.shortWeekend ? ['FP1', 'FP2'] : [],
+      raceLaps: Math.min(c.laps, P.raceLaps), weather: settings.weather, damage: 'real', careerRound: career.round, skip: P.shortWeekend ? ['FP1', 'FP2'] : [],
     }
     wk = Weekend.create(plan)
   }

@@ -27,7 +27,7 @@ export class CameraRig {
   private tvPoints: THREE.Vector3[] = []; private tvIdx = -1
   private yawS = 0
   private hp = [0, 0]; private hv = [0, 0]
-  cockpitFov = 56
+  cockpitFov = 52
   /** 0..1 : intensité de la sensation de vitesse (lue par le post-traitement) */
   speedFx = 0
   /** cinématique en cours : 'intro' = survol de la grille qui descend derrière la voiture, 'finish' = orbite lente à l'arrivée (damier) */
@@ -74,10 +74,10 @@ export class CameraRig {
         this.pos.y += Math.sin(t * 47 + 1) * a + Math.sin(t * 211 + 2) * eng + (Math.sin(t * 97 + 2) + 0.5 * Math.sin(t * 151)) * buf
         c.position.copy(this.pos)
         c.quaternion.copy(q)
-        // regard : ~3° sous l'horizon, tête inclinée par les G latéraux (≤ 3°), légère anticipation dans les virages
-        if (ck) { c.rotateY(THREE.MathUtils.clamp(gLat * 0.008, -0.05, 0.05)); c.rotateZ(THREE.MathUtils.clamp(-gLat * 0.01, -0.05, 0.05)); c.rotateX(THREE.MathUtils.clamp(gLong * 0.004, -0.03, 0.03) - 0.05) }
+        // regard conducteur : ~1,1° sous l'horizon, afin de le garder au niveau des yeux tout en laissant le cockpit bas visible
+        if (ck) { c.rotateY(THREE.MathUtils.clamp(gLat * 0.008, -0.05, 0.05)); c.rotateZ(THREE.MathUtils.clamp(-gLat * 0.01, -0.05, 0.05)); c.rotateX(THREE.MathUtils.clamp(gLong * 0.004, -0.03, 0.03) - 0.02) }
         else c.rotateX(-0.05)
-        // champ vertical réaliste (≈ 56° → ~98° horizontal en paysage 19,5:9) ; réglable dans Options
+        // FOV vertical de 52° (≈ 92° horizontal en paysage 19,5:9) : moins grand-angle, sans copier les curseurs propres à un autre jeu
         fov = ck ? this.cockpitFov + 3 * sp ** 1.4 : 62 // l’élargissement de la vitesse reste propre au cockpit ; T-cam revient à 62°
         break
       }
