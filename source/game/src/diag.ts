@@ -1,5 +1,4 @@
 /** Journal de démarrage, écran d'erreur lisible, mode sans échec automatique (plantage / démarrage trop long). */
-import { blackbox } from './perf/blackbox.ts'
 const T0 = performance.now()
 export const diag = {
   log: [] as string[], lastError: '', safe: false, safeReason: '', preset: '', fps: 0, bootMs: 0,
@@ -9,7 +8,6 @@ export const diag = {
 export function dlog(msg: string) {
   const line = `${((performance.now() - T0) / 1000).toFixed(2)} s · ${msg}`
   diag.log.push(line); if (diag.log.length > 80) diag.log.shift()
-  blackbox.event(msg)
   console.info('[w11]', line)
 }
 export function derr(e: unknown, where = '') {
@@ -48,8 +46,8 @@ export function decideSafe(params: URLSearchParams) {
   // battement de cœur + récupération : 2 min stables → la baisse mémorisée diminue d'un cran (retour à la qualité max)
   setInterval(() => { if (document.hidden) return; ls.set(HB, String(Date.now()))
     if (Date.now() - boot > 120000 && Number(ls.get(DROP) || 0) > 0 && !diag.safe) { const n = Number(ls.get(DROP)) - 1; if (n > 0) ls.set(DROP, String(n)); else ls.del(DROP); dlog('session stable : baisse mémorisée → ' + n) } }, 5000)
-  addEventListener('pagehide', () => { off(); blackbox.end('pagehide') })
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { off(); blackbox.end('arrière-plan') } else { on(); blackbox.resumed() } })
+  addEventListener('pagehide', off)
+  document.addEventListener('visibilitychange', () => document.hidden ? off() : on())
   addEventListener('error', e => derr(e.error ?? e.message, 'erreur'))
   addEventListener('unhandledrejection', e => derr(e.reason, 'promesse'))
   if (diag.safe) dlog('MODE SANS ÉCHEC : ' + diag.safeReason)
@@ -63,7 +61,7 @@ export function gpuLost() {
   const prev = Number(ls.get('w11.lost') || 0), now = Date.now(); ls.set('w11.lost', String(now))
   if (now - prev < 600000) { dlog('contexte WebGL perdu (2e fois) → un cran de qualité en moins'); bumpDrop('contexte WebGL perdu · ' + diag.log.slice(-3).join(' | ')) }
   else dlog('contexte WebGL perdu → rechargement à la même qualité')
-  ls.del(ALIVE); blackbox.event('GPU perdu → rechargement automatique dans 600 ms', true); blackbox.markCrash('contexte WebGL perdu (mémoire / GPU)'); setTimeout(() => location.reload(), 600)
+  ls.del(ALIVE); setTimeout(() => location.reload(), 600)
 }
 export function reloadSafe(on: boolean) {
   setSafe(on); ls.del(ALIVE)
@@ -92,7 +90,7 @@ export function watchdog(stallS = 30, maxS = 120) {
       clearInterval(id)
       dlog('chien de garde : démarrage bloqué')
       // réseau lent ≠ plantage : on réessaie UNE fois à la même qualité (le cache garde ce qui est arrivé), puis écran d'erreur
-      if (!sessionStorage.getItem('w11.wd')) { sessionStorage.setItem('w11.wd', '1'); ls.del(ALIVE); blackbox.markCrash('démarrage bloqué (chien de garde)'); location.reload() }
+      if (!sessionStorage.getItem('w11.wd')) { sessionStorage.setItem('w11.wd', '1'); ls.del(ALIVE); location.reload() }
       else fatal('Le démarrage est bloqué', 'Aucun progrès depuis ' + stallS + ' s. Vérifie la connexion puis réessaie.')
     }
   }, 2000)

@@ -74,7 +74,6 @@ export function optionsPanel(body: HTMLElement, s: Settings, onChange: () => voi
     { kind: 'seg', label: 'Caméra par défaut', opts: CAM_ORDER.map(c => [c, CAM_LABEL[c]] as [string, string]), get: () => s.camera, set: v => { s.camera = v as typeof s.camera }, full: true },
     { kind: 'seg', label: 'Qualité graphique (rechargement)', opts: (Object.keys(QUALITY) as QualityName[]).map(k => [k, QUALITY[k].label] as [string, string]), get: () => s.quality, set: v => { s.quality = v as QualityName } },
     { kind: 'seg', label: 'Résolution adaptative', opts: yesNo, get: () => s.adaptive ? '1' : '0', set: v => { s.adaptive = v === '1' } },
-    { kind: 'seg', label: 'Cadence visée', hint: 'Auto : 60 i/s si l’appareil suit, sinon 30 i/s réguliers · 30 : priorité à la stabilité · 60 : priorité à la fluidité', opts: [['auto', 'Auto'], ['30', '30 i/s'], ['60', '60 i/s']], get: () => s.fpsMode, set: v => { s.fpsMode = v as typeof s.fpsMode } },
     { kind: 'seg', label: 'Dégâts', hint: 'Une voiture cassée le reste : réparée seulement à l’arrêt aux stands ou en relançant la session', opts: [['off', 'Désactivés'], ['visual', 'Visuels'], ['real', 'Réalistes']], get: () => s.damage, set: v => { s.damage = v as typeof s.damage } },
     { kind: 'seg', label: 'Radio de l’ingénieur', opts: yesNo, get: () => s.radio ? '1' : '0', set: v => { s.radio = v === '1' } },
     { kind: 'range', label: 'Volume radio', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => s.radioVol, set: v => { s.radioVol = v } },

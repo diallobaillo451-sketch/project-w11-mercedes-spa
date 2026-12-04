@@ -22,7 +22,6 @@ import { fmt } from './timing/timing.ts'
 import { Radio } from './audio/radio.ts'
 import { diag, dlog, derr, decideSafe, watchdog, bootDone, fatal, reloadSafe, gpuLost } from './diag.ts'
 import { diagPanel } from './ui/diagPanel.ts'
-import { blackbox } from './perf/blackbox.ts'
 import type { SessionKind } from './core/session.ts'
 import { Menu } from './ui/menu.ts'
 import { Garage, showResults } from './ui/garage.ts'
@@ -60,13 +59,6 @@ const input = new Input(settings.input)
 const audio = new AudioEngine()
 const menuMusic = new MenuMusic()
 const adapt = new AdaptiveResolution()
-function configureAdaptiveResolution() {
-  if (!ren) return
-  adapt.configure({ mobile: ren.mobile, gtao: ren.q.gtao, bloom: ren.q.bloom, mode: settings.fpsMode, presetFps: ren.q.fps,
-    sig: `${Math.max(window.screen.width, window.screen.height)}x${Math.min(window.screen.width, window.screen.height)}@${devicePixelRatio}|${ren.q.name}${diag.safe ? '|safe' : ''}` })
-  adapt.onChange = (_l, why) => dlog('qualité auto : ' + why)
-  ren.setScale(adapt.scale); ren.setFx(adapt.fx)
-}
 let hud: Hud
 /** lot 8 C : plateau IA (rendu), tour de chronométrage, postes des commissaires (marshals.json de New Bot) */
 let fview: FieldView | null = null, tower: Tower | null = null, marshals: unknown = null, ffPending = 0, crew: MarshalCrew | null = null
@@ -83,10 +75,6 @@ type Screen = 'boot' | 'menu' | 'drive' | 'pause' | 'garage' | 'results'
 let screen: Screen = 'boot'
 let transitioning = false, rendererKtx = false
 let mode: SessionKind | 'demo' = 'demo'
-blackbox.begin([
-  'Appareil : ' + navigator.userAgent,
-  `Écran : ${innerWidth}×${innerHeight} @${devicePixelRatio} · cœurs ${navigator.hardwareConcurrency ?? '?'} · page ${location.pathname}${location.search}`,
-])
 decideSafe(params)
 
 let lastLabel = ''
@@ -168,7 +156,6 @@ function applySettings() {
   show('bDas', settings.setup.dasEnabled)
   show('perf', settings.perf)
   adapt.enabled = settings.adaptive
-  if (ren && adapt.mode !== settings.fpsMode) configureAdaptiveResolution()
   if (!settings.adaptive && adapt.step !== 0) { adapt.reset(); ren.setScale(1); ren.setFx(0) }
   audio.setVolume(settings.volume)
   radio.enabled = settings.radio; radio.setVolume(settings.radioVol)
@@ -248,7 +235,6 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   else hud.toast(k === 'timetrial' ? 'Contre-la-montre · tour lancé' : k === 'practice' ? (run?.id ? WK_LABEL[run.id] : 'Essais libres') + ' · départ des stands' : 'Démo : pilote automatique')
 }
 function setScreen(s: Screen) {
-  if (s !== screen) { dlog('écran → ' + s); adapt.interrupt(2000); drawKick = true }
   screen = s
   // écran Garage : le vrai garage 3D du joueur (voiture à sa place, caméra à l'intérieur) ; sans garage 3D, la vitrine studio
   const g3d = s === 'garage' && !!game?.garage
@@ -285,7 +271,7 @@ function openPanel(which: 'setup' | 'options' | 'about' | 'diag') {
     diag: () => openPanel('diag'),
     gyroState: () => input.gyroOK ? 'Gyroscope autorisé' : input.gyroDenied ? 'Gyroscope refusé (Réglages Safari)' : 'Le gyroscope demandera une autorisation',
   })
-  else if (which === 'diag') diagPanel(body, () => ren, () => adapt, reloadSafe, reportInfo)
+  else if (which === 'diag') diagPanel(body, () => ren, () => adapt, reloadSafe)
   else aboutPanel(body)
   show('menu', false); show('pause', false); show('panel', true)
   if (game) game.paused = true
@@ -368,13 +354,9 @@ function wireUi() {
   addEventListener('pointermove', e => { if (!drag) return; ren.cams.orbitYaw -= (e.clientX - drag.x) * 0.008; ren.cams.orbitPitch = THREE.MathUtils.clamp(ren.cams.orbitPitch + (e.clientY - drag.y) * 0.006, -0.05, 1.3); drag = { x: e.clientX, y: e.clientY } })
   addEventListener('pointerup', () => { drag = null })
   cv.addEventListener('wheel', e => { ren.cams.orbitDist = THREE.MathUtils.clamp(ren.cams.orbitDist * (1 + e.deltaY * 0.001), 3.5, 30) }, { passive: true })
-  let resizeTimer = 0
-  const onResize = () => { clearTimeout(resizeTimer); resizeTimer = window.setTimeout(() => { ren.resize(); drawKick = true }, 200) }
-  addEventListener('resize', onResize); addEventListener('orientationchange', onResize)
+  addEventListener('resize', () => ren.resize())
   document.addEventListener('visibilitychange', () => {
-    dlog(document.hidden ? 'page masquée' : 'page de nouveau visible')
-    if (document.hidden) { audio.suspend(); if (screen === 'drive') setScreen('pause') }
-    else { audio.resume(); drawKick = true; adapt.interrupt(2500) }
+    if (document.hidden) { audio.suspend(); if (screen === 'drive') setScreen('pause') } else audio.resume()
   })
   // iOS : empêcher le zoom / défilement par geste
   document.addEventListener('gesturestart', e => e.preventDefault())
@@ -404,29 +386,11 @@ function frameStats() {
   return `p95 ${a[Math.floor(n * 0.95)].toFixed(0)} ms · pire ${a[n - 1].toFixed(0)} · >25 ms ×${spikes}`
 }
 let skipAcc = 0
-let lastDraw = 0, drawKick = true, frameErrs = 0
-function bbTick(m: { fps: number; p95: number; worst: number; late: number }) {
-  const i = ren.r.info
-  blackbox.tick({ ...m, fp: adapt.level.fps, sc: adapt.scale, fx: adapt.fx, calls: i.render.calls, tri: i.render.triangles, geo: i.memory.geometries, tex: i.memory.textures, gpu: Math.round((diag.gpu?.total ?? 0) / 1048576), scr: screen })
-}
-function reportInfo(): string[] {
-  const c = ren?.canvas
-  return [
-    'Rendu : ' + (ren ? ren.glInfo() : '—'),
-    'Préréglage : ' + diag.preset + (diag.drop ? ` · baisse mémorisée ${diag.drop} cran(s)` : '') + (diag.safe ? ' · MODE SANS ÉCHEC : ' + diag.safeReason : ''),
-    `Canevas : ${c ? c.width + '×' + c.height : '—'} · échelle ${adapt.scale} · fx ${adapt.fx} · cadence visée ${adapt.level.fps} i/s (réglage ${settings.fpsMode}${settings.adaptive ? '' : ', adaptation coupée'})`,
-    `Piste : ${ren?.tiles ? ren.tiles.loaded.size + '/' + ren.tiles.total + ' tuiles' : '—'} · dans la scène ${ren?.tilesInScene ?? 0} · circuit ${activeCircuit.name}`,
-    'Démarrage : ' + (diag.bootMs ? (diag.bootMs / 1000).toFixed(1) + ' s' : '—'),
-  ]
-}
 function frame(now: number) {
   requestAnimationFrame(frame)
-  try { frameBody(now) } catch (e) { if (++frameErrs <= 8 || frameErrs % 500 === 0) derr(e, 'image') }
-}
-function frameBody(now: number) {
   if (transitioning) { last = now; skipAcc = 0; return }
   // 2K · 30 i/s : une image sur deux sur un écran 60 Hz (cadence régulière, sans à-coups)
-  const fps30 = adapt.lock30
+  const fps30 = ren.q.fps <= 30 || adapt.lock30
   if (fps30 && !(window as unknown as { __w11?: { fixedDt?: number } }).__w11?.fixedDt) { skipAcc += now - last; if (skipAcc < 30) { last = now; return } }
   const dtMs = fps30 ? skipAcc + 0 : now - last; skipAcc = 0; last = now
   // tests : pas d'image imposé (rendu logiciel lent → simulation en temps « image par image »)
@@ -465,16 +429,11 @@ function frameBody(now: number) {
   for (const w of c.wheels) { if (!w.contact) continue; if (w.type === 2) kerb += 0.25; if (w.type >= 4) gravel += 0.25; slip = Math.max(slip, Math.abs(w.slipVel ?? 0)) }
   const spd = c.speed
   const shake = Math.min(1, kerb * Math.min(1, spd / 30) * 0.8 + gravel * Math.min(1, spd / 20) + game.maxImpact * 0.3)
-  const drawDue = screen !== 'pause' || drawKick || now - lastDraw >= 250
-  const drawInterval = lastDraw > 0 ? now - lastDraw : dtMs
-  if (drawDue) {
-    ren.frame(game, dt, shake)
-    { const ce = ren.cams.cineEnded; if (ce) { ren.cams.cineEnded = null; setCam(ce) } } // fin de cinématique : le bouton caméra retrouve son libellé
-    if (crew) crew.update(game.field?.ctrl.posts ?? [], dt, ren.cams.cam.position, ren.surf?.length ?? 6998.256)
-    if (fview && game.field) { fview.update(game.field, dt, ren.cams.cam); if (ren.rearGlow && ren.rearGlow.group.visible) fview.glows(ren.rearGlow, ren.cams.cam.position, THREE.MathUtils.smoothstep(wetU.uWet.value, 0.25, 0.7)) }
-    ren.sprayFrame(game, dt, fview && game.field ? pushAiSpray : null)
-    lastDraw = now; drawKick = false
-  }
+  ren.frame(game, dt, shake)
+  { const ce = ren.cams.cineEnded; if (ce) { ren.cams.cineEnded = null; setCam(ce) } } // fin de cinématique : le bouton caméra retrouve son libellé
+  if (crew) crew.update(game.field?.ctrl.posts ?? [], dt, ren.cams.cam.position, ren.surf?.length ?? 6998.256)
+  if (fview && game.field) { fview.update(game.field, dt, ren.cams.cam); if (ren.rearGlow && ren.rearGlow.group.visible) fview.glows(ren.rearGlow, ren.cams.cam.position, THREE.MathUtils.smoothstep(wetU.uWet.value, 0.25, 0.7)) }
+  ren.sprayFrame(game, dt, fview && game.field ? pushAiSpray : null)
   tower?.update(dt)
   // audio : position de la voiture relative à la caméra
   const cam = ren.cams.cam
@@ -547,11 +506,9 @@ function frameBody(now: number) {
   if (fe.dataset.f !== fl) { fe.dataset.f = fl; fe.hidden = fl === 'none' || fl === 'green' && game.autopilot; fe.className = 'flagban ' + fl; fe.textContent = FLAG_LABEL[fl] }
   const dl = game.session.timing.delta, de = $('hDelta'), dtxt = isNaN(dl) || game.autopilot ? '' : (dl >= 0 ? '+' : '−') + Math.abs(dl).toFixed(2)
   if (de.textContent !== dtxt) { de.textContent = dtxt; de.hidden = !dtxt || !fe.hidden; de.className = 'deltachip ' + (dl <= 0 ? 'neg' : 'pos') }
-  if (settings.adaptive && screen === 'drive' && adapt.sample(dtMs)) { if (ren.scale !== adapt.scale) ren.setScale(adapt.scale); ren.setFx(adapt.fx) }
+  if (settings.adaptive && adapt.sample(dtMs)) { if (ren.scale !== adapt.scale) ren.setScale(adapt.scale); ren.setFx(adapt.fx) }
   fpsAcc += dtMs; fpsN++; trackFrame(dtMs)
   if (fpsN >= 30) { diag.fps = 1000 * fpsN / fpsAcc; if (settings.perf) $('perf').textContent = `${(1000 * fpsN / fpsAcc).toFixed(0)} i/s · ${ren.r.info.render.calls} appels · éch. ${adapt.scale.toFixed(2)} · fx ${adapt.fx} · piste ${ren.tiles?.loaded.size ?? 0}/${ren.tiles?.total ?? 0} · ${frameStats()}`; fpsAcc = 0; fpsN = 0 }
-  if (screen === 'drive') { const m = blackbox.frame(dtMs); if (m) bbTick(m) }
-  else if (screen === 'pause' && drawDue) { const m = blackbox.frame(drawInterval); if (m) bbTick(m) }
   const ka = $('steerKnob'); ka.style.setProperty('--s', String(st.steer))
 }
 
@@ -621,7 +578,7 @@ async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: G
   if (game.field && fview) await fview.load(game.field)
   await loadCircuitAccessories()
   if (rewireBus) wireRadio()
-  configureAdaptiveResolution()
+  adapt.baseMs = adapt.targetMs = 1000 / ren.q.fps
   applySettings()
   bootProgress('Circuit prêt', 1)
 }
@@ -1028,7 +985,6 @@ async function main() {
     void radio.load().then(() => dlog('radio : banque chargée')).catch(e => dlog('radio indisponible : ' + (e as Error).message))
     wireRadio()
     if (ren.rig) wheel = new WheelDisplay(ren.rig.root)
-    configureAdaptiveResolution()
     applySettings()
     wireUi(); syncWheelPad()
     // menu Apple (vitrine 3D) : pilote choisi appliqué dès le démarrage
@@ -1068,6 +1024,7 @@ async function main() {
     })
     setCam('tv')
     // mobile : départ sans GTAO et à 90 % de résolution ; l'adaptation remonte si l'iPhone tient 60 i/s
+    adapt.baseMs = adapt.targetMs = 1000 / ren.q.fps
     // qualité réduite (mode sans échec / plantage antérieur) : TOUJOURS visible à l'écran, avec la raison
     if (diag.safe || diag.drop > 0) { const b = document.createElement('div'); b.className = 'qwarn'; b.textContent = 'Qualité réduite : ' + (diag.safeReason || 'plantage GPU précédent') + ' · Options → Diagnostic'; document.body.appendChild(b) }
     mountCircuitButton()

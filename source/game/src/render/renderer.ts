@@ -205,7 +205,6 @@ export class Renderer {
   private prefetchTask: Promise<void> | null = null
   private prefetchAbort = new AbortController()
   private contextLostHandler: ((e: Event) => void) | null = null
-  private contextRestoredHandler: (() => void) | null = null
   q: QualityPreset; sun = new THREE.DirectionalLight(0xfff1e0, 3.1); hemi = new THREE.HemisphereLight(0xbfd6ff, 0x4a4632, 0.25)
   sunDir = new THREE.Vector3()
   composer: EffectComposer | null = null; gtao: GTAOPass | null = null; bloom: UnrealBloomPass | null = null
@@ -239,8 +238,6 @@ export class Renderer {
     this.q = opt.safe ? { ...QUALITY.low, dprMax: 1 } : { ...QUALITY[quality] }
     // mobile : le GTAO écran (coûteux en pixels) n'est gardé qu'en 2K/30 i/s ; l'AO Cycles précalculée reste partout
     if (opt.mobile && !opt.safe && this.q.name !== 'ultra') this.q.gtao = false
-    // mobile : limiter l'anisotropie pour alléger le coût de lecture des textures en angle rasant ; ?aniso=N pour comparer
-    if (opt.mobile && !opt.safe) { const a = new URLSearchParams(location.search).get('aniso'); this.q.anisotropy = a ? Math.max(1, Number(a) | 0) : Math.min(this.q.anisotropy, 4) }
     // MSAA du canevas inutile quand le rendu passe par le composeur (sa cible a son propre MSAA) → mémoire économisée
     const post = this.q.bloom || this.q.gtao
     this.r = new THREE.WebGLRenderer({ canvas, antialias: this.q.msaa && !post, depth: !post, powerPreference: 'high-performance', alpha: false, stencil: false })
@@ -249,8 +246,6 @@ export class Renderer {
     onLazyReady = () => { if (this.track) this.swapPlaceholders(this.track) }
     this.contextLostHandler = e => { e.preventDefault(); dlog('contexte WebGL perdu'); opt.onLost?.() }
     canvas.addEventListener('webglcontextlost', this.contextLostHandler)
-    this.contextRestoredHandler = () => dlog('contexte WebGL restauré')
-    canvas.addEventListener('webglcontextrestored', this.contextRestoredHandler)
     if (opt.ktx) {
       try { KTX = new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(opt.mobile ? 3 : 4); KTX.detectSupport(this.r) } catch (e) { KTX = null; dlog('KTX2 indisponible : ' + (e as Error).message) }
     }
@@ -457,26 +452,6 @@ export class Renderer {
     dlog(`${lbl} · GPU ≈ ${M(e.total)} Mo (tex ${M(e.tex)}, géo ${M(e.geo)}, cibles ${M(e.rt)}, ombre ${M(e.sh)}) · info.memory géo ${m.geometries} tex ${m.textures} · tuile ${this.lastTile}`)
     diag.gpu = e
   }
-  /** Les clones GLTF KHR_texture_transform ne doivent pas renvoyer au GPU une source KTX2 déjà téléversée. */
-  private syncSourceVersions(root: THREE.Object3D) {
-    const props = this.r.properties, seen = new Set<unknown>(); let n = 0
-    root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
-      for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) for (const v of Object.values(mt)) {
-        const t = v as THREE.CompressedTexture | null
-        if (!t || !t.isCompressedTexture || seen.has(t.source)) continue
-        seen.add(t.source)
-        const up = (props.get(t.source) as { __version?: number } | undefined)?.__version
-        if (up !== undefined && t.source.version > up) { t.source.version = up; n++ }
-      } })
-    return n
-  }
-  /** Capacités WebGL utiles au diagnostic sur l’appareil réel. */
-  glInfo(): string {
-    try {
-      const gl = this.r.getContext() as WebGL2RenderingContext, x = gl.getExtension('WEBGL_debug_renderer_info')
-      return `${gl.getParameter(gl.VERSION)} · ${x ? gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)} · texture max ${this.r.capabilities.maxTextureSize} · anisotropie ${this.an}/${this.r.capabilities.getMaxAnisotropy()} · MSAA ${gl.getParameter(gl.SAMPLES)}×`
-    } catch { return 'WebGL : informations indisponibles' }
-  }
   /** charge une tuile, applique corrections d'albédo, AO cuite et ombres, précompile ses shaders puis l'ajoute. */
   async loadTile(t: TileInfo, lod = false) {
     const g = await tileLoader(this.circuit.sceneDir, this.cacheNamespace).loadAsync(this.circuit.sceneDir + (lod ? t.file.replace('.gltf', '_lod.gltf') : t.file))
@@ -518,7 +493,6 @@ export class Renderer {
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyWeathering(mt as THREE.MeshStandardMaterial) })
     root.name = 'tile_' + t.id + (lod ? '_lod' : '')
     root.updateMatrixWorld(true)
-    const resynced = this.syncSourceVersions(root); if (resynced) this.memLog('tuile ' + t.id + ' : ' + resynced + ' textures déjà au GPU (non renvoyées)')
     if (this.cams) { // streaming en jeu : shaders compilés et textures envoyées au GPU avant l'ajout (pas de saccade visible)
       await this.r.compileAsync(root, this.cams.cam, this.scene)
       const texs = new Set<THREE.Texture>()
@@ -850,20 +824,15 @@ export class Renderer {
     if (q.bloom) { this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.08, 0.15, 30.0); this.composer.addPass(this.bloom) }
     this.composer.addPass(new OutputPass())
   }
-  private rsKey = ''
-  resize(force = false) {
-    const w = innerWidth, h = innerHeight, pr = this.basePR() * this.scale
-    const key = w + 'x' + h + '@' + pr.toFixed(3)
-    if (!force && key === this.rsKey) return
-    this.rsKey = key
-    const cur = this.r.getSize(new THREE.Vector2())
-    if (Math.abs(this.r.getPixelRatio() - pr) > 1e-6) this.r.setPixelRatio(pr)
-    if (cur.x !== w || cur.y !== h) this.r.setSize(w, h, false)
+  resize() {
+    const w = innerWidth, h = innerHeight
+    this.r.setSize(w, h, false)
+    const pr = this.basePR() * this.scale
+    this.r.setPixelRatio(pr)
     if (this.cams) { this.cams.cam.aspect = w / h; this.cams.cam.updateProjectionMatrix() }
     if (this.composer) { this.composer.setPixelRatio(pr); this.composer.setSize(w, h) }
     if (this.gtao) this.gtao.setSize(Math.round(w * pr * this.q.gtaoScale), Math.round(h * pr * this.q.gtaoScale))
     if (this.fx) this.fx.setScale(h * pr)
-    this.carSpray?.setScale(h * pr)
     this.carSpray?.setScale(h * pr)
   }
   /** densité de pixels : natif plafonné par le budget de pixels du préréglage (1080p ou 2K) et par dprMax */
@@ -929,7 +898,6 @@ export class Renderer {
     await this.stopStreaming()
     this.disposed = true
     if (this.contextLostHandler) this.canvas.removeEventListener('webglcontextlost', this.contextLostHandler)
-    if (this.contextRestoredHandler) this.canvas.removeEventListener('webglcontextrestored', this.contextRestoredHandler)
     if (this.show.active) this.exitShowroom()
     else { this.studioEnv?.dispose(); this.studioEnv = null }
     this.releaseCarCache()

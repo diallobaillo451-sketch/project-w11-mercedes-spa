@@ -8,7 +8,6 @@
     "build": "vite build",
     "build:single": "vite build --mode single --outDir dist-single && node tools/inline-single.mjs",
     "test:physics": "node tests/physics.test.ts",
-    "test:perf": "node tests/perf-integration.test.mjs",
     "test:app": "node tests/app.mjs",
     "test:radio-scripts": "node tests/radio-scripts.test.mjs",
     "test:ai": "node tests/ai_difficulty.test.ts",
