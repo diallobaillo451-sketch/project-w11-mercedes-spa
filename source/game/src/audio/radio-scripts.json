@@ -60,7 +60,9 @@
       "On a le tour. Continue à ménager les pneus dans les phases de glisse.",
       "Tour enregistré. Pas besoin de changer ta façon de conduire pour l’instant.",
       "Bien. Un tour de plus dans les données, on garde le plan.",
-      "Reçu au muret. Reste propre et on s’occupe du suivi."
+      "Reçu au muret. Reste propre et on s’occupe du suivi.",
+      {"text":"Tour terminé, on a bien reçu les données. Garde ce rythme, on regarde les secteurs.","clip":"src/audio/radio-clips/lap_complete_a.m4a"},
+      {"text":"Bon tour. Les températures restent correctes, tu peux continuer comme ça.","clip":"src/audio/radio-clips/lap_complete_b.m4a"}
     ]},
     {"id":"lap_best","role":"engineer","priority":1,"style":"confident and upbeat","lines":[
       "Meilleur tour personnel. Très bon travail, continue comme ça.",
@@ -72,7 +74,9 @@
       "C’est ton meilleur chrono. Solide sur toute la distance.",
       "Meilleur tour personnel confirmé. Continue à être aussi précis.",
       "Excellent, tu viens d’améliorer ta référence personnelle.",
-      "Nouveau meilleur tour. Belle exécution, on reste concentrés."
+      "Nouveau meilleur tour. Belle exécution, on reste concentrés.",
+      {"text":"Meilleur tour personnel, excellent. C'était propre dans les deux derniers virages.","clip":"src/audio/radio-clips/lap_best_a.m4a"},
+      {"text":"Nouveau meilleur chrono. Très bonne sortie, reste concentré pour la suite.","clip":"src/audio/radio-clips/lap_best_b.m4a"}
     ]},
     {"id":"lap_improve","role":"engineer","priority":1,"style":"confident and upbeat","lines":[
       "Le rythme progresse. Continue à soigner les sorties de virage.",
@@ -108,7 +112,9 @@
       "Bonne performance. Continue à construire le tour.",
       "Secteur positif. Garde les pneus dans leur fenêtre.",
       "On est dans le bon rythme. Continue à exploiter la piste.",
-      "Très bon secteur, reste concentré jusqu’à la ligne."
+      "Très bon secteur, reste concentré jusqu’à la ligne.",
+      {"text":"Tu es en avance dans ce secteur. La trajectoire était très propre, continue.","clip":"src/audio/radio-clips/sector_fast_a.m4a"},
+      {"text":"Excellent rythme ici. Garde cette précision jusqu'à la ligne.","clip":"src/audio/radio-clips/sector_fast_b.m4a"}
     ]},
     {"id":"sector_loss","role":"engineer","priority":1,"style":"calm and concise","lines":[
       "On perd un peu de temps dans ce secteur. Soigne la sortie.",
@@ -120,7 +126,9 @@
       "Secteur en retrait. Concentre-toi sur la fluidité.",
       "On a perdu un peu ici. Continue, il reste de la marge ailleurs.",
       "Le rythme a baissé dans ce secteur. Protège les pneus.",
-      "Pas le meilleur passage. On regarde les données, reste concentré."
+      "Pas le meilleur passage. On regarde les données, reste concentré.",
+      {"text":"On perd du temps sur l'entrée, pas besoin de freiner plus tard. Soigne la sortie.","clip":"src/audio/radio-clips/sector_loss_a.m4a"},
+      {"text":"Quelques dixièmes perdus ici. Reste fluide et on reprendra sur la ligne droite.","clip":"src/audio/radio-clips/sector_loss_b.m4a"}
     ]},
     {"id":"lap_invalid","role":"engineer","priority":2,"style":"firm and concise","lines":[
       "Temps annulé pour limites de piste. Reste dans les lignes blanches.",
@@ -204,7 +212,9 @@
       "Rentre maintenant. Suis la voie des stands et évite les changements brusques.",
       "On est prêts pour l’arrêt. Garde le limiteur jusqu’à ta place.",
       "Box cette fois. Reste bien dans la voie et respecte la vitesse.",
-      "Prends l’entrée des stands proprement, limiteur activé."
+      "Prends l’entrée des stands proprement, limiteur activé.",
+      {"text":"Box, box, ce tour. Limiteur avant la ligne, l'équipe est prête.","clip":"src/audio/radio-clips/pit_entry_a.m4a"},
+      {"text":"Rentre aux stands à la fin de ce tour. Respecte la vitesse et vise ta marque.","clip":"src/audio/radio-clips/pit_entry_b.m4a"}
     ]},
     {"id":"pit_stop","role":"engineer","priority":1,"style":"confident and upbeat","lines":[
       "Arrêt terminé. C’était propre, tu peux repartir.",
@@ -228,7 +238,9 @@
       "Pneus froids en sortie. Freine plus tôt et remets les gaz progressivement.",
       "Garde la ligne blanche en tête et surveille les voitures qui arrivent.",
       "Sortie des stands confirmée. Reste prudent jusqu’à la température des pneus.",
-      "Rejoins la piste quand c’est sûr. Pas de mouvement brusque."
+      "Rejoins la piste quand c’est sûr. Pas de mouvement brusque.",
+      {"text":"Sortie des stands libre. Pneus froids, garde une marge au premier virage.","clip":"src/audio/radio-clips/pit_exit_a.m4a"},
+      {"text":"Tu peux rejoindre la piste. Surveille le trafic, les gommes ne sont pas prêtes.","clip":"src/audio/radio-clips/pit_exit_b.m4a"}
     ]},
     {"id":"pit_speed","role":"engineer","priority":2,"style":"urgent but controlled","lines":[
       "Trop vite dans les stands. Active le limiteur immédiatement.",
@@ -252,7 +264,9 @@
       "Température élevée sur les gommes. Limite les mouvements brusques.",
       "Préserve les pneus, ils sont très chauds. Reste fluide.",
       "On a besoin de ménager les gommes. Évite de glisser sur l’accélération.",
-      "Les pneus sont chauds. Laisse-les se stabiliser avant d’attaquer."
+      "Les pneus sont chauds. Laisse-les se stabiliser avant d’attaquer.",
+      {"text":"Les pneus avant chauffent trop. Réduis un peu le sous-virage et évite de glisser.","clip":"src/audio/radio-clips/tyre_hot_a.m4a"},
+      {"text":"Températures hautes sur les gommes. Protège-les dans les prochains virages.","clip":"src/audio/radio-clips/tyre_hot_b.m4a"}
     ]},
     {"id":"tyre_cold","role":"engineer","priority":1,"style":"calm and concise","lines":[
       "Les pneus sont encore froids. Monte progressivement en rythme.",
@@ -264,7 +278,9 @@
       "L’adhérence va revenir. Ne force pas tant que les pneus sont froids.",
       "Température insuffisante. Soigne les freinages et remets les gaz sans patiner.",
       "Les pneus sont froids. Reste sur la trajectoire et évite les vibreurs agressifs.",
-      "Laisse les pneus monter en température avant de pousser."
+      "Laisse les pneus monter en température avant de pousser.",
+      {"text":"Les pneus manquent encore de température. Charge-les progressivement au freinage.","clip":"src/audio/radio-clips/tyre_cold_a.m4a"},
+      {"text":"Adhérence limitée pour l'instant. Chauffe les pneus sans mouvements brusques.","clip":"src/audio/radio-clips/tyre_cold_b.m4a"}
     ]},
     {"id":"brake_hot","role":"engineer","priority":1,"style":"calm and concise","lines":[
       "Les freins chauffent beaucoup. Évite de rester dessus inutilement.",
@@ -288,7 +304,9 @@
       "Énergie limitée. Préserve l’ERS jusqu’à la prochaine opportunité.",
       "La charge descend. N’utilise le déploiement maximal que si nécessaire.",
       "Batterie basse, pense à recharger sur le tour suivant.",
-      "On surveille l’énergie. Réduis le déploiement et reconstruis la charge."
+      "On surveille l’énergie. Réduis le déploiement et reconstruis la charge.",
+      {"text":"Charge batterie basse. Passe en récupération quand tu le peux, garde l'énergie pour la ligne droite.","clip":"src/audio/radio-clips/ers_low_a.m4a"},
+      {"text":"On arrive en bas de la charge. Économise l'ERS et relance au prochain tour.","clip":"src/audio/radio-clips/ers_low_b.m4a"}
     ]},
     {"id":"wheel_lock","role":"engineer","priority":1,"style":"calm and concise","lines":[
       "Blocage de roue détecté. Relâche un peu la pression au freinage.",
@@ -396,7 +414,9 @@
       "Tu as le damier. Termine le tour sans forcer.",
       "Séance terminée. Reste prudent jusqu’à l’entrée des stands.",
       "C’est terminé. Rentre au garage, on analysera les données.",
-      "Damier reçu. Ramène la voiture sans prendre de risque."
+      "Damier reçu. Ramène la voiture sans prendre de risque.",
+      {"text":"Drapeau à damier. Rentre calmement, on fera le débrief au garage.","clip":"src/audio/radio-clips/finish_a.m4a"},
+      {"text":"C'est terminé, belle séance. Ramène la voiture sans forcer.","clip":"src/audio/radio-clips/finish_b.m4a"}
     ]},
     {"id":"driver_call","role":"driver","priority":1,"style":"calm and direct","lines":[
       "Ingénieur, tu me reçois ? J’ai besoin d’un point sur la voiture.",
