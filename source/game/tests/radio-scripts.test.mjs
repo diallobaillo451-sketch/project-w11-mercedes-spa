@@ -10,15 +10,18 @@ const audio = fs.readFileSync(path.join(game, 'public/radio/scriptbank.bin'))
 const authored = manifest.categories.flatMap(c => c.lines)
 const lines = authored.map(entry => typeof entry === 'string' ? entry : entry.text)
 const generated = authored.filter(entry => typeof entry !== 'string')
-assert.equal(manifest.categories.length, 35, '35 radio situations expected')
-assert.equal(lines.length, 370, '350 original plus 20 additional radio lines expected')
-assert.equal(generated.length, 20, '20 generated clips expected')
+assert.equal(manifest.categories.length, 94, '94 radio situations expected')
+assert.equal(lines.length, 720, '350 original, 20 published, and 350 new radio lines expected')
+assert.equal(authored.filter(entry => typeof entry === 'string').length, 350, 'the 350 original lines remain legacy entries')
+assert.equal(generated.length, 370, '20 published plus 350 new generated clips expected')
 assert.equal(new Set(lines).size, lines.length, 'every radio line should be unique')
 for (const entry of generated) {
   assert.ok(entry.clip, `generated clip path missing for ${entry.text}`)
   assert.ok(fs.existsSync(path.resolve(game, entry.clip)), `missing generated source clip ${entry.clip}`)
 }
 assert.equal(Object.keys(index.messages).length, manifest.categories.length, 'all categories need a packed message')
+for (let points = 0; points <= 26; points++) assert.ok(index.messages[`script_career_points_${points}`], `missing exact career-points clip for ${points}`)
+for (const id of ['aut','hun','gbr','esp','bel','ita','eif','emi','bhr','mel','chn','bra','sgp','mys']) assert.ok(index.messages[`script_next_round_${id}`], `missing next-round clip for ${id}`)
 let nextOffset = 0, count = 0
 for (const category of manifest.categories) {
   const id = `script_${category.id}`, msg = index.messages[id]
@@ -38,6 +41,6 @@ for (const category of manifest.categories) {
     count++
   })
 }
-assert.equal(count, 370)
+assert.equal(count, 720)
 assert.equal(nextOffset, audio.length, 'all bytes in the script bank must be referenced')
 console.log(`radio scripts OK: ${manifest.categories.length} situations, ${count} voice clips, ${audio.length} bytes`)

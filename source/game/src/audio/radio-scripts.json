@@ -441,6 +441,1878 @@
       "Compris, je garde le rythme.",
       "D’accord, merci pour l’info.",
       "Reçu, je reste concentré."
-    ]}
+    ]},
+    {
+      "id": "bilan_de_course",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Course propre, rythme solide jusqu’à l’arrivée.",
+          "clip": "src/audio/radio-clips/generated/clip_000.m4a"
+        },
+        {
+          "text": "La voiture est restée régulière sur toute la distance.",
+          "clip": "src/audio/radio-clips/generated/clip_001.m4a"
+        },
+        {
+          "text": "Nous avons bien maîtrisé l’usure aujourd’hui.",
+          "clip": "src/audio/radio-clips/generated/clip_002.m4a"
+        },
+        {
+          "text": "Le rythme final confirme le potentiel du package.",
+          "clip": "src/audio/radio-clips/generated/clip_003.m4a"
+        },
+        {
+          "text": "C’est un résultat solide au vu du week-end.",
+          "clip": "src/audio/radio-clips/generated/clip_004.m4a"
+        },
+        {
+          "text": "Nous repartons avec des éléments positifs.",
+          "clip": "src/audio/radio-clips/generated/clip_005.m4a"
+        },
+        {
+          "text": "La course a été plus disputée que prévu.",
+          "clip": "src/audio/radio-clips/generated/clip_006.m4a"
+        },
+        {
+          "text": "Nous avons gardé le contrôle dans les moments clés.",
+          "clip": "src/audio/radio-clips/generated/clip_007.m4a"
+        },
+        {
+          "text": "La performance globale est encourageante.",
+          "clip": "src/audio/radio-clips/generated/clip_008.m4a"
+        },
+        {
+          "text": "Nous avons payé un peu le manque de rythme initial.",
+          "clip": "src/audio/radio-clips/generated/clip_009.m4a"
+        },
+        {
+          "text": "La fin de course était nettement meilleure.",
+          "clip": "src/audio/radio-clips/generated/clip_010.m4a"
+        },
+        {
+          "text": "L’équilibre est resté constant malgré la pression.",
+          "clip": "src/audio/radio-clips/generated/clip_011.m4a"
+        },
+        {
+          "text": "Le résultat ne reflète pas totalement notre rythme.",
+          "clip": "src/audio/radio-clips/generated/clip_012.m4a"
+        },
+        {
+          "text": "Nous avons exécuté une course propre et disciplinée.",
+          "clip": "src/audio/radio-clips/generated/clip_013.m4a"
+        },
+        {
+          "text": "Le rythme était compétitif dans le trafic.",
+          "clip": "src/audio/radio-clips/generated/clip_014.m4a"
+        },
+        {
+          "text": "Nous avons limité les pertes dans les phases difficiles.",
+          "clip": "src/audio/radio-clips/generated/clip_015.m4a"
+        },
+        {
+          "text": "La voiture a bien répondu sur la durée.",
+          "clip": "src/audio/radio-clips/generated/clip_016.m4a"
+        },
+        {
+          "text": "Le bilan est mitigé, mais la base est saine.",
+          "clip": "src/audio/radio-clips/generated/clip_017.m4a"
+        },
+        {
+          "text": "Nous pouvons être satisfaits du travail accompli.",
+          "clip": "src/audio/radio-clips/generated/clip_018.m4a"
+        }
+      ]
+    },
+    {
+      "id": "progression_au_championnat",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons des points importants pour le championnat.",
+          "clip": "src/audio/radio-clips/generated/clip_019.m4a"
+        },
+        {
+          "text": "Notre total progresse après cette arrivée.",
+          "clip": "src/audio/radio-clips/generated/clip_020.m4a"
+        },
+        {
+          "text": "Nous réduisons l’écart au classement général.",
+          "clip": "src/audio/radio-clips/generated/clip_021.m4a"
+        },
+        {
+          "text": "La position du pilote reste bien engagée.",
+          "clip": "src/audio/radio-clips/generated/clip_022.m4a"
+        },
+        {
+          "text": "Le classement constructeur évolue dans le bon sens.",
+          "clip": "src/audio/radio-clips/generated/clip_023.m4a"
+        },
+        {
+          "text": "Chaque point compte dans cette bataille.",
+          "clip": "src/audio/radio-clips/generated/clip_024.m4a"
+        },
+        {
+          "text": "Nous revenons au contact du groupe devant.",
+          "clip": "src/audio/radio-clips/generated/clip_025.m4a"
+        },
+        {
+          "text": "L’écart avec nos rivaux se resserre.",
+          "clip": "src/audio/radio-clips/generated/clip_026.m4a"
+        },
+        {
+          "text": "Cette récolte renforce notre position au championnat.",
+          "clip": "src/audio/radio-clips/generated/clip_027.m4a"
+        },
+        {
+          "text": "Nous consolidons notre place au classement.",
+          "clip": "src/audio/radio-clips/generated/clip_028.m4a"
+        },
+        {
+          "text": "Le résultat maintient nos objectifs à portée.",
+          "clip": "src/audio/radio-clips/generated/clip_029.m4a"
+        },
+        {
+          "text": "Nous sortons renforcés dans la lutte aux points.",
+          "clip": "src/audio/radio-clips/generated/clip_030.m4a"
+        },
+        {
+          "text": "La progression est visible depuis les dernières courses.",
+          "clip": "src/audio/radio-clips/generated/clip_031.m4a"
+        },
+        {
+          "text": "Notre constance commence à payer au championnat.",
+          "clip": "src/audio/radio-clips/generated/clip_032.m4a"
+        },
+        {
+          "text": "Nous avons repris du terrain sur nos adversaires.",
+          "clip": "src/audio/radio-clips/generated/clip_033.m4a"
+        },
+        {
+          "text": "Le classement reste ouvert après cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_034.m4a"
+        },
+        {
+          "text": "Nous gardons une trajectoire positive au championnat.",
+          "clip": "src/audio/radio-clips/generated/clip_035.m4a"
+        },
+        {
+          "text": "Cette arrivée apporte une contribution utile à l’équipe.",
+          "clip": "src/audio/radio-clips/generated/clip_036.m4a"
+        },
+        {
+          "text": "Nous sommes toujours dans la lutte pour les positions importantes.",
+          "clip": "src/audio/radio-clips/generated/clip_037.m4a"
+        }
+      ]
+    },
+    {
+      "id": "bataille_pour_les_points",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "La bataille était très serrée du début à la fin.",
+          "clip": "src/audio/radio-clips/generated/clip_038.m4a"
+        },
+        {
+          "text": "Nous étions au coude à coude avec nos rivaux.",
+          "clip": "src/audio/radio-clips/generated/clip_039.m4a"
+        },
+        {
+          "text": "Chaque tour demandait une concentration maximale.",
+          "clip": "src/audio/radio-clips/generated/clip_040.m4a"
+        },
+        {
+          "text": "La moindre perte de temps changeait la situation.",
+          "clip": "src/audio/radio-clips/generated/clip_041.m4a"
+        },
+        {
+          "text": "Nous avons défendu notre position avec constance.",
+          "clip": "src/audio/radio-clips/generated/clip_042.m4a"
+        },
+        {
+          "text": "Le groupe est resté compact pendant toute la course.",
+          "clip": "src/audio/radio-clips/generated/clip_043.m4a"
+        },
+        {
+          "text": "La pression était forte, mais le rythme a tenu.",
+          "clip": "src/audio/radio-clips/generated/clip_044.m4a"
+        },
+        {
+          "text": "Nous avons gagné la bataille dans les derniers tours.",
+          "clip": "src/audio/radio-clips/generated/clip_045.m4a"
+        },
+        {
+          "text": "Les écarts étaient minuscules entre les voitures.",
+          "clip": "src/audio/radio-clips/generated/clip_046.m4a"
+        },
+        {
+          "text": "Il fallait rester précis à chaque passage.",
+          "clip": "src/audio/radio-clips/generated/clip_047.m4a"
+        },
+        {
+          "text": "Nous avons conservé notre sang-froid dans le trafic.",
+          "clip": "src/audio/radio-clips/generated/clip_048.m4a"
+        },
+        {
+          "text": "La lutte pour les points reste complètement ouverte.",
+          "clip": "src/audio/radio-clips/generated/clip_049.m4a"
+        },
+        {
+          "text": "Nos rivaux étaient très proches en performance.",
+          "clip": "src/audio/radio-clips/generated/clip_050.m4a"
+        },
+        {
+          "text": "Nous avons repris l’avantage dans la phase finale.",
+          "clip": "src/audio/radio-clips/generated/clip_051.m4a"
+        },
+        {
+          "text": "La course s’est jouée sur les détails.",
+          "clip": "src/audio/radio-clips/generated/clip_052.m4a"
+        },
+        {
+          "text": "Nous avons résisté malgré une forte pression.",
+          "clip": "src/audio/radio-clips/generated/clip_053.m4a"
+        },
+        {
+          "text": "Le duel a été intense, mais toujours maîtrisé.",
+          "clip": "src/audio/radio-clips/generated/clip_054.m4a"
+        },
+        {
+          "text": "Nous restons au contact après cette bataille.",
+          "clip": "src/audio/radio-clips/generated/clip_055.m4a"
+        },
+        {
+          "text": "La marge était faible, le résultat est précieux.",
+          "clip": "src/audio/radio-clips/generated/clip_056.m4a"
+        }
+      ]
+    },
+    {
+      "id": "encouragement_et_deception",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "C’est frustrant, le potentiel était clairement meilleur.",
+          "clip": "src/audio/radio-clips/generated/clip_057.m4a"
+        },
+        {
+          "text": "Le résultat est décevant après un tel rythme.",
+          "clip": "src/audio/radio-clips/generated/clip_058.m4a"
+        },
+        {
+          "text": "Nous avons perdu une belle occasion de marquer davantage.",
+          "clip": "src/audio/radio-clips/generated/clip_059.m4a"
+        },
+        {
+          "text": "La performance reste encourageante malgré le classement.",
+          "clip": "src/audio/radio-clips/generated/clip_060.m4a"
+        },
+        {
+          "text": "Il y a beaucoup de positif à retenir.",
+          "clip": "src/audio/radio-clips/generated/clip_061.m4a"
+        },
+        {
+          "text": "Nous avons montré une vraie progression ce week-end.",
+          "clip": "src/audio/radio-clips/generated/clip_062.m4a"
+        },
+        {
+          "text": "La base est prometteuse pour la suite.",
+          "clip": "src/audio/radio-clips/generated/clip_063.m4a"
+        },
+        {
+          "text": "Le résultat fait mal, mais la tendance reste bonne.",
+          "clip": "src/audio/radio-clips/generated/clip_064.m4a"
+        },
+        {
+          "text": "Nous avons franchi un cap en performance.",
+          "clip": "src/audio/radio-clips/generated/clip_065.m4a"
+        },
+        {
+          "text": "La course confirme que nous avançons dans la bonne direction.",
+          "clip": "src/audio/radio-clips/generated/clip_066.m4a"
+        },
+        {
+          "text": "Nous devons accepter ce résultat et repartir plus forts.",
+          "clip": "src/audio/radio-clips/generated/clip_067.m4a"
+        },
+        {
+          "text": "La déception est réelle, mais le travail porte ses fruits.",
+          "clip": "src/audio/radio-clips/generated/clip_068.m4a"
+        },
+        {
+          "text": "Nous avons livré une réponse solide après les difficultés.",
+          "clip": "src/audio/radio-clips/generated/clip_069.m4a"
+        },
+        {
+          "text": "Le classement est sévère par rapport à notre prestation.",
+          "clip": "src/audio/radio-clips/generated/clip_070.m4a"
+        },
+        {
+          "text": "La vitesse affichée est une vraie source de confiance.",
+          "clip": "src/audio/radio-clips/generated/clip_071.m4a"
+        },
+        {
+          "text": "Nous avons les signes d’un retour durable aux avant-postes.",
+          "clip": "src/audio/radio-clips/generated/clip_072.m4a"
+        },
+        {
+          "text": "Ce résultat ne doit pas masquer les progrès réalisés.",
+          "clip": "src/audio/radio-clips/generated/clip_073.m4a"
+        },
+        {
+          "text": "Il reste du travail, mais la dynamique est positive.",
+          "clip": "src/audio/radio-clips/generated/clip_074.m4a"
+        },
+        {
+          "text": "Nous pouvons construire sur cette performance.",
+          "clip": "src/audio/radio-clips/generated/clip_075.m4a"
+        },
+        {
+          "text": "La prochaine étape sera de convertir ce rythme en résultat.",
+          "clip": "src/audio/radio-clips/generated/clip_076.m4a"
+        }
+      ]
+    },
+    {
+      "id": "questions_championnat_pilote",
+      "role": "driver",
+      "priority": 1,
+      "style": "calm and direct",
+      "lines": [
+        {
+          "text": "Où en sommes-nous au championnat ?",
+          "clip": "src/audio/radio-clips/generated/clip_077.m4a"
+        },
+        {
+          "text": "Quel est mon classement actuel ?",
+          "clip": "src/audio/radio-clips/generated/clip_078.m4a"
+        },
+        {
+          "text": "Combien de points me séparent du leader ?",
+          "clip": "src/audio/radio-clips/generated/clip_079.m4a"
+        },
+        {
+          "text": "L’écart avec les poursuivants évolue-t-il ?",
+          "clip": "src/audio/radio-clips/generated/clip_080.m4a"
+        },
+        {
+          "text": "Cette course change-t-elle notre position ?",
+          "clip": "src/audio/radio-clips/generated/clip_081.m4a"
+        },
+        {
+          "text": "Quels rivaux dois-je surveiller ?",
+          "clip": "src/audio/radio-clips/generated/clip_082.m4a"
+        },
+        {
+          "text": "Le classement reste-t-il ouvert ?",
+          "clip": "src/audio/radio-clips/generated/clip_083.m4a"
+        },
+        {
+          "text": "Ai-je perdu du terrain récemment ?",
+          "clip": "src/audio/radio-clips/generated/clip_084.m4a"
+        },
+        {
+          "text": "Notre rythme suffit-il pour rester dans la course au titre ?",
+          "clip": "src/audio/radio-clips/generated/clip_085.m4a"
+        },
+        {
+          "text": "La prochaine manche sera-t-elle décisive ?",
+          "clip": "src/audio/radio-clips/generated/clip_086.m4a"
+        },
+        {
+          "text": "Quel objectif réaliste visons-nous au championnat ?",
+          "clip": "src/audio/radio-clips/generated/clip_087.m4a"
+        },
+        {
+          "text": "Peut-on encore combler l’écart ?",
+          "clip": "src/audio/radio-clips/generated/clip_088.m4a"
+        }
+      ]
+    },
+    {
+      "id": "questions_prochaine_manche_pilote",
+      "role": "driver",
+      "priority": 1,
+      "style": "calm and direct",
+      "lines": [
+        {
+          "text": "Que savons-nous de la prochaine manche ?",
+          "clip": "src/audio/radio-clips/generated/clip_089.m4a"
+        },
+        {
+          "text": "Quel sera le principal défi là-bas ?",
+          "clip": "src/audio/radio-clips/generated/clip_090.m4a"
+        },
+        {
+          "text": "La prochaine piste favorisera-t-elle notre voiture ?",
+          "clip": "src/audio/radio-clips/generated/clip_091.m4a"
+        },
+        {
+          "text": "Devons-nous préparer un réglage différent ?",
+          "clip": "src/audio/radio-clips/generated/clip_092.m4a"
+        },
+        {
+          "text": "Quelle sera notre priorité pour la prochaine course ?",
+          "clip": "src/audio/radio-clips/generated/clip_093.m4a"
+        },
+        {
+          "text": "Le rythme attendu sera-t-il comparable ici ?",
+          "clip": "src/audio/radio-clips/generated/clip_094.m4a"
+        },
+        {
+          "text": "Les pneus seront-ils plus difficiles à gérer ?",
+          "clip": "src/audio/radio-clips/generated/clip_095.m4a"
+        },
+        {
+          "text": "Faut-il travailler davantage les longs relais ?",
+          "clip": "src/audio/radio-clips/generated/clip_096.m4a"
+        },
+        {
+          "text": "Avons-nous des données utiles pour la suite ?",
+          "clip": "src/audio/radio-clips/generated/clip_097.m4a"
+        },
+        {
+          "text": "La météo pourrait-elle changer le plan ?",
+          "clip": "src/audio/radio-clips/generated/clip_098.m4a"
+        },
+        {
+          "text": "Quel domaine doit progresser avant la prochaine manche ?",
+          "clip": "src/audio/radio-clips/generated/clip_099.m4a"
+        },
+        {
+          "text": "Peut-on préparer une meilleure approche dès maintenant ?",
+          "clip": "src/audio/radio-clips/generated/clip_100.m4a"
+        }
+      ]
+    },
+    {
+      "id": "questions_pneus_reglages_plan_pilote",
+      "role": "driver",
+      "priority": 1,
+      "style": "calm and direct",
+      "lines": [
+        {
+          "text": "Comment se comportent les pneus ?",
+          "clip": "src/audio/radio-clips/generated/clip_101.m4a"
+        },
+        {
+          "text": "Le train avant tient-il encore ?",
+          "clip": "src/audio/radio-clips/generated/clip_102.m4a"
+        },
+        {
+          "text": "Puis-je attaquer davantage dans les virages ?",
+          "clip": "src/audio/radio-clips/generated/clip_103.m4a"
+        },
+        {
+          "text": "Le train arrière glisse-t-il trop ?",
+          "clip": "src/audio/radio-clips/generated/clip_104.m4a"
+        },
+        {
+          "text": "Quel réglage manque de stabilité ?",
+          "clip": "src/audio/radio-clips/generated/clip_105.m4a"
+        },
+        {
+          "text": "Dois-je modifier mon approche des freinages ?",
+          "clip": "src/audio/radio-clips/generated/clip_106.m4a"
+        },
+        {
+          "text": "La dégradation reste-t-elle sous contrôle ?",
+          "clip": "src/audio/radio-clips/generated/clip_107.m4a"
+        },
+        {
+          "text": "Quel pneu offre le meilleur compromis ?",
+          "clip": "src/audio/radio-clips/generated/clip_108.m4a"
+        },
+        {
+          "text": "Le rythme est-il meilleur sur les longs relais ?",
+          "clip": "src/audio/radio-clips/generated/clip_109.m4a"
+        },
+        {
+          "text": "Faut-il préserver davantage la traction ?",
+          "clip": "src/audio/radio-clips/generated/clip_110.m4a"
+        },
+        {
+          "text": "Quelle est la priorité immédiate ?",
+          "clip": "src/audio/radio-clips/generated/clip_111.m4a"
+        }
+      ]
+    },
+    {
+      "id": "reponses_championnat_ingenieur",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Je consulte le classement actuel.",
+          "clip": "src/audio/radio-clips/generated/clip_112.m4a"
+        },
+        {
+          "text": "Les points sont en cours de mise à jour.",
+          "clip": "src/audio/radio-clips/generated/clip_113.m4a"
+        },
+        {
+          "text": "Je vérifie l’écart dès que l’information remonte.",
+          "clip": "src/audio/radio-clips/generated/clip_114.m4a"
+        },
+        {
+          "text": "Le tableau reste ouvert pour nous.",
+          "clip": "src/audio/radio-clips/generated/clip_115.m4a"
+        },
+        {
+          "text": "Nous suivons les rivaux au fil de la course.",
+          "clip": "src/audio/radio-clips/generated/clip_116.m4a"
+        },
+        {
+          "text": "Cette manche peut encore modifier la hiérarchie.",
+          "clip": "src/audio/radio-clips/generated/clip_117.m4a"
+        },
+        {
+          "text": "Je te donne la tendance dès qu’elle est confirmée.",
+          "clip": "src/audio/radio-clips/generated/clip_118.m4a"
+        },
+        {
+          "text": "Le classement provisoire ne suffit pas encore.",
+          "clip": "src/audio/radio-clips/generated/clip_119.m4a"
+        },
+        {
+          "text": "Notre objectif reste de marquer régulièrement.",
+          "clip": "src/audio/radio-clips/generated/clip_120.m4a"
+        },
+        {
+          "text": "La prochaine manche pèsera dans l’analyse.",
+          "clip": "src/audio/radio-clips/generated/clip_121.m4a"
+        },
+        {
+          "text": "Nous comparerons les écarts après l’arrivée.",
+          "clip": "src/audio/radio-clips/generated/clip_122.m4a"
+        },
+        {
+          "text": "Je ne veux pas spéculer sans données fiables.",
+          "clip": "src/audio/radio-clips/generated/clip_123.m4a"
+        },
+        {
+          "text": "Le rythme actuel nous maintient dans la lutte.",
+          "clip": "src/audio/radio-clips/generated/clip_124.m4a"
+        },
+        {
+          "text": "Nous avons encore des occasions de revenir.",
+          "clip": "src/audio/radio-clips/generated/clip_125.m4a"
+        },
+        {
+          "text": "La situation dépendra aussi des prochaines manches.",
+          "clip": "src/audio/radio-clips/generated/clip_126.m4a"
+        },
+        {
+          "text": "Je surveille les points et les écarts.",
+          "clip": "src/audio/radio-clips/generated/clip_127.m4a"
+        },
+        {
+          "text": "Aucun résultat définitif n’est disponible pour l’instant.",
+          "clip": "src/audio/radio-clips/generated/clip_128.m4a"
+        },
+        {
+          "text": "Nous ajusterons l’objectif avec les données complètes.",
+          "clip": "src/audio/radio-clips/generated/clip_129.m4a"
+        },
+        {
+          "text": "La tendance devient plus claire à chaque relais.",
+          "clip": "src/audio/radio-clips/generated/clip_130.m4a"
+        },
+        {
+          "text": "Je te confirme la position dès réception.",
+          "clip": "src/audio/radio-clips/generated/clip_131.m4a"
+        },
+        {
+          "text": "Concentrons-nous sur les points encore accessibles.",
+          "clip": "src/audio/radio-clips/generated/clip_132.m4a"
+        }
+      ]
+    },
+    {
+      "id": "reponses_pneus_reglages_plan_ingenieur",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Les pneus restent dans leur fenêtre.",
+          "clip": "src/audio/radio-clips/generated/clip_133.m4a"
+        },
+        {
+          "text": "La dégradation progresse mais demeure lisible.",
+          "clip": "src/audio/radio-clips/generated/clip_134.m4a"
+        },
+        {
+          "text": "Le train avant manque légèrement de mordant.",
+          "clip": "src/audio/radio-clips/generated/clip_135.m4a"
+        },
+        {
+          "text": "La traction est correcte en sortie.",
+          "clip": "src/audio/radio-clips/generated/clip_136.m4a"
+        },
+        {
+          "text": "Garde une mise en température progressive.",
+          "clip": "src/audio/radio-clips/generated/clip_137.m4a"
+        },
+        {
+          "text": "Tu peux attaquer sans dépasser la limite de glisse.",
+          "clip": "src/audio/radio-clips/generated/clip_138.m4a"
+        },
+        {
+          "text": "Le rythme de fond est plus convaincant.",
+          "clip": "src/audio/radio-clips/generated/clip_139.m4a"
+        },
+        {
+          "text": "Nous comparons les réglages avec le relais précédent.",
+          "clip": "src/audio/radio-clips/generated/clip_140.m4a"
+        },
+        {
+          "text": "Le compromis actuel favorise la stabilité.",
+          "clip": "src/audio/radio-clips/generated/clip_141.m4a"
+        },
+        {
+          "text": "Un peu plus de soin à la remise des gaz.",
+          "clip": "src/audio/radio-clips/generated/clip_142.m4a"
+        },
+        {
+          "text": "Les températures restent sous surveillance.",
+          "clip": "src/audio/radio-clips/generated/clip_143.m4a"
+        },
+        {
+          "text": "Le pneu le plus constant semble préférable.",
+          "clip": "src/audio/radio-clips/generated/clip_144.m4a"
+        },
+        {
+          "text": "Je confirme la tendance après quelques tours propres.",
+          "clip": "src/audio/radio-clips/generated/clip_145.m4a"
+        },
+        {
+          "text": "Le plan reste ouvert selon l’évolution des pneus.",
+          "clip": "src/audio/radio-clips/generated/clip_146.m4a"
+        },
+        {
+          "text": "Nous ne déclenchons aucune décision automatique.",
+          "clip": "src/audio/radio-clips/generated/clip_147.m4a"
+        },
+        {
+          "text": "Je te signalerai seulement les options disponibles.",
+          "clip": "src/audio/radio-clips/generated/clip_148.m4a"
+        },
+        {
+          "text": "Conserve les pneus dans les virages rapides.",
+          "clip": "src/audio/radio-clips/generated/clip_149.m4a"
+        },
+        {
+          "text": "Le réglage actuel protège mieux l’arrière.",
+          "clip": "src/audio/radio-clips/generated/clip_150.m4a"
+        },
+        {
+          "text": "Nous pouvons étudier un ajustement au prochain passage.",
+          "clip": "src/audio/radio-clips/generated/clip_151.m4a"
+        },
+        {
+          "text": "La priorité est de garder un rythme régulier.",
+          "clip": "src/audio/radio-clips/generated/clip_152.m4a"
+        },
+        {
+          "text": "Je te laisse choisir le niveau d’attaque en piste.",
+          "clip": "src/audio/radio-clips/generated/clip_153.m4a"
+        }
+      ]
+    },
+    {
+      "id": "race_strategy",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "La stratégie reste ouverte.",
+          "clip": "src/audio/radio-clips/generated/clip_154.m4a"
+        },
+        {
+          "text": "Tu peux maintenir ce rythme.",
+          "clip": "src/audio/radio-clips/generated/clip_155.m4a"
+        },
+        {
+          "text": "On surveille l’écart devant.",
+          "clip": "src/audio/radio-clips/generated/clip_156.m4a"
+        },
+        {
+          "text": "La marge reste exploitable.",
+          "clip": "src/audio/radio-clips/generated/clip_157.m4a"
+        },
+        {
+          "text": "Une option se présente.",
+          "clip": "src/audio/radio-clips/generated/clip_158.m4a"
+        },
+        {
+          "text": "Tu gardes le choix du moment.",
+          "clip": "src/audio/radio-clips/generated/clip_159.m4a"
+        },
+        {
+          "text": "Le rythme peut évoluer.",
+          "clip": "src/audio/radio-clips/generated/clip_160.m4a"
+        },
+        {
+          "text": "On privilégie la flexibilité.",
+          "clip": "src/audio/radio-clips/generated/clip_161.m4a"
+        },
+        {
+          "text": "La pression est mesurée.",
+          "clip": "src/audio/radio-clips/generated/clip_162.m4a"
+        },
+        {
+          "text": "Tu peux préserver tes pneus.",
+          "clip": "src/audio/radio-clips/generated/clip_163.m4a"
+        },
+        {
+          "text": "L’undercut reste une possibilité.",
+          "clip": "src/audio/radio-clips/generated/clip_164.m4a"
+        },
+        {
+          "text": "On attend encore des informations.",
+          "clip": "src/audio/radio-clips/generated/clip_165.m4a"
+        },
+        {
+          "text": "L’écart offre plusieurs options.",
+          "clip": "src/audio/radio-clips/generated/clip_166.m4a"
+        },
+        {
+          "text": "Tu peux gérer sans précipitation.",
+          "clip": "src/audio/radio-clips/generated/clip_167.m4a"
+        },
+        {
+          "text": "La course se construit progressivement.",
+          "clip": "src/audio/radio-clips/generated/clip_168.m4a"
+        },
+        {
+          "text": "On adapte le plan à la situation.",
+          "clip": "src/audio/radio-clips/generated/clip_169.m4a"
+        },
+        {
+          "text": "Le choix reste entre tes mains.",
+          "clip": "src/audio/radio-clips/generated/clip_170.m4a"
+        },
+        {
+          "text": "La fenêtre stratégique est ouverte.",
+          "clip": "src/audio/radio-clips/generated/clip_171.m4a"
+        },
+        {
+          "text": "On garde le bilan en tête.",
+          "clip": "src/audio/radio-clips/generated/clip_172.m4a"
+        }
+      ]
+    },
+    {
+      "id": "gaps_overtakes_defense",
+      "role": "engineer",
+      "priority": 2,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "L’écart se réduit proprement.",
+          "clip": "src/audio/radio-clips/generated/clip_173.m4a"
+        },
+        {
+          "text": "La voiture devant est accessible.",
+          "clip": "src/audio/radio-clips/generated/clip_174.m4a"
+        },
+        {
+          "text": "Tu peux préparer une attaque sûre.",
+          "clip": "src/audio/radio-clips/generated/clip_175.m4a"
+        },
+        {
+          "text": "La sortie sera déterminante.",
+          "clip": "src/audio/radio-clips/generated/clip_176.m4a"
+        },
+        {
+          "text": "Reste dans une marge confortable.",
+          "clip": "src/audio/radio-clips/generated/clip_177.m4a"
+        },
+        {
+          "text": "La défense peut rester régulière.",
+          "clip": "src/audio/radio-clips/generated/clip_178.m4a"
+        },
+        {
+          "text": "Tu peux couvrir sans fermer brutalement.",
+          "clip": "src/audio/radio-clips/generated/clip_179.m4a"
+        },
+        {
+          "text": "Laisse de l’espace si nécessaire.",
+          "clip": "src/audio/radio-clips/generated/clip_180.m4a"
+        },
+        {
+          "text": "Le dépassement n’est pas garanti.",
+          "clip": "src/audio/radio-clips/generated/clip_181.m4a"
+        },
+        {
+          "text": "Évalue la situation avant d’insister.",
+          "clip": "src/audio/radio-clips/generated/clip_182.m4a"
+        },
+        {
+          "text": "La trajectoire reste suffisamment ouverte.",
+          "clip": "src/audio/radio-clips/generated/clip_183.m4a"
+        },
+        {
+          "text": "Tu peux attendre une meilleure occasion.",
+          "clip": "src/audio/radio-clips/generated/clip_184.m4a"
+        },
+        {
+          "text": "L’écart derrière augmente légèrement.",
+          "clip": "src/audio/radio-clips/generated/clip_185.m4a"
+        },
+        {
+          "text": "La voiture suivante approche.",
+          "clip": "src/audio/radio-clips/generated/clip_186.m4a"
+        },
+        {
+          "text": "Une défense propre suffit ici.",
+          "clip": "src/audio/radio-clips/generated/clip_187.m4a"
+        },
+        {
+          "text": "Garde la priorité à la stabilité.",
+          "clip": "src/audio/radio-clips/generated/clip_188.m4a"
+        },
+        {
+          "text": "Le duel reste sous contrôle.",
+          "clip": "src/audio/radio-clips/generated/clip_189.m4a"
+        },
+        {
+          "text": "Tu peux reprendre ton rythme.",
+          "clip": "src/audio/radio-clips/generated/clip_190.m4a"
+        },
+        {
+          "text": "Évite tout risque inutile.",
+          "clip": "src/audio/radio-clips/generated/clip_191.m4a"
+        }
+      ]
+    },
+    {
+      "id": "tyres_weather_pit_choice",
+      "role": "engineer",
+      "priority": 2,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Les pneus demandent de la douceur.",
+          "clip": "src/audio/radio-clips/generated/clip_192.m4a"
+        },
+        {
+          "text": "Tu peux gérer la dégradation.",
+          "clip": "src/audio/radio-clips/generated/clip_193.m4a"
+        },
+        {
+          "text": "La température évolue progressivement.",
+          "clip": "src/audio/radio-clips/generated/clip_194.m4a"
+        },
+        {
+          "text": "La piste semble changer.",
+          "clip": "src/audio/radio-clips/generated/clip_195.m4a"
+        },
+        {
+          "text": "La pluie pourrait modifier le choix.",
+          "clip": "src/audio/radio-clips/generated/clip_196.m4a"
+        },
+        {
+          "text": "Reste attentif au grip.",
+          "clip": "src/audio/radio-clips/generated/clip_197.m4a"
+        },
+        {
+          "text": "On compare les sensations au volant.",
+          "clip": "src/audio/radio-clips/generated/clip_198.m4a"
+        },
+        {
+          "text": "Le composé actuel reste exploitable.",
+          "clip": "src/audio/radio-clips/generated/clip_199.m4a"
+        },
+        {
+          "text": "Tu peux signaler toute baisse d’adhérence.",
+          "clip": "src/audio/radio-clips/generated/clip_200.m4a"
+        },
+        {
+          "text": "L’arrêt reste une option, pas une obligation.",
+          "clip": "src/audio/radio-clips/generated/clip_201.m4a"
+        },
+        {
+          "text": "La décision d’arrêt te revient.",
+          "clip": "src/audio/radio-clips/generated/clip_202.m4a"
+        },
+        {
+          "text": "On te donnera les éléments disponibles.",
+          "clip": "src/audio/radio-clips/generated/clip_203.m4a"
+        },
+        {
+          "text": "Tu peux poursuivre si le rythme convient.",
+          "clip": "src/audio/radio-clips/generated/clip_204.m4a"
+        },
+        {
+          "text": "Le changement de pneus dépendra de toi.",
+          "clip": "src/audio/radio-clips/generated/clip_205.m4a"
+        },
+        {
+          "text": "La piste sèche par endroits.",
+          "clip": "src/audio/radio-clips/generated/clip_206.m4a"
+        },
+        {
+          "text": "Les conditions restent variables.",
+          "clip": "src/audio/radio-clips/generated/clip_207.m4a"
+        },
+        {
+          "text": "Évite de surchauffer les gommes.",
+          "clip": "src/audio/radio-clips/generated/clip_208.m4a"
+        },
+        {
+          "text": "Le grip peut revenir rapidement.",
+          "clip": "src/audio/radio-clips/generated/clip_209.m4a"
+        },
+        {
+          "text": "On réévalue avant toute décision.",
+          "clip": "src/audio/radio-clips/generated/clip_210.m4a"
+        }
+      ]
+    },
+    {
+      "id": "flags_traffic_recovery",
+      "role": "engineer",
+      "priority": 3,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Drapeau jaune, prudence accrue.",
+          "clip": "src/audio/radio-clips/generated/clip_211.m4a"
+        },
+        {
+          "text": "Respecte la zone neutralisée.",
+          "clip": "src/audio/radio-clips/generated/clip_212.m4a"
+        },
+        {
+          "text": "Le trafic demande de la patience.",
+          "clip": "src/audio/radio-clips/generated/clip_213.m4a"
+        },
+        {
+          "text": "La visibilité peut varier.",
+          "clip": "src/audio/radio-clips/generated/clip_214.m4a"
+        },
+        {
+          "text": "Une voiture plus lente approche.",
+          "clip": "src/audio/radio-clips/generated/clip_215.m4a"
+        },
+        {
+          "text": "Tu peux garder une marge nette.",
+          "clip": "src/audio/radio-clips/generated/clip_216.m4a"
+        },
+        {
+          "text": "Le drapeau bleu appelle de la coopération.",
+          "clip": "src/audio/radio-clips/generated/clip_217.m4a"
+        },
+        {
+          "text": "Laisse la situation se clarifier.",
+          "clip": "src/audio/radio-clips/generated/clip_218.m4a"
+        },
+        {
+          "text": "La piste est momentanément encombrée.",
+          "clip": "src/audio/radio-clips/generated/clip_219.m4a"
+        },
+        {
+          "text": "Évite les écarts inutiles.",
+          "clip": "src/audio/radio-clips/generated/clip_220.m4a"
+        },
+        {
+          "text": "Après l’incident, reprends progressivement.",
+          "clip": "src/audio/radio-clips/generated/clip_221.m4a"
+        },
+        {
+          "text": "Vérifie que la voiture reste saine.",
+          "clip": "src/audio/radio-clips/generated/clip_222.m4a"
+        },
+        {
+          "text": "Signale toute sensation inhabituelle.",
+          "clip": "src/audio/radio-clips/generated/clip_223.m4a"
+        },
+        {
+          "text": "Le rythme peut revenir sans précipitation.",
+          "clip": "src/audio/radio-clips/generated/clip_224.m4a"
+        },
+        {
+          "text": "On surveille les débris éventuels.",
+          "clip": "src/audio/radio-clips/generated/clip_225.m4a"
+        },
+        {
+          "text": "La piste pourrait être glissante localement.",
+          "clip": "src/audio/radio-clips/generated/clip_226.m4a"
+        },
+        {
+          "text": "Garde une trajectoire lisible.",
+          "clip": "src/audio/radio-clips/generated/clip_227.m4a"
+        },
+        {
+          "text": "Le trafic se dissipera bientôt.",
+          "clip": "src/audio/radio-clips/generated/clip_228.m4a"
+        },
+        {
+          "text": "La relance reste à gérer calmement.",
+          "clip": "src/audio/radio-clips/generated/clip_229.m4a"
+        },
+        {
+          "text": "On reconstruit le rythme tour après tour.",
+          "clip": "src/audio/radio-clips/generated/clip_230.m4a"
+        }
+      ]
+    },
+    {
+      "id": "preparation_manche",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Prépare la voiture pour la manche.",
+          "clip": "src/audio/radio-clips/generated/clip_231.m4a"
+        },
+        {
+          "text": "On garde une base simple et stable.",
+          "clip": "src/audio/radio-clips/generated/clip_232.m4a"
+        },
+        {
+          "text": "La voiture doit rester prévisible.",
+          "clip": "src/audio/radio-clips/generated/clip_233.m4a"
+        },
+        {
+          "text": "Concentre le travail sur l’essentiel.",
+          "clip": "src/audio/radio-clips/generated/clip_234.m4a"
+        },
+        {
+          "text": "Vérifie chaque réglage avant la sortie.",
+          "clip": "src/audio/radio-clips/generated/clip_235.m4a"
+        },
+        {
+          "text": "Le plan reste ouvert aux ajustements.",
+          "clip": "src/audio/radio-clips/generated/clip_236.m4a"
+        },
+        {
+          "text": "Reste calme dans les premières minutes.",
+          "clip": "src/audio/radio-clips/generated/clip_237.m4a"
+        },
+        {
+          "text": "On privilégie la constance à l’agressivité.",
+          "clip": "src/audio/radio-clips/generated/clip_238.m4a"
+        },
+        {
+          "text": "Surveille les réactions au freinage.",
+          "clip": "src/audio/radio-clips/generated/clip_239.m4a"
+        },
+        {
+          "text": "La balance doit rester naturelle.",
+          "clip": "src/audio/radio-clips/generated/clip_240.m4a"
+        },
+        {
+          "text": "Adapte le rythme sans forcer.",
+          "clip": "src/audio/radio-clips/generated/clip_241.m4a"
+        },
+        {
+          "text": "Chaque sortie doit apporter une information.",
+          "clip": "src/audio/radio-clips/generated/clip_242.m4a"
+        },
+        {
+          "text": "Garde une marge pour la fin de manche.",
+          "clip": "src/audio/radio-clips/generated/clip_243.m4a"
+        },
+        {
+          "text": "Si le grip change, préviens-nous vite.",
+          "clip": "src/audio/radio-clips/generated/clip_244.m4a"
+        },
+        {
+          "text": "La communication reste courte et claire.",
+          "clip": "src/audio/radio-clips/generated/clip_245.m4a"
+        },
+        {
+          "text": "L’objectif est une préparation propre.",
+          "clip": "src/audio/radio-clips/generated/clip_246.m4a"
+        }
+      ]
+    },
+    {
+      "id": "qualifications",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "On construit le rythme progressivement.",
+          "clip": "src/audio/radio-clips/generated/clip_247.m4a"
+        },
+        {
+          "text": "Cherche une fenêtre propre en piste.",
+          "clip": "src/audio/radio-clips/generated/clip_248.m4a"
+        },
+        {
+          "text": "La voiture répond mieux avec douceur.",
+          "clip": "src/audio/radio-clips/generated/clip_249.m4a"
+        },
+        {
+          "text": "Soigne la mise en température.",
+          "clip": "src/audio/radio-clips/generated/clip_250.m4a"
+        },
+        {
+          "text": "Évite les corrections inutiles.",
+          "clip": "src/audio/radio-clips/generated/clip_251.m4a"
+        },
+        {
+          "text": "Le tour doit rester fluide.",
+          "clip": "src/audio/radio-clips/generated/clip_252.m4a"
+        },
+        {
+          "text": "Utilise toute l’adhérence disponible.",
+          "clip": "src/audio/radio-clips/generated/clip_253.m4a"
+        },
+        {
+          "text": "Garde les pneus dans leur zone utile.",
+          "clip": "src/audio/radio-clips/generated/clip_254.m4a"
+        },
+        {
+          "text": "La sortie de virage mérite de la patience.",
+          "clip": "src/audio/radio-clips/generated/clip_255.m4a"
+        },
+        {
+          "text": "Reste précis sur les points de freinage.",
+          "clip": "src/audio/radio-clips/generated/clip_256.m4a"
+        },
+        {
+          "text": "Ne compromets pas le tour pour un gain isolé.",
+          "clip": "src/audio/radio-clips/generated/clip_257.m4a"
+        },
+        {
+          "text": "On confirme le comportement avant d’attaquer.",
+          "clip": "src/audio/radio-clips/generated/clip_258.m4a"
+        },
+        {
+          "text": "Le trafic demande de l’anticipation.",
+          "clip": "src/audio/radio-clips/generated/clip_259.m4a"
+        },
+        {
+          "text": "Annonce clairement chaque espace libre.",
+          "clip": "src/audio/radio-clips/generated/clip_260.m4a"
+        },
+        {
+          "text": "Finis la préparation sans précipitation.",
+          "clip": "src/audio/radio-clips/generated/clip_261.m4a"
+        },
+        {
+          "text": "On vise une exécution nette et régulière.",
+          "clip": "src/audio/radio-clips/generated/clip_262.m4a"
+        }
+      ]
+    },
+    {
+      "id": "depart_relais",
+      "role": "engineer",
+      "priority": 2,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Le départ doit rester propre et posé.",
+          "clip": "src/audio/radio-clips/generated/clip_263.m4a"
+        },
+        {
+          "text": "Prépare la réponse dès l’extinction des feux.",
+          "clip": "src/audio/radio-clips/generated/clip_264.m4a"
+        },
+        {
+          "text": "Garde une marge au premier mouvement.",
+          "clip": "src/audio/radio-clips/generated/clip_265.m4a"
+        },
+        {
+          "text": "La priorité est de sortir sans contact.",
+          "clip": "src/audio/radio-clips/generated/clip_266.m4a"
+        },
+        {
+          "text": "Reste attentif aux réactions autour de toi.",
+          "clip": "src/audio/radio-clips/generated/clip_267.m4a"
+        },
+        {
+          "text": "Le premier virage se négocie avec patience.",
+          "clip": "src/audio/radio-clips/generated/clip_268.m4a"
+        },
+        {
+          "text": "On protège les pneus dès le début.",
+          "clip": "src/audio/radio-clips/generated/clip_269.m4a"
+        },
+        {
+          "text": "Le rythme viendra après la mise en action.",
+          "clip": "src/audio/radio-clips/generated/clip_270.m4a"
+        },
+        {
+          "text": "Pour le relais, confirme ton état avant l’entrée.",
+          "clip": "src/audio/radio-clips/generated/clip_271.m4a"
+        },
+        {
+          "text": "Le passage doit être simple et précis.",
+          "clip": "src/audio/radio-clips/generated/clip_272.m4a"
+        },
+        {
+          "text": "Préviens si la voiture change de comportement.",
+          "clip": "src/audio/radio-clips/generated/clip_273.m4a"
+        },
+        {
+          "text": "La radio reste disponible pendant la transition.",
+          "clip": "src/audio/radio-clips/generated/clip_274.m4a"
+        },
+        {
+          "text": "Le pilote suivant recevra une voiture claire.",
+          "clip": "src/audio/radio-clips/generated/clip_275.m4a"
+        },
+        {
+          "text": "Évite toute manœuvre tardive dans la voie.",
+          "clip": "src/audio/radio-clips/generated/clip_276.m4a"
+        },
+        {
+          "text": "Après le relais, donne un retour structuré.",
+          "clip": "src/audio/radio-clips/generated/clip_277.m4a"
+        },
+        {
+          "text": "On garde le contrôle du scénario.",
+          "clip": "src/audio/radio-clips/generated/clip_278.m4a"
+        }
+      ]
+    },
+    {
+      "id": "evolution_cohesion_debrief",
+      "role": "engineer",
+      "priority": 2,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "La saison avance, et notre méthode mûrit.",
+          "clip": "src/audio/radio-clips/generated/clip_279.m4a"
+        },
+        {
+          "text": "On transforme chaque retour en progrès.",
+          "clip": "src/audio/radio-clips/generated/clip_280.m4a"
+        },
+        {
+          "text": "La cohésion se voit dans les détails.",
+          "clip": "src/audio/radio-clips/generated/clip_281.m4a"
+        },
+        {
+          "text": "Tous les groupes travaillent dans le même sens.",
+          "clip": "src/audio/radio-clips/generated/clip_282.m4a"
+        },
+        {
+          "text": "On partage les informations sans détour.",
+          "clip": "src/audio/radio-clips/generated/clip_283.m4a"
+        },
+        {
+          "text": "Le débrief commence par les faits.",
+          "clip": "src/audio/radio-clips/generated/clip_284.m4a"
+        },
+        {
+          "text": "Sépare les sensations des constats.",
+          "clip": "src/audio/radio-clips/generated/clip_285.m4a"
+        },
+        {
+          "text": "Identifie ce qui mérite une action.",
+          "clip": "src/audio/radio-clips/generated/clip_286.m4a"
+        },
+        {
+          "text": "Conserve les solutions qui fonctionnent.",
+          "clip": "src/audio/radio-clips/generated/clip_287.m4a"
+        },
+        {
+          "text": "Laisse de côté les changements sans bénéfice.",
+          "clip": "src/audio/radio-clips/generated/clip_288.m4a"
+        },
+        {
+          "text": "La prochaine échéance se prépare dès maintenant.",
+          "clip": "src/audio/radio-clips/generated/clip_289.m4a"
+        },
+        {
+          "text": "On fixe une direction claire pour la suite.",
+          "clip": "src/audio/radio-clips/generated/clip_290.m4a"
+        },
+        {
+          "text": "Chaque service doit connaître sa priorité.",
+          "clip": "src/audio/radio-clips/generated/clip_291.m4a"
+        },
+        {
+          "text": "Le plan sera réévalué après les essais.",
+          "clip": "src/audio/radio-clips/generated/clip_292.m4a"
+        },
+        {
+          "text": "Restons exigeants sans perdre notre calme.",
+          "clip": "src/audio/radio-clips/generated/clip_293.m4a"
+        },
+        {
+          "text": "On avance ensemble avec une méthode solide.",
+          "clip": "src/audio/radio-clips/generated/clip_294.m4a"
+        }
+      ]
+    },
+    {
+      "id": "driver_feedback",
+      "role": "driver",
+      "priority": 1,
+      "style": "calm and direct",
+      "lines": [
+        {
+          "text": "La voiture est stable à l’entrée.",
+          "clip": "src/audio/radio-clips/generated/clip_295.m4a"
+        },
+        {
+          "text": "Je sens encore du mouvement à la sortie.",
+          "clip": "src/audio/radio-clips/generated/clip_296.m4a"
+        },
+        {
+          "text": "Le freinage reste facile à doser.",
+          "clip": "src/audio/radio-clips/generated/clip_297.m4a"
+        },
+        {
+          "text": "La motricité demande un peu de retenue.",
+          "clip": "src/audio/radio-clips/generated/clip_298.m4a"
+        },
+        {
+          "text": "Les pneus montent en confiance.",
+          "clip": "src/audio/radio-clips/generated/clip_299.m4a"
+        },
+        {
+          "text": "Le train avant répond avec précision.",
+          "clip": "src/audio/radio-clips/generated/clip_300.m4a"
+        },
+        {
+          "text": "Je peux porter davantage de vitesse.",
+          "clip": "src/audio/radio-clips/generated/clip_301.m4a"
+        },
+        {
+          "text": "Le trafic a perturbé mon approche.",
+          "clip": "src/audio/radio-clips/generated/clip_302.m4a"
+        },
+        {
+          "text": "La visibilité est correcte dans le groupe.",
+          "clip": "src/audio/radio-clips/generated/clip_303.m4a"
+        },
+        {
+          "text": "Le relais s’est déroulé sans difficulté.",
+          "clip": "src/audio/radio-clips/generated/clip_304.m4a"
+        },
+        {
+          "text": "La voiture évolue dans le bon sens.",
+          "clip": "src/audio/radio-clips/generated/clip_305.m4a"
+        },
+        {
+          "text": "Le rythme reste confortable à tenir.",
+          "clip": "src/audio/radio-clips/generated/clip_306.m4a"
+        },
+        {
+          "text": "Je préfère conserver cette base.",
+          "clip": "src/audio/radio-clips/generated/clip_307.m4a"
+        },
+        {
+          "text": "On peut approfondir ce point au prochain roulage.",
+          "clip": "src/audio/radio-clips/generated/clip_308.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_0",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons zéro point au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_309.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_1",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons un point au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_310.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_2",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons deux points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_311.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_3",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons trois points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_312.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_4",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons quatre points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_313.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_5",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons cinq points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_314.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_6",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons six points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_315.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_7",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons sept points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_316.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_8",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons huit points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_317.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_9",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons neuf points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_318.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_10",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons dix points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_319.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_11",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons onze points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_320.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_12",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons douze points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_321.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_13",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons treize points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_322.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_14",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons quatorze points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_323.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_15",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons quinze points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_324.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_16",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons seize points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_325.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_17",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons dix-sept points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_326.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_18",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons dix-huit points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_327.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_19",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons dix-neuf points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_328.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_20",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons vingt points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_329.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_21",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons vingt et un points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_330.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_22",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons vingt-deux points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_331.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_23",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons vingt-trois points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_332.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_24",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons vingt-quatre points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_333.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_25",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons vingt-cinq points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_334.m4a"
+        }
+      ]
+    },
+    {
+      "id": "career_points_26",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Nous marquons vingt-six points au championnat cette manche.",
+          "clip": "src/audio/radio-clips/generated/clip_335.m4a"
+        }
+      ]
+    },
+    {
+      "id": "next_round_aut",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Prochaine manche, direction l’Autriche.",
+          "clip": "src/audio/radio-clips/generated/clip_336.m4a"
+        }
+      ]
+    },
+    {
+      "id": "next_round_hun",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Prochaine manche, direction la Hongrie.",
+          "clip": "src/audio/radio-clips/generated/clip_337.m4a"
+        }
+      ]
+    },
+    {
+      "id": "next_round_gbr",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Prochaine manche, direction la Grande-Bretagne.",
+          "clip": "src/audio/radio-clips/generated/clip_338.m4a"
+        }
+      ]
+    },
+    {
+      "id": "next_round_esp",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Prochaine manche, direction l’Espagne.",
+          "clip": "src/audio/radio-clips/generated/clip_339.m4a"
+        }
+      ]
+    },
+    {
+      "id": "next_round_bel",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Prochaine manche, direction la Belgique.",
+          "clip": "src/audio/radio-clips/generated/clip_340.m4a"
+        }
+      ]
+    },
+    {
+      "id": "next_round_ita",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Prochaine manche, direction l’Italie.",
+          "clip": "src/audio/radio-clips/generated/clip_341.m4a"
+        }
+      ]
+    },
+    {
+      "id": "next_round_eif",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Prochaine manche, direction l’Eifel.",
+          "clip": "src/audio/radio-clips/generated/clip_342.m4a"
+        }
+      ]
+    },
+    {
+      "id": "next_round_emi",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Prochaine manche, direction l’Émilie-Romagne.",
+          "clip": "src/audio/radio-clips/generated/clip_343.m4a"
+        }
+      ]
+    },
+    {
+      "id": "next_round_bhr",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Prochaine manche, direction Bahreïn.",
+          "clip": "src/audio/radio-clips/generated/clip_344.m4a"
+        }
+      ]
+    },
+    {
+      "id": "next_round_mel",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Prochaine manche, direction l’Australie.",
+          "clip": "src/audio/radio-clips/generated/clip_345.m4a"
+        }
+      ]
+    },
+    {
+      "id": "next_round_chn",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Prochaine manche, direction la Chine.",
+          "clip": "src/audio/radio-clips/generated/clip_346.m4a"
+        }
+      ]
+    },
+    {
+      "id": "next_round_bra",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Prochaine manche, direction le Brésil.",
+          "clip": "src/audio/radio-clips/generated/clip_347.m4a"
+        }
+      ]
+    },
+    {
+      "id": "next_round_sgp",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Prochaine manche, direction Singapour.",
+          "clip": "src/audio/radio-clips/generated/clip_348.m4a"
+        }
+      ]
+    },
+    {
+      "id": "next_round_mys",
+      "role": "engineer",
+      "priority": 1,
+      "style": "calm and concise",
+      "lines": [
+        {
+          "text": "Prochaine manche, direction la Malaisie.",
+          "clip": "src/audio/radio-clips/generated/clip_349.m4a"
+        }
+      ]
+    }
   ]
 }

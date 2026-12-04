@@ -19,7 +19,8 @@ import { Hud } from './ui/hud.ts'
 import { WheelDisplay } from './ui/wheel.ts'
 import { FLAG_LABEL } from './core/session.ts'
 import { fmt } from './timing/timing.ts'
-import { Radio } from './audio/radio.ts'
+import { Radio, type RadioChoice } from './audio/radio.ts'
+import { acknowledgeChoice, assessLap, assessSector, punctureGuidance, redFlagGuidance, wheelLocation } from './audio/radio-intelligence.ts'
 import { diag, dlog, derr, decideSafe, watchdog, bootDone, fatal, reloadSafe, gpuLost } from './diag.ts'
 import { diagPanel } from './ui/diagPanel.ts'
 import type { SessionKind } from './core/session.ts'
@@ -229,9 +230,11 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   if ((k === 'practice' || k === 'qualifying') && game.beginGarageExit()) setCam('garage')
   $('hSess').hidden = !run
   if (run) { game.car.fuel = run.fuel; run.started = true; run.goT = game.time; run.pen0 = game.penalties; run.tel = newTelemetry() }
-  lapsDone = 0; if (k === 'timetrial') { radio.say('radio_check', 0); radio.say('script_timetrial_start', 0) } else if (k === 'practice') { radio.say('radio_check', 0); radio.say('script_practice_start', 0) }
-  if (k === 'race') { radio.say('radio_check', 0); radio.say('script_race_start', 0); hud.toast('Course · tour de formation terminé, place aux feux', 2600); setCam('cine'); ren.cams.startCine('intro', 7, settings.camera) } // survol de la grille puis retour à la caméra choisie
-  else if (k === 'qualifying') { radio.say('radio_check', 0); radio.say('script_qualifying_start', 0); hud.toast((run?.id ? WK_LABEL[run.id] : 'Qualifications') + ' · départ des stands') }
+  radio.clearPrompt(); radioRedFlagActive = false; radioSectorBest = [...game.session.timing.bestSectors]
+  lapsDone = 0; if (k === 'timetrial') radio.say('script_timetrial_start', 0)
+  else if (k === 'practice') radio.say('script_practice_start', 0)
+  if (k === 'race') { radio.say('script_race_start', 0); hud.toast('Course · tour de formation terminé, place aux feux', 2600); setCam('cine'); ren.cams.startCine('intro', 7, settings.camera) } // survol de la grille puis retour à la caméra choisie
+  else if (k === 'qualifying') { radio.say('script_qualifying_start', 0); hud.toast((run?.id ? WK_LABEL[run.id] : 'Qualifications') + ' · départ des stands') }
   else hud.toast(k === 'timetrial' ? 'Contre-la-montre · tour lancé' : k === 'practice' ? (run?.id ? WK_LABEL[run.id] : 'Essais libres') + ' · départ des stands' : 'Démo : pilote automatique')
 }
 function setScreen(s: Screen) {
@@ -307,6 +310,7 @@ function wireUi() {
   }))
   $('panelClose').addEventListener('click', closePanel)
   $('bPause').addEventListener('click', () => setScreen(screen === 'pause' ? 'drive' : 'pause'))
+  $('bRadioAsk').addEventListener('click', askRadio)
   $('bCam').addEventListener('click', () => { const i = CAM_ORDER.indexOf(ren.cams.mode); const m = CAM_ORDER[(i + 1) % CAM_ORDER.length]; setCam(m); if (!game.autopilot) { settings.camera = m; saveSettings(settings) } })
   input.bindPedal($('pThrottle'), 'throttle'); input.bindPedal($('pBrake'), 'brake')
   input.bindSteerZone($('steerZone'), $('steerKnob'))
@@ -332,7 +336,7 @@ function wireUi() {
       case 'pit': ws.pitLim = !ws.pitLim; wheel?.say(ws.pitLim ? 'LIMITEUR 80 km/h' : 'LIMITEUR OFF'); audio.beep(ws.pitLim ? 1320 : 880); break
       case 'ot': ws.ot = !ws.ot; if (ws.ot) { ws.prevErs = settings.ersMode; c.ers.mode = 'overtake'; ws.otT = 8 } else c.ers.mode = settings.ersMode; wheel?.say(ws.ot ? 'OVERTAKE' : 'OT OFF'); break
       case 'n': if (c.speed < 2) { c.gear = 0; wheel?.say('NEUTRE') } else wheel?.say('N : à l’arrêt seulement'); break
-      case 'radio': radio.say('script_driver_call', 0); wheel?.say('RADIO'); break
+      case 'radio': askRadio(); wheel?.say('RADIO'); break
       case 'ack': game.session.setFlag('none', 0); radio.say('script_driver_ack', 0); wheel?.say('OK'); break
     }
     applySettings(); syncWheelPad()
@@ -422,6 +426,7 @@ function frame(now: number) {
   else if (ev.reset) hud.toast('Remise en piste')
   if (ev.pitEntry && !game.autopilot) { hud.toast('Voie des stands · limiteur 80 km/h', 2400); wheel?.say('PIT LIMITER'); audio.beep(1320) }
   if (ev.pitExit && !game.autopilot) { hud.toast('Sortie des stands', 1800); wheel?.say('PIT EXIT'); audio.beep(880) }
+  if (ev.pitStop && !game.autopilot) radio.say('script_pit_stop', 30)
   if (ev.repair) { hud.toast('Réparations effectuées au stand', 2400); wheel?.say('REPARE') }
   if (ev.pitSpeeding) { hud.toast(`Excès de vitesse dans les stands (${ev.pitSpeeding} km/h) · pénalité +5 s`, 3600); wheel?.say('PENALITE +5 s') }
   // tremblement caméra : vibreurs, herbe, gravier, chocs
@@ -461,7 +466,14 @@ function frame(now: number) {
     }))
     void audio.updateNearby(near, [cam.position.x, cam.position.y, cam.position.z])
     const note = engineer?.tick(game.field, dt)
-    if (note?.say) radio.say(note.say, note.critical ? 4 : 12)
+    if (game.field.ctrl.red && !radioRedFlagActive) {
+      radioRedFlagActive = true
+      radio.sayText(redFlagGuidance(game.car.damage.total >= 0.85), 4, `race-red-${Math.floor(game.field.t)}`, radioChoices('M’arrêter en sécurité', 'Rejoindre les stands seulement si la voie est ouverte'), 0)
+    } else if (!game.field.ctrl.red && game.session.flag !== 'red' && radioRedFlagActive) {
+      radioRedFlagActive = false; radio.clearPrompt()
+    }
+    if (note?.choices && note.text) radio.sayText(note.text, note.critical ? 4 : 2, `engineer-choice-${note.say ?? note.text.slice(0, 20)}-${lapsDone}`, radioChoices(...note.choices), 0)
+    else if (note?.say) radio.say(note.say, note.critical ? 4 : 12)
     if (note?.text) { hud.toast(note.text, note.critical ? 4200 : 2800); if (!note.say) audio.radio() }
     screens?.update(game.field, c, game.env.weather)
     screens?.setDom((game.inPit || screen === 'drive' && c.speed < 1 && game.inPit) && (screens?.bound ?? 0) === 0)
@@ -825,7 +837,7 @@ function endSession() {
     }
     const seasonChampions = careerFinished && !nextCareer && career ? ` · champion pilote : ${leaders(career.points).map(([id]) => { const d = driverById(id); return `${d.first} ${d.last}` }).join(' / ')} · champion constructeur : ${leaders(career.constructors).map(([id]) => TEAMS[id]?.name ?? id).join(' / ')}` : ''
     const careerNote = careerFinished
-      ? `Championnat · ${careerPoints} pt${careerPoints === 1 ? '' : 's'} marqué${careerPoints === 1 ? '' : 's'} · classement pilote P${playerPos(career!)}${seasonChampions}`
+      ? `Championnat · ${careerPoints} pt${careerPoints === 1 ? '' : 's'} cette manche · ${career!.points[career!.driver] ?? 0} au total · classement pilote P${playerPos(career!)}${nextCareer ? ` · prochaine manche : ${nextCareer.gp}` : ' · saison terminée'}${seasonChampions}`
       : undefined
     const resultNote = [note, careerNote].filter(Boolean).join(' ') || undefined
     const careerActions = careerFinished ? [
@@ -836,6 +848,10 @@ function endSession() {
       summary: nx ? undefined : wk.st.results,
       actions: careerActions ?? (nx ? [{ label: `Continuer · ${WK_LABEL[nx]}`, on: () => { newSessionRun(); openGarage() } }, { label: 'Menu', sec: true, on: () => menuFromSession() }]
         : [{ label: 'Terminer le week-end', on: () => { Weekend.clear(); wk = null; run = null; menu.reset(); setScreen('menu') } }]) })
+    if (careerFinished) {
+      radio.say(`script_career_points_${careerPoints}`, 0)
+      if (nextCareer) radio.say(`script_next_round_${nextCareer.id}`, 0)
+    }
   }
   setScreen('results'); ren.show.setShot('hero')
 }
@@ -904,28 +920,155 @@ function runPost(dt: number) {
 // ---------- radio de l'ingénieur : branchée sur le bus d'événements (src/core/events.ts) + télémétrie
 const radio = new Radio()
 let radioPoll = 0, lapsDone = 0
+let radioSectorBest = [Infinity, Infinity, Infinity]
+let radioRedFlagActive = false
+const radioModeName = (kind: SessionKind) => kind === 'practice' ? 'Essais' : kind === 'qualifying' ? 'Qualification' : kind === 'race' ? 'Course' : 'Contre-la-montre'
+const radioDriverName = (id: string) => { const d = driverById(id); return `${d.first} ${d.last}` }
+function radioChoices(...labels: string[]): RadioChoice[] {
+  return labels.map(label => ({ label, onSelect: () => radio.say('script_driver_ack', 0, acknowledgeChoice(label)) }))
+}
+function radioPositionReport(): string {
+  const F = game.field
+  if (!F) return `${radioModeName(game.session.kind)} · pas de plateau IA dans cette séance. Je peux te donner tes temps et l’état de la voiture.`
+  const A = F.ordered().filter(r => !r.out), p = F.player, i = A.indexOf(p)
+  if (i < 0) return `${radioModeName(F.kind)} · classement momentanément indisponible; je n’ai pas de position fiable.`
+  if (F.kind === 'race') {
+    const ahead = A[i - 1], behind = A[i + 1]
+    if (ahead) return `Course · P${p.pos}. ${radioDriverName(ahead.id)} est devant${Number.isFinite(p.int) ? ` à ${Math.max(0, p.int).toFixed(1)} s` : ''}. Garde ta trajectoire et choisis toi-même si tu veux attaquer.`
+    if (behind) return `Course · tu es P${p.pos}, en tête. ${radioDriverName(behind.id)} est derrière${Number.isFinite(behind.int) ? ` à ${Math.max(0, behind.int).toFixed(1)} s` : ''}.`
+    return `Course · tu es P${p.pos}; aucun écart fiable disponible pour le moment.`
+  }
+  const ahead = A[i - 1]
+  if (ahead) return `${radioModeName(F.kind)} · P${p.pos}. ${radioDriverName(ahead.id)} est devant${Number.isFinite(p.int) ? ` à ${Math.max(0, p.int).toFixed(3)} s` : ', mais son écart chronométré n’est pas encore disponible'}.`
+  return `${radioModeName(F.kind)} · P${p.pos}${Number.isFinite(p.best) ? `, meilleur tour ${fmt(p.best)}` : ', pas encore de tour chronométré'}.`
+}
+function radioUpcomingCareerRound() {
+  if (!career) return null
+  const currentCareerRace = run?.kind === 'weekend' && run.id === 'RACE' && wk?.st.plan.careerRound === career.round
+  return careerCalendar()[career.round + (currentCareerRace ? 1 : 0)] ?? null
+}
+function radioCareerReport(): string {
+  if (!career) return 'Aucun championnat actif dans cette session. Je peux te donner ta position en course et tes temps.'
+  const driverPts = career.points[career.driver] ?? 0
+  const driverOrder = Object.entries(career.points).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  const driverPos = Math.max(1, driverOrder.findIndex(([id]) => id === career!.driver) + 1)
+  const leaderPts = driverOrder[0]?.[1] ?? driverPts
+  const gap = Math.max(0, leaderPts - driverPts)
+  const leaderName = driverOrder[0] ? radioDriverName(driverOrder[0][0]) : 'le leader'
+  const teamId = driverById(career.driver).team
+  const teamPts = career.constructors[teamId] ?? 0
+  const teamOrder = Object.entries(career.constructors).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  const teamPos = Math.max(1, teamOrder.findIndex(([id]) => id === teamId) + 1)
+  const teamName = TEAMS[teamId]?.name ?? teamId
+  const next = radioUpcomingCareerRound()
+  const inRace = run?.kind === 'weekend' && run.id === 'RACE' && wk?.st.plan.careerRound === career.round
+  const leadText = gap === 0 ? 'à égalité en tête' : `${gap} pt${gap === 1 ? '' : 's'} derrière ${leaderName}`
+  return `${inRace ? 'Avant le résultat de cette manche, ' : ''}championnat pilotes : ${driverPts} pt${driverPts === 1 ? '' : 's'}, P${driverPos}, ${leadText}. Constructeurs : ${teamName}, ${teamPts} pt${teamPts === 1 ? '' : 's'}, P${teamPos}.${next ? ` Prochaine manche : ${next.gp}.` : ' Saison terminée.'}`
+}
+function radioNextRoundReport(): string {
+  if (!career) return 'Aucun championnat actif; le calendrier de la saison n’est pas chargé.'
+  const next = radioUpcomingCareerRound()
+  return next ? `Prochaine manche confirmée : ${next.gp}. On garde le résultat de cette séance pour préparer la suite.` : 'Le championnat est terminé. Il n’y a pas de prochaine manche.'
+}
+function radioTimingReport(): string {
+  const T = game.session.timing, valid = T.laps.filter(x => x.valid), last = valid[valid.length - 1]
+  const sectors = radioSectorBest.map((s, i) => Number.isFinite(s) ? `S${i + 1} ${s.toFixed(3)} s` : `S${i + 1} —`).join(' · ')
+  return `${radioModeName(game.session.kind)} · ${last ? `dernier tour valide ${fmt(last.time)}` : 'aucun tour valide terminé'}; ${T.best ? `meilleur ${fmt(T.best.time)}` : 'pas encore de meilleur tour'}. ${sectors}.`
+}
+function radioCarReport(): string {
+  const c = game.car, temp = c.wheels.reduce((a, w) => a + w.tyre.temp, 0) / Math.max(1, c.wheels.length)
+  const off = c.damage.wheelOff.some(Boolean), punct = c.wheels.some(w => w.tyre.puncture > 0)
+  const damage = c.damage.total > 0.01 ? `${Math.round(c.damage.total * 100)} % de dégâts détectés` : 'aucun dégât détecté'
+  const tyre = off ? 'roue manquante' : punct ? 'crevaison détectée' : 'quatre roues présentes'
+  return `Voiture · ${tyre}; ${damage}; pneus ${c.setup.compound}, ${Math.round(temp)} °C en moyenne; carburant ${c.fuel.toFixed(1)} kg; ERS ${Math.round(c.ers.soc / 4e6 * 100)} %.`
+}
+function radioStrategyReport(): string {
+  const F = game.field, wet = game.env.wetness, c = game.car
+  const surface = wet > 0.75 ? 'très mouillée' : wet > 0.3 ? 'mouillée' : wet > 0.08 ? 'humide' : 'sèche'
+  const slick = c.setup.compound !== 'I' && c.setup.compound !== 'W'
+  if (game.session.kind === 'race') {
+    const lap = F ? Math.min(F.player.laps + 1, F.laps) : game.session.timing.laps.length + 1
+    const advice = wet > 0.35 && slick ? 'La piste est mouillée avec des slicks; évalue l’adhérence avant de décider.' : wet < 0.18 && !slick ? 'La piste sèche; vérifie si les pneus pluie restent adaptés.' : 'Surveille l’usure et l’adhérence au fil du relais.'
+    return `Course · tour ${lap}${F ? ` sur ${F.laps}` : ''}; piste ${surface} (${Math.round(wet * 100)} %); pneus ${c.setup.compound}. ${advice} Aucun arrêt ne sera lancé par la radio : c’est toi qui pilotes et décides.`
+  }
+  return `${radioModeName(game.session.kind)} · piste ${surface} (${Math.round(wet * 100)} %); pneus ${c.setup.compound}. ${slick ? 'Construis le rythme progressivement et compare tes secteurs.' : 'Les pneus pluie sont montés; surveille l’évolution de la piste.'}`
+}
+function askRadio() {
+  if (!game || screen !== 'drive') return
+  if (game.autopilot) { hud.toast('La radio est disponible quand tu as repris le contrôle', 2200); return }
+  const answer = (question: string, key: string, report: () => string) => () => {
+    radio.say(question, 0)
+    radio.sayText(report(), 2, `radio-answer-${key}-${Math.floor(performance.now())}`, undefined, 0)
+  }
+  const choices = career ? [
+    { label: 'Championnat', onSelect: answer('script_questions_championnat_pilote', 'career', radioCareerReport) },
+    { label: 'Manche suivante', onSelect: answer('script_questions_prochaine_manche_pilote', 'next', radioNextRoundReport) },
+    { label: 'Position / écart', onSelect: answer('script_questions_championnat_pilote', 'position', () => `${radioPositionReport()} ${radioCareerReport()}`) },
+    { label: 'Voiture / pneus', onSelect: answer('script_questions_pneus_reglages_plan_pilote', 'car', () => `${radioCarReport()} ${radioStrategyReport()}`) },
+  ]
+    : [
+      { label: 'Position / pilotes', onSelect: answer('script_driver_call', 'position', radioPositionReport) },
+      { label: 'Temps / secteurs', onSelect: answer('script_driver_call', 'times', radioTimingReport) },
+      { label: 'État voiture', onSelect: answer('script_questions_pneus_reglages_plan_pilote', 'car', radioCarReport) },
+      { label: 'Pneus / météo', onSelect: answer('script_questions_pneus_reglages_plan_pilote', 'strategy', radioStrategyReport) },
+    ]
+  radio.say('script_driver_call', 0, 'Pose ta question à l’ingénieur.', choices)
+}
 function wireRadio() {
   const b = game.bus, live = () => screen === 'drive' && !game.autopilot
-  b.on('lap', e => { if (e.t !== 'lap' || !live()) return; lapsDone++
+  b.on('lap', e => {
+    if (e.t !== 'lap' || !live()) return
+    lapsDone++
     if (!e.valid) { radio.say('script_lap_invalid', 5); return }
-    const prior = game.storedBest, dl = e.time - (prior ?? e.time)
-    const id = e.best ? 'lap_best' : prior == null ? 'lap_complete' : dl > 1.5 ? 'lap_loss' : dl < 0.6 ? 'lap_improve' : 'lap_complete'
-    radio.say('script_' + id, e.best ? 5 : 45)
-    radio.sayClips(['seg_temps_au_tour', ...radio.timeClips(e.time)], 1, 'laptime') })
-  b.on('sector', e => { if (e.t !== 'sector' || !live() || e.n === 3) return; const dl = game.session.timing.delta
-    if (!isNaN(dl) && dl < -0.15) { radio.say('script_sector_fast', 45); radio.sayClips(['seg_secteur', 'num_' + e.n, 'seg_violet'], 1, 'sector') }
-    else if (!isNaN(dl) && dl > 0.6) radio.say('script_sector_loss', 90) })
+    const T = game.session.timing, valid = T.laps.filter(x => x.valid)
+    const previous = valid.length > 1 ? valid[valid.length - 2].time : null
+    const report = assessLap(e.time, previous, e.best, game.session.kind)
+    if (report) radio.say(report.script, 0, report.text)
+    radio.sayClips(['seg_temps_au_tour', ...radio.timeClips(e.time)], 1, `laptime-${lapsDone}`)
+    const third = T.lastLap?.sectors[2]
+    const sector = assessSector(3, third ?? NaN, radioSectorBest[2], game.session.kind)
+    radioSectorBest = [...T.bestSectors]
+    if (sector) {
+      if (sector.script) radio.say(sector.script, 0, sector.text)
+      else radio.sayText(sector.text, 1, `sector-3-${lapsDone}`, undefined, 0)
+    }
+  })
+  b.on('sector', e => {
+    if (e.t !== 'sector' || !live() || e.n < 0 || e.n > 1) return
+    const T = game.session.timing, sector = assessSector(e.n + 1, T.sectors[e.n] ?? NaN, radioSectorBest[e.n], game.session.kind)
+    if (!sector) return
+    if (sector.script) radio.say(sector.script, 0, sector.text)
+    else radio.sayText(sector.text, 1, `sector-${e.n + 1}-${lapsDone}`, undefined, 0)
+  })
   b.on('invalid', e => { if (e.t === 'invalid' && live()) radio.say('script_track_limits', 15) })
-  b.on('flag', e => { if (e.t !== 'flag' || !live()) return; const f = e.flag
-    const id = f === 'yellow' ? 'flag_yellow' : f === 'double' ? 'flag_double' : f === 'red' ? 'flag_red' : f === 'green' ? 'flag_green' : f === 'blackwhite' ? 'avertissement' : ''
-    if (id) radio.say(id === 'avertissement' ? id : 'script_' + id, f === 'red' || f === 'double' ? 0 : 8) })
-  b.on('impact', e => { if (e.t === 'impact' && live() && e.k > 0.6) radio.say('script_contact', 30) })
-  b.on('damage', e => { if (e.t !== 'damage' || !live() || settings.damage === 'off') return; const d = game.car.damage
-    radio.say(d.frontWing > 0.4 ? 'script_damage_front' : d.floor > 0.4 ? 'script_damage_floor' : 'script_damage_minor', 25) })
+  b.on('flag', e => {
+    if (e.t !== 'flag' || !live()) return
+    const f = e.flag
+    if (f === 'red') {
+      if (radioRedFlagActive) return
+      radioRedFlagActive = true
+      radio.sayText(redFlagGuidance(game.car.damage.total >= 0.85), 4, `red-flag-${lapsDone}`, radioChoices('M’arrêter en sécurité', 'Rejoindre les stands seulement si la voie est ouverte'), 0)
+      return
+    }
+    if (radioRedFlagActive && !game.field?.ctrl.red && game.session.flag !== 'red') { radioRedFlagActive = false; radio.clearPrompt() }
+    const id = f === 'yellow' ? 'script_flag_yellow' : f === 'double' ? 'script_flag_double' : f === 'green' ? 'script_flag_green' : ''
+    if (id) radio.say(id, f === 'double' ? 0 : 8)
+    else if (f === 'blackwhite') radio.sayText('Avertissement pour limites de piste. Reste dans les lignes blanches et garde une marge.', 3, `limits-warning-${lapsDone}`, undefined, 3)
+    else if (f === 'blue') radio.sayText('Drapeau bleu : garde une trajectoire prévisible et laisse passer la voiture plus rapide sans manœuvre brusque.', 3, `blue-flag-${lapsDone}`, undefined, 3)
+    else if (f === 'sc' || f === 'vsc') radio.sayText(f === 'sc' ? 'Safety Car : respecte les consignes et conserve une distance régulière. La radio ne pilote pas la voiture.' : 'VSC : respecte le delta affiché et évite d’accélérer au-delà. La radio ne commande aucune action.', 3, `${f}-flag-${lapsDone}`, undefined, 3)
+  })
+  b.on('impact', e => { if (e.t === 'impact' && live() && e.k > 0.6) radio.say('script_contact', 30, 'Impact détecté. Garde le contrôle; on vérifie les dégâts.') })
+  b.on('damage', e => {
+    if (e.t !== 'damage' || !live() || settings.damage === 'off' || radioRedFlagActive) return
+    const d = game.car.damage
+    const id = d.frontWing > 0.4 ? 'script_damage_front' : d.floor > 0.4 ? 'script_damage_floor' : 'script_damage_minor'
+    const location = d.frontWing > 0.4 ? 'à l’aileron avant' : d.floor > 0.4 ? 'au fond plat' : 'sur la voiture'
+    const text = `Dégâts détectés ${location} (${Math.round(d.total * 100)} % au total). Ralentis si la voiture est instable; choisis toi-même si tu veux continuer prudemment ou t’arrêter dans un endroit sûr.`
+    radio.say(id, 18, text, radioChoices('Continuer prudemment', 'M’arrêter dans un endroit sûr'))
+  })
   b.on('pitEntry', () => { if (live()) radio.say('script_pit_entry', 30) })
   b.on('pitExit', () => { if (live()) radio.say('script_pit_exit', 30) })
   b.on('pitSpeeding', () => { if (live()) radio.say('script_pit_speed', 30) })
-  b.on('repair', () => { if (live()) radio.say('script_pit_stop', 30) })
   b.on('reset', () => { if (live()) radio.say('script_reset', 120) })
 }
 /** télémétrie lue toutes les 2 s : pneus hors fenêtre, freins, ERS vide, blocage de roue */
@@ -933,13 +1076,15 @@ function radioTelemetry(dt: number) {
   { const c = game.car, k = c.wheels.map(w => w.tyre.puncture > 0 ? 1 : 0).join('') + c.damage.wheelOff.map(o => o ? 1 : 0).join('')
     if (k !== lastPunct) { const n = ['avant gauche', 'avant droite', 'arrière gauche', 'arrière droite']
       const i = c.wheels.findIndex((w, j) => w.tyre.puncture > 0 && lastPunct[j] !== '1'), j = c.damage.wheelOff.findIndex((o, q) => o && lastPunct[4 + q] !== '1')
-      if (j >= 0) { hud.toast('Roue arrachée · ' + n[j] + ' — rentre au stand'); radio.say('script_wheel_off', 0) }
-      else if (i >= 0) { hud.toast('Crevaison · ' + n[i] + ' — rentre au stand'); radio.say('script_puncture', 0) }
+      if (j >= 0) { const where = wheelLocation(j) ?? n[j], text = punctureGuidance(where, true); hud.toast(text, 4200); radio.sayText(text, 4, `wheel-off-${j}-${lapsDone}`, radioChoices('M’arrêter immédiatement en sécurité', 'Me ranger hors de la trajectoire'), 0) }
+      else if (i >= 0) { const where = wheelLocation(i) ?? n[i], text = punctureGuidance(where); hud.toast(text, 4200); radio.sayText(text, 4, `puncture-${i}-${lapsDone}`, radioChoices('M’arrêter en sécurité', 'Rejoindre les stands très lentement si la voiture reste contrôlable'), 0) }
       lastPunct = k } }
   radioPoll += dt; if (radioPoll < 2 || screen !== 'drive' || game.autopilot) return; radioPoll = 0
   const c = game.car, w = c.wheels, T = w.reduce((a, x) => a + x.tyre.temp, 0) / 4
-  if (T > 118) radio.say('script_tyre_hot', 120); else if (T < 62 && c.speed > 40 && lapsDone >= 1) radio.say('script_tyre_cold', 120)
-  if (w.some(x => x.brakeT > 1050)) radio.say('script_brake_hot', 120)
+  if (T > 118) radio.say('script_tyre_hot', 120, `Pneus chauds : ${Math.round(T)} °C en moyenne. Évite les glissades et protège-les.`, radioChoices('Protéger les pneus', 'Garder le rythme'))
+  else if (T < 62 && c.speed > 40 && lapsDone >= 1) radio.say('script_tyre_cold', 120, `Pneus froids : ${Math.round(T)} °C en moyenne. Monte progressivement en rythme.`, radioChoices('Chauffer progressivement', 'Rester prudent'))
+  const brakeT = Math.max(...w.map(x => x.brakeT))
+  if (brakeT > 1050) radio.say('script_brake_hot', 120, `Freins très chauds : ${Math.round(brakeT)} °C au plus haut. Laisse-les refroidir sans freinages inutiles.`, radioChoices('Laisser refroidir', 'Continuer sans forcer'))
   if (c.ers.soc < 0.4e6 && c.speed > 50) radio.say('script_ers_low', 150)
   if (w.some(x => x.contact && x.omega * x.r < c.speed * 0.4 && c.speed > 25 && game.ctl.brake > 0.5)) radio.say('script_wheel_lock', 45)
 }

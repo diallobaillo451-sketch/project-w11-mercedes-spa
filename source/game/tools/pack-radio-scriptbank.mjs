@@ -33,10 +33,10 @@ for (const category of manifest.categories) {
 }
 
 const expected = manifest.categories.reduce((n, c) => n + c.lines.length, 0)
-if (clipNo !== expected || legacyClipNo !== 350 || expected !== 370) {
+if (clipNo !== expected || legacyClipNo !== 350 || expected !== 720) {
   throw new Error(`Nombre de clips inattendu : ${clipNo}/${expected} (anciens : ${legacyClipNo}/350)`)
 }
 fs.mkdirSync(outDir, { recursive: true })
 fs.writeFileSync(path.join(outDir, 'scriptbank.bin'), Buffer.concat(chunks))
 fs.writeFileSync(path.join(outDir, 'scriptbank.json'), JSON.stringify(index))
-console.log(`scriptbank : ${Object.keys(index.messages).length} catégories, ${clipNo} variantes (${legacyClipNo} clips historiques), ${offset} octets`)
+console.log(`scriptbank : ${Object.keys(index.messages).length} catégories, ${clipNo} variantes (${legacyClipNo} clips historiques, ${clipNo - legacyClipNo} autres), ${offset} octets`)
