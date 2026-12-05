@@ -3,7 +3,7 @@
 import type { RaceSim, Racer } from './sim.ts'
 import { driverById } from '../data/drivers.ts'
 
-export interface EngineerOut { say?: string; text?: string; critical?: boolean; choices?: [string, string] }
+export interface EngineerOut { say?: string; text?: string; critical?: boolean }
 export class Engineer {
   private t = 0
   private last: Record<string, number> = {}
@@ -18,7 +18,7 @@ export class Engineer {
       this.toldFlag = flag
       if (flag === 'yellow') return { say: 'script_flag_yellow', critical: true }
       if (flag === 'double') return { say: 'script_flag_double', critical: true }
-      // Le drapeau rouge est traité par le dialogue radio principal, qui propose un arrêt sûr sans imposer les stands.
+      // Le drapeau rouge est traité par le dialogue radio principal, qui donne une consigne d’arrêt sûr.
       if (flag === 'red') return null
       if (flag === 'blue') return { text: 'Bleu, bleu. Laisse-le passer.', critical: true }
       if (flag === 'sc') return { text: 'Safety car. Écart groupé, pas de dépassement. Rentre uniquement si l’équipe te confirme un arrêt.', critical: true }
@@ -41,12 +41,12 @@ export class Engineer {
       const cliff = age > 16 && p.tyre.c === 'S' || age > 24 && p.tyre.c === 'M' || age > 32
       if ((C.sc.active || C.vsc) && cliff && p.laps < sim.laps - 1 && this.toldBox !== p.laps && cool('boxsc', 30)) {
         this.toldBox = p.laps
-        return { text: C.sc.active ? 'Safety Car : fenêtre d’arrêt, mais confirme que tu veux rentrer et que l’accès est sûr.' : 'VSC : fenêtre d’arrêt; décide si tes pneus justifient de t’arrêter.', critical: true, choices: ['Continuer le relais', 'M’arrêter au stand si la voie est sûre'] }
+        return { text: C.sc.active ? 'Safety Car : fenêtre d’arrêt, mais confirme que tu veux rentrer et que l’accès est sûr.' : 'VSC : fenêtre d’arrêt; décide si tes pneus justifient de t’arrêter.', critical: true }
       }
-      if (sim.wetness() > 0.35 && (p.tyre.c === 'S' || p.tyre.c === 'M' || p.tyre.c === 'H') && cool('rain', 40)) return { text: 'La pluie arrive; évalue le grip avant de décider si tu veux changer de pneus.', critical: true, choices: ['Rester en slicks', 'Demander des pneus pluie au stand'] }
+      if (sim.wetness() > 0.35 && (p.tyre.c === 'S' || p.tyre.c === 'M' || p.tyre.c === 'H') && cool('rain', 40)) return { text: 'La pluie arrive; évalue le grip avant de décider si tu veux changer de pneus.', critical: true }
       if (sim.wetness() < 0.12 && (p.tyre.c === 'I' || p.tyre.c === 'W') && cool('dry', 40)) return { text: 'Une ligne sèche se dessine. On repasse en slicks dès que tu peux.' }
       if (p.fuel < 2.2 && p.laps < sim.laps && cool('fuel', 30)) return { text: 'Essence juste. Lève le pied dans les lignes droites.', critical: true }
-      if (p.dmg.fw > 0.35 && cool('wing', 50)) return { say: 'script_damage_front', text: 'Aileron avant touché. Si la voiture devient instable, ralentis et arrête-toi dans un endroit sûr; rejoins les stands seulement si tu gardes le contrôle et que la voie est sûre.', choices: ['Continuer prudemment', 'M’arrêter dans un endroit sûr'] }
+      if (p.dmg.fw > 0.35 && cool('wing', 50)) return { say: 'script_damage_front', text: 'Aileron avant touché. Si la voiture devient instable, ralentis et arrête-toi dans un endroit sûr; rejoins les stands seulement si tu gardes le contrôle et que la voie est sûre.' }
       if (p.pen >= 5 && cool('pen', 40)) return { text: `Pénalité de ${p.pen} s à purger au prochain arrêt.` }
     }
     return null

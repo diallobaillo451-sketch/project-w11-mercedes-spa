@@ -19,8 +19,8 @@ import { Hud } from './ui/hud.ts'
 import { WheelDisplay } from './ui/wheel.ts'
 import { FLAG_LABEL } from './core/session.ts'
 import { fmt } from './timing/timing.ts'
-import { Radio, type RadioChoice } from './audio/radio.ts'
-import { acknowledgeChoice, assessLap, assessSector, punctureGuidance, redFlagGuidance, wheelLocation } from './audio/radio-intelligence.ts'
+import { Radio } from './audio/radio.ts'
+import { assessLap, assessSector, punctureGuidance, redFlagGuidance, wheelLocation } from './audio/radio-intelligence.ts'
 import { diag, dlog, derr, decideSafe, watchdog, bootDone, fatal, reloadSafe, gpuLost } from './diag.ts'
 import { diagPanel } from './ui/diagPanel.ts'
 import type { SessionKind } from './core/session.ts'
@@ -468,11 +468,11 @@ function frame(now: number) {
     const note = engineer?.tick(game.field, dt)
     if (game.field.ctrl.red && !radioRedFlagActive) {
       radioRedFlagActive = true
-      radio.sayText(redFlagGuidance(game.car.damage.total >= 0.85), 4, `race-red-${Math.floor(game.field.t)}`, radioChoices('M’arrêter en sécurité', 'Rejoindre les stands seulement si la voie est ouverte'), 0)
+      radio.sayText(redFlagGuidance(game.car.damage.total >= 0.85), 4, `race-red-${Math.floor(game.field.t)}`, 0)
     } else if (!game.field.ctrl.red && game.session.flag !== 'red' && radioRedFlagActive) {
       radioRedFlagActive = false; radio.clearPrompt()
     }
-    if (note?.choices && note.text) radio.sayText(note.text, note.critical ? 4 : 2, `engineer-choice-${note.say ?? note.text.slice(0, 20)}-${lapsDone}`, radioChoices(...note.choices), 0)
+    if (note?.text) radio.sayText(note.text, note.critical ? 4 : 2, `engineer-note-${note.say ?? note.text.slice(0, 20)}-${lapsDone}`, 0)
     else if (note?.say) radio.say(note.say, note.critical ? 4 : 12)
     if (note?.text) { hud.toast(note.text, note.critical ? 4200 : 2800); if (!note.say) audio.radio() }
     screens?.update(game.field, c, game.env.weather)
@@ -924,9 +924,6 @@ let radioSectorBest = [Infinity, Infinity, Infinity]
 let radioRedFlagActive = false
 const radioModeName = (kind: SessionKind) => kind === 'practice' ? 'Essais' : kind === 'qualifying' ? 'Qualification' : kind === 'race' ? 'Course' : 'Contre-la-montre'
 const radioDriverName = (id: string) => { const d = driverById(id); return `${d.first} ${d.last}` }
-function radioChoices(...labels: string[]): RadioChoice[] {
-  return labels.map(label => ({ label, onSelect: () => radio.say('script_driver_ack', 0, acknowledgeChoice(label)) }))
-}
 function radioPositionReport(): string {
   const F = game.field
   if (!F) return `${radioModeName(game.session.kind)} · pas de plateau IA dans cette séance. Je peux te donner tes temps et l’état de la voiture.`
@@ -998,7 +995,7 @@ function askRadio() {
   if (game.autopilot) { hud.toast('La radio est disponible quand tu as repris le contrôle', 2200); return }
   const answer = (question: string, key: string, report: () => string) => () => {
     radio.say(question, 0)
-    radio.sayText(report(), 2, `radio-answer-${key}-${Math.floor(performance.now())}`, undefined, 0)
+    radio.sayText(report(), 2, `radio-answer-${key}-${Math.floor(performance.now())}`, 0)
   }
   const choices = career ? [
     { label: 'Championnat', onSelect: answer('script_questions_championnat_pilote', 'career', radioCareerReport) },
@@ -1030,7 +1027,7 @@ function wireRadio() {
     radioSectorBest = [...T.bestSectors]
     if (sector) {
       if (sector.script) radio.say(sector.script, 0, sector.text)
-      else radio.sayText(sector.text, 1, `sector-3-${lapsDone}`, undefined, 0)
+      else radio.sayText(sector.text, 1, `sector-3-${lapsDone}`, 0)
     }
   })
   b.on('sector', e => {
@@ -1038,7 +1035,7 @@ function wireRadio() {
     const T = game.session.timing, sector = assessSector(e.n + 1, T.sectors[e.n] ?? NaN, radioSectorBest[e.n], game.session.kind)
     if (!sector) return
     if (sector.script) radio.say(sector.script, 0, sector.text)
-    else radio.sayText(sector.text, 1, `sector-${e.n + 1}-${lapsDone}`, undefined, 0)
+    else radio.sayText(sector.text, 1, `sector-${e.n + 1}-${lapsDone}`, 0)
   })
   b.on('invalid', e => { if (e.t === 'invalid' && live()) radio.say('script_track_limits', 15) })
   b.on('flag', e => {
@@ -1047,15 +1044,15 @@ function wireRadio() {
     if (f === 'red') {
       if (radioRedFlagActive) return
       radioRedFlagActive = true
-      radio.sayText(redFlagGuidance(game.car.damage.total >= 0.85), 4, `red-flag-${lapsDone}`, radioChoices('M’arrêter en sécurité', 'Rejoindre les stands seulement si la voie est ouverte'), 0)
+      radio.sayText(redFlagGuidance(game.car.damage.total >= 0.85), 4, `red-flag-${lapsDone}`, 0)
       return
     }
     if (radioRedFlagActive && !game.field?.ctrl.red && game.session.flag !== 'red') { radioRedFlagActive = false; radio.clearPrompt() }
     const id = f === 'yellow' ? 'script_flag_yellow' : f === 'double' ? 'script_flag_double' : f === 'green' ? 'script_flag_green' : ''
     if (id) radio.say(id, f === 'double' ? 0 : 8)
-    else if (f === 'blackwhite') radio.sayText('Avertissement pour limites de piste. Reste dans les lignes blanches et garde une marge.', 3, `limits-warning-${lapsDone}`, undefined, 3)
-    else if (f === 'blue') radio.sayText('Drapeau bleu : garde une trajectoire prévisible et laisse passer la voiture plus rapide sans manœuvre brusque.', 3, `blue-flag-${lapsDone}`, undefined, 3)
-    else if (f === 'sc' || f === 'vsc') radio.sayText(f === 'sc' ? 'Safety Car : respecte les consignes et conserve une distance régulière. La radio ne pilote pas la voiture.' : 'VSC : respecte le delta affiché et évite d’accélérer au-delà. La radio ne commande aucune action.', 3, `${f}-flag-${lapsDone}`, undefined, 3)
+    else if (f === 'blackwhite') radio.sayText('Avertissement pour limites de piste. Reste dans les lignes blanches et garde une marge.', 3, `limits-warning-${lapsDone}`, 3)
+    else if (f === 'blue') radio.sayText('Drapeau bleu : garde une trajectoire prévisible et laisse passer la voiture plus rapide sans manœuvre brusque.', 3, `blue-flag-${lapsDone}`, 3)
+    else if (f === 'sc' || f === 'vsc') radio.sayText(f === 'sc' ? 'Safety Car : respecte les consignes et conserve une distance régulière. La radio ne pilote pas la voiture.' : 'VSC : respecte le delta affiché et évite d’accélérer au-delà. La radio ne commande aucune action.', 3, `${f}-flag-${lapsDone}`, 3)
   })
   b.on('impact', e => { if (e.t === 'impact' && live() && e.k > 0.6) radio.say('script_contact', 30, 'Impact détecté. Garde le contrôle; on vérifie les dégâts.') })
   b.on('damage', e => {
@@ -1064,7 +1061,7 @@ function wireRadio() {
     const id = d.frontWing > 0.4 ? 'script_damage_front' : d.floor > 0.4 ? 'script_damage_floor' : 'script_damage_minor'
     const location = d.frontWing > 0.4 ? 'à l’aileron avant' : d.floor > 0.4 ? 'au fond plat' : 'sur la voiture'
     const text = `Dégâts détectés ${location} (${Math.round(d.total * 100)} % au total). Ralentis si la voiture est instable; choisis toi-même si tu veux continuer prudemment ou t’arrêter dans un endroit sûr.`
-    radio.say(id, 18, text, radioChoices('Continuer prudemment', 'M’arrêter dans un endroit sûr'))
+    radio.say(id, 18, text)
   })
   b.on('pitEntry', () => { if (live()) radio.say('script_pit_entry', 30) })
   b.on('pitExit', () => { if (live()) radio.say('script_pit_exit', 30) })
@@ -1076,15 +1073,15 @@ function radioTelemetry(dt: number) {
   { const c = game.car, k = c.wheels.map(w => w.tyre.puncture > 0 ? 1 : 0).join('') + c.damage.wheelOff.map(o => o ? 1 : 0).join('')
     if (k !== lastPunct) { const n = ['avant gauche', 'avant droite', 'arrière gauche', 'arrière droite']
       const i = c.wheels.findIndex((w, j) => w.tyre.puncture > 0 && lastPunct[j] !== '1'), j = c.damage.wheelOff.findIndex((o, q) => o && lastPunct[4 + q] !== '1')
-      if (j >= 0) { const where = wheelLocation(j) ?? n[j], text = punctureGuidance(where, true); hud.toast(text, 4200); radio.sayText(text, 4, `wheel-off-${j}-${lapsDone}`, radioChoices('M’arrêter immédiatement en sécurité', 'Me ranger hors de la trajectoire'), 0) }
-      else if (i >= 0) { const where = wheelLocation(i) ?? n[i], text = punctureGuidance(where); hud.toast(text, 4200); radio.sayText(text, 4, `puncture-${i}-${lapsDone}`, radioChoices('M’arrêter en sécurité', 'Rejoindre les stands très lentement si la voiture reste contrôlable'), 0) }
+      if (j >= 0) { const where = wheelLocation(j) ?? n[j], text = punctureGuidance(where, true); hud.toast(text, 4200); radio.sayText(text, 4, `wheel-off-${j}-${lapsDone}`, 0) }
+      else if (i >= 0) { const where = wheelLocation(i) ?? n[i], text = punctureGuidance(where); hud.toast(text, 4200); radio.sayText(text, 4, `puncture-${i}-${lapsDone}`, 0) }
       lastPunct = k } }
   radioPoll += dt; if (radioPoll < 2 || screen !== 'drive' || game.autopilot) return; radioPoll = 0
   const c = game.car, w = c.wheels, T = w.reduce((a, x) => a + x.tyre.temp, 0) / 4
-  if (T > 118) radio.say('script_tyre_hot', 120, `Pneus chauds : ${Math.round(T)} °C en moyenne. Évite les glissades et protège-les.`, radioChoices('Protéger les pneus', 'Garder le rythme'))
-  else if (T < 62 && c.speed > 40 && lapsDone >= 1) radio.say('script_tyre_cold', 120, `Pneus froids : ${Math.round(T)} °C en moyenne. Monte progressivement en rythme.`, radioChoices('Chauffer progressivement', 'Rester prudent'))
+  if (T > 118) radio.say('script_tyre_hot', 120, `Pneus chauds : ${Math.round(T)} °C en moyenne. Évite les glissades et protège-les.`)
+  else if (T < 62 && c.speed > 40 && lapsDone >= 1) radio.say('script_tyre_cold', 120, `Pneus froids : ${Math.round(T)} °C en moyenne. Monte progressivement en rythme.`)
   const brakeT = Math.max(...w.map(x => x.brakeT))
-  if (brakeT > 1050) radio.say('script_brake_hot', 120, `Freins très chauds : ${Math.round(brakeT)} °C au plus haut. Laisse-les refroidir sans freinages inutiles.`, radioChoices('Laisser refroidir', 'Continuer sans forcer'))
+  if (brakeT > 1050) radio.say('script_brake_hot', 120, `Freins très chauds : ${Math.round(brakeT)} °C au plus haut. Laisse-les refroidir sans freinages inutiles.`)
   if (c.ers.soc < 0.4e6 && c.speed > 50) radio.say('script_ers_low', 150)
   if (w.some(x => x.contact && x.omega * x.r < c.speed * 0.4 && c.speed > 25 && game.ctl.brake > 0.5)) radio.say('script_wheel_lock', 45)
 }

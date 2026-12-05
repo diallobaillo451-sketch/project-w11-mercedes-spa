@@ -65,11 +65,11 @@ export class Radio {
     this.push({ parts: [{ r: v.r, t: v.t, source: 'scripts' }], text: displayText ?? v.t, p: m.p, key: id, role: m.role, choices })
   }
   /** Message contextuel calculé sur la télémétrie. Il garde le son radio mais ne prétend pas être une voix enregistrée. */
-  sayText(text: string, p = 1, key = 'dynamic', choices?: RadioChoice[], cool = 2) {
+  sayText(text: string, p = 1, key = 'dynamic', cool = 2) {
     if (!this.enabled || !text.trim()) return
     const now = performance.now() / 1000; if (now - (this.lastAt.get(key) ?? -1e9) < cool) return
     this.lastAt.set(key, now)
-    this.push({ parts: [], text, p, key, role: 'engineer', choices })
+    this.push({ parts: [], text, p, key, role: 'engineer' })
   }
   clearPrompt() {
     if (!this.el) return
