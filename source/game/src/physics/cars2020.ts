@@ -3,6 +3,8 @@
  *  Sources et raisonnement : docs/RESEARCH_CARS_2020.md. P = publié, E = estimation, C = calibré par simulation
  *  (tests/cars2020.test.ts : tour pilote automatique, ligne recalculée pour chaque voiture). */
 import { W11 } from './params.ts'
+import { rebuildGears } from './powertrain.ts'
+import { GT3_PHYS, GT3_TYRE } from './gt3.ts'
 
 export type PU = 'mercedes' | 'ferrari' | 'honda' | 'renault'
 export interface CarPhys {
@@ -34,12 +36,35 @@ export const CARS2020: Record<string, CarPhys> = {
 }
 const BASE = JSON.parse(JSON.stringify(W11)) as typeof W11
 const BASE_ICE = W11.iceEff
-let cur = 'w11'
+let cur = 'w11', kind: 'f1' | 'gt' = 'f1'
 export const currentCar = () => cur
-/** applique la voiture au modèle physique du joueur (W11 muté sur place : tout le code lit W11.* à l'exécution) */
+
+/** Classe GT (voitures de course à moteur atmosphérique, voir gt3.ts) : registre à part, pour ne pas toucher aux calibrations F1 de CARS2020. */
+export interface GtCar { id: string; name: string; chassis: string; sound: 'v6tt' }
+export const GT_CARS: Record<string, GtCar> = {
+  gt296: { id: 'gt296', name: 'Ferrari 296 GT3', chassis: 'Ferrari 296 GT3 · V6 3,0 L twin-turbo · propulsion', sound: 'v6tt' },
+}
+export const isGT = (id: string) => id in GT_CARS
+/** type de bruit moteur d'une voiture (échantillons F1 par groupe propulseur, ou V6 twin-turbo de synthèse pour la GT) */
+export const engineSound = (id: string): PU | 'v6tt' => GT_CARS[id]?.sound ?? CARS2020[id]?.pu ?? 'mercedes'
+
+/** applique la voiture au modèle physique du joueur (W11 muté sur place : tout le code lit W11.* à l'exécution).
+ *  Changer de classe (F1 ↔ GT) change aussi la géométrie, la boîte et les pneus : après cet appel, Vehicle.reconfigure()
+ *  reconstruit la voiture déjà créée (le passage F1 → F1 ne touche que l'aéro / la masse / la puissance, comme avant). */
 export function applyCarPhysics(id: string) {
+  const g = GT_CARS[id]
+  if (g) {
+    Object.assign(W11, { ...BASE, ...GT3_PHYS, tyre: W11.tyre })
+    Object.assign(W11.tyre, BASE.tyre, GT3_TYRE) // le même objet « tyre » est muté sur place : tyre.ts le lit par référence
+    rebuildGears()
+    kind = 'gt'; cur = g.id
+    return g
+  }
   const c = CARS2020[id] ?? CARS2020.w11
+  const wasGT = kind === 'gt'
+  if (wasGT) Object.assign(W11.tyre, BASE.tyre)
   Object.assign(W11, { ...BASE, tyre: W11.tyre })
+  if (wasGT) { rebuildGears(); kind = 'f1' }
   W11.iceEff = BASE_ICE * c.ice
   W11.ClA = c.ClA; W11.CdA = c.CdA; W11.aeroBalF = c.aeroBalF; W11.massMin = c.massMin
   cur = c.id

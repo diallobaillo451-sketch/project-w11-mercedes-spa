@@ -27,7 +27,7 @@ import type { SessionKind } from './core/session.ts'
 import { Menu } from './ui/menu.ts'
 import { Garage, showResults } from './ui/garage.ts'
 import { driverById, carOfTeam, TEAMS } from './data/drivers.ts'
-import { applyCarPhysics, CARS2020 } from './physics/cars2020.ts'
+import { applyCarPhysics, CARS2020, isGT } from './physics/cars2020.ts'
 import { Weekend, WK_LABEL, WK_SHORT, WK_ORDER, newTelemetry, sampleTelemetry, sessionKind, sessionMinutes, type SessionResult, type Telemetry, type WkSessionId, type WeekendPlan } from './core/weekend.ts'
 import { fmtClock } from './ui/kit.ts'
 import { FieldView } from './render/fieldView.ts'
@@ -216,7 +216,9 @@ function fieldTable(race: boolean) {
   })
 }
 function startSession(k: SessionKind | 'demo', keepRun = false) {
+  if (isGT(settings.profile.car) && k !== 'timetrial' && k !== 'practice' && k !== 'demo') { dlog('mode indisponible pour la GT : pas de plateau GT'); return }
   if (!keepRun) run = null
+  audio.wantGT(isGT(settings.profile.car))
   mode = k
   game.autopilot = k === 'demo'
   game.start(k === 'demo' ? 'timetrial' : k)
@@ -452,7 +454,7 @@ function frame(now: number) {
   for (const w of c.wheels) { if (!w.contact) continue; if (w.type === 4) grassA += 0.25; else if (w.type === 5) gravelA += 0.25 }
   camF.set(0, 0, -1).applyQuaternion(cam.quaternion); camU.set(0, 1, 0).applyQuaternion(cam.quaternion); carF.set(0, 0, -1).applyQuaternion(ren.car.quaternion)
   aFrame.rpm = c.rpmVis; aFrame.throttle = c.throttleApplied ?? st.throttle; aFrame.speed = spd; aFrame.slip = slip; aFrame.kerb = kerb; aFrame.gravel = gravelA; aFrame.grass = grassA
-  aFrame.scrape = game.maxScrape; aFrame.impact = game.maxImpact; if (c.hitKind) aFrame.hitKind = c.hitKind; aFrame.shift = game.shifts; aFrame.gear = c.gear; aFrame.limiter = c.limiter; aFrame.ers = (c.ers.kPower ?? 0) / 120_000
+  aFrame.scrape = game.maxScrape; aFrame.impact = game.maxImpact; if (c.hitKind) aFrame.hitKind = c.hitKind; aFrame.shift = game.shifts; aFrame.gear = c.gear; aFrame.limiter = c.limiter; aFrame.brake = c.brakeApplied; aFrame.wheelW = (c.wheels[2].omega + c.wheels[3].omega) / 2; aFrame.ers = (c.ers.kPower ?? 0) / 120_000
   aFrame.inside = inside; aFrame.pan = inside ? 0 : THREE.MathUtils.clamp(tmp.dot(right), -1, 1); aFrame.dist = inside ? 1 : dist; aFrame.radialV = inside ? 0 : radialV; aFrame.cam = ren.cams.mode === 'garage' ? 'chase' : ren.cams.mode
   aFrame.src![0] = carW.x; aFrame.src![1] = carW.y + 0.5; aFrame.src![2] = carW.z; aFrame.fwd![0] = carF.x; aFrame.fwd![1] = carF.y; aFrame.fwd![2] = carF.z
   aFrame.lis![0] = cam.position.x; aFrame.lis![1] = cam.position.y; aFrame.lis![2] = cam.position.z
@@ -536,6 +538,7 @@ const newRun = (kind: Run['kind'], laps: number, minutes: number, fuel: number):
 const raceFuel = (laps: number) => Math.min(110, 2.45 * laps + 2) // E : ≈ 2,45 kg/tour à Spa (110 kg pour 44 tours)
 function applyDriver(id: string) { const d = driverById(id); void ren.setDriver(id, d.team !== 'mercedes'); radio.driver = id }
 function startQuick() {
+  if (isGT(settings.profile.car)) { menu?.refresh(); return }
   const P = settings.profile; run = newRun('quick', P.laps, 0, raceFuel(P.laps))
   settings.damage = settings.damage ?? 'real'; startSession('race', true); setScreen('drive')
 }
@@ -672,6 +675,7 @@ function menuFromSession() {
 }
 function startCareer(fresh = false): boolean {
   const P = settings.profile
+  if (isGT(P.car)) { menu?.refresh(); return false }
   const saved = fresh ? null : career ?? loadCareer()
   career = saved ?? newCareer(P.driver, P.difficulty)
   const driver = driverById(career.driver)
@@ -724,6 +728,7 @@ function startCareer(fresh = false): boolean {
 }
 function startWeekend(fresh: boolean) {
   const P = settings.profile
+  if (isGT(P.car)) { menu?.refresh(); return }
   if (fresh || !wk) {
     const plan: WeekendPlan = { circuit: P.circuit, car: P.car, driver: P.driver, fpMin: [...P.fpMin] as [number, number, number], qMin: [...P.qMin] as [number, number, number], raceLaps: P.raceLaps,
       weather: settings.weather, damage: settings.damage, skip: P.shortWeekend ? ['FP1', 'FP2'] : [] }
@@ -1133,14 +1138,20 @@ async function main() {
     if (settings.profile.driver !== 'ham') applyDriver(settings.profile.driver); else radio.driver = 'ham'
     // lot 8 : la voiture suit l'équipe du pilote ; le volant affiché (écran) est recréé à chaque changement de voiture
     ren.onCarChanged = () => { wheel = ren.rig ? new WheelDisplay(ren.rig.root) : null }
-    settings.profile.car = carOfTeam(driverById(settings.profile.driver).team); saveSettings(settings)
+    if (!isGT(settings.profile.car)) settings.profile.car = carOfTeam(driverById(settings.profile.driver).team)
+    saveSettings(settings)
     applyCarPhysics(settings.profile.car)
-    if (settings.profile.car !== 'w11') void ren.setCar(settings.profile.car).catch(e => dlog('voiture ' + settings.profile.car + ' : ' + (e as Error).message))
+    if (isGT(settings.profile.car)) { game.car.reconfigure(); game.rebuildLine() }
+    audio.wantGT(isGT(settings.profile.car))
+    if (settings.profile.car !== 'w11') void ren.setCar(settings.profile.car).then(() => applyDriver(settings.profile.driver)).catch(e => dlog('voiture ' + settings.profile.car + ' : ' + (e as Error).message))
     wk = Weekend.load()
     const S = settings
     menu = new Menu($('menu'), {
       profile: S.profile, get weather() { return S.weather }, set weather(v) { S.weather = v }, get damage() { return S.damage }, set damage(v) { S.damage = v },
-      save: () => saveSettings(S), setDriver: id => applyDriver(id), setCar: id => { applyCarPhysics(id); void ren.setCar(id).catch(e => dlog('voiture ' + id + ' : ' + (e as Error).message)) }, shot: sh => ren.show.setShot(sh),
+      save: () => saveSettings(S), setDriver: id => applyDriver(id), setCar: id => {
+        applyCarPhysics(id); game.car.reconfigure(); game.rebuildLine(); audio.wantGT(isGT(id))
+        void ren.setCar(id).then(() => applyDriver(settings.profile.driver)).catch(e => dlog('voiture ' + id + ' : ' + (e as Error).message))
+      }, shot: sh => ren.show.setShot(sh),
       selectCircuit: id => {
         const circuit = trackForGrandPrix(id)
         if (!circuit || !isCircuitEnabled(circuit)) return false

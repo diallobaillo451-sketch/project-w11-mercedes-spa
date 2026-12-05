@@ -1,14 +1,13 @@
 /** Trajectoire de course (courbure minimale approchée par lissage contraint) + profil de vitesse quasi-statique. */
 import type { TrackSurface } from './surface.ts'
 import { W11 } from '../physics/params.ts'
-import { icePower } from '../physics/powertrain.ts'
+import { profilePower } from '../physics/powertrain.ts'
 
 export interface RacingLine { x: Float64Array; z: Float64Array; e: Float64Array; k: Float64Array; v: Float64Array; N: number; ds: number }
 
 const O2MIN = Number((globalThis as any).process?.env?.O2MIN ?? 99)
-const MU_M = 2.35, MU_A = 1.75
 export function buildRacingLine(t: TrackSurface, iters = 1600, mu = 0.92): RacingLine {
-  const N = t.N
+  const N = t.N, MU_M = W11.profileMuM, MU_A = W11.profileMuA
   const lim = (arr: Float32Array) => {
     const o = new Float64Array(N)
     for (let i = 0; i < N; i++) { let m = 99; for (let k = -4; k <= 4; k++) m = Math.min(m, arr[(i + k + N) % N]); o[i] = Math.max(0.3, Math.min(m, 9) - 0.95) }
@@ -73,7 +72,7 @@ export function buildRacingLine(t: TrackSurface, iters = 1600, mu = 0.92): Racin
     for (let i = 0; i < N * 1.2; i++) { // accélération
       const a = i % N, b = (i + 1) % N, va = v[a]
       const q = 0.5 * rho * va * va
-      const p = icePower(Math.min(12000, 9000 + va * 40), 1, 'quali') + W11.mgukPower * 0.9
+      const p = profilePower(va)
       const fTrac = Math.min(p * W11.driveEff / Math.max(va, 5), kx * mu * (MU_M * m * g * 0.55 + MU_A * q * ClA * 0.6))
       // ellipse de friction : la part latérale consomme l'adhérence disponible
       const latA = va * va * Math.abs(ks[a]), latMax = mu * (MU_M * g + MU_A * q * ClA / m)
@@ -97,7 +96,7 @@ export function buildRacingLine(t: TrackSurface, iters = 1600, mu = 0.92): Racin
  *  (paramètres 2020 de leur équipe), safety car (voiture de route). `drs` : indices où l'aileron est ouvert (traînée × drsCd). */
 export interface ProfileCar { m: number; ClA: number; CdA: number; power: (v: number) => number; muM?: number; muA?: number; vCap?: number; tracFrac?: number; brakeK?: number }
 export function speedProfile(t: TrackSurface, Ln: RacingLine, P: ProfileCar, mu = 1, drs?: Uint8Array, drsCd = 0.84): Float64Array {
-  const N = Ln.N, g = 9.81, rho = W11.rho, m = P.m, ClA = P.ClA, muM = P.muM ?? MU_M, muA = P.muA ?? MU_A, kx = W11.tyre.muX / 0.78
+  const N = Ln.N, g = 9.81, rho = W11.rho, m = P.m, ClA = P.ClA, muM = P.muM ?? W11.profileMuM, muA = P.muA ?? W11.profileMuA, kx = W11.tyre.muX / 0.78
   const tf = P.tracFrac ?? 0.55, bk = P.brakeK ?? 0.93, cap = P.vCap ?? 100, ks = Ln.k
   const cd = (i: number) => drs && drs[i] ? P.CdA * drsCd : P.CdA
   const v = new Float64Array(N)

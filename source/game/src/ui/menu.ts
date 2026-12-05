@@ -1,6 +1,7 @@
 /** Menu principal « style Apple » : panneau de verre + navigation en pile (ressorts), vitrine 3D à droite.
  *  Accueil → Mode → Pilote → Circuit → Voiture → Réglages de session → Départ. */
 import { CARS, CIRCUITS, DRIVERS, TEAMS, driverById, teamAccent, carOfTeam } from '../data/drivers.ts'
+import { GT_CARS, isGT } from '../physics/cars2020.ts'
 import { BACK, CHEV, alertBox, ctl, ctlCol, footnote, fmtTime, group, h, haptic, header, row, seg, stepper, toggle } from './kit.ts'
 import { REAL_MIN, WK_LABEL, WK_SHORT, type Weather } from '../core/weekend.ts'
 import { loadCareer, playerPos, table, leaders, careerCalendar, type CareerWeather } from '../core/career.ts'
@@ -140,18 +141,21 @@ export class Menu {
         t2.style.setProperty('--c1', '#3a2a6e'); t2.style.setProperty('--c2', '#120c26')
         t1.addEventListener('click', () => { haptic(); P.mode = 'quick'; save(); this.flow = ['driver', 'circuit', 'car', 'quick']; this.push('driver') })
         t2.addEventListener('click', () => { haptic(); if (wk) H.startWeekend(false); else { P.mode = 'weekend'; save(); this.flow = ['driver', 'circuit', 'car', 'weekend']; this.push('driver') } })
+        const gtSel = isGT(P.car) // GT : essais et chrono seulement (le plateau d’adversaires est F1)
+        if (gtSel) for (const t of [t1, t2]) { (t as HTMLButtonElement).disabled = true; t.style.opacity = '0.4'; const d = t.querySelector('.d'); if (d) d.textContent = 'Pas encore avec la GT · essais et chrono dans « Autres modes »' }
         tiles.append(t1, t2); el.append(tiles)
         el.append(header('Championnat'), group(row({
           icon: 'flag', color: '#00d2be', title: 'Carrière 2020',
-          sub: H.careerLabel() ?? 'Pilotes et constructeurs · météo au choix',
-          chev: true, onTap: () => { this.flow = null; this.push('career') },
+          sub: gtSel ? 'Monoplaces 2020 uniquement' : H.careerLabel() ?? 'Pilotes et constructeurs · météo au choix',
+          chev: !gtSel, disabled: gtSel, onTap: () => { this.flow = null; this.push('career') },
         })))
-        if (wk) el.append(group(row({ icon: 'cal', color: '#5e5ce6', title: 'Nouveau week-end', sub: 'Repartir de l’EL1', chev: true, onTap: () => { P.mode = 'weekend'; save(); this.flow = ['driver', 'circuit', 'car', 'weekend']; this.push('driver') } })))
-        const d = driverById(P.driver), c = CIRCUITS.find(x => x.id === P.circuit)!, car = CARS.find(x => x.id === P.car)!
+        if (wk && !gtSel) el.append(group(row({ icon: 'cal', color: '#5e5ce6', title: 'Nouveau week-end', sub: 'Repartir de l’EL1', chev: true, onTap: () => { P.mode = 'weekend'; save(); this.flow = ['driver', 'circuit', 'car', 'weekend']; this.push('driver') } })))
+        const d = driverById(P.driver), c = CIRCUITS.find(x => x.id === P.circuit)!, car = CARS.find(x => x.id === P.car)
+        const carLabel = isGT(P.car) ? GT_CARS[P.car]?.name ?? 'Ferrari 296 GT3' : car!.name.split(' ').slice(-3).join(' ').replace('EQ Performance', 'W11')
         el.append(header('Ta sélection'), group(
           row({ icon: 'helmet', color: teamAccent(d.team), title: 'Pilote', value: `${d.first[0]}. ${d.last} #${d.num}`, chev: true, onTap: () => this.push('driver') }),
           row({ icon: 'pin', color: '#ff9f0a', title: 'Circuit', value: c.name, chev: true, onTap: () => this.push('circuit') }),
-          row({ icon: 'car', color: '#30b0c7', title: 'Voiture', value: car.name.split(' ').slice(-3).join(' ').replace('EQ Performance', 'W11'), chev: true, onTap: () => this.push('car') })))
+          row({ icon: 'car', color: '#30b0c7', title: 'Voiture', value: carLabel, chev: true, onTap: () => this.push('car') })))
         el.append(header('Autres modes'), group(
           row({ icon: 'timer', color: '#ff375f', act: 'timetrial', title: 'Contre-la-montre', sub: 'Tour lancé, piste gommée', chev: true, onTap: () => H.startLegacy('timetrial') }),
           row({ icon: 'road', color: '#34c759', act: 'practice', title: 'Essais libres', sub: 'Départ des stands, sans chrono de séance', chev: true, onTap: () => H.startLegacy('practice') }),
@@ -204,6 +208,8 @@ export class Menu {
       case 'car': {
         title(this.flow ? 'Étape 3 sur 4' : 'Garage', 'Voiture', 'Monoplaces 2020')
         el.append(group(...CARS.map(c => row({ title: c.name, sub: TEAMS[c.team].name, check: c.id === P.car, disabled: !c.available, badge: c.available ? undefined : 'Bientôt', onTap: () => { P.car = c.id; if (driverById(P.driver).team !== c.team) { P.driver = DRIVERS.find(d => d.team === c.team)!.id; H.setDriver(P.driver) } save(); H.setCar(c.id); this.refresh() } }))))
+        if (!this.flow) el.append(header('GT3'), group(...Object.values(GT_CARS).map(g => row({ title: g.name, sub: g.chassis, check: g.id === P.car, onTap: () => { P.car = g.id; save(); H.setCar(g.id); this.refresh() } }))),
+          footnote('GT3 : essais libres, contre-la-montre et tour de démonstration (pas encore d’adversaires). Choisir un pilote ou une monoplace redonne la voiture de son équipe.'))
         el.append(footnote('Choisir un pilote installe la voiture de son équipe, et inversement. Williams : modèle FW42 (2019) utilisé pour la FW43 de 2020. Modèles 3D : crédits dans « À propos ».'))
         return { id, el, title: 'Voiture', shot: 'rear' }
       }

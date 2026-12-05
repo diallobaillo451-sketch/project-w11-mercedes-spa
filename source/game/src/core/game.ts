@@ -25,6 +25,9 @@ export class Game {
   track: TrackSurface; line: RacingLine; car: Vehicle; session: Session
   readonly circuit: Circuit
   auto: Autopilot; autopilot = false
+  private lineMu = 1; private apPace = 1.06
+  /** Recalcule la trajectoire et le pilote automatique pour la classe de voiture active (F1 ↔ GT). */
+  rebuildLine() { this.line = buildRacingLine(this.track, 1600, this.lineMu); this.auto = new Autopilot(this.line, this.apPace) }
   prev: Pose = { pos: [0, 0, 0], q: [0, 0, 0, 1] }
   prevWheels: { c: number; angle: number; steer: number }[] = []
   acc = 0; time = 0; alpha = 0; paused = false
@@ -136,10 +139,11 @@ export class Game {
     this.circuit = circuit
     this.track = track
     const isBarcelona = track.length < 5000
-    this.line = buildRacingLine(track, 1600, isBarcelona ? 0.9 : 1.0)
+    this.lineMu = isBarcelona ? 0.9 : 1.0; this.apPace = isBarcelona ? 1.10 : 1.06
+    this.line = buildRacingLine(track, 1600, this.lineMu)
     this.car = new Vehicle(track)
     this.env = new TrackEnv(track.length, s => this.lineOffset(s)); this.car.env = this.env
-    this.auto = new Autopilot(this.line, isBarcelona ? 1.10 : 1.06) // Barcelone ajusté après reset reproductible; Spa/Monza conservent 1,06.
+    this.auto = new Autopilot(this.line, this.apPace) // Barcelone ajusté après reset reproductible; Spa/Monza conservent 1,06.
     this.session = new Session(track.length, kind, circuit)
     try { const b = localStorage.getItem(this.bestKey); this.storedBest = b ? Number(b) : null } catch { this.storedBest = null }
     this.start(kind)

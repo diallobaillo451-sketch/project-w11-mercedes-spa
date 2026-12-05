@@ -12,9 +12,9 @@
 import { W11, type Compound } from './params.ts'
 import type { TyreKind } from './env.ts'
 const T = W11.tyre
-const B = Math.tan(Math.PI / (2 * T.C))
+let B = Math.tan(Math.PI / (2 * T.C)), BC = T.C // B dépend de C : recalculé si une autre classe de voiture (GT) change C
 /** Formule magique normalisée : pic = 1 à s = 1. */
-export function mf(s: number): number { return Math.sin(T.C * Math.atan(B * s)) }
+export function mf(s: number): number { if (T.C !== BC) { BC = T.C; B = Math.tan(Math.PI / (2 * T.C)) } return Math.sin(T.C * Math.atan(B * s)) }
 
 export interface TyreState {
   temp: number; core: number; wear: number; pressure: number; slipPower: number

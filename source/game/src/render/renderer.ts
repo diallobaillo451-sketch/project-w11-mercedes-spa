@@ -641,14 +641,16 @@ export class Renderer {
     if (id === 'w11') { this.moveDriver(null, [0, 0, 0]); rig = this.w11Rig; this.carMeta = null }
     else if (this.park.has(id)) {
       const hit = this.park.get(id)!; this.park.delete(id)
-      seat = hit.seat; this.moveDriver(hit.rig.root, seat); rig = hit.rig
+      seat = hit.seat; this.moveDriver(hit.rig.noDriver ? null : hit.rig.root, seat); rig = hit.rig
     } else {
-      const meta = await (await fetch(`./cars/${id}.json`)).json() as { seat_gltf: number[]; tcam_gltf: number[] }
+      const meta = await (await fetch(`./cars/${id}.json`)).json() as { seat_gltf: number[]; tcam_gltf: number[]; driver?: boolean; eye_gltf?: number[] }
       const g = await loadGLB(`./cars/${id}_hi.glb`, () => {}, this.ktxAny())
       seat = meta.seat_gltf
-      if (seq !== this.carSeq) { this.stash(id, new CarRig({ scene: g.scene, animations: this.w11G.animations }, this.an, { tcam: meta.tcam_gltf }), seat); return }
-      this.moveDriver(g.scene, meta.seat_gltf)
-      rig = new CarRig({ scene: g.scene, animations: this.w11G.animations }, this.an, { tcam: meta.tcam_gltf })
+      // GT : le modèle a son propre casque / volant (meta.driver === false) → pas de pilote F1 greffé, œil de la caméra cockpit sur le casque
+      const mk = () => new CarRig({ scene: g.scene, animations: this.w11G!.animations }, this.an, { tcam: meta.tcam_gltf, eye: meta.eye_gltf, noDriver: meta.driver === false })
+      if (seq !== this.carSeq) { this.stash(id, mk(), seat); return }
+      this.moveDriver(meta.driver === false ? null : g.scene, meta.seat_gltf)
+      rig = mk()
       this.carMeta = meta
     }
     if (seq !== this.carSeq) { if (id !== 'w11') this.stash(id, rig!, seat); return }

@@ -17,7 +17,7 @@ export class CarRig {
   rainLight: THREE.MeshStandardMaterial[] = []; private rlInit = false
   hubs: THREE.Object3D[] = []; spins: THREE.Object3D[] = []; base: THREE.Vector3[] = []
   sw: THREE.Object3D | null = null; swQ0 = new THREE.Quaternion(); swP0 = new THREE.Vector3()
-  head: THREE.Object3D | null = null
+  head: THREE.Object3D | null = null; noDriver = false
   drs: THREE.Object3D | null = null; drsDeg = 25 // volet DRS (tools/split-drs.mjs) ; 25° = E
   mixer: THREE.AnimationMixer | null = null; action: THREE.AnimationAction | null = null; clipDur = 0.3333
   glow: THREE.MeshStandardMaterial[][] = [[], [], [], []]
@@ -59,7 +59,7 @@ export class CarRig {
   }
   headMeshes: THREE.Object3D[] = []
   setCockpit(on: boolean) { for (const o of this.headMeshes) o.visible = !on }
-  constructor(gltf: { scene: THREE.Object3D; animations: THREE.AnimationClip[] }, anisotropy: number, opt: { tcam?: number[] } = {}) {
+  constructor(gltf: { scene: THREE.Object3D; animations: THREE.AnimationClip[] }, anisotropy: number, opt: { tcam?: number[]; eye?: number[]; noDriver?: boolean } = {}) {
     this.root = gltf.scene
     this.tyreMaterials = cloneTyreMaterials([this.root]); applyTyreWear(this.tyreMaterials) // usure visible : grain, cloques, gravillons (état de la physique)
     const byName = (n: string) => this.root.getObjectByName(n) ?? null
@@ -78,7 +78,8 @@ export class CarRig {
     this.sw = byName('STEERING_WHEEL'); if (this.sw) { this.swQ0.copy(this.sw.quaternion); this.swP0.copy(this.sw.position) }
     this.head = byName('head')
     this.drs = byName('DRS_pivot')
-    const clip = gltf.animations.find(a => a.name === 'steer')
+    this.noDriver = !!opt.noDriver // GT : casque et volant du modèle ; pas de pilote F1 greffé
+    const clip = opt.noDriver ? undefined : gltf.animations.find(a => a.name === 'steer')
     if (clip) {
       this.mixer = new THREE.AnimationMixer(this.root)
       this.action = this.mixer.clipAction(clip); this.action.play(); this.action.paused = true; this.clipDur = clip.duration
@@ -96,6 +97,7 @@ export class CarRig {
     if (vis) { this.root.updateMatrixWorld(true); const v = new THREE.Vector3(); vis.getWorldPosition(v); this.root.worldToLocal(v); this.eye.set(0, v.y - 0.005, v.z + 0.02) }
     // en cockpit on masque seulement la tête (casque, visière, yeux) : bras, gants et volant restent visibles
     this.root.traverse(o => { if ((o as THREE.Mesh).isMesh && /Helmet|VISOR|Visor|Head|Eyes|HANS/i.test(o.name)) this.headMeshes.push(o) })
+    if (opt.eye) this.eye.fromArray(opt.eye)
     if (opt.tcam) this.tcam.fromArray(opt.tcam)
     const tv = byName('tvcam'); if (tv && !opt.tcam) { const b = new THREE.Box3().setFromObject(tv); b.getCenter(this.tcam); this.tcam.y = b.max.y + 0.06 }
     // matériaux : vernis carrosserie, carbone anisotrope, ombres
@@ -173,7 +175,7 @@ export class CarRig {
   adoptDriver(o: CarRig) { this.driverId = o.driverId; this.drvOrig = o.drvOrig; this.drvTex = o.drvTex; this.drvSeq = o.drvSeq }
   driverId = 'ham'; private drvOrig = new Map<THREE.MeshStandardMaterial, THREE.Texture>(); private drvTex: THREE.Texture[] = []; private drvSeq = 0
   async setDriver(id: string, load: (url: string) => Promise<THREE.Texture>, hasSuit = true) {
-    if (id === this.driverId) return
+    if (id === this.driverId || this.noDriver) return // le casque GT reste celui du modèle ; le pilote est réappliqué au retour
     const seq = ++this.drvSeq
     const mats: { m: THREE.MeshStandardMaterial; k: 'helmet' | 'suit' | 'gloves' }[] = []
     const seen = new Set<THREE.Material>()
@@ -233,7 +235,7 @@ export class CarRig {
     }
     // volant : angle des roues avant (hors pincement) rapporté à la butée → ±90°
     const steerFrac = ((wheels[0].steer - W11.toeF * (1 - car.dasPos)) + (wheels[1].steer + W11.toeF * (1 - car.dasPos))) / 2 / W11.steerLock
-    const theta = Math.max(-1, Math.min(1, steerFrac)) * 90
+    const theta = Math.max(-1, Math.min(1, steerFrac)) * (this.noDriver ? 200 : 90)
     if (this.sw) {
       this.q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), -theta * Math.PI / 180)
       this.sw.quaternion.copy(this.swQ0).multiply(this.q)
