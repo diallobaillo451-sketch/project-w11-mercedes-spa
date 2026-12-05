@@ -159,13 +159,17 @@ function applySettings() {
   adapt.enabled = settings.adaptive
   if (!settings.adaptive && adapt.step !== 0) { adapt.reset(); ren.setScale(1); ren.setFx(0) }
   audio.setVolume(settings.volume)
+  ren?.mirrors?.setQuality(params.get('mirrors') === '0' ? 'off' : settings.mirrors)
   radio.enabled = settings.radio; radio.setVolume(settings.radioVol)
   menuMusic.setEnabled(settings.music)
   menuMusic.setVolume(settings.musicVol)
   saveSettings(settings)
 }
 const CAM_SHORT: Record<CamMode, string> = { chase: 'Poursuite', close: 'Proche', tcam: 'T-cam', cockpit: 'Cockpit', nose: 'Aileron', wheel: 'Roue', rear: 'Arrière', tv: 'TV', free: 'Libre', garage: 'Garage', cine: 'Cinéma' }
-function setCam(m: CamMode) { ren.cams.setMode(m); $('bCam').textContent = CAM_SHORT[m]; $('bCam').title = CAM_LABEL[m] }
+const BACK_MODES: CamMode[] = ['cockpit', 'tcam', 'close', 'chase']
+let backLatched = false, backDown = 0
+function setBack(on: boolean) { if (ren) ren.cams.lookBack = on; $('bBack').classList.toggle('on', on) }
+function setCam(m: CamMode) { ren.cams.setMode(m); backLatched = false; backDown = 0; setBack(false); $('bBack').hidden = !BACK_MODES.includes(m); $('bCam').textContent = CAM_SHORT[m]; $('bCam').title = CAM_LABEL[m] }
 /** lot 8 C : plateau de 19 IA + direction de course pour la séance (course rapide, séances du week-end) */
 function setupField(k: SessionKind | 'demo') {
   game.field = null; tower?.bind(null); show('bSkipF', false)
@@ -312,6 +316,10 @@ function wireUi() {
   }))
   $('panelClose').addEventListener('click', closePanel)
   $('bPause').addEventListener('click', () => setScreen(screen === 'pause' ? 'drive' : 'pause'))
+  const bBack = $('bBack')
+  bBack.addEventListener('pointerdown', e => { e.preventDefault(); bBack.setPointerCapture?.(e.pointerId); if (backLatched) { backLatched = false; backDown = 0; setBack(false) } else { backDown = performance.now(); setBack(true) } })
+  bBack.addEventListener('pointerup', () => { if (!backDown) return; const short = performance.now() - backDown < 260; backDown = 0; if (short) backLatched = true; else setBack(false) })
+  bBack.addEventListener('pointercancel', () => { backDown = 0; backLatched = false; setBack(false) })
   $('bRadioAsk').addEventListener('click', askRadio)
   $('bCam').addEventListener('click', () => { const i = CAM_ORDER.indexOf(ren.cams.mode); const m = CAM_ORDER[(i + 1) % CAM_ORDER.length]; setCam(m); if (!game.autopilot) { settings.camera = m; saveSettings(settings) } })
   input.bindPedal($('pThrottle'), 'throttle'); input.bindPedal($('pBrake'), 'brake')
@@ -350,10 +358,11 @@ function wireUi() {
     if (screen === 'boot') return
     if (e.code === 'Escape' || e.code === 'KeyP') setScreen(screen === 'pause' ? 'drive' : screen === 'drive' ? 'pause' : screen)
     if (e.code === 'KeyC' && screen === 'drive') $('bCam').click()
+    if (e.code === 'KeyB' && screen === 'drive' && !e.repeat && !$('bBack').hidden) setBack(true)
     if (e.code === 'KeyR' && screen === 'drive') game.resetCar()
     if (e.code === 'KeyX') input.st.das = true
   })
-  addEventListener('keyup', e => { if (e.code === 'KeyX') input.st.das = false })
+  addEventListener('keyup', e => { if (e.code === 'KeyX') input.st.das = false; if (e.code === 'KeyB' && !backLatched) setBack(false) })
   // caméra libre : glisser au centre de l'écran
   const cv = ren.canvas; let drag: { x: number; y: number } | null = null
   cv.addEventListener('pointerdown', e => { if (ren.cams.mode === 'free') drag = { x: e.clientX, y: e.clientY } })

@@ -74,6 +74,7 @@ body.gyro #steerZone{display:none}
 body.gyro .aux{right:calc(104px + var(--safe-r))}
 .abtn{width:44px;height:36px;border-radius:10px;border:1px solid rgba(255,255,255,.22);background:rgba(10,12,14,.38);color:#fff;font-size:11px;font-weight:700}
 .abtn.on,.abtn.avail{background:var(--green);color:#001}
+.abtn.back{width:58px}.abtn.back.on{background:#0a84ff;color:#fff}
 body.autogear #bUp,body.autogear #bDown{display:none}
 .perf{position:absolute;left:calc(8px + var(--safe-l));top:calc(46px + var(--safe-t));font:10px ui-monospace,Menlo,monospace;background:rgba(0,0,0,.45);padding:3px 6px;border-radius:6px;white-space:pre}
 #rotate{display:none;background:#000;z-index:50;font-size:15px}

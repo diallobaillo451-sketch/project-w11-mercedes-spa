@@ -28,6 +28,10 @@ export class CameraRig {
   private yawS = 0
   private hp = [0, 0]; private hv = [0, 0]
   cockpitFov = 52
+  /** regarder derrière : maintenu ou verrouillé par le bouton, avec un fondu doux */
+  lookBack = false; private lb = 0
+  /** part lissée de la vue arrière (0 = vers l'avant, 1 = vers l'arrière) */
+  get rear() { return this.lb }
   /** 0..1 : intensité de la sensation de vitesse (lue par le post-traitement) */
   speedFx = 0
   /** cinématique en cours : 'intro' = survol de la grille qui descend derrière la voiture, 'finish' = orbite lente à l'arrivée (damier) */
@@ -45,12 +49,15 @@ export class CameraRig {
       this.tvPoints.push(new THREE.Vector3(track.cx[i] - tz * off, track.cy[i] + 4.5, track.cz[i] + tx * off))
     }
   }
-  setMode(m: CamMode) { this.mode = m; this.first = true; this.tvIdx = -1; this.cine = null }
+  setMode(m: CamMode) { this.mode = m; this.first = true; this.tvIdx = -1; this.cine = null; this.lookBack = false; this.lb = 0 }
   /** car : objet de la voiture (pose interpolée), eye/tcam : points en repère modèle, speed m/s, dt réel. */
   update(car: THREE.Object3D, eye: THREE.Vector3, tcam: THREE.Vector3, speed: number, dt: number, gLat: number, gLong: number) {
     const c = this.cam, q = car.quaternion
     const fwd = this.tmp.set(0, 0, -1).applyQuaternion(q)
     const k = this.first ? 1 : 1 - Math.exp(-dt * 9)
+    this.lb += ((this.lookBack ? 1 : 0) - this.lb) * (this.first ? 1 : 1 - Math.exp(-Math.min(dt, 0.1) * 12))
+    if (this.lb < 0.002) this.lb = 0; else if (this.lb > 0.998) this.lb = 1
+    const e = this.lb * this.lb * (3 - 2 * this.lb)
     let fov = 60
     this.speedFx += (THREE.MathUtils.clamp((speed - 35) / 70, 0, 1) * (SPEED_FX[this.mode] ?? 0) - this.speedFx) * (this.first ? 1 : Math.min(1, dt * 3))
     const t = performance.now() * 0.001
@@ -66,6 +73,7 @@ export class CameraRig {
           if (this.first) { this.hp[0] = tx; this.hp[1] = tz; this.hv[0] = this.hv[1] = 0 }
         }
         this.tmp2.copy(ck ? eye : tcam); if (ck) { this.tmp2.x += this.hp[0]; this.tmp2.z += this.hp[1] }
+        if (e > 0) this.tmp2.lerp(tcam, e)
         this.pos.copy(this.tmp2).applyMatrix4(car.matrixWorld)
         // vibrations : moteur (haute fréquence, très faible), revêtement (vitesse), vibreurs/herbe/chocs (this.shake)
         const sp = Math.min(1, speed / 90), buf = sp * sp * (ck ? 0.0007 : 0) // conserve le léger buffeting du cockpit, sans le nouvel effet T-cam
@@ -77,6 +85,7 @@ export class CameraRig {
         // regard conducteur : ~1,1° sous l'horizon, afin de le garder au niveau des yeux tout en laissant le cockpit bas visible
         if (ck) { c.rotateY(THREE.MathUtils.clamp(gLat * 0.008, -0.05, 0.05)); c.rotateZ(THREE.MathUtils.clamp(-gLat * 0.01, -0.05, 0.05)); c.rotateX(THREE.MathUtils.clamp(gLong * 0.004, -0.03, 0.03) - 0.02) }
         else c.rotateX(-0.05)
+        if (e > 0) c.rotateY(Math.PI * e)
         // FOV vertical de 52° (≈ 92° horizontal en paysage 19,5:9) : moins grand-angle, sans copier les curseurs propres à un autre jeu
         fov = ck ? this.cockpitFov + 3 * sp ** 1.4 : 62 // l’élargissement de la vitesse reste propre au cockpit ; T-cam revient à 62°
         break
@@ -121,12 +130,13 @@ export class CameraRig {
         const yaw = Math.atan2(-fwd.x, -fwd.z)
         let dy = yaw - this.yawS; dy = Math.atan2(Math.sin(dy), Math.cos(dy))
         this.yawS += this.first ? dy : dy * (1 - Math.exp(-dt * 7))
-        const bx = Math.sin(this.yawS) * dist, bz = Math.cos(this.yawS) * dist
+        const yawBack = this.yawS + Math.PI * e
+        const bx = Math.sin(yawBack) * dist, bz = Math.cos(yawBack) * dist
         this.tmp2.set(car.position.x + bx, car.position.y + h, car.position.z + bz)
         this.pos.lerp(this.tmp2, this.first ? 1 : 1 - Math.exp(-dt * 14))
         if (this.first) this.pos.copy(this.tmp2)
         c.position.copy(this.pos)
-        this.look.set(car.position.x - Math.sin(this.yawS) * 6, car.position.y + 0.7, car.position.z - Math.cos(this.yawS) * 6)
+        this.look.set(car.position.x - Math.sin(yawBack) * 6, car.position.y + 0.7, car.position.z - Math.cos(yawBack) * 6)
         c.lookAt(this.look)
         fov = 58 + Math.min(10, speed * 0.09)
         break

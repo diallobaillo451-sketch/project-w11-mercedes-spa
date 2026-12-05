@@ -27,7 +27,7 @@ import { SkyDome, loadSky } from './skydome.ts'
 import { NightLamps, loadLamps } from './night.ts'
 import { loadDetail, applyDetail, type DetailSet } from './detail.ts'
 import { RearGlow } from './rearGlow.ts'
-import { applyMirrors, restoreMirrors } from './mirrors.ts'
+import { Mirrors, type MirrorPass } from './mirrors.ts'
 import { loadAsphalt, applyAsphalt, annotateSD, TrackState, asphaltU, setAsphaltFull, type AsphaltSet } from './asphalt.ts'
 import { applyBakedAO, stripBakedAO, BAKED_AO_DEFAULT } from './bakedAO.ts'
 import { ReflectionProbe } from './probe.ts'
@@ -209,6 +209,7 @@ export class Renderer {
   sunDir = new THREE.Vector3()
   composer: EffectComposer | null = null; gtao: GTAOPass | null = null; bloom: UnrealBloomPass | null = null
   car = new THREE.Group(); rig: CarRig | null = null; cams!: CameraRig; fx!: Effects; carSpray: CarSpray | null = null
+  mirrors!: Mirrors; private mirrorPass: MirrorPass | null = null; private fxH = 600; private mHide: THREE.Object3D[] = []
   track: THREE.Group | null = null
   /** tuile ajoutée : le jeu y cherche les ancres de la voie des stands */
   onTile: ((root: THREE.Object3D) => void) | null = null
@@ -379,6 +380,8 @@ export class Renderer {
     this.cams = new CameraRig(innerWidth / innerHeight, q.drawDistance, track)
     this.fx = new Effects(q.particles); this.scene.add(this.fx.group)
     this.carSpray = new CarSpray(q.particles * 6); this.scene.add(this.carSpray.group) // embruns de pluie et feux arrière des IA / joueur
+    this.mirrors = new Mirrors(this.r); this.scene.add(this.mirrors.group)
+    this.mirrorPass = { begin: (h, fov) => { const k = h / (2 * Math.tan(fov * Math.PI / 360)) / 0.9; this.fx.setScale(k); this.carSpray?.setScale(k) }, end: () => { this.fx.setScale(this.fxH); this.carSpray?.setScale(this.fxH) } }
     this.skid = new SkidMarks(); this.rain = new RainStreaks(); this.drops = new LensDrops(); this.debrisV = new DebrisView()
     this.scene.add(this.skid.mesh, this.rain.mesh, this.debrisV.group)
     this.rig.onPartLost = (_w, p) => { for (let i = 0; i < 4; i++) this.fx.spark([p.x, p.y, p.z], game.car.vel, 2) }
@@ -427,10 +430,10 @@ export class Renderer {
     const pr = new ReflectionProbe(size, this.q.probeEvery), ei = this.look.env * this.q.envIntensity
     const setEnv = (t: THREE.Texture | null, i: number) => this.rig!.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) if ('envMap' in mt) { mt.envMap = t; mt.envMapIntensity = i; mt.needsUpdate = true } })
-    pr.onFail = () => { dlog('sonde de reflets invalide ' + JSON.stringify(pr.check) + ' → reflets du ciel'); this.probe = null; if (this.rig) restoreMirrors(this.rig.root); setEnv(null, 1) }
+    pr.onFail = () => { dlog('sonde de reflets invalide ' + JSON.stringify(pr.check) + ' → reflets du ciel'); this.probe = null; setEnv(null, 1) }
     this.probe = pr
-    pr.update(this.r, this.scene, this.car.position, [this.car, this.fx.group], true)
-    if (this.probe) { setEnv(pr.texture, ei); if (new URLSearchParams(location.search).get('mirrors') !== '0') dlog('rétroviseurs réels : ' + applyMirrors(this.rig.root, pr.rt.texture) + ' glaces') }
+    pr.update(this.r, this.scene, this.car.position, [this.car, this.fx.group, this.mirrors.group], true)
+    if (this.probe) setEnv(pr.texture, ei)
   }
   /** estimation mémoire GPU des objets dans la scène (textures uniques par source, géométries, cibles, ombre). */
   gpuEstimate() {
@@ -655,13 +658,11 @@ export class Renderer {
     }
     if (seq !== this.carSeq) { if (id !== 'w11') this.stash(id, rig!, seat); return }
     const old = this.rig
-    if (old !== rig!) restoreMirrors(old.root)
     if (old !== this.w11Rig && old !== rig!) { if (prevId !== 'w11' && prevId !== id) this.stash(prevId, old, prevSeat) }
     rig!.adoptDriver(old); rig!.onPartLost = old.onPartLost
     this.car.remove(old.root); this.car.add(rig!.root); this.rig = rig!
     if (this.probe) { const t = this.probe.texture, ei = this.look.env * this.q.envIntensity; rig!.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) if ('envMap' in mt) { mt.envMap = t; mt.envMapIntensity = ei; mt.needsUpdate = true } }) }
-    if (this.probe && new URLSearchParams(location.search).get('mirrors') !== '0') applyMirrors(rig!.root, this.probe.rt.texture)
     if (this.show.active) { rig!.setCockpit(false); this.show.refit(this.car) }
     this.carId = id; this.inflight = this.inflight === id ? null : this.inflight
     dlog('voiture : ' + id); this.onCarChanged?.()
@@ -834,8 +835,9 @@ export class Renderer {
     if (this.cams) { this.cams.cam.aspect = w / h; this.cams.cam.updateProjectionMatrix() }
     if (this.composer) { this.composer.setPixelRatio(pr); this.composer.setSize(w, h) }
     if (this.gtao) this.gtao.setSize(Math.round(w * pr * this.q.gtaoScale), Math.round(h * pr * this.q.gtaoScale))
-    if (this.fx) this.fx.setScale(h * pr)
-    this.carSpray?.setScale(h * pr)
+    this.fxH = h * pr
+    if (this.fx) this.fx.setScale(this.fxH)
+    this.carSpray?.setScale(this.fxH)
   }
   /** densité de pixels : natif plafonné par le budget de pixels du préréglage (1080p ou 2K) et par dprMax */
   basePR() { const n = window.devicePixelRatio || 1, px = innerWidth * innerHeight; return Math.max(1, Math.min(n, this.q.dprMax, Math.sqrt(this.q.pxBudget / Math.max(1, px)))) }
@@ -848,6 +850,7 @@ export class Renderer {
     this.car.position.set(p.pos[0] - this.v3.x, p.pos[1] - this.v3.y + (game.pitShow?.lift ?? 0), p.pos[2] - this.v3.z)
     this.car.updateMatrixWorld(true)
   }
+  private mirrorHide() { const h = this.mHide; h.length = 0; h.push(this.rain.mesh); if (this.crowd) h.push(this.crowd.group); if (this.grass) h.push(this.grass.mesh); return h }
   frame(game: Game, dt: number, shake: number) {
     if (!this.rig) return
     this.r.info.reset()
@@ -886,7 +889,8 @@ export class Renderer {
     this.sun.position.set(lx + this.sunDir.x * 150, follow.position.y + this.sunDir.y * 150, lz + this.sunDir.z * 150)
     this.sun.target.updateMatrixWorld()
     treeUniforms.uSunV.value.copy(this.sunDir).transformDirection(this.cams.cam.matrixWorldInverse)
-    this.probe?.update(this.r, this.scene, this.car.position, [this.car, this.fx.group])
+    this.probe?.update(this.r, this.scene, this.car.position, [this.car, this.fx.group, this.mirrors.group])
+    this.mirrors.update(this.scene, follow, this.cams.cam, this.cams.mode === 'cockpit' && !this.show.active, this.cams.rear, this.mirrorHide(), this.mirrorPass)
     if (DBG_OVR === 'nomap' && !this.dbgDone) { this.dbgDone = true; this.rig.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) { for (const k of Object.keys(mt)) if ((mt[k] as THREE.Texture)?.isTexture) mt[k] = null; (mt as unknown as THREE.Material).needsUpdate = true } }) }
     if ((DBG_OVR === 'an1' || DBG_OVR === 'nomip') && !this.dbgDone) { this.dbgDone = true; this.rig.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) { for (const k of Object.keys(mt)) { const t = mt[k] as THREE.Texture; if (t?.isTexture) { t.anisotropy = 1; if (DBG_OVR === 'nomip') t.minFilter = THREE.LinearFilter; t.needsUpdate = true } } } }) }
     if (DBG_OVR === 'fs' && !this.dbgDone) { this.dbgDone = true; this.rig.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) { mt.side = THREE.FrontSide; mt.needsUpdate = true } }) }
@@ -914,6 +918,7 @@ export class Renderer {
       this.composer.dispose(); this.composer = null
     }
     this.carSpray?.dispose(); this.carSpray = null
+    this.mirrors?.dispose()
     disposeTree(this.scene); this.scene.clear()
     clearSharedAssets(this.cacheNamespace); this.ctex.clear()
     this.r.dispose()
