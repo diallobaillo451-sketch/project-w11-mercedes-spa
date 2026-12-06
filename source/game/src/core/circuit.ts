@@ -69,7 +69,9 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
     pit: { limitFromS: 4880, limitToS: 180 }, gates: [1600, 3350],
     drs: length => { const k = length / 5022.6; return [[4880 * k, length], [0, 255 * k], [2985 * k, 3400 * k], [945 * k, 1290 * k]] },
     skyDir: './assets/marina/sky/',
-    night: { moon: 0.5, moonColor: 0xa9bfff, exp: 0.8, env: 0.65, hemi: 0.1, skyI: 0.4, fog: 0.0008, moonDisk: 0.35, glow: 1.0, glowSize: 1.6, lampI: 350, lampRange: 60 },
+    night: { moon: 2.0, moonColor: 0xdfe8ff, exp: 0.8, env: 0.65, hemi: 0.25, skyI: 0.4, fog: 0.0008, moonDisk: 0.35, glow: 1.3, glowSize: 1.6, lampI: 350, lampRange: 70,
+      // projecteurs LED du vrai circuit (≈ 1 500 sur ~230 mâts, ≈ 3 000 lux sur la piste) : lumière blanche, plus forte que les lampadaires de la ville
+      floodI: 3, floodGlow: 1.6, lampColor: 0xffe6c4, floodColor: 0xf4f7ff, sat: 1.25, con: 1.12 },
   },
   redbull: {
     id: 'redbull', name: 'Red Bull Ring', trackDir: './track_redbull/', sceneDir: './assets/redbull/', marshals: null, spaPits: false,

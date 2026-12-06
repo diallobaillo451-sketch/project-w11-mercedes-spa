@@ -24,6 +24,10 @@ GROUND = {
 }
 TYPE_NAMES = ['void', 'asphalt', 'kerb', 'carpet', 'grass', 'gravel', 'water', 'wall']
 
+# vibreurs : les bandes orange du modèle (m17) sont les « éléments de vibreur orange » du vrai circuit ; en travers de la piste, une bande de
+# largeur ≤ KERB_MAX_WIDTH (m) est un vibreur (type 2, vibration + son + secousse) ; plus large = plage peinte (tapis, type 3)
+KERB_MAX_WIDTH = 2.6
+
 # surcouche qui donne la ligne centrale (bande de gomme au milieu de la piste, une seule boucle fermée)
 OVERLAY = (94,)
 # emprise de la piste (largeur de roulage de part et d'autre de la ligne centrale)
@@ -52,6 +56,7 @@ CLASS = {}
 for _m, _t in GROUND.items():
     CLASS[_m] = {1: 'road', 2: 'kerb', 3: 'paint', 4: 'grass', 5: 'gravel', 7: 'water'}[_t]
 CLASS[93] = CLASS[94] = 'overlay'
+CLASS[17] = 'kerb'                               # bandes orange = vibreurs (et plages peintes, même couleur)
 CLASS.update({m: c for m, c in FOLIAGE.items()})
 CLASS.update({0: 'barrier', 48: 'other', 77: 'lamp', 85: 'banner', 9: 'stand', 11: 'stand', 12: 'stand', 13: 'crowd'})
 for _m in CUTOUT:

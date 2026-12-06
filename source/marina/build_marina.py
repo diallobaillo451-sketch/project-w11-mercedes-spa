@@ -15,6 +15,7 @@ import numpy as np
 from marina_core import Glb
 from marina_physics import build_physics
 from marina_lamps import find_lamps, write_lamps
+from marina_night import place_floods, write_floods, make_lightmap
 from marina_scene import build_scene
 from marina_sky import build_sky
 
@@ -57,6 +58,11 @@ def main():
     lamps = find_lamps(cache['tm'] if 'tm' in cache else cache, C_model, O)
     write_lamps(lamps, track)
     log('lampadaires : %d têtes de poteaux' % len(lamps))
+    log('== projecteurs LED + carte de lumière ==')
+    floods = place_floods(phys)
+    write_floods(floods, track)
+    make_lightmap(lamps, floods, phys['C'], track, log=log)
+    log('projecteurs : %d mâts le long de la piste' % len(floods))
     log('== scène 3D ==')
     man = build_scene(a.glb, os.path.join(track, 'surface.json'), scene, night=True, log=log)
     log('== ciel de nuit ==')
@@ -78,7 +84,7 @@ def main():
             assert os.path.isfile(os.path.join(scene, im['uri'])), 'texture absente : ' + im['uri']
     assert sum(t['tris'] for t in man['tiles']) > 700000, 'trop peu de triangles'
     assert 4500 < sj['length'] < 5600 and sj['N'] > 4500, 'longueur de piste inattendue : %s' % sj['length']
-    for fn in ('surface.bin', 'grassmask.bin', 'lamps.json'):
+    for fn in ('surface.bin', 'grassmask.bin', 'lamps.json', 'floods.json', 'lightmap.png'):
         assert os.path.getsize(os.path.join(track, fn)) > 1000, fn
     for fn in ('sky.json', 'sky_4k.webp', 'sky_2k.webp'):
         assert os.path.getsize(os.path.join(scene, 'sky', fn)) > 100, fn

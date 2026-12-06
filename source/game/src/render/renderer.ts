@@ -24,7 +24,8 @@ import { Grass } from './grass.ts'
 import { Crowd } from './crowd.ts'
 import { applyWeathering } from './weathering.ts'
 import { SkyDome, loadSky } from './skydome.ts'
-import { NightLamps, loadLamps } from './night.ts'
+import { NightLamps, loadLamps, loadFloods } from './night.ts'
+import { loadNightLM, applyNightTile, type NightLM } from './nightlight.ts'
 import { loadDetail, applyDetail, type DetailSet } from './detail.ts'
 import { RearGlow } from './rearGlow.ts'
 import { Mirrors, type MirrorPass } from './mirrors.ts'
@@ -255,7 +256,7 @@ export class Renderer {
     // réglages d'éclairage surchargeables par l'URL (?tm=aces|agx&exp=&sun=&env=&hemi=) pour les comparaisons
     const P = new URLSearchParams(location.search), num = (k: string, d: number) => P.has(k) ? Number(P.get(k)) : d
     const NT = this.circuit.night // nuit (Marina Bay) : lune, exposition et hémisphère de nuit par défaut (toujours surchargeables par l'URL)
-    this.look = { tm: P.get('tm') ?? 'aces', exp: num('exp', NT?.exp ?? 0.85), sun: num('sun', NT?.moon ?? 3.3), env: num('env', 0.3), hemi: num('hemi', NT?.hemi ?? 0.1), sat: num('sat', 1.0), con: num('con', 1.06) } // E : réglage visuel (comparatifs out/look/cmp_light.png)
+    this.look = { tm: P.get('tm') ?? 'aces', exp: num('exp', NT?.exp ?? 0.85), sun: num('sun', NT?.moon ?? 3.3), env: num('env', 0.3), hemi: num('hemi', NT?.hemi ?? 0.1), sat: num('sat', NT?.sat ?? 1.0), con: num('con', NT?.con ?? 1.06) } // E : réglage visuel (comparatifs out/look/cmp_light.png)
     this.r.toneMapping = this.look.tm === 'agx' ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping
     this.r.toneMappingExposure = this.look.exp
     // rendu direct (iPhone : sans composeur) → même étalonnage que la passe HDR (saturation, contraste) dans le shader, avant ACES
@@ -292,6 +293,8 @@ export class Renderer {
   dome: SkyDome | null = null
   /** nuit : halos et lumières des lampadaires (circuits de nuit seulement) */
   night: NightLamps | null = null
+  /** nuit : carte de lumière des projecteurs (chargée avant les premières tuiles), appliquée aux matériaux de chaque tuile (nightlight.ts) */
+  nlmP: Promise<NightLM | null> | null = null
   setupSun() {
     this.sun.castShadow = true
     const s = this.sun.shadow; s.mapSize.set(this.q.shadowMap, this.q.shadowMap)
@@ -353,6 +356,7 @@ export class Renderer {
     if (q.name !== 'low' && new URLSearchParams(location.search).get('asph') !== '0') {
       try { this.asph = await loadAsphalt('./assets/asphalt/', KTX, an, q.name); this.trkState = new TrackState(game.env); dlog(`asphalte 2.0 actif (${this.asph.format}, état de piste ${this.trkState.NS}×26)`) } catch (e) { dlog('asphalte 2.0 indisponible : ' + (e as Error).message) }
     }
+    if (this.circuit.night) this.nlmP = loadNightLM(this.circuit.trackDir)
     this.memLog('avant chargement')
     const [cg] = await Promise.all([(KTX ? loadGLB(cuK, f => { fc = f; upd() }, KTX).catch(e => { dlog('voiture KTX2 → repli WebP : ' + (e as Error).message); return loadGLB(cu, f => { fc = f; upd() }) }) : loadGLB(cu, f => { fc = f; upd() })),
       ...first.map(t => this.loadTile(t).then(() => { ft += w(t); upd() }))])
@@ -362,8 +366,8 @@ export class Renderer {
     this.scene.add(this.track)
     // nuit : halos des lampadaires + quelques lumières réelles réaffectées aux lampadaires voisins (nombre FIXE → pas de recompilation des shaders) ; ?lamps=0 pour comparer
     if (this.circuit.night && P0.get('lamps') !== '0') {
-      const ld = await loadLamps(this.circuit.trackDir + 'lamps.json')
-      if (ld) { this.night = new NightLamps(ld, this.circuit.night, q.name === 'low' ? 0 : this.mobile ? 3 : 6); this.scene.add(this.night.group); dlog(`lampadaires : ${this.night.n} halos, ${this.night.lights.length} lumières`) }
+      const [ld, fd] = await Promise.all([loadLamps(this.circuit.trackDir + 'lamps.json'), loadFloods(this.circuit.trackDir + 'floods.json')])
+      if (ld) { this.night = new NightLamps(ld, this.circuit.night, q.name === 'low' ? 1 : this.mobile ? 3 : 6, fd); this.scene.add(this.night.group); dlog(`lampadaires : ${this.night.n} sources (dont ${this.night.nFloods} projecteurs), ${this.night.lights.length} lumières`) }
     }
     this.rig = new CarRig(cg, an); this.w11G = cg; this.w11Rig = this.rig
     this.car.add(this.rig.root)
@@ -494,6 +498,7 @@ export class Renderer {
     root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyWet(mt as THREE.MeshStandardMaterial) })
     if (new URLSearchParams(location.search).get('weather') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyWeathering(mt as THREE.MeshStandardMaterial) })
+    if (this.nlmP) { const nlm = await this.nlmP; if (nlm) applyNightTile(root, nlm, this.surf ?? null) }   // nuit : éclairage des projecteurs cuit dans l'émission + vibreurs rayés
     root.name = 'tile_' + t.id + (lod ? '_lod' : '')
     root.updateMatrixWorld(true)
     if (this.cams) { // streaming en jeu : shaders compilés et textures envoyées au GPU avant l'ajout (pas de saccade visible)
