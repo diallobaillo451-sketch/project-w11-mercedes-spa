@@ -42,7 +42,7 @@ import { Engineer } from './race/engineer.ts'
 import { award, careerCalendar, careerTrack, leaders, loadCareer, newCareer, playerPos, resolveCareerConditions, rollEvents, rollWeather, saveCareer, Rng as CareerRng, type CareerState } from './core/career.ts'
 import { Tower } from './ui/tower.ts'
 import { Session } from './core/session.ts'
-import { excludedFor, approxSession, startingGrid } from './core/quali.ts'
+import { excludedFor, approxSession, rankByLapTime, startingGrid } from './core/quali.ts'
 import { fmtT } from './race/control.ts'
 import { clearTrackLoadingMap, drawTrackLoadingMap } from './ui/trackLoadingMap.ts'
 
@@ -210,6 +210,7 @@ function fieldTable(race: boolean) {
   const extra = run ? game.penalties - run.pen0 : 0
   const tot = (x: typeof A[number]) => x.finished ? x.finishT - C.goT + x.pen + (x.player ? extra : 0) : null
   let rows = A.slice()
+  if (!race && F.kind === 'qualifying' && run?.kind === 'weekend' && run.id?.startsWith('Q')) rows = rankByLapTime(rows)
   if (race) { // temps de pénalité ajoutés au temps de course (art. 38.3) : reclassement des voitures dans le même tour
     rows.sort((a, b) => (a.out ? 1 : 0) - (b.out ? 1 : 0) || b.laps - a.laps || ((tot(a) ?? 1e9) - (tot(b) ?? 1e9)) || b.dist - a.dist) }
   const t0 = race ? tot(rows[0]) : null
@@ -814,7 +815,8 @@ function endSession() {
     table = fieldTable(race)
     const me = table.find(x => x.me)!; r.pos = typeof me.pos === 'number' ? me.pos : table.length
     if (race) { const p = F.player; r.dnf = !p.finished; r.total = p.finished ? p.finishT - F.ctrl.goT + p.pen + pen : undefined }
-    r.cls = F.ordered().map(x => ({ id: x.id, best: isFinite(x.best) ? x.best : null, laps: x.laps, out: x.out === 'Éliminé' ? null : x.out, pen: x.pen }))
+    const order = F.kind === 'qualifying' && run.kind === 'weekend' && run.id?.startsWith('Q') ? rankByLapTime(F.cars) : F.ordered()
+    r.cls = order.map(x => ({ id: x.id, best: isFinite(x.best) ? x.best : null, laps: x.laps, out: x.out === 'Éliminé' ? null : x.out, pen: x.pen }))
     if (run.id === 'Q2' || run.id === 'Q3' || run.id === 'Q1') r.cls = r.cls.filter(x => !(excludedFor(wk!, run!.id!).includes(x.id)))
     const gp: Record<string, number> = {}; for (const x of F.cars) if (x.gridPen) gp[x.id] = x.gridPen; r.gridPen = gp
     if (run.id === 'Q2') r.q2tyre = settings.setup.compound
