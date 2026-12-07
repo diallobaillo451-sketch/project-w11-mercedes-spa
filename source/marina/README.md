@@ -61,11 +61,6 @@ Le modèle ne contient que les lampadaires de la ville ; la chaîne ajoute donc 
 - Jeu : `render/nightlight.ts` multiplie l'émission des matériaux par `mix(lo, hi, carte(x, z))` (réglages par classe dans `NIGHT_CLASS`) : piste, murs, herbe
   et façades sont éclairés **sans lumière dynamique**, donc à tous les niveaux de qualité. `render/night.ts` dessine les mâts (instances + panneaux LED + halos
   blancs) et les utilise comme sources des lumières réelles (qualité medium et plus). Réglages en direct : `?nl=0` `?nlk=` `?nllo=` `?nlhi=` `?kw=` `?lop=` `?nld=`.
-- **Façades de nuit** (`render/nightlight.ts`, classe « building ») : les textures du modèle sont des photos de jour. Le jeu en dérive une carte d'émission
-  (fenêtres jaunes déjà allumées, vitrage sombre/vert/bleu en reflet), assombrit la façade (×0,6) et ajoute dans le shader une grille de fenêtres allumées
-  (3,2 × 3,6 m, chaudes ou froides, seulement sur les parties sombres = vitrage) ainsi qu'un lavis LED coloré (bleu, magenta, turquoise, orange, violet) sur
-  ~30 % des zones de 55 m, plus fort en hauteur. Palette générique par zone : le modèle n'identifie aucun bâtiment (matériaux fusionnés par texture).
-  Réglages : `?bn=0` (désactive) `?bk=` `?bd=` `?wn=` `?wc=`.
 - **Vibreurs** : les bandes orange du modèle (m17 = `11001Mtl_16`) sont les éléments de vibreur orange du vrai circuit. Une bande de ≤ 2,6 m en travers de la piste
   passe en type 2 (vibration, son, secousse) dans `surface.bin` (`marina_physics.narrow_paint_to_kerb`), les plages plus larges restent du tapis (type 3).
   À l'écran, classe « kerb » : bandes alternées orange / blanc (0,8 m, `aKS` = distance le long de la piste par sommet).

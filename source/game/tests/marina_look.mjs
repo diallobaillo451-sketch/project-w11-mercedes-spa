@@ -18,20 +18,9 @@ await p.click('#bootGo'); await p.waitForTimeout(600); await p.evaluate(() => wi
 await p.evaluate(T => { const w = window.__w11; w.game.paused = false; for (let i = 0; i < T * 50; i++) w.game.advance(0.02); w.game.paused = true }, Number(T))
 if (process.env.S) await p.evaluate(([S, D]) => { const g = window.__w11.game; g.paused = true; g.car.placeAt(Number(S), Number(D || 0), 0, 0); g.snapshot?.(); for (let i = 0; i < 5; i++) g.advance(0.02) }, [process.env.S, process.env.D])
 await p.waitForFunction(() => window.__w11.ren.tiles.loaded.size >= 6, null, { timeout: 120000, polling: 500 }).catch(() => {})
-for (const cam of (process.env.JOBS ? [] : cams.split(','))) {
+for (const cam of cams.split(',')) {
   await p.evaluate(([c, o]) => { window.__w11.setCam(c); if (o) { const k = window.__w11.ren.cams, [y, pt, d] = o.split(',').map(Number); k.orbitYaw = y; k.orbitPitch = pt; k.orbitDist = d } }, [cam, process.env.ORBIT || '']); await p.waitForTimeout(3000)
   await p.evaluate(() => document.querySelectorAll('#hud,.hud,#touch,#controls').forEach(e => e.style.visibility = 'hidden'))
   await p.screenshot({ path: `${OUT}${name}_${cam}.png`, timeout: 200000 }); console.log('ok', `${name}_${cam}.png`)
-}
-// plusieurs vues dans la même session : JOBS="S:lacet,hauteur,distance;S:lacet,hauteur,distance;…" (caméra « free » ; images <nom>_<i>.png)
-if (process.env.JOBS) {
-  await p.evaluate(() => window.__w11.setCam('free')); let i = 0
-  for (const j of process.env.JOBS.split(';')) {
-    const [S, o] = j.split(':'), [y, pt, d] = o.split(',').map(Number)
-    await p.evaluate(([S, y, pt, d]) => { const w = window.__w11, g = w.game; g.paused = true; g.car.placeAt(Number(S), 0, 0, 0); g.snapshot?.(); for (let k = 0; k < 5; k++) g.advance(0.02); const c = w.ren.cams; c.orbitYaw = y; c.orbitPitch = pt; c.orbitDist = d }, [S, y, pt, d])
-    await p.waitForTimeout(3500)
-    await p.evaluate(() => { const cv = document.querySelector('canvas'); document.querySelectorAll('body *').forEach(e => { if (e === cv || e.contains(cv) || cv.contains(e)) return; const ps = getComputedStyle(e).position; if (ps === 'fixed' || ps === 'absolute') e.style.visibility = 'hidden' }) })
-    await p.screenshot({ path: `${OUT}${name}_${i}.png`, timeout: 200000 }); console.log('ok', `${name}_${i}.png (S=${S})`); i++
-  }
 }
 await b.close()
