@@ -14,7 +14,7 @@ const tracks = [
   { dir: 'track_redbull', title: 'Red Bull Ring' },
   { dir: 'track_bahrain', title: 'Bahreïn' },
   { dir: 'track_hungaroring', title: 'Hungaroring' },
-  { dir: 'track_interlagos_2023_v2', title: 'Interlagos' },
+  { dir: 'track_interlagos', title: 'Interlagos' },
   { dir: 'track_imola_2024', title: 'Imola' },
   { dir: 'track_albert_park_2018', title: 'Albert Park' },
   { dir: 'track_nurburgring', title: 'Nürburgring' },

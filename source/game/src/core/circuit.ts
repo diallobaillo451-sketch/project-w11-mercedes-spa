@@ -91,10 +91,14 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
     pit: { limitFromS: 0, limitToS: 0 }, gates: [1454, 2909],
     drs: length => { const k = length / 4363.2; return [[4040 * k, length], [0, 380 * k], [1230 * k, 1560 * k]] },
   },
+  // Interlagos : reconstruit depuis le GLB fourni ; valeurs alignées sur track_interlagos/meta.json.
+  // Longueur mesurée 4 322,4 m (longueur officielle FIA/F1 : 4 309 m), sens antihoraire.
+  // Secteurs et zones DRS ci-dessous estimés à partir de la géométrie, pas des positions officielles publiées.
   interlagos: {
-    id: 'interlagos', name: 'Interlagos', trackDir: './track_interlagos_2023_v2/', sceneDir: './assets/interlagos_2023_v2/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: false, pitlane: false, grassmask: false, crowd: false }, hasLods: false,
-    pit: { limitFromS: 0, limitToS: 0 }, gates: [1436.3, 2872.7], drs: () => [],
+    id: 'interlagos', name: 'Interlagos', trackDir: './track_interlagos/', sceneDir: './assets/interlagos/', marshals: null, spaPits: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: true }, hasLods: false,
+    pit: { limitFromS: 4268, limitToS: 281 }, gates: [1431, 3300],
+    drs: length => [[761, 1235], [3744, length], [0, 167]],
   },
   imola: {
     id: 'imola', name: 'Imola', trackDir: './track_imola_2024/', sceneDir: './assets/imola_2024/', marshals: null, spaPits: false,
