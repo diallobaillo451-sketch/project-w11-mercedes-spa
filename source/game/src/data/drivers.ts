@@ -22,7 +22,7 @@ const ROWS: [string, string, string, string, number, number, number, number, num
   ['eif', 'Nürburgring', 'Eifel', 'GER', 5.148, 60, 0.38, 8, 16],
   ['emi', 'Imola', 'Émilie-Romagne', 'ITA', 4.909, 63, 0.3, 12, 20],
   ['bhr', 'Sakhir', 'Bahreïn', 'BHR', 5.412, 57, 0.02, 26, 34, true],
-  ['abu', 'Yas Marina', 'Abou Dabi', 'UAE', 5.554, 55, 0.02, 24, 32, true],
+  ['abu', 'Yas Marina', 'Abou Dabi', 'UAE', 5.281, 58, 0.02, 24, 32, true],
   ['mel', 'Albert Park', 'Australie', 'AUS', 5.303, 58, 0.2, 16, 26],
   ['chn', 'Shanghai', 'Chine', 'CHN', 5.451, 56, 0.22, 16, 24],
   ['can', 'Gilles-Villeneuve', 'Canada', 'CAN', 4.361, 70, 0.18, 16, 26],

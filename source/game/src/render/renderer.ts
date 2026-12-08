@@ -2,6 +2,7 @@
  *  IBL ciel physique (Sky → PMREM), soleil directionnel à ombres douces qui suivent la voiture (texels stabilisés),
  *  sonde de réflexion cube dynamique pour la voiture (src/render/probe.ts), AO précalculée Cycles sur la piste
  *  (src/render/bakedAO.ts), tone mapping ACES, GTAO (occlusion ambiante écran), bloom léger, niveaux de qualité. */
+import { applyLedShow } from './ledshow.ts'
 import * as THREE from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
@@ -172,7 +173,10 @@ function tileLoader(sceneDir: string, namespace: string): GLTFLoader {
   afterRoot(g: { scene: THREE.Object3D }) {
     g.scene.traverse(o => {
       const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined
-      for (const mt of Array.isArray(m) ? m : m ? [m] : []) { const a = (mt.userData as { w11_alias?: string } | undefined)?.w11_alias; if (a) mt.name = a }
+      for (const mt of Array.isArray(m) ? m : m ? [m] : []) {
+        const a = (mt.userData as { w11_alias?: string } | undefined)?.w11_alias; if (a) mt.name = a
+        if ((mt.userData as { w11_led?: boolean } | undefined)?.w11_led) applyLedShow(mt as THREE.MeshStandardMaterial)
+      }
     })
   } } as never })
   return l
@@ -359,7 +363,7 @@ export class Renderer {
     if (q.name !== 'low' && new URLSearchParams(location.search).get('asph') !== '0') {
       try { this.asph = await loadAsphalt('./assets/asphalt/', KTX, an, q.name); this.trkState = new TrackState(game.env); dlog(`asphalte 2.0 actif (${this.asph.format}, état de piste ${this.trkState.NS}×26)`) } catch (e) { dlog('asphalte 2.0 indisponible : ' + (e as Error).message) }
     }
-    if (this.circuit.night) this.nlmP = loadNightLM(this.circuit.trackDir)
+    if (this.circuit.night && this.circuit.optionalAssets.lightmap !== false) this.nlmP = loadNightLM(this.circuit.trackDir)
     this.memLog('avant chargement')
     const [cg] = await Promise.all([(KTX ? loadGLB(cuK, f => { fc = f; upd() }, KTX).catch(e => { dlog('voiture KTX2 → repli WebP : ' + (e as Error).message); return loadGLB(cu, f => { fc = f; upd() }) }) : loadGLB(cu, f => { fc = f; upd() })),
       ...first.map(t => this.loadTile(t).then(() => { ft += w(t); upd() }))])
@@ -378,7 +382,7 @@ export class Renderer {
     }
     // nuit : halos des lampadaires + quelques lumières réelles réaffectées aux lampadaires voisins (nombre FIXE → pas de recompilation des shaders) ; ?lamps=0 pour comparer
     if (this.circuit.night && P0.get('lamps') !== '0') {
-      const [ld, fd] = await Promise.all([loadLamps(this.circuit.trackDir + 'lamps.json'), loadFloods(this.circuit.trackDir + 'floods.json')])
+      const [ld, fd] = await Promise.all([loadLamps(this.circuit.trackDir + 'lamps.json'), this.circuit.optionalAssets.floods === false ? Promise.resolve(null) : loadFloods(this.circuit.trackDir + 'floods.json')])
       if (ld) { this.night = new NightLamps(ld, this.circuit.night, q.name === 'low' ? 1 : this.mobile ? 3 : 6, fd); this.scene.add(this.night.group); dlog(`lampadaires : ${this.night.n} sources (dont ${this.night.nFloods} projecteurs), ${this.night.lights.length} lumières`) }
     }
     this.rig = new CarRig(cg, an); this.w11G = cg; this.w11Rig = this.rig

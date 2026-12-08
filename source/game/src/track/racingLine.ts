@@ -6,11 +6,11 @@ import { profilePower } from '../physics/powertrain.ts'
 export interface RacingLine { x: Float64Array; z: Float64Array; e: Float64Array; k: Float64Array; v: Float64Array; N: number; ds: number }
 
 const O2MIN = Number((globalThis as any).process?.env?.O2MIN ?? 99)
-export function buildRacingLine(t: TrackSurface, iters = 1600, mu = 0.92): RacingLine {
+export function buildRacingLine(t: TrackSurface, iters = 1600, mu = 0.92, edgeMargin = 0.95): RacingLine {
   const N = t.N, MU_M = W11.profileMuM, MU_A = W11.profileMuA
   const lim = (arr: Float32Array) => {
     const o = new Float64Array(N)
-    for (let i = 0; i < N; i++) { let m = 99; for (let k = -4; k <= 4; k++) m = Math.min(m, arr[(i + k + N) % N]); o[i] = Math.max(0.3, Math.min(m, 9) - 0.95) }
+    for (let i = 0; i < N; i++) { let m = 99; for (let k = -4; k <= 4; k++) m = Math.min(m, arr[(i + k + N) % N]); o[i] = Math.max(0.3, Math.min(m, 9) - edgeMargin) }
     return o
   }
   const L = lim(t.wlR ?? t.wl), Rr = lim(t.wrR ?? t.wr)

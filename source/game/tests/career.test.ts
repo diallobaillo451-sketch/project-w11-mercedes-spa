@@ -15,12 +15,12 @@ check('le mode dynamique suit le tirage climatique et garde les événements mé
 check('un preset fixe impose la météo du week-end et neutralise les averses aléatoires', resolveCareerConditions('rain', 'dry', ['averse', 'safety car']).weather === 'rain' && resolveCareerConditions('rain', 'dry', ['averse', 'safety car']).events.join(',') === 'safety car')
 check('chaque preset carrière est transmis tel quel', (['dry', 'damp', 'wet', 'rain'] as const).every(w => resolveCareerConditions(w, 'dry', []).weather === w))
 
-const expected = ['spa', 'monza', 'barcelona', 'sepang', 'silverstone', 'marina', 'redbull', 'bahrain', 'hungaroring', 'interlagos', 'imola', 'albertpark'] as CircuitId[]
+const expected = ['spa', 'monza', 'barcelona', 'sepang', 'silverstone', 'marina', 'redbull', 'bahrain', 'hungaroring', 'interlagos', 'imola', 'albertpark', 'nurburgring', 'shanghai', 'yas'] as CircuitId[]
 const enabled = new Set(expected)
 const calendar = careerCalendar(id => enabled.has(id))
 const scheduledTracks = calendar.map(c => c.trackId)
-check('la saison compte les 12 circuits activés du jeu', calendar.length === 12 && expected.every(id => scheduledTracks.includes(id)), scheduledTracks.join(', '))
-check('chaque circuit activé apparaît une seule fois et aucune piste inactive ne s’ajoute', new Set(scheduledTracks).size === 12 && scheduledTracks.every(id => enabled.has(id)))
+check('la saison compte les 15 circuits activés du jeu', calendar.length === expected.length && expected.every(id => scheduledTracks.includes(id)), scheduledTracks.join(', '))
+check('chaque circuit activé apparaît une seule fois et aucune piste inactive ne s’ajoute', new Set(scheduledTracks).size === expected.length && scheduledTracks.every(id => enabled.has(id)))
 check('chaque manche du calendrier conduit à la bonne piste physique', calendar.every(c => trackForGrandPrix(c.id) === c.trackId && !!TRACKS[c.trackId]))
 check('les alias Styrian GP et 70e anniversaire ne créent pas de doublons', calendar.filter(c => c.trackId === 'redbull').length === 1 && calendar.filter(c => c.trackId === 'silverstone').length === 1)
 

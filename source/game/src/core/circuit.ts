@@ -2,7 +2,7 @@
  *  Hors navigateur (tests Node) : Spa. Configurations reprises du bundle live gh-pages, sans réestimation des valeurs. */
 import type { NightLook } from '../render/night.ts'
 
-export type CircuitId = 'spa' | 'monza' | 'barcelona' | 'sepang' | 'silverstone' | 'marina' | 'redbull' | 'bahrain' | 'hungaroring' | 'interlagos' | 'imola' | 'albertpark' | 'nurburgring' | 'shanghai'
+export type CircuitId = 'spa' | 'monza' | 'barcelona' | 'sepang' | 'silverstone' | 'marina' | 'redbull' | 'bahrain' | 'hungaroring' | 'interlagos' | 'imola' | 'albertpark' | 'nurburgring' | 'shanghai' | 'yas'
 
 export interface Circuit {
   id: CircuitId
@@ -16,7 +16,7 @@ export interface Circuit {
   /** stands 3D de Spa (garages, PNJ, feux de sortie, lampes de commissaires) : Spa seulement */
   spaPits: boolean
   /** ressources spécifiques présentes sur disque (évite les requêtes 404 facultatives) */
-  optionalAssets: { barriers: boolean; pitlane: boolean; grassmask: boolean; crowd: boolean }
+  optionalAssets: { barriers: boolean; pitlane: boolean; grassmask: boolean; crowd: boolean; lightmap?: boolean; floods?: boolean }
   /** les tuiles ont des variantes géométriques simplifiées pour le streaming lointain */
   hasLods: boolean
   /** début et fin de la limitation à 80 km/h dans la voie des stands (s piste) */
@@ -126,12 +126,21 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
     // zones DRS (m, de la piste de 5 452,3 m) : ligne droite des stands (elle franchit la ligne) et ligne droite arrière (virage 13 → épingle)
     drs: length => { const k = length / 5452.3; return [[5050 * k, length], [0, 480 * k], [3400 * k, 4570 * k]] },
   },
+  // Yas Marina 2021 : la grille livrée mesure 5 281 stations de 1 m ; DRS, secteurs et limites stands sont estimés depuis cette géométrie.
+  yas: {
+    id: 'yas', name: 'Yas Marina (nuit)', trackDir: './track_yas/', sceneDir: './assets/yas/', marshals: null, spaPits: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: false, lightmap: false, floods: false }, hasLods: false,
+    pit: { limitFromS: 4906, limitToS: 109 }, gates: [1240, 3590],
+    drs: length => { const k = length / 5281; return [[1330 * k, 2400 * k], [2790 * k, 3380 * k]] },
+    skyDir: './assets/yas/sky/',
+    night: { moon: 1.0, moonColor: 0xb8c8ff, exp: 1.0, env: 0.9, hemi: 0.35, skyI: 0.05, fog: 0.0003, moonDisk: 0, glow: 1.3, glowSize: 2.4, lampI: 2800, lampRange: 90, lampColor: 0xe8f0ff, floodColor: 0xe4edff, floodI: 2.2, floodGlow: 1.4, sat: 1.12, con: 1.08 },
+  },
 }
 
 /** code GP 2020 utilisé par la simulation IA ; valeurs inconnues conservées avec le fallback existant de Spa. */
 export const CIRCUIT_GP_CODE: Record<CircuitId, string> = {
   spa: 'bel', monza: 'ita', barcelona: 'esp', sepang: 'mys', silverstone: 'gbr', marina: 'sgp',
-  redbull: 'aut', bahrain: 'bhr', hungaroring: 'hun', interlagos: 'bra', imola: 'emi', albertpark: 'mel', nurburgring: 'eif', shanghai: 'chn',
+  redbull: 'aut', bahrain: 'bhr', hungaroring: 'hun', interlagos: 'bra', imola: 'emi', albertpark: 'mel', nurburgring: 'eif', shanghai: 'chn', yas: 'abu',
 }
 
 const GP_TO_CIRCUIT: Partial<Record<string, CircuitId>> = Object.fromEntries(
@@ -149,7 +158,7 @@ const ENABLED: Record<CircuitId, boolean> = {
   sepang: ENV.VITE_SEPANG === '1', silverstone: ENV.VITE_SILVERSTONE === '1', marina: ENV.VITE_MARINA === '1',
   redbull: ENV.VITE_REDBULL === '1', bahrain: ENV.VITE_BAHRAIN === '1', hungaroring: ENV.VITE_HUNGARORING === '1',
   interlagos: ENV.VITE_INTERLAGOS === '1', imola: ENV.VITE_IMOLA === '1', albertpark: ENV.VITE_ALBERT_PARK === '1',
-  nurburgring: ENV.VITE_NURBURGRING === '1', shanghai: ENV.VITE_SHANGHAI === '1',
+  nurburgring: ENV.VITE_NURBURGRING === '1', shanghai: ENV.VITE_SHANGHAI === '1', yas: ENV.VITE_YAS === '1',
 }
 /** Piste physique correspondant au code d’une manche du calendrier 2020. */
 export function trackForGrandPrix(gp: string): CircuitId | null { return GP_TO_CIRCUIT[gp] ?? null }

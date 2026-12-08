@@ -4,7 +4,7 @@ import { chromium } from '@playwright/test'
 import fs from 'node:fs'
 const base = process.argv[2] || 'http://127.0.0.1:5199/'
 const circuit = process.env.CIRCUIT || 'spa'
-const expectedTiles = circuit === 'sepang' ? 1 : circuit === 'marina' ? 14 : circuit === 'interlagos' ? 12 : circuit === 'nurburgring' ? 84 : circuit === 'shanghai' ? 60 : 13
+const expectedTiles = circuit === 'sepang' ? 1 : circuit === 'marina' ? 14 : circuit === 'interlagos' ? 12 : circuit === 'nurburgring' ? 84 : circuit === 'shanghai' ? 60 : circuit === 'yas' ? 17 : 13
 const mobileTilesMin = circuit === 'sepang' ? 1 : 3
 const OUT = new URL('../../out/app/', import.meta.url).pathname
 fs.mkdirSync(OUT, { recursive: true })
@@ -27,13 +27,13 @@ for (const V of VIEWS) {
   await p.waitForSelector('#bootGo:not([hidden])', { timeout: 240000 })
   check(r, 'chargement', true, ((Date.now() - t0) / 1000).toFixed(1) + ' s')
   const surface = await p.evaluate(async id => {
-    const dir = ({ spa: './track/', monza: './track_monza/', barcelona: './track_barcelona/', sepang: './track_sepang/', silverstone: './track_silverstone/', marina: './track_marina/', interlagos: './track_interlagos/', nurburgring: './track_nurburgring/', shanghai: './track_shanghai/' })[id] || './track/'
+    const dir = ({ spa: './track/', monza: './track_monza/', barcelona: './track_barcelona/', sepang: './track_sepang/', silverstone: './track_silverstone/', marina: './track_marina/', interlagos: './track_interlagos/', nurburgring: './track_nurburgring/', shanghai: './track_shanghai/', yas: './track_yas/' })[id] || './track/'
     const [mr, br] = await Promise.all([fetch(dir + 'surface.json'), fetch(dir + 'surface.bin')])
     if (!mr.ok || !br.ok) return { ok: false, metaStatus: mr.status, binStatus: br.status }
     const meta = await mr.json(), bytes = await br.arrayBuffer()
     return { ok: bytes.byteLength === meta.N * meta.ND * 2, N: meta.N, ND: meta.ND, length: meta.length, bytes: bytes.byteLength }
   }, circuit)
-  check(r, 'grille physique servie et dimensions cohérentes', surface.ok && (circuit !== 'barcelona' || surface.N === 4642) && (circuit !== 'sepang' || surface.N === 5542) && (circuit !== 'interlagos' || surface.N === 4322) && (circuit !== 'nurburgring' || surface.N === 5149) && (circuit !== 'shanghai' || surface.N === 5452), JSON.stringify(surface))
+  check(r, 'grille physique servie et dimensions cohérentes', surface.ok && (circuit !== 'barcelona' || surface.N === 4642) && (circuit !== 'sepang' || surface.N === 5542) && (circuit !== 'interlagos' || surface.N === 4322) && (circuit !== 'nurburgring' || surface.N === 5149) && (circuit !== 'shanghai' || surface.N === 5452) && (circuit !== 'yas' || surface.N === 5281), JSON.stringify(surface))
   await shot('01_boot')
   // piste pleine qualité en tuiles : toutes chargées (streaming), textures partagées
   await p.waitForFunction(minTiles => window.__w11 && (window.__w11.ren.mobile ? window.__w11.ren.tilesInScene >= minTiles : window.__w11.ren.tiles.loaded.size === window.__w11.ren.tiles.total), mobileTilesMin, { timeout: 300000, polling: 500 }).catch(() => {})
@@ -104,10 +104,10 @@ for (const V of VIEWS) {
     if (done) break
   }
   const lap = await p.evaluate(() => { const g = window.__w11.game, t = g.session.timing; return t.lastLap ? { time: t.lastLap.time, sectors: t.lastLap.sectors, valid: t.lastLap.valid } : { time: null, sectors: [], valid: false, carS: g.car.s, speed: g.car.speed } })
-  const lapMin = circuit === 'barcelona' ? 60 : circuit === 'interlagos' ? 55 : circuit === 'nurburgring' ? 90 : 95, lapMax = circuit === 'barcelona' ? 130 : circuit === 'interlagos' ? 110 : 115
+  const lapMin = circuit === 'barcelona' ? 60 : circuit === 'interlagos' ? 55 : circuit === 'nurburgring' ? 90 : circuit === 'yas' ? 80 : 95, lapMax = circuit === 'barcelona' ? 130 : circuit === 'interlagos' ? 110 : circuit === 'yas' ? 140 : 115
   const lapInfo = lap.time === null ? `aucun tour fermé · s=${lap.carS.toFixed(1)} m · v=${(lap.speed * 3.6).toFixed(1)} km/h` : `${lap.time.toFixed(3)} s · S ${lap.sectors.map(x => x.toFixed(2)).join(' / ')} · tour valide : ${lap.valid ? 'oui' : 'non'}`
   const lapTimeOk = (circuit === 'sepang' || circuit === 'marina') ? lap.time !== null && Number.isFinite(lap.time) && lap.time > 0 : lap.time !== null && lap.time > lapMin && lap.time < lapMax
-  const validRequired = circuit === 'sepang' || circuit === 'interlagos' || circuit === 'nurburgring' || circuit === 'shanghai'
+  const validRequired = circuit === 'sepang' || circuit === 'interlagos' || circuit === 'nurburgring' || circuit === 'shanghai' || circuit === 'yas'
   check(r, 'tour de démo chronométré (3 secteurs)', lap.sectors.length === 3 && lapTimeOk && (!validRequired || lap.valid), lapInfo)
   await p.evaluate(() => { window.__w11.fixedDt = 1 / 30 }); await p.waitForTimeout(800)
   await shot('10_demo_tv')
