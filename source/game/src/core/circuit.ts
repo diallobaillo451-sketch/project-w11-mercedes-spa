@@ -129,7 +129,7 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
   // Yas Marina 2021 : la grille livrée mesure 5 281 stations de 1 m ; DRS, secteurs et limites stands sont estimés depuis cette géométrie.
   yas: {
     id: 'yas', name: 'Yas Marina (nuit)', trackDir: './track_yas/', sceneDir: './assets/yas/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: false, lightmap: false, floods: false }, hasLods: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: false, lightmap: true, floods: false }, hasLods: false,
     pit: { limitFromS: 4906, limitToS: 109 }, gates: [1240, 3590],
     drs: length => { const k = length / 5281; return [[1330 * k, 2400 * k], [2790 * k, 3380 * k]] },
     skyDir: './assets/yas/sky/',

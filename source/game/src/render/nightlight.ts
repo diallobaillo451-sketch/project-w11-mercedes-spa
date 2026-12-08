@@ -21,6 +21,17 @@ export const NIGHT_CLASS: Record<string, NightClassLook> = {
   other: { k: 1.9, lo: 0.7, hi: 1.5 }, tree: { k: 2.0, lo: 0.5, hi: 1.4 }, bush: { k: 2.0, lo: 0.5, hi: 1.4 },
 }
 
+/** Yas uses emissive factors authored in its GLTFs; keep their baseline and only modulate with the lamp-derived lightmap. */
+const YAS_NIGHT_CLASS: Record<string, NightClassLook> = {
+  ...NIGHT_CLASS,
+  road: { k: 1.0, lo: 1.0, hi: 1.75 }, kerb: { k: 1.0, lo: 1.0, hi: 1.7 }, paint: { k: 1.0, lo: 1.0, hi: 1.8 },
+  barrier: { k: 1.0, lo: 1.0, hi: 1.8 }, banner: { k: 1.0, lo: 1.0, hi: 1.55 }, grass: { k: 1.0, lo: 1.0, hi: 1.5 }, gravel: { k: 1.0, lo: 1.0, hi: 1.5 },
+  building: { k: 1.0, lo: 1.0, hi: 1.5 }, cutout: { k: 1.0, lo: 1.0, hi: 1.5 }, stand: { k: 1.0, lo: 1.0, hi: 1.4 }, crowd: { k: 1.0, lo: 1.0, hi: 1.35 },
+  other: { k: 1.0, lo: 1.0, hi: 1.5 }, tree: { k: 1.0, lo: 1.0, hi: 1.35 }, bush: { k: 1.0, lo: 1.0, hi: 1.35 },
+  carpet: { k: 1.0, lo: 1.0, hi: 1.7 }, fence: { k: 1.0, lo: 0.15, hi: 1.75 }, glass: { k: 1.0, lo: 0.25, hi: 1.6 },
+  lamp: { k: 1.0, lo: 1.0, hi: 1.8 }, overlay: { k: 1.0, lo: 0.15, hi: 1.6 }, water: { k: 1.0, lo: 1.0, hi: 1.4 },
+}
+
 export async function loadNightLM(trackDir: string): Promise<NightLM | null> {
   try {
     if (new URLSearchParams(location.search).get('nl') === '0') return null
@@ -35,6 +46,15 @@ export async function loadNightLM(trackDir: string): Promise<NightLM | null> {
 
 const P = () => new URLSearchParams(location.search)
 const num = (k: string, d: number) => { const v = P().get(k); return v !== null && v !== '' ? Number(v) : d }
+
+/** Yas fences, glass and overlays have no baked emissive factor; let their albedo respond gently to the same lightmap. */
+function prepareYasEmission(mt: THREE.MeshStandardMaterial) {
+  if (mt.userData.yasNightEmission) return
+  mt.userData.yasNightEmission = true
+  if (!mt.emissiveMap && mt.map) mt.emissiveMap = mt.map
+  if (mt.emissive.r + mt.emissive.g + mt.emissive.b < 0.03) mt.emissive.copy(mt.color).multiplyScalar(0.12)
+  mt.needsUpdate = true
+}
 
 function patch(mt: THREE.MeshStandardMaterial, lm: NightLM, L: NightClassLook, kerb: boolean) {
   const gk = num('nlk', 1), lo = num('nllo', L.lo), hi = num('nlhi', L.hi)
@@ -86,8 +106,8 @@ function annotateKerbS(m: THREE.Mesh, surf: TrackSurface) {
   g.setAttribute('aKS', new THREE.BufferAttribute(a, 1))
 }
 
-/** applique la carte de lumière (et les vibreurs rayés) à une tuile fraîchement chargée ; les matériaux partagés ne sont traités qu'une fois */
-export function applyNightTile(root: THREE.Object3D, lm: NightLM, surf: TrackSurface | null): number {
+/** applique la carte de lumière à une tuile fraîchement chargée ; rayures de vibreurs Marina uniquement */
+export function applyNightTile(root: THREE.Object3D, lm: NightLM, surf: TrackSurface | null, yas = false): number {
   let n = 0
   root.updateMatrixWorld(true)
   root.traverse(o => {
@@ -96,15 +116,15 @@ export function applyNightTile(root: THREE.Object3D, lm: NightLM, surf: TrackSur
       const ud = mt.userData as { w11_class?: string; w11_src?: string }
       const cls = ud.w11_src === '11001Mtl_16' ? 'kerb' : ud.w11_class        // bandes orange du modèle = vibreurs, même dans les tuiles déjà déployées (classe « paint »)
       // la baie : le modèle l'exporte « métal 1, rugosité 0 » = un miroir de ciel noir ; une eau de nuit est bleu sombre, brillante, avec des reflets de lumières
-      if (cls === 'water' && mt.isMeshStandardMaterial && !mt.userData.nlWater) {
+      if (!yas && cls === 'water' && mt.isMeshStandardMaterial && !mt.userData.nlWater) {
         mt.userData.nlWater = true; mt.metalness = 0.15; mt.roughness = 0.2; mt.color.setHex(0x0b2a3a)
         mt.emissiveMap = null; mt.emissive.setHex(0x07202e); mt.emissiveIntensity = 1; mt.needsUpdate = true
       }
-      const L = cls ? NIGHT_CLASS[cls] : undefined
+      const L = cls ? (yas ? YAS_NIGHT_CLASS[cls] : NIGHT_CLASS[cls]) : undefined
       if (!L || !mt.isMeshStandardMaterial) continue
-      const kerb = cls === 'kerb'
+      const kerb = cls === 'kerb' && !yas
       if (kerb) { if (!surf) continue; annotateKerbS(m, surf) }
-      if (!mt.userData.nlU) { patch(mt, lm, L, kerb); n++ }
+      if (!mt.userData.nlU) { if (yas) prepareYasEmission(mt); patch(mt, lm, L, kerb); n++ }
     }
   })
   return n
