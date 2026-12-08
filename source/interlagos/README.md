@@ -30,7 +30,8 @@ IL_TRACK=$PWD/public_interlagos/track_interlagos node source/game/tests/interlag
 
 Sortie : `public_interlagos/track_interlagos/` (surface, grille d'herbe, public, barrières, stands, `meta.json`) et `public_interlagos/assets/interlagos/`
 (scène). Pour cette intégration, la génération locale a écrit dans `source/game/public/`, puis le build Vite a été exécuté avec `VITE_INTERLAGOS=1`.
-Aucun pipeline spécifique à Interlagos n'a été ajouté ou exécuté et aucune publication n'a été faite.
+Les données physiques sont dans `source/game/public/track_interlagos/`; le dossier de scène `source/game/public/assets/interlagos/` reste ignoré par Git dans ce checkout. Les 121 fichiers de scène et les 7 fichiers physiques ont été publiés par un commit ciblé de `gh-pages` (`b7624fb07a453fdb60e9d08133f50ef9ae549722`), après l’intégration source `5ef4e263cf6952de0a2ec7656872f7c4c42ddbbc`. Pages a confirmé le statut `built`; l’index public sert le nouveau bundle et les ressources testées répondent HTTP 200.
+Un pipeline spécifique de génération n’a pas été ajouté; la publication a été faite par fast-forward de `gh-pages`, sans remplacer les anciens répertoires `_2023_v2` ni les bundles non référencés.
 
 ## Comment le modèle a été lu
 
@@ -68,12 +69,13 @@ largeurs 11–18 m lignes blanches comprises · virages reconnus par la courbure
 
 - `interlagos.test.ts` (physique du jeu, pilote automatique) : trois tours valides (**1:07.358, 1:06.578, 1:06.554**), 0 sortie de piste, 0 choc ; 20 positions de grille stables ; voie des stands sans intersection avec une barrière (marge minimale mesurée : 2,82 m).
 - Vérifications de cohérence des métadonnées et d'intégrité des assets : réussies. `npx tsc --noEmit`, `npx --yes tsx tests/career.test.ts` et build Vite avec `VITE_INTERLAGOS=1` : réussis (avertissement Vite existant sur `w11-look.js` sans `type="module"`).
-- Smoke test Playwright du jeu complet : non concluant, il n'a pas atteint le bouton de démarrage. Le build local répondait 404 pour `./assets/w11_lh2020_high.glb` et `./assets/sky/sky.json`, ressources de base absentes de ce checkout ; aucune validation visuelle de la piste dans le jeu n'a donc été obtenue.
+- Le premier smoke test Playwright était bloqué par les ressources de base absentes (`./assets/w11_lh2020_high.glb`, `./assets/sky/sky.json`). Dans un assemblage complet de test, en utilisant les seuls assets Spa de Pages nécessaires au boot, le parcours Interlagos et le smoke test du sélecteur ont ensuite réussi : tour complet valide de 67,684 s, zéro erreur JavaScript, 16 manches actives et bascules entre Spa, Red Bull Ring, Silverstone, Monza, Nürburgring et Shanghai sans erreur.
+- Pages public : `https://diallobaillo451-sketch.github.io/project-w11-mercedes-spa/`; l’index pointe vers `assets/index-fZchMf3o.js`, dont le SHA-256 public est identique au build local; les ressources Interlagos vérifiées répondent HTTP 200.
 
 ## Limites connues (honnêtement)
 
 - **Pas testé sur un vrai iPhone** : la mémoire GPU et la fluidité réelles restent à mesurer.
-- Le démarrage du jeu complet n'a pas pu être vérifié dans ce checkout à cause des deux ressources de base manquantes listées ci-dessus ; le smoke test ne permet pas de conclure sur le rendu en jeu.
+- Les assets Spa utilisés pour compléter l’assemblage n’ont servi qu’au test temporaire; ils ne sont pas ajoutés à la source Interlagos. Le rendu n’a pas été vérifié sur un iPhone réel.
 - Pas de LOD de tuiles, pas d'AO cuite, pas de KTX2 (repli WebP), pas de postes de commissaires.
 - Le côté de la pole est à droite en réel ; le jeu place la pole à gauche (`d = −2,2`) sur tous les circuits, ce n'est pas modifié.
 - Le modèle source (« failed import ») n'a des murs que sur une partie du tracé : ailleurs, le garde-fou invisible à ≤ 36 m protège.

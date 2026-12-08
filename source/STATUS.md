@@ -1,5 +1,5 @@
 # STATUS — PROJECT W11 (statuts honnêtes : non commencé / en cours / implémenté / testé / validé)
-Dernière mise à jour : 2026-11-03 07:35 (heure Canaries, UTC+0) — piste pleine qualité + publication GitLab
+Dernière mise à jour : 2026-12-08 21:32 UTC — Interlagos publié et vérifié; audit Yas Marina en cours
 
 « Testé » = vérifié automatiquement dans Chrome headless (rendu logiciel SwiftShader, viewport iPhone paysage). **Rien n'est « validé »** : aucun test sur un vrai iPhone.
 
@@ -25,6 +25,12 @@ Dernière mise à jour : 2026-11-03 07:35 (heure Canaries, UTC+0) — piste plei
 | dist/ + zip + publish/ | testé (headless) | **dist 68,5 Mo** (tout est téléchargé, tous niveaux) ; zip 66,6 Mo ; publish/ 130 fichiers (t04.bin et t05.bin découpés), CI simulée : SHA-256 OK, diff = dist ; **fichier unique NON reconstruit** (l'ancien `out/PROJECT_W11_single.html` utilise l'ancienne piste réduite : obsolète) |
 | Docs README / ARCHITECTURE / FEATURES_STATUS / SOURCES / RESEARCH_W11 | implémenté | `docs/` |
 | Validation iPhone réel | non commencé | |
+
+## Publication Interlagos vérifiée — 2026-12-08
+- Source : commit `5ef4e263cf6952de0a2ec7656872f7c4c42ddbbc` sur `cue/nurbur-shanghai-20261130`. Pages : fast-forward ciblé de `9480a18031b3e1224a4edc9b0ccbf8df20f9967b` vers `b7624fb07a453fdb60e9d08133f50ef9ae549722`; état GitHub Pages `built`.
+- Site : https://diallobaillo451-sketch.github.io/project-w11-mercedes-spa/ — l’index pointe vers `assets/index-fZchMf3o.js`; son SHA-256 public correspond au build local. Les URL des assets Interlagos et de ses données physiques vérifiées répondent HTTP 200.
+- Contrôles : trois tours physiques valides (1:07.358, 1:06.578, 1:06.554), aucun choc ni sortie; stands sans intersection de barrière, marge minimale mesurée 2,82 m. Smoke navigateur sur assemblage complet de test : tour Interlagos valide en 67,684 s, zéro erreur JS; smoke du sélecteur réussi (16 manches actives, 14 jeux de surfaces, bascules entre circuits sans erreur). DRS et secteurs restent estimés; pas de test sur iPhone réel.
+- Yas Marina : paquet audité en lecture seule; aucun ancien `index.html` ou bundle n’a été copié. Vérification des tours, collisions, sélecteur et assemblage complet en cours avant toute publication.
 
 ## Journal
 - 07:35 — Piste pleine qualité par défaut (13 tuiles, textures natives WebP q92/95, AO cuite) pour tous les niveaux et voiture high partout ; qualité adaptative par paliers (résolution 1→0,55, puis GTAO, bloom, ombre ÷2 — jamais la piste) ; SW cache v3 ; défaut Haute aussi sur iPhone ; bug « rechargement à la fermeture d'un panneau » corrigé. Tests : tsc, physique, gyro, app 2 viewports (démo 1:41,91 / 1:41,94), DRS, paliers FX : OK. dist 68,5 Mo. KTX2 non fait (pas d'encodeur gratuit disponible sur la machine).
@@ -261,3 +267,11 @@ marshals placeholders) · D stands (assets New Bot `spa_pits` apparus dans w11-s
 
 ## 2026-12-03 — Intégration locale des pneus
 - Bande Pirelli : la couleur du composé remplace maintenant la peinture pigmentée jaune ou bleue d’origine, sans recolorer le caoutchouc. Test `source/game/tests/tyre_colors.test.ts` réussi en local ; cette modification n’est pas publiée.
+
+
+## 2026-12-08 20:37 UTC — Intégration locale d’Interlagos (état avant publication)
+- Remplacée l’entrée Interlagos de `game/src/core/circuit.ts` et ajoutés le convertisseur, les sources GLB en trois morceaux, les tests Interlagos et leurs attentes ciblées. Les données des autres circuits et le code du sélecteur n’ont pas été changés.
+- Mesures du modèle : ligne centrale 4 322,4 m (référence officielle FIA : 4 309 m), dénivelé mesuré 42,4 m ; positions DRS et fins de secteurs estimées. Scène générée : 470 717 triangles, 11 tuiles + base, 94 textures WebP.
+- Tests physiques réussis : trois tours valides (1:07.358, 1:06.578, 1:06.554), aucun choc ni sortie, 20 positions de grille stables ; voie des stands sans intersection avec une barrière (marge minimale 2,82 m). Vérifications des métadonnées et des assets, `npx tsc --noEmit`, tests carrière et build Vite avec `VITE_INTERLAGOS=1` réussis.
+- Smoke test Playwright du jeu complet bloqué avant le bouton de départ : 404 pour `./assets/w11_lh2020_high.glb` et `./assets/sky/sky.json`, absents de ce checkout. Il n’y a donc pas eu de validation visuelle en jeu ; Interlagos n’est pas déclaré jouable/achevé sur la seule base de ce test. Pas de test sur iPhone réel.
+- À 20:37 UTC, la génération et l’intégration étaient locales et aucun push ni déploiement n’avait encore été fait. La scène générée dans `game/public/assets/interlagos/` reste ignorée par Git dans ce checkout; voir la section « Publication Interlagos vérifiée » ci-dessus pour le statut ultérieur.

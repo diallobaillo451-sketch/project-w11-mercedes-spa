@@ -15,8 +15,8 @@ tout a été reclassé à la main (`source/interlagos/interlagos_tables.py`).
 ## Intégration locale
 - Circuit : `?circuit=interlagos`, activé dans le build par `VITE_INTERLAGOS=1` avec les assets du circuit générés et présents.
 - Fabrication : `source/interlagos/` (README.md) ; le GLB source est conservé en 3 morceaux. La conversion et le build Vite ont été exécutés localement.
-- Les données physiques générées sont dans `source/game/public/track_interlagos/`. La scène générée est dans `source/game/public/assets/interlagos/` et ce dossier est ignoré par Git dans ce checkout.
-- Aucun pipeline spécifique à Interlagos n'a été ajouté ou exécuté ici ; aucune publication n'a été faite.
+- Les données physiques générées sont dans `source/game/public/track_interlagos/`. La scène de `source/game/public/assets/interlagos/` reste ignorée par Git dans ce checkout; ses 121 fichiers runtime ont été publiés séparément sous `assets/interlagos/`.
+- Source intégrée au commit `5ef4e263cf6952de0a2ec7656872f7c4c42ddbbc`; publication Pages ciblée par le commit fast-forward `b7624fb07a453fdb60e9d08133f50ef9ae549722` sur `gh-pages`. Le build Pages a le statut `built`.
 - Scène : 470 717 triangles, 11 tuiles + base, 94 textures WebP (2,5 Mo), matériaux aux noms du jeu (`asph`, `groove`, `line`, `kerb_new`, `carpet`, `GRASS`, `sand_new`, `concrete-barrie-raw`, `houses…`, `trees1_…`, `fences`).
 - Physique : `surface.json` + `surface.bin` (4 322 stations de 1 m × 361 colonnes de 0,25 m, mêmes conventions que Sepang/Silverstone/Monza), **sens antihoraire**, longueur 4 322,4 m, dénivelé 42,4 m.
 - Réalisme : herbe 3D (`grassmask.bin`), public (`crowd.bin`, 6 676 personnes), barrières réelles + garde-fou (`barriers.bin`, 11 536 segments), voie des stands (`pitlane.json`, 1 295 m).
