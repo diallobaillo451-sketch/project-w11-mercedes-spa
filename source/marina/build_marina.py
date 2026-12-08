@@ -3,7 +3,7 @@
 
     python3 source/marina/build_marina.py <modele.glb> <sortie> [--hdr ciel_nuit.hdr] [--debug dossier]
 
-sortie/track_marina/  surface.json, surface.bin, grassmask.bin, lamps.json
+sortie/track_marina/  surface.json, surface.bin, grassmask.bin, lamps.json, kerbs.json
 sortie/assets/marina/ tiles.json, base.gltf, t00…tNN (.gltf/.bin), tex/*.webp + ktx2.json, sky/ (sky.json, sky_4k.webp, sky_2k.webp), CREDITS.txt
 
 Les matériaux du modèle ne sont jamais renommés (la physique herbe/gravier passe par les tables de marina_tables.py, pas par les noms).
@@ -16,6 +16,7 @@ from marina_core import Glb
 from marina_physics import build_physics
 from marina_lamps import find_lamps, write_lamps
 from marina_night import place_floods, write_floods, make_lightmap
+from marina_kerbgen import generate as generate_kerbs
 from marina_scene import build_scene
 from marina_sky import build_sky
 
@@ -51,6 +52,8 @@ def main():
     log('== physique ==')
     cache = {}
     phys = build_physics(a.glb, track, dbg, log, analyze=False, tm_cache=cache)
+    log('== vibreurs sur les virages ==')
+    generate_kerbs(track, report=False, log=log)
     sj = json.load(open(os.path.join(track, 'surface.json')))
     log('== lampadaires ==')
     O = np.array([sj['origin']['x'], sj['origin']['y'], sj['origin']['z']])
@@ -84,7 +87,7 @@ def main():
             assert os.path.isfile(os.path.join(scene, im['uri'])), 'texture absente : ' + im['uri']
     assert sum(t['tris'] for t in man['tiles']) > 700000, 'trop peu de triangles'
     assert 4500 < sj['length'] < 5600 and sj['N'] > 4500, 'longueur de piste inattendue : %s' % sj['length']
-    for fn in ('surface.bin', 'grassmask.bin', 'lamps.json', 'floods.json', 'lightmap.png'):
+    for fn in ('surface.bin', 'grassmask.bin', 'lamps.json', 'floods.json', 'lightmap.png', 'kerbs.json'):
         assert os.path.getsize(os.path.join(track, fn)) > 1000, fn
     for fn in ('sky.json', 'sky_4k.webp', 'sky_2k.webp'):
         assert os.path.getsize(os.path.join(scene, 'sky', fn)) > 100, fn

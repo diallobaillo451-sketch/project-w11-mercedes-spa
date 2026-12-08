@@ -26,6 +26,7 @@ import { applyWeathering } from './weathering.ts'
 import { SkyDome, loadSky } from './skydome.ts'
 import { NightLamps, loadLamps, loadFloods } from './night.ts'
 import { loadNightLM, applyNightTile, type NightLM } from './nightlight.ts'
+import { loadKerbs, buildKerbs } from './kerbs.ts'
 import { loadDetail, applyDetail, type DetailSet } from './detail.ts'
 import { RearGlow } from './rearGlow.ts'
 import { Mirrors, type MirrorPass } from './mirrors.ts'
@@ -295,6 +296,8 @@ export class Renderer {
   night: NightLamps | null = null
   /** nuit : carte de lumière des projecteurs (chargée avant les premières tuiles), appliquée aux matériaux de chaque tuile (nightlight.ts) */
   nlmP: Promise<NightLM | null> | null = null
+  /** Marina Bay : rubans de vibreurs générés depuis la géométrie de surface. */
+  kerbs: THREE.Mesh | null = null
   setupSun() {
     this.sun.castShadow = true
     const s = this.sun.shadow; s.mapSize.set(this.q.shadowMap, this.q.shadowMap)
@@ -364,6 +367,15 @@ export class Renderer {
     this.memLog('piste + voiture analysées')
     this.tilesAtStart = this.tiles.loaded.size
     this.scene.add(this.track)
+    // Marina Bay : les vibreurs générés ont une géométrie séparée, mais partagent la grille physique surface.bin.
+    if (this.circuit.id === 'marina' && this.surf) {
+      const kd = await loadKerbs(this.circuit.trackDir + 'kerbs.json')
+      if (kd) {
+        this.kerbs = buildKerbs(kd, this.surf)
+        if (this.kerbs) { this.scene.add(this.kerbs); dlog(`vibreurs générés : ${kd.seg.length} segments`) }
+        else dlog('vibreurs ignorés : kerbs.json ne correspond pas à surface.json')
+      }
+    }
     // nuit : halos des lampadaires + quelques lumières réelles réaffectées aux lampadaires voisins (nombre FIXE → pas de recompilation des shaders) ; ?lamps=0 pour comparer
     if (this.circuit.night && P0.get('lamps') !== '0') {
       const [ld, fd] = await Promise.all([loadLamps(this.circuit.trackDir + 'lamps.json'), loadFloods(this.circuit.trackDir + 'floods.json')])
@@ -927,6 +939,6 @@ export class Renderer {
     disposeTree(this.scene); this.scene.clear()
     clearSharedAssets(this.cacheNamespace); this.ctex.clear()
     this.r.dispose()
-    this.track = null; this.tiles = null
+    this.track = null; this.tiles = null; this.kerbs = null
   }
 }

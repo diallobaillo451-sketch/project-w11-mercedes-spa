@@ -18,7 +18,7 @@ Dans le jeu : `?circuit=marina` (le bouton de bascule de circuit le propose dès
 
 | Sortie | Contenu |
 |---|---|
-| `track_marina/surface.json`, `surface.bin` | physique : 5 023 stations d'1 m × 361 cellules de 0,25 m (asphalte, vibreur, peinture, herbe, gravier, mur), mêmes conventions que les autres circuits |
+| `track_marina/surface.json`, `surface.bin`, `kerbs.json` | physique : 5 023 stations d'1 m × 361 cellules de 0,25 m (asphalte, vibreur, peinture, herbe, gravier, mur), rubans visuels générés pour les virages |
 | `track_marina/grassmask.bin` | herbe 3D en bord de piste |
 | `track_marina/lamps.json` | 588 têtes de lampadaires extraites du modèle (halos et lumières de nuit) |
 | `assets/marina/tiles.json`, `base.gltf`, `t00…t12` | scène 3D découpée en tuiles (≈ 810 000 triangles) + `tex/*.webp` partagées |
@@ -64,6 +64,9 @@ Le modèle ne contient que les lampadaires de la ville ; la chaîne ajoute donc 
 - **Vibreurs** : les bandes orange du modèle (m17 = `11001Mtl_16`) sont les éléments de vibreur orange du vrai circuit. Une bande de ≤ 2,6 m en travers de la piste
   passe en type 2 (vibration, son, secousse) dans `surface.bin` (`marina_physics.narrow_paint_to_kerb`), les plages plus larges restent du tapis (type 3).
   À l'écran, classe « kerb » : bandes alternées orange / blanc (0,8 m, `aKS` = distance le long de la piste par sommet).
+- `marina_kerbgen.py` complète les vibreurs absents à partir de la géométrie et des zones roulables : apex à l’intérieur, sorties à l’extérieur quand il y a de la place;
+  il écrit les cellules physiques dans `surface.bin` et les rubans visuels dans `kerbs.json`. L’archive fournie contient 25 segments (environ 726 m).
+  Le jeu les dessine avec `render/kerbs.ts`; `?kerbs=0` les masque, `?kc=c2121c` règle la couleur et `?kw=0.8` l’espacement des rayures.
 - `marina_kerbs.py` applique la même règle à un `surface.bin` déjà construit/déployé : `python3 marina_kerbs.py surface.bin [--corners-only]`.
 - `tests/marina_look.mjs` : captures de nuit en rendu logiciel (voiture placée à une abscisse donnée, caméra orbitale) pour régler l'éclairage.
 
