@@ -62,23 +62,26 @@ function groundAt(targets: THREE.Object3D[], x: number, z: number, y0: number) {
 }
 
 /** peinture d'un box : 6,4 m (le long de la voie) × 4 m ; u → sens de marche, v → vers le garage */
-function paintBox(cv: HTMLCanvasElement, ox: number, oy: number, w: number, h: number, team: string, mine: boolean, num: string) {
+/** `flip` : repère monde de l'autre main (voie à l'opposé) → la toile est dessinée en miroir vertical et l'UV aussi, le texte reste à l'endroit.
+ *  Le texte se lit toujours depuis la voie rapide (haut des lettres vers le garage). */
+function paintBox(cv: HTMLCanvasElement, ox: number, oy: number, w: number, h: number, team: string, mine: boolean, num: string, flip: boolean) {
   const g = cv.getContext('2d')!, ppm = w / 6.4
   g.save(); g.translate(ox, oy); g.clearRect(0, 0, w, h)
-  const acc = teamAccent(team), X = (m: number) => (m + 3.2) * ppm, Y = (m: number) => (m + 2) * ppm
-  if (mine) { g.fillStyle = acc; g.globalAlpha = 0.22; g.fillRect(X(-2.9), Y(-1.3), 5.8 * ppm, 2.6 * ppm); g.globalAlpha = 1 }
+  const acc = teamAccent(team), X = (m: number) => (m + 3.2) * ppm, Y = (m: number) => (flip ? 2 - m : m + 2) * ppm
+  if (mine) { g.fillStyle = acc; g.globalAlpha = 0.22; g.fillRect(X(-2.9), Y(0) - 1.3 * ppm, 5.8 * ppm, 2.6 * ppm); g.globalAlpha = 1 }
   // cadre (lignes de 10 cm), repères de roues (empattement 3,6 m, voie 1,6 m), ligne d'arrêt du cric avant
   g.strokeStyle = mine ? acc : 'rgba(255,255,255,0.92)'; g.lineWidth = Math.max(2, 0.1 * ppm)
-  g.strokeRect(X(-2.9), Y(-1.3), 5.8 * ppm, 2.6 * ppm)
+  g.strokeRect(X(-2.9), Y(0) - 1.3 * ppm, 5.8 * ppm, 2.6 * ppm)
   g.fillStyle = mine ? '#ffd400' : 'rgba(255,255,255,0.9)'
-  for (const a of [-1.8, 1.8]) for (const b of [-0.8, 0.8]) g.fillRect(X(a - 0.36), Y(b - 0.16), 0.72 * ppm, 0.32 * ppm)
-  g.fillStyle = '#ffd400'; g.fillRect(X(2.75), Y(-1.0), 0.12 * ppm, 2.0 * ppm); g.fillRect(X(2.75) - 0.25 * ppm, Y(-0.06), 0.62 * ppm, 0.12 * ppm)
+  for (const a of [-1.8, 1.8]) for (const b of [-0.8, 0.8]) g.fillRect(X(a - 0.36), Y(b) - 0.16 * ppm, 0.72 * ppm, 0.32 * ppm)
+  g.fillStyle = '#ffd400'; g.fillRect(X(2.75), Y(0) - 1.0 * ppm, 0.12 * ppm, 2.0 * ppm); g.fillRect(X(2.75) - 0.25 * ppm, Y(0) - 0.06 * ppm, 0.62 * ppm, 0.12 * ppm)
   // nom de l'équipe côté garage, lisible depuis la voie ; numéro du joueur au centre
   const T = TEAMS[team]
   g.fillStyle = mine ? '#ffffff' : 'rgba(255,255,255,0.85)'; g.textAlign = 'center'; g.textBaseline = 'middle'
   g.font = `800 ${Math.round(0.42 * ppm)}px "Barlow Condensed", "Arial Narrow", Arial, sans-serif`
-  g.fillText((T?.short || T?.name || team).toUpperCase(), X(0), Y(1.62), 5.6 * ppm)
-  if (mine && num) { g.globalAlpha = 0.85; g.font = `900 ${Math.round(1.25 * ppm)}px "Barlow Condensed", Arial, sans-serif`; g.fillText(num, X(0), Y(0), 3 * ppm); g.globalAlpha = 1 }
+  const txt = (x: number, y: number, t: string, maxW: number) => { g.save(); g.translate(x, y); if (!flip) g.rotate(Math.PI); g.fillText(t, 0, 0, maxW); g.restore() }
+  txt(X(0), Y(1.62), (T?.short || T?.name || team).toUpperCase(), 5.6 * ppm)
+  if (mine && num) { g.globalAlpha = 0.85; g.font = `900 ${Math.round(1.25 * ppm)}px "Barlow Condensed", Arial, sans-serif`; txt(X(0), Y(0), num, 3 * ppm); g.globalAlpha = 1 }
   g.restore()
 }
 
@@ -129,9 +132,11 @@ async function build() {
   const area = new THREE.Box3()
   teams.forEach((t, i) => {
     const mine = t === myTeam
-    if (mine) paintBox(mineCv, 0, 0, 512, 320, t, true, myNum)
-    else paintBox(atlas, (i % 4) * 256, Math.floor(i / 4) * 160, 256, 160, t, false, '')
     const F = pitFrame(game, pit, pitBoxP(pit, t))
+    // sens des triangles selon la main du repère (voie à gauche ou à droite de la piste) : face toujours vers le haut
+    const up = F.oz * F.tx - F.ox * F.tz > 0
+    if (mine) paintBox(mineCv, 0, 0, 512, 320, t, true, myNum, !up)
+    else paintBox(atlas, (i % 4) * 256, Math.floor(i / 4) * 160, 256, 160, t, false, '', !up)
     // la voiture s'arrête en voie de travail : 2,7 m du chemin vers les garages (RaceSim.pose)
     const bx = F.x + F.ox * 2.7, bz = F.z + F.oz * 2.7
     const y = groundAt(targets, bx, bz, game.track.centre(F.s).y)
@@ -145,9 +150,9 @@ async function build() {
       const lu = -3.2 + a * 1.6, lv = -2 + b * 2
       const x = bx + F.tx * lu + F.ox * lv, z = bz + F.tz * lu + F.oz * lv
       pos.push(x, groundAt(targets, x, z, y) + 0.012, z)
-      uv.push(u0 + (a / 4) * du, 1 - (v0 + (b / 2) * dv))
+      uv.push(u0 + (a / 4) * du, 1 - (v0 + (up ? b / 2 : 1 - b / 2) * dv))
     }
-    for (let b = 0; b < 2; b++) for (let a = 0; a < 4; a++) { const k = b * 5 + a; idx.push(k, k + 5, k + 1, k + 1, k + 5, k + 6) }
+    for (let b = 0; b < 2; b++) for (let a = 0; a < 4; a++) { const k = b * 5 + a; if (up) idx.push(k, k + 5, k + 1, k + 1, k + 5, k + 6); else idx.push(k, k + 1, k + 5, k + 1, k + 6, k + 5) }
     const gm = new THREE.BufferGeometry(); gm.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); gm.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); gm.setIndex(idx)
     geoms[mine ? 'mine' : 'atlas'].push(gm)
   })
