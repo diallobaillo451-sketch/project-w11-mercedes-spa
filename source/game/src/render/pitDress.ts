@@ -29,23 +29,35 @@ function pitFrame(game: Game, pit: Pitlane, p: number) {
 
 /** cap des perchoirs dans le fichier (Spa, pits.json → garages[].pitwall.yaw) */
 const SPA_STAND_YAW = 2.13103
-let root: THREE.Group | null = null, generation = 0
-const texCache: THREE.Texture[] = []
+
+interface Ctx { game: Game; ren: Renderer; myTeam: string; myNum: string; off: boolean; stands: THREE.Object3D | null; headers: THREE.Texture | null; area: THREE.Box3 | null }
+let ctx: Ctx | null = null, root: THREE.Group | null = null, generation = 0, rebuildT: ReturnType<typeof setTimeout> | null = null
+/** géométries et matériaux propres à la construction en cours (les perchoirs clonés partagent ceux du fichier, gardé en cache) */
+const owned: { dispose(): void }[] = []
+function clearBuild() {
+  if (root) { root.removeFromParent(); root = null }
+  for (const o of owned) o.dispose()
+  owned.length = 0
+}
 export function resetPitDress() {
   generation++
-  if (root) { root.removeFromParent(); disposeTree(root); root = null }
-  for (const t of texCache) t.dispose()
-  texCache.length = 0
+  if (rebuildT) { clearTimeout(rebuildT); rebuildT = null }
+  clearBuild()
+  if (ctx?.stands) disposeTree(ctx.stands)
+  ctx?.headers?.dispose()
+  ctx = null
 }
 
 const ray = new THREE.Raycaster()
 function castAll(targets: THREE.Object3D[], o: THREE.Vector3, d: THREE.Vector3, far: number) {
   ray.set(o, d); ray.far = far; ray.near = 0
-  return ray.intersectObjects(targets, true).filter(h => (h.object as THREE.Mesh).isMesh && h.object.visible && !(h.object.userData as { pitDress?: boolean }).pitDress)
+  return ray.intersectObjects(targets, true).filter(h => (h.object as THREE.Mesh).isMesh && h.object.visible)
 }
-/** sol sous (x, z) : premier impact en descendant depuis `y0 + 3` */
+let groundMiss = 0
+/** sol sous (x, z) : premier impact en descendant depuis `y0 + 3` (le toit d'une voie couverte est plus haut) */
 function groundAt(targets: THREE.Object3D[], x: number, z: number, y0: number) {
   const h = castAll(targets, new THREE.Vector3(x, y0 + 3, z), new THREE.Vector3(0, -1, 0), 9)
+  if (!h.length) groundMiss++
   return h.length ? h[0].point.y : y0
 }
 
@@ -72,20 +84,49 @@ function paintBox(cv: HTMLCanvasElement, ox: number, oy: number, w: number, h: n
 
 export async function loadPitDress(game: Game, ren: Renderer, myTeam: string, myNum: string) {
   resetPitDress()
-  const pit = game.pit, gen = generation
-  if (!pit || !ren.track || game.circuit.spaPits) return
-  const off = new URLSearchParams(location.search).get('pitdress') === '0'   // essais : positions des box seules (captures « avant »)
-  const grp = new THREE.Group(); grp.name = 'pit_dress'; root = grp
+  if (!game.pit || !ren.track || game.circuit.spaPits) return
+  const gen = generation
+  const c: Ctx = { game, ren, myTeam, myNum, off: new URLSearchParams(location.search).get('pitdress') === '0', stands: null, headers: null, area: null }
+  if (!c.off) {
+    const [st, hd] = await Promise.all([
+      loadGLB('./assets/spa_pits/pitwall_stands.glb', () => {}, ren.ktxAny()).then(g => g.scene).catch(e => { dlog('muret : ' + (e as Error).message); return null }),
+      new THREE.TextureLoader().loadAsync('./assets/team_panels/headers.webp').catch(e => { dlog('bandeaux équipes : ' + (e as Error).message); return null }),
+    ])
+    if (gen !== generation) { if (st) disposeTree(st); hd?.dispose(); return }
+    c.stands = st; c.headers = hd
+    if (st) st.updateMatrixWorld(true)
+    if (hd) { hd.colorSpace = THREE.SRGBColorSpace; hd.anisotropy = 8 }
+  }
+  ctx = c
+  await build()
+}
+
+/** une tuile vient d'entrer dans la scène : si elle touche les stands, on recale tout (sol, façades) un peu plus tard */
+export function pitDressTile(tile: THREE.Object3D) {
+  if (!ctx?.area || !root) return
+  const b = new THREE.Box3().setFromObject(tile)
+  if (!b.intersectsBox(ctx.area)) return
+  if (rebuildT) clearTimeout(rebuildT)
+  rebuildT = setTimeout(() => { rebuildT = null; void build() }, 1200)
+}
+
+async function build() {
+  const c = ctx; if (!c) return
+  const { game, ren, myTeam, myNum } = c, pit = game.pit, gen = generation
+  if (!pit || !ren.track) return
+  clearBuild(); groundMiss = 0
+  const grp = new THREE.Group(); grp.name = 'pit_dress'
   const targets = [ren.track]
   const teams = GARAGE_ORDER.filter(t => TEAMS[t])
   const night = !!game.circuit.night
-  const tagMat = (m: THREE.MeshStandardMaterial, cls: string) => { m.userData.w11_class = cls; if (night) { m.emissive.setHex(0xffffff); m.emissiveMap = m.map } }
+  const tagMat = (m: THREE.MeshStandardMaterial, cls: string) => { m.userData.w11_class = cls; if (night) { m.emissive.setHex(0xffffff); m.emissiveMap = m.map } owned.push(m) }
 
-  // ── emplacements au sol (atlas 1024×640 : 4 × 4 cases de 256×160 ; le box du joueur dans sa propre toile 512×320)
+  // ── emplacements au sol (atlas 1024×640 : cases de 256×160 ; le box du joueur dans sa propre toile 512×320)
   const atlas = document.createElement('canvas'); atlas.width = 1024; atlas.height = 640
   const mineCv = document.createElement('canvas'); mineCv.width = 512; mineCv.height = 320
   const geoms: Record<string, THREE.BufferGeometry[]> = { atlas: [], mine: [] }
   const frames = new Map<string, ReturnType<typeof pitFrame> & { y: number; bx: number; bz: number }>()
+  const area = new THREE.Box3()
   teams.forEach((t, i) => {
     const mine = t === myTeam
     if (mine) paintBox(mineCv, 0, 0, 512, 320, t, true, myNum)
@@ -95,7 +136,9 @@ export async function loadPitDress(game: Game, ren: Renderer, myTeam: string, my
     const bx = F.x + F.ox * 2.7, bz = F.z + F.oz * 2.7
     const y = groundAt(targets, bx, bz, game.track.centre(F.s).y)
     frames.set(t, { ...F, y, bx, bz })
-    // quad 6,4 × 4 m découpé en 4 × 2 pour épouser le dévers ; u le long de la voie, v vers le garage
+    area.expandByPoint(new THREE.Vector3(bx, y, bz))
+    if (c.off) return
+    // quad 6,4 × 4 m découpé en 4 × 2 pour épouser le sol ; u le long de la voie, v vers le garage
     const pos: number[] = [], uv: number[] = [], idx: number[] = []
     const u0 = mine ? 0 : (i % 4) * 256 / 1024, v0 = mine ? 0 : Math.floor(i / 4) * 160 / 640, du = mine ? 1 : 0.25, dv = mine ? 1 : 0.25
     for (let b = 0; b <= 2; b++) for (let a = 0; a <= 4; a++) {
@@ -108,83 +151,73 @@ export async function loadPitDress(game: Game, ren: Renderer, myTeam: string, my
     const gm = new THREE.BufferGeometry(); gm.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); gm.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); gm.setIndex(idx)
     geoms[mine ? 'mine' : 'atlas'].push(gm)
   })
-  const boxes = [...frames].map(([t, f]) => ({ team: t, x: f.bx, y: f.y, z: f.bz, tx: f.tx, tz: f.tz, ox: f.ox, oz: f.oz }))
-  if (off) { for (const k in geoms) for (const x of geoms[k]) x.dispose(); grp.userData.boxes = boxes; ren.scene.add(grp); return }
+  c.area = area.expandByScalar(40)
+  grp.userData.boxes = [...frames].map(([t, f]) => ({ team: t, x: f.bx, y: f.y, z: f.bz, tx: f.tx, tz: f.tz, ox: f.ox, oz: f.oz }))
+  if (c.off) { root = grp; ren.scene.add(grp); return }   // essais : positions des box seules (captures « avant »)
   const { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js')
+  if (gen !== generation || ctx !== c) return
   for (const [k, cv] of [['atlas', atlas], ['mine', mineCv]] as const) {
     if (!geoms[k].length) continue
-    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; texCache.push(tex)
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; owned.push(tex)
     const mt = new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
     tagMat(mt, 'paint')
-    const g = mergeGeometries(geoms[k]); g.computeVertexNormals(); for (const x of geoms[k]) x.dispose()
-    const m = new THREE.Mesh(g, mt); m.name = 'pitbox_' + k; m.renderOrder = 2; m.receiveShadow = true; m.userData.pitDress = true
+    const g = mergeGeometries(geoms[k]); g.computeVertexNormals(); for (const x of geoms[k]) x.dispose(); owned.push(g)
+    const m = new THREE.Mesh(g, mt); m.name = 'pitbox_' + k; m.renderOrder = 2; m.receiveShadow = true
     grp.add(m)
   }
 
-  // ── bandeaux d'équipe au-dessus des garages (façade trouvée par rayon horizontal à 2,2 m puis 4,4 m)
+  // ── bandeaux d'équipe au-dessus des garages (façade trouvée par rayon horizontal à 2,2 m puis 4,4 m ; sinon pas de bandeau)
   let banners = 0
-  try {
-    const tex = await new THREE.TextureLoader().loadAsync('./assets/team_panels/headers.webp')
-    if (gen !== generation) { tex.dispose(); return }
-    tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; texCache.push(tex)
-    const mt = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.0 }); tagMat(mt, 'banner')
+  if (c.headers) {
+    const mt = new THREE.MeshStandardMaterial({ map: c.headers, roughness: 0.55, metalness: 0.0 }); tagMat(mt, 'banner')
     const parts: THREE.BufferGeometry[] = []
+    const nrm = new THREE.Vector3()
     teams.forEach(t => {
       const F = frames.get(t)!, row = GARAGE_ORDER.indexOf(t), dir = new THREE.Vector3(F.ox, 0, F.oz)
-      const lo = castAll(targets, new THREE.Vector3(F.bx, F.y + 2.2, F.bz), dir, 16).find(h => Math.abs(h.face?.normal ? h.face.normal.clone().transformDirection(h.object.matrixWorld).y : 0) < 0.5)
+      const wallHit = (h: number) => castAll(targets, new THREE.Vector3(F.bx, F.y + h, F.bz), dir, 16).find(x => !x.face || Math.abs(nrm.copy(x.face.normal).transformDirection(x.object.matrixWorld).y) < 0.5)
+      const lo = wallHit(2.2)
       if (!lo || lo.distance < 1.2) return
-      const hiH = castAll(targets, new THREE.Vector3(F.bx, F.y + 4.4, F.bz), dir, 16)[0]
+      const hiH = wallHit(4.4)
       const tall = hiH && Math.abs(hiH.distance - lo.distance) < 1.5
       const d = (tall ? Math.min(lo.distance, hiH.distance) : lo.distance) - 0.1, cy = F.y + (tall ? 4.0 : 2.9)
       const W = 15.5, H = W / 16, cx = F.bx + F.ox * d, cz = F.bz + F.oz * d
       const g = new THREE.PlaneGeometry(W, H)
       const uv = g.getAttribute('uv') as THREE.BufferAttribute
       for (let k = 0; k < uv.count; k++) uv.setY(k, 1 - (row + (1 - uv.getY(k))) / 10)
-      // la face regarde la voie (−dir) ; +X local = droite de qui regarde le garage, le texte se lit de face
-      const m4 = new THREE.Matrix4().makeBasis(new THREE.Vector3(-F.oz, 0, F.ox), new THREE.Vector3(0, 1, 0), dir.clone().negate()).setPosition(cx, cy, cz)
-      g.applyMatrix4(m4); parts.push(g); banners++
+      // face vers la voie (−dir) ; +X local = droite de qui regarde le garage : le texte se lit de face
+      g.applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3(-F.oz, 0, F.ox), new THREE.Vector3(0, 1, 0), dir.clone().negate()).setPosition(cx, cy, cz))
+      parts.push(g); banners++
     })
-    if (parts.length) { const g = mergeGeometries(parts); for (const x of parts) x.dispose(); const m = new THREE.Mesh(g, mt); m.name = 'team_banners'; m.userData.pitDress = true; grp.add(m) }
-  } catch (e) { dlog('bandeaux équipes : ' + (e as Error).message) }
+    if (parts.length) { const g = mergeGeometries(parts); for (const x of parts) x.dispose(); owned.push(g); const m = new THREE.Mesh(g, mt); m.name = 'team_banners'; grp.add(m) }
+  }
 
-  // ── perchoirs du muret (un par équipe, en face de son box)
+  // ── perchoirs du muret (un par équipe, en face de son box) : 1,4 m derrière le mur côté stands comme à Spa, face à la piste
   let stands = 0
-  try {
-    const src = await loadGLB('./assets/spa_pits/pitwall_stands.glb', () => {}, ren.ktxAny())
-    if (gen !== generation) { disposeTree(src.scene); return }
-    src.scene.updateMatrixWorld(true)
+  if (c.stands) {
     const smp = { h: 0, nx: 0, ny: 1, nz: 0, type: 0, s: 0, d: 0, i: 0 }
     for (const t of teams) {
-      const node = src.scene.getObjectByName('pitwall_' + t); const F = frames.get(t)
+      const node = c.stands.getObjectByName('pitwall_' + t), F = frames.get(t)
       if (!node || !F) continue
-      const box = new THREE.Box3().setFromObject(node), c = box.getCenter(new THREE.Vector3())
-      // à Spa : yaw du perchoir = yaw du garage + π, le garage regardant la voie (+Z local vers la piste)
-      const srcYaw = SPA_STAND_YAW
-      const s = game.track.sample(F.x, F.z, 0, smp), side = Math.sign(s.d) || 1, [wl, wr] = game.track.walls(s.i, s.s)
-      const wall = side > 0 ? wr : wl
-      const dPit = Math.abs(s.d)
-      // 1,4 m derrière le mur côté stands, sans entamer la voie rapide (3,6 m depuis l'axe du chemin)
+      const box = new THREE.Box3().setFromObject(node), ctr = box.getCenter(new THREE.Vector3())
+      const s = game.track.sample(F.x, F.z, 0, smp), [wl, wr] = game.track.walls(s.i, s.s)
+      const wall = s.d > 0 ? wr : wl, dPit = Math.abs(s.d)
+      // sans entamer la voie rapide (3,6 m depuis l'axe du chemin) ; si le « mur » du fichier est au-delà de la voie, on reste à 3,6 m
       let dw = Math.min(wall + 1.36, dPit - 3.6)
       if (!(dw > 6)) dw = dPit - 3.6
-      const back = dPit - dw
-      const px = F.x - F.ox * back, pz = F.z - F.oz * back
-      const yaw = Math.atan2(F.ox, F.oz) + Math.PI
+      const back = dPit - dw, px = F.x - F.ox * back, pz = F.z - F.oz * back
       const inst = node.clone(true)
-      // recentre (pied au sol, centre en 0) puis tourne de l'écart de cap
+      inst.position.sub(new THREE.Vector3(ctr.x, box.min.y, ctr.z))   // pied au sol, centre en 0, puis rotation de l'écart de cap
       const pivot = new THREE.Group(); pivot.name = 'pitwall_' + t
-      inst.position.sub(new THREE.Vector3(c.x, box.min.y, c.z))
       pivot.add(inst)
-      pivot.rotation.y = yaw - srcYaw
+      pivot.rotation.y = Math.atan2(F.ox, F.oz) + Math.PI - SPA_STAND_YAW
       pivot.position.set(px, groundAt(targets, px, pz, F.y) + 0.02, pz)
       grp.add(pivot); stands++
     }
-    src.scene.traverse(o => o.userData.pitDress = true)
-  } catch (e) { dlog('muret : ' + (e as Error).message) }
+  }
 
-  if (gen !== generation) { disposeTree(grp); return }
-  grp.traverse(o => { o.userData.pitDress = true })
-  grp.userData.boxes = boxes
+  if (gen !== generation || ctx !== c) { for (const o of owned) o.dispose(); owned.length = 0; return }
+  root = grp
   ren.scene.add(grp)
   await ren.applyNight(grp)
-  dlog(`stands ${game.circuit.id} : ${frames.size} emplacements, ${banners} bandeaux, ${stands} perchoirs`)
+  dlog(`stands ${game.circuit.id} : ${frames.size} emplacements, ${banners} bandeaux, ${stands} perchoirs${groundMiss ? ' · sol introuvable en ' + groundMiss + ' points' : ''}`)
 }
