@@ -10,8 +10,9 @@ const BUILD: [RegExp, number][] = [
 ]
 export function weatherKind(name: string): number { const n = name.replace(/\.\d+$/, ''); for (const [re, f] of BUILD) if (re.test(n)) return f; return 0 }
 
-export function applyWeathering(mt: THREE.MeshStandardMaterial) {
-  const f = weatherKind(mt.name); if (!f || mt.userData.weather) return false
+/** factor : facteur d'albédo propre au circuit (trackFixes.ts BRIGHT_ALBEDO) quand le nom n'est pas dans BUILD */
+export function applyWeathering(mt: THREE.MeshStandardMaterial, factor = 0) {
+  const f = weatherKind(mt.name) || factor; if (!f || mt.userData.weather) return false
   mt.userData.weather = true
   const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
   mt.onBeforeCompile = (sh, r) => {

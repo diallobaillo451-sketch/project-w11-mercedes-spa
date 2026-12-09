@@ -1,0 +1,6 @@
+Yas Marina — asset credits
+
+3D circuit model: “Yas Marina Circuit Abu Dhabi 2021 layout” by Dave Love, Sketchfab, licensed under CC BY 4.0.
+Night sky: “qwantani_night” by Poly Haven, licensed under CC0.
+
+Track length and race laps follow the 2021 Formula 1 Yas Marina configuration (5.281 km, 58 laps). DRS and sector positions in this package are geometry-based estimates, not official FIA data.

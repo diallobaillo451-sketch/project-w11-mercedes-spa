@@ -5,7 +5,12 @@ import type { Weekend, SessionResult, WkSessionId } from './weekend.ts'
 import { SPA_Q } from '../race/data.ts'
 const ALL = Object.keys(SPA_Q)
 type Cls = NonNullable<SessionResult['cls']>
-const ranked = (c: Cls) => c.slice().sort((a, b) => (a.best ?? 1e9) - (b.best ?? 1e9))
+/** Classement d'une séance chronométrée : meilleur tour valide d'abord, sans chrono ensuite. */
+export function rankByLapTime<T extends { best: number | null }>(rows: readonly T[]): T[] {
+  const time = (row: T) => typeof row.best === 'number' && Number.isFinite(row.best) && row.best > 0 ? row.best : Infinity
+  return rows.slice().sort((a, b) => { const ta = time(a), tb = time(b); return ta < tb ? -1 : ta > tb ? 1 : 0 })
+}
+const ranked = (c: Cls) => rankByLapTime(c)
 /** pilotes éliminés avant la séance `id` */
 export function excludedFor(wk: Weekend, id: WkSessionId): string[] {
   const out: string[] = []

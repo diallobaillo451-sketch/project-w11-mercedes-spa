@@ -1,8 +1,9 @@
 // Service worker PROJECT W11 : cache-first pour les ressources (GLB, textures, audio, JS), réseau d'abord pour la page.
 // Note iOS : Safari peut purger ce cache après quelques semaines sans utilisation ; pas de mise à jour en arrière-plan.
+// v16 : vibreurs Marina (surface.bin + kerbs.json) — recharger les données physiques et visuelles de la piste
 // v3 : piste pleine qualité en tuiles (assets/spa/*) mises en cache à mesure qu'elles arrivent → jeu complet hors ligne
 // après une première session ; tiles.json en réseau d'abord (mise à jour), le reste en cache d'abord.
-const V = 'w11-v9'
+const V = 'w11-v16-marina-vibreurs-20261208'
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(['./', './index.html', './manifest.webmanifest', './assets/spa/tiles.json']).catch(() => {}))) })
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())) })
 self.addEventListener('fetch', e => {

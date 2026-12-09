@@ -130,6 +130,21 @@ def fill_rows(vals, valid, interp):
     return out
 
 
+def narrow_paint_to_kerb(typ, max_w):
+    """Les bandes orange du modèle (m17, type 3 « tapis ») sont les vibreurs du vrai circuit : une bande étroite (≤ max_w m en travers de la piste)
+    devient un vibreur (type 2) ; les grandes plages peintes (dégagements) restent du tapis. Renvoie le nombre de bandes converties."""
+    k = int(round(max_w / DSTEP)); n = 0
+    for i in range(typ.shape[0]):
+        row = typ[i] == 3
+        if not row.any():
+            continue
+        d = np.diff(np.concatenate([[0], row.astype(np.int8), [0]]))
+        for a, b in zip(np.nonzero(d == 1)[0], np.nonzero(d == -1)[0]):
+            if b - a <= k:
+                typ[i, a:b] = 2; n += 1
+    return n
+
+
 def first_run(flags, run=3):
     """premier indice (par ligne) où `run` valeurs vraies consécutives commencent ; -1 si aucun"""
     n = flags.shape[1]
@@ -216,6 +231,9 @@ def build_physics(glb_path, trackdir, debugdir=None, log=print, analyze=False, t
     bad = np.isnan(h).any(1)
     for i in np.where(bad)[0]:
         h[i] = h[i - 1]; typ[i] = typ[i - 1]
+
+    nk = narrow_paint_to_kerb(typ, T.KERB_MAX_WIDTH)
+    log('vibreurs : %d bandes orange étroites (≤ %.1f m) → type 2' % (nk, T.KERB_MAX_WIDTH))
 
     # 5. largeur de la piste (emprise de la piste peinte), de part et d'autre de la ligne centrale
     outside = RM[pz, px] == 0
@@ -309,7 +327,8 @@ def build_physics(glb_path, trackdir, debugdir=None, log=print, analyze=False, t
         np.save(os.path.join(debugdir, 'typ.npy'), typ)
         np.save(os.path.join(debugdir, 'C.npy'), np.stack([cx, cz], 1))
         np.save(os.path.join(debugdir, 'wall.npy'), np.stack([wallL, wallR, wl, wr], 1))
-    return dict(N=N, ds=ds, L=L, C=np.stack([cx, cz], 1), cy=cyo, wl=wl, wr=wr, wallL=wallL, wallR=wallR, origin=(ox, oy, oz), grid=grid, typ=typ, T=Tg)
+    return dict(N=N, ds=ds, L=L, C=np.stack([cx, cz], 1), cy=cyo, wl=wl, wr=wr, wallL=wallL, wallR=wallR, origin=(ox, oy, oz), grid=grid, typ=typ, T=Tg,
+                mats=mats, rel=rel, Rv=Rv)
 
 
 if __name__ == '__main__':
