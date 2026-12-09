@@ -14,7 +14,7 @@ import { CARS2020, applyCarPhysics, currentCar } from '../physics/cars2020.ts'
 import { W11 } from '../physics/params.ts'
 import { icePower } from '../physics/powertrain.ts'
 import { DRIVERS, carOfTeam } from '../data/drivers.ts'
-import type { Pitlane } from '../track/pitlane.ts'
+import { pitBoxP, type Pitlane } from '../track/pitlane.ts'
 import type { Vehicle } from '../physics/vehicle.ts'
 import { drsZones, type SessionKind } from '../core/session.ts'
 import { SPA_Q, POLE_2020, SKILL, PIT_CREW, RELIAB, GARAGE_ORDER, TYRE, type Comp, type Skill } from './data.ts'
@@ -551,13 +551,8 @@ export class RaceSim {
   retire(r: Racer, why: string) { r.out = why; r.mode = 'dnf'; r.v = 0; this.ctrl.msg(`${r.code} abandonne : ${why.toLowerCase()}`, 'info') }
   // ───────────── stands
   boxOf(team: string) {
-    // 42 garages espacés de 6,4 m (New Bot, mesure sur le modèle) répartis dans la zone limitée ; FIA/F1 en 1-5
     if (!this.pit || !this.pitCum) return 0
-    const pinned = this.pit.boxAt.get(team)
-    if (pinned !== undefined) return pinned
-    const a = this.pitCum[this.pit.iIn], b = this.pitCum[this.pit.iOut], g = 6 + GARAGE_ORDER.indexOf(team) * 3 + 1, span = 42 * 6.4
-    const start = a + Math.max(20, (b - a - span) / 2)
-    return Math.min(b - 15, start + (g - 0.5) * 6.4)
+    return pitBoxP(this.pit, team)
   }
   enterPit(r: Racer) { r.prevMode = r.mode === 'in' || this.kind !== 'race' ? 'garage' : r.mode; r.mode = 'pit'; r.pitP = 0; r.pitT = 0; r.boxP = this.boxOf(r.team); r.off = null; r.attackT = 0; r.pitLat = 0
     this.ctrl.pitEvent(r, 'in') }

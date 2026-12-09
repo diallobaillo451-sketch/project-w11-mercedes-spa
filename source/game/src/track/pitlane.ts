@@ -1,3 +1,4 @@
+import { GARAGE_ORDER } from '../race/data.ts'
 /** Voie des stands : chemin praticable (pitlane.json) ou spline `pitlane_path` livrée par Ty.
  *  Lignes : entrée, début / fin des 80 km/h, sortie. Deux voies : rapide (sur le chemin) et de travail
  *  (décalée vers les garages). Sans ancres, les lignes retombent sur le fichier de piste. */
@@ -131,3 +132,13 @@ function resample(x: number[], z: number[], step: number) {
   }
   return { x: ox, z: oz }
 }
+
+/** box d'une équipe le long de la voie (m) (42 garages de 6,4 m centrés dans la zone limitée, FIA en 1–5) ; source unique pour RaceSim.boxOf et les marquages */
+export function pitBoxP(pit: Pitlane, team: string) {
+  const pinned = pit.boxAt.get(team)
+  if (pinned !== undefined) return pinned
+  const a = pit.cum[pit.iIn], b = pit.cum[pit.iOut], g = 6 + GARAGE_ORDER.indexOf(team) * 3 + 1, span = 42 * 6.4
+  const start = a + Math.max(20, (b - a - span) / 2)
+  return Math.min(b - 15, start + (g - 0.5) * 6.4)
+}
+
