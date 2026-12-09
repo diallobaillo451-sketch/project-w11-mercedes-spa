@@ -478,7 +478,7 @@ function frame(now: number) {
   if (crew) crew.update(game.field?.ctrl.posts ?? [], dt, ren.cams.cam.position, ren.surf?.length ?? 6998.256)
   if (fview && game.field) { fview.update(game.field, dt, ren.cams.cam); if (ren.rearGlow && ren.rearGlow.group.visible) fview.glows(ren.rearGlow, ren.cams.cam.position, THREE.MathUtils.smoothstep(wetU.uWet.value, 0.25, 0.7)) }
   ren.sprayFrame(game, dt, fview && game.field ? pushAiSpray : null)
-  if (game.field && game.field.kind === 'race' && screen === 'drive' && run && !run.ended) rec.record(game.field, ren.car, dt)
+  if (game.field && game.field.kind === 'race' && screen === 'drive' && run && !run.ended) rec.record(game.field, ren.car, dt, game.car.wheels[0]?.steer ?? 0)
   tower?.update(dt)
   // audio : position de la voiture relative à la caméra
   const cam = ren.cams.cam
@@ -860,6 +860,7 @@ function finishOverlay() {
   finishClassification(ord.map((x, i) => ({ pos: x.out ? 'NC' : i + 1, code: x.code, time: gapTxt(x, ld, i), me: x.player, color: teamAccent(x.team) })), 'Arrivée · classement', 7000)
 }
 const RP_SPEEDS = [1, 0.5, 0.25, 2, 4]
+const rpP = new THREE.Vector3(), rpQ = new THREE.Quaternion()
 let rp: { t: number; playing: boolean; sp: number; cam: number; car: number; ui: ReplayUi; scrubbing?: boolean } | null = null
 function replayAction() { return rec.length > 20 && game.field ? [{ label: 'Replay de la course', on: () => openReplay() }] : [] }
 function rpCarName(k: number) { const F = game.field!; const r = F.cars[k]; if (!r) return ''; const d = driverById(r.id); return `${r.code} · ${d?.last ?? ''}`.trim() }
@@ -884,12 +885,17 @@ function openReplay() {
   ui.name.textContent = rpCarName(rp.car)
   show('results', false); if (ren.show.active) ren.exitShowroom()
   ren.poseHook = car => { if (!rp || !game.field) return; rec.pose(rp.t, game.field.cars.length, car.position, car.quaternion) }
+  // roues du joueur : rotation intégrée depuis la vitesse enregistrée (rayon ≈ 0,33 m), braquage enregistré
+  const wAng = [0, 0, 0, 0]
+  ren.wheelHook = (w, dt) => { if (!rp || !game.field) return
+    const st = rec.pose(rp.t, game.field.cars.length, rpP, rpQ), sp = rp.playing ? RP_SPEEDS[rp.sp] : 0
+    for (let i = 0; i < w.length; i++) { wAng[i] = (wAng[i] + st.v * dt * sp / 0.33) % (Math.PI * 2); w[i].angle = wAng[i]; w[i].steer = i < 2 ? st.steer : 0 } }
   ren.car.visible = true
   rpSetCam()
 }
 function closeReplay() {
   if (!rp) return
-  rp.ui.dispose(); rp = null; ren.poseHook = null; ren.camFollow = null
+  rp.ui.dispose(); rp = null; ren.poseHook = null; ren.wheelHook = null; ren.camFollow = null
   ren.enterShowroom(); ren.show.setShot('hero'); show('results', true)
 }
 function replayFrame(dt: number) {

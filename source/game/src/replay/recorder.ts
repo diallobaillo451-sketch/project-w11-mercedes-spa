@@ -20,7 +20,7 @@ export class ReplayRec {
   get length() { return this.count }
   reset(F: RaceSim) { this.ids = F.cars.map(r => r.id); this.n = F.cars.length + 1; this.buf = new Float32Array(this.cap * this.n * PER); this.head = 0; this.count = 0; this.acc = 0 }
   /** à appeler à chaque image pendant la course */
-  record(F: RaceSim, player: THREE.Object3D, dt: number) {
+  record(F: RaceSim, player: THREE.Object3D, dt: number, steer = 0) {
     if (!this.n || this.ids.length !== F.cars.length) this.reset(F)
     this.acc += dt; if (this.acc < 1 / HZ) return
     this.acc %= 1 / HZ
@@ -33,7 +33,7 @@ export class ReplayRec {
       b[o + 7] = r.v; b[o + 8] = r.steer || 0; b[o + 9] = r.player || r.mode === 'garage' || r.mode === 'dnf' ? 0 : 1
     }
     const o = o0 + F.cars.length * PER, p = player.position, q = player.quaternion
-    b[o] = p.x; b[o + 1] = p.y; b[o + 2] = p.z; b[o + 3] = q.x; b[o + 4] = q.y; b[o + 5] = q.z; b[o + 6] = q.w; b[o + 7] = F.player.v; b[o + 8] = 0; b[o + 9] = 1
+    b[o] = p.x; b[o + 1] = p.y; b[o + 2] = p.z; b[o + 3] = q.x; b[o + 4] = q.y; b[o + 5] = q.z; b[o + 6] = q.w; b[o + 7] = F.player.v; b[o + 8] = steer; b[o + 9] = 1
     this.times[this.head] = F.t
     this.head = (this.head + 1) % this.cap; this.count = Math.min(this.cap, this.count + 1)
   }

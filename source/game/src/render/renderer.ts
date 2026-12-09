@@ -236,6 +236,8 @@ export class Renderer {
   camFollow: THREE.Object3D | null = null
   /** replay : réécrit la pose du joueur après syncCar (la physique est figée) */
   poseHook: ((car: THREE.Object3D) => void) | null = null
+  /** replay : réécrit rotation / braquage des roues du joueur (la physique est figée) */
+  wheelHook: ((w: { c: number; angle: number; steer: number }[], dt: number) => void) | null = null
   private pose: Pose = { pos: [0, 0, 0], q: [0, 0, 0, 1] }
   private cgOff = new THREE.Vector3(); private v3 = new THREE.Vector3()
   private ckPrev = false
@@ -900,6 +902,7 @@ export class Renderer {
     const wheels = this.wheelsBuf // pas d'allocation par image
     for (let i = 0; i < c.wheels.length; i++) { const w = c.wheels[i], p = game.prevWheels[i] ?? w, o = wheels[i] ?? (wheels[i] = { c: 0, angle: 0, steer: 0 })
       o.c = p.c + (w.c - p.c) * a; o.angle = p.angle + (w.angle - p.angle) * a; o.steer = p.steer + (w.steer - p.steer) * a }
+    if (this.wheelHook) this.wheelHook(wheels, dt)
     this.rig.update(c, wheels, dt)
     // particules : plancher qui frotte → étincelles ; blocage / patinage → fumée
     if (game.maxScrape > 0.05) this.fx.spark(c.scrapePos, c.vel, game.maxScrape)
