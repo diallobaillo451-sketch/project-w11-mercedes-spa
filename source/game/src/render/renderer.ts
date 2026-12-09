@@ -521,15 +521,16 @@ export class Renderer {
       m.receiveShadow = !lod; m.castShadow = !lod && (q.name === 'ultra' || (q.name === 'high' && tsh && wantsCastShadow(m)))
     })
     // arbres : normales sphériques, alpha-to-coverage affûté, vent, translucidité (src/render/trees.ts) ; ?trees=0 pour comparer
-    const treesToPlant: THREE.Mesh[] = []
+    const treesToPlant: THREE.Mesh[] = [], strictT = new Set<THREE.Mesh>()
     if (P0trees()) root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       const nm = (m.name || '') + ' ' + (o.parent?.name || ''), mt = m.material as THREE.MeshStandardMaterial
       if (!TREE_RE.test(mt.name || '') && !TREE_RE.test(nm)) {
-        if (this.treeKit && !lod && isClassTree(mt, this.circuit.id)) { prepTreeGeometry(m.geometry, false, true); treesToPlant.push(m) }
+        if (this.treeKit && isClassTree(mt, this.circuit.id)) { prepTreeGeometry(m.geometry, false, true); treesToPlant.push(m); strictT.add(m) }
         return }
       prepTreeGeometry(m.geometry, /bush/i.test(mt.name)); prepTreeMaterial(mt, this.q.msaa)
-      if (this.treeKit && !lod && !/bush/i.test(mt.name)) treesToPlant.push(m) })
-    for (const m of treesToPlant) this.trees3d += plantTrees(m, this.treeKit!, TREE_MIX[this.circuit.id] ?? { broad: 1 })
+      if (this.treeKit && !/bush/i.test(mt.name)) treesToPlant.push(m) })
+    // tuiles proches : 3D < 150 m puis imposteurs ; tuiles LOD lointaines : imposteurs seuls (plus aucune ancienne carte d'arbre)
+    for (const m of treesToPlant) this.trees3d += plantTrees(m, this.treeKit!, TREE_MIX[this.circuit.id] ?? { broad: 1 }, { strict: strictT.has(m), farOnly: lod })
     // AO précalculée Cycles (COLOR_0) → éclairage indirect ; ?bao=0 pour comparer sans
     const P = new URLSearchParams(location.search), n = (k: string, d: number) => P.has(k) ? Number(P.get(k)) : d
     if (P.get('bao') !== '0') {

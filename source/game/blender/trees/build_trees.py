@@ -1,7 +1,7 @@
 """Arbres W11 (Blender 4.2, headless) : épicéa ×2 (Ardennes / Eifel), hêtre ×1, hauteur normalisée à 1 m (mise à
 l'échelle dans le jeu à la hauteur de l'arbre d'origine). Cartes de branches texturées par l'atlas tree_atlas.png.
 blender -b --factory-startup -P build_trees.py -- tree_atlas.png out.glb"""
-import bpy, bmesh, math, random, sys
+import bpy, bmesh, math, random, sys, os
 from mathutils import Vector, Matrix
 argv = sys.argv[sys.argv.index('--') + 1:]
 ATLAS, OUT = argv[0], argv[1]
@@ -127,5 +127,19 @@ if len(argv) > 2:  # aperçu
     sun = bpy.data.objects.new('sun', bpy.data.lights.new('sun', 'SUN')); sc.collection.objects.link(sun); sun.rotation_euler = (0.8, 0.2, 0.6); sun.data.energy = 3
     sc.render.filepath = argv[2]; bpy.ops.render.render(write_still=True)
 for ob in obs: ob.location.x = 0
+IMP = os.environ.get('IMP_DIR')
+if IMP:   # imposteurs : vue de côté de chaque essence, éclairage ambiant seul (le jeu ré-éclaire), fond transparent, 256²
+    sc = bpy.context.scene; sc.render.engine = 'BLENDER_EEVEE_NEXT'
+    sc.render.resolution_x = sc.render.resolution_y = 256; sc.render.film_transparent = True
+    sc.view_settings.view_transform = 'Standard'; sc.render.image_settings.color_mode = 'RGBA'
+    w = bpy.data.worlds.new('wi'); sc.world = w; w.use_nodes = True; w.node_tree.nodes['Background'].inputs[0].default_value = (1, 1, 1, 1); w.node_tree.nodes['Background'].inputs[1].default_value = 1.0
+    for o in list(sc.objects):
+        if o.type in ('CAMERA', 'LIGHT'): bpy.data.objects.remove(o)
+    cam = bpy.data.objects.new('ci', bpy.data.cameras.new('ci')); sc.collection.objects.link(cam); sc.camera = cam
+    cam.data.type = 'ORTHO'; cam.data.ortho_scale = 1.4; cam.location = (0, -5, 0.5); cam.rotation_euler = (math.radians(90), 0, 0)
+    for ob in obs:
+        for o2 in obs: o2.hide_render = o2 is not ob
+        sc.render.filepath = os.path.join(IMP, ob.name + '.png'); bpy.ops.render.render(write_still=True)
+    for o2 in obs: o2.hide_render = False
 bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', export_apply=True, export_yup=True, export_image_format='WEBP' if hasattr(bpy.types, 'Image') else 'AUTO')
 print('@@JSON@@', {'out': OUT})
