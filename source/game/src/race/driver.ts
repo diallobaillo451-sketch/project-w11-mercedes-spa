@@ -32,12 +32,13 @@ export class AiDriver {
   private spinT = 0
   private stuckT = 0
   private beachT = 0
+  private idleT = 0
   private side = 0
   private hardB = 0
   private trT = -1
   private trT2 = -1
 
-  reset() { this.event = null; this.yaw = 0; this.dev = 0; this.devInit = false; this.bScale = 1; this.gS = 1; this.spinT = 0; this.stuckT = 0; this.beachT = 0; this.side = 0 }
+  reset() { this.event = null; this.yaw = 0; this.dev = 0; this.devInit = false; this.bScale = 1; this.gS = 1; this.spinT = 0; this.stuckT = 0; this.beachT = 0; this.idleT = 0; this.side = 0 }
 
   control(sim: RaceSim, r: Racer, car: Vehicle, cmd: DriveCmd, dt: number): Controls {
     const L = sim.line, T = sim.track, N = sim.N, ds = sim.ds
@@ -166,10 +167,13 @@ export class AiDriver {
     else {
       this.spinT = Math.abs(this.yaw) > 1.9 && v < 45 ? this.spinT + dt : Math.max(0, this.spinT - dt)
       this.stuckT = v < 1.5 && vCmd > 10 && r.err?.kind !== 'launch' ? this.stuckT + dt : Math.max(0, this.stuckT - dt)
+      // interblocage : immobile > 6 s même consigne nulle (file arrêtée derrière une voiture elle-même bloquée, voitures
+      // emmêlées dans l'épingle) → la simulation la reprend (elle redémarre en 1D et peut être dépassée sous drapeau jaune)
+      this.idleT = v < 1.5 && r.err?.kind !== 'launch' && sim.ctrl.phase === 'racing' && !sim.ctrl.red && !sim.ctrl.sc.active ? this.idleT + dt : 0
       if (this.spinT > 0.3) { this.event = 'spin'; if (XP.CDBG) console.log('SPIN', r.code, 's', r.s.toFixed(0), 'v', v.toFixed(1), 'lead', leadG < 1e8 ? leadG.toFixed(1) : '-', 'k', L.k[i].toFixed(4), 'gS', this.gS.toFixed(2), 'wet', (car.env?.wetness ?? 0).toFixed(2), 'out', car.wheelsOut, 'dmg', car.damage.total.toFixed(2)) }
       // ensablée : 3-4 roues dehors, elle n'avance plus qu'au pas (patine dans le gravier) → la simulation la dégage
       this.beachT = car.wheelsOut >= 3 && v < 6 ? this.beachT + dt : Math.max(0, this.beachT - dt * 2)
-      if (this.stuckT > 4 || (this.beachT > 6 && !XP.NOBEACH)) this.event = 'stuck'
+      if (this.stuckT > 4 || (this.beachT > 6 && !XP.NOBEACH) || (this.idleT > 6 && !XP.NOIDLE)) this.event = 'stuck'
     }
     return { throttle: fin(Math.max(0, throttle)), brake: fin(brake), steer: fin(steer), drs: !!(r.drs && sim.inZone(r.s)), noReverse: true }
   }
