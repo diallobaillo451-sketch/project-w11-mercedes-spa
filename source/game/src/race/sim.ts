@@ -342,7 +342,7 @@ export class RaceSim {
     vt = C.speedCap(r, i, vt)
     if (C.vsc && r.mode === 'race') C.vscOver(r, r.v, r.prof.v[i] * 0.62, dt)
     // ─ suivre (pas de place à côté) : on ne rentre pas dans la voiture devant
-    if (ahead) { const v0 = ahead.v, gmin = phys ? 3.5 + r.v * 0.14 : 2.5 + r.v * 0.09, gg = gA - CL; vt = Math.min(vt, Math.max(0, v0 + (gg - gmin) * 0.9)); if (gg < 1) vt = Math.min(vt, v0 - 2)
+    if (ahead) { const v0 = ahead.v, gmin = phys ? 3.5 + r.v * 0.14 : 2.5 + r.v * 0.09, gg = gA - CL; vt = Math.min(vt, Math.max(phys && gg >= 1 && !XP_SIM.SIOFF ? v0 * 0.75 : 0, v0 + (gg - gmin) * 0.9)); if (gg < 1) vt = Math.min(vt, v0 - 2)   // plancher 75 % : sans lui, chaque voiture freinait un peu plus que celle de devant et la file s'arrêtait (instabilité en chaîne)
       // freinage d'urgence (le pilote voit la voiture devant ralentir) : jamais de rapprochement sous la marge
       if (gg < gmin * 0.6 && r.v > v0 && !r.err) r.v = Math.max(v0, r.v - 60 * dt) }
     // ─ tactique (attaque, défense, bleus, trafic) toutes les ~0,2 s
@@ -451,7 +451,14 @@ export class RaceSim {
       if (r.yieldT === 0) { const side = ln.e[i] > 0 ? -1 : 1; r.off = side < 0 ? -edgeL + 0.3 : edgeR - 0.3; if (gB < 160) { r.v *= 1 - 0.02 * dt * 10; this.tk = 0.82 } }
       return
     }
-    if (ahead && gA < 1.2 * Math.max(20, r.v) && C.mayOvertake(r, ahead)) {
+    // voiture physique à l'approche d'un gros freinage : l'attaquant qui n'est pas encore à hauteur renonce et reprend la
+    // trajectoire (avant, il gardait le décalage de l'attaque — souvent l'extérieur, à 9 m de la ligne — jusque dans l'épingle :
+    // sous-virage, sortie de piste, voiture de devant percutée, file arrêtée à La Source) ; le défenseur reprend aussi sa ligne
+    const physT = this.drives(r) && !XP_SIM.TACOLD
+    const brakeAhead = physT && r.prof.v[(i + Math.round(Math.max(60, r.v * 1.6) / this.ds)) % this.N] < r.v - 8
+    if (brakeAhead && r.attackT > 0 && gA > CL * 0.9) r.attackT = 0
+    if (brakeAhead && r.defMoved) r.defMoved = false
+    if (ahead && gA < 1.2 * Math.max(20, r.v) && C.mayOvertake(r, ahead) && !(brakeAhead && gA > CL * 0.9)) {
       const qi = (i + Math.round(gA / this.ds)) % this.N, pot = Math.min(r.prof.v[qi] * this.paceKCache(r), r.prof.vP[qi]) * (r.drs ? 1.03 : 1)
       if (pot > ahead.v + difficulty.overtakeMargin || C.isBlue(ahead, r) || ahead.mode === 'out' || ahead.mode === 'cool' || ahead.mode === 'in' || ahead.err) {
         if (r.attackT === 0) {
