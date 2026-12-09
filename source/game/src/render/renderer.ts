@@ -25,7 +25,7 @@ import { Grass } from './grass.ts'
 import { Crowd } from './crowd.ts'
 import { applyWeathering, applyGlass } from './weathering.ts'
 import { applyCloudShadow, updateClouds } from './cloudShadow.ts'
-import { brightAlbedo, applyDecalOffset, applyLumaCutout, applyCatchFence, wantsCastShadow, fixAccidentalMetal, clipTall } from './trackFixes.ts'
+import { brightAlbedo, applyDecalOffset, applyLumaCutout, applyCatchFence, wantsCastShadow, fixAccidentalMetal, clipTall, clipWaterInTunnel } from './trackFixes.ts'
 import { SkyDome, loadSky } from './skydome.ts'
 import { NightLamps, loadLamps, loadFloods } from './night.ts'
 import { loadNightLM, applyNightTile, type NightLM } from './nightlight.ts'
@@ -565,7 +565,7 @@ export class Renderer {
     // grillages au fond opaque, panneaux M82, écran M68 (Interlagos) : APRÈS l'AO cuite, qui remplace onBeforeCompile au lieu de l'enchaîner
     root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; const mt = m.material as THREE.MeshStandardMaterial
       if (mt.isMeshStandardMaterial && (applyLumaCutout(mt, cid, q.msaa) || applyCatchFence(mt, cid, q.msaa))) m.castShadow = false
-      clipTall(m, cid, this.surf) })
+      clipTall(m, cid, this.surf); if (mt.isMeshStandardMaterial) clipWaterInTunnel(mt, this.surf?.tunnel) })
     if (new URLSearchParams(location.search).get('weather') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyWeathering(mt as THREE.MeshStandardMaterial, brightAlbedo(cid, mt.name)) })
     if (!this.circuit.night && new URLSearchParams(location.search).get('clouds') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return

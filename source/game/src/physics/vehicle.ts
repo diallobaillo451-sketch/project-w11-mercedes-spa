@@ -11,6 +11,7 @@ import { TrackEnv, type GripSample } from './env.ts'
 import { ERS, GEAR_RATIOS, REVERSE_RATIO, icePower, engineBrakeTorque, type EngineMode } from './powertrain.ts'
 import { newSample, type Surface, type SurfaceSample } from '../track/surface.ts'
 import { BARRIER_KIND, type Barriers } from '../track/barriers.ts'
+import { TunnelSurface, type Tunnel } from '../track/tunnel.ts'
 
 export interface Controls {
   throttle: number; brake: number; steer: number        // 0..1, 0..1, -1 (gauche) .. 1 (droite)
@@ -89,7 +90,9 @@ export class Vehicle {
   private prevVel = [0, 0, 0]
 
   constructor(surface: Surface) {
-    this.surface = surface
+    // tunnel sous la piste (Yas Marina) : surface propre à la voiture (dans la tranchée ou sur la piste au-dessus)
+    const tun = (surface as { tunnel?: Tunnel | null }).tunnel
+    this.surface = tun ? new TunnelSurface(surface, tun) : surface
     this.barriers = (surface as { barriers?: Barriers | null }).barriers ?? null
     this.buildGeometry()
   }
@@ -128,6 +131,7 @@ export class Vehicle {
   }
   /** Place la voiture sur la ligne centrale à l'abscisse s (m), décalage latéral d, cap = tangente. */
   placeAt(s: number, d = 0, speed = 0, yaw = 0) {
+    if (this.surface instanceof TunnelSurface) this.surface.inT = this.surface.inTrench = false
     const c = this.surface.centre(s)
     const rx = -c.tz, rz = c.tx
     const x = c.x + rx * d, z = c.z + rz * d
@@ -161,6 +165,7 @@ export class Vehicle {
   }
   /** Place la voiture en (x, z) avec le cap (hx, hz) : garage, voie des stands. Même pose que placeAt (repère aligné sur le sol). */
   placeAtXZ(x: number, z: number, hx: number, hz: number, speed = 0) {
+    if (this.surface instanceof TunnelSurface) this.surface.inT = this.surface.inTrench = false
     const smp = this.surface.sample(x, z, -1, tmp)
     this.hint = smp.i; this.s = smp.s; this.d = smp.d; this.trackIdx = smp.i
     const n = [smp.nx, smp.ny, smp.nz]
@@ -232,6 +237,7 @@ export class Vehicle {
     this.speed = speed
 
     // ---- position sur la piste
+    if (this.surface instanceof TunnelSurface) this.surface.update(this.pos[0], this.pos[1], this.pos[2])
     const cs = this.surface.sample(this.pos[0], this.pos[2], this.hint, tmp)
     this.hint = cs.i; this.s = cs.s; this.d = cs.d; this.trackIdx = cs.i
 
@@ -667,13 +673,16 @@ export class Vehicle {
     const I = [W11.inertia.pitch, W11.inertia.yaw, W11.inertia.roll], R = this.R
     const cg = this.cg, pa = [0, 0, 0], rc = 0.05
     const P = W11.contour as [number, number, number][]
+    const tun = this.surface instanceof TunnelSurface ? this.surface : null, twOut = { pen: 0, nx: 0, nz: 0 }
     for (let k = 0; k < P.length; k++) {
       const p = P[k]
       this.toWorld(p[0] - cg[0], 0.3 - cg[1], p[1] - cg[2], pa)
       let px = this.pos[0] + pa[0], pz = this.pos[2] + pa[2]
       const ox = this.bInit ? this.bPrev[k * 2] : px, oz = this.bInit ? this.bPrev[k * 2 + 1] : pz
-      const [a, b] = B.cell(px, pz)
+      const tw = tun ? tun.wall(px, pz, twOut) : null
+      const [a, b] = tw ? [0, 0] : B.cell(px, pz)
       let pen = 0, nx = 0, nz = 0, kind = 0
+      if (tw && tw.pen > 0) { pen = tw.pen; nx = tw.nx; nz = tw.nz; kind = 3 }
       for (let j = a; j < b; j++) {
         const si = B.idx[j] * 4, x1 = B.S[si], z1 = B.S[si + 1], x2 = B.S[si + 2], z2 = B.S[si + 3]
         const ex = x2 - x1, ez = z2 - z1, L2 = ex * ex + ez * ez || 1e-9

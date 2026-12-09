@@ -21,6 +21,8 @@ export class TrackSurface implements Surface {
   wlR: Float32Array; wrR: Float32Array
   /** barrières réelles (facultatif) : la voiture les reçoit à sa création */
   barriers: import('./barriers.ts').Barriers | null = null
+  /** tunnel praticable sous la piste (Yas Marina, facultatif) : chaque voiture le reçoit à sa création */
+  tunnel: import('./tunnel.ts').Tunnel | null = null
   constructor(meta: SurfaceMeta, grid: Uint16Array) {
     this.N = meta.N; this.ND = meta.ND; this.D0 = meta.D0; this.DS = meta.DSTEP; this.ds = meta.ds; this.length = meta.length
     this.cx = Float64Array.from(meta.cx); this.cy = Float64Array.from(meta.cy); this.cz = Float64Array.from(meta.cz)

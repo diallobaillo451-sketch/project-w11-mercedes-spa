@@ -159,3 +159,30 @@ export function wantsCastShadow(m: THREE.Mesh): boolean {
   const g = m.geometry; if (!g.boundingSphere) g.computeBoundingSphere()
   return (g.boundingSphere?.radius ?? 1e9) < 120
 }
+
+/** Yas Marina : le plan d'eau de la baie (y −4,66, toute la scène) passe au-dessus du fond du tunnel de sortie des stands (−4,78) :
+ *  « sol bleu » / trou dans le tunnel. On le découpe à moins de 10 m de la ligne centrale de la tranchée (que du sol autour). */
+export function clipWaterInTunnel(mt: THREE.MeshStandardMaterial, tunnel: import('../track/tunnel.ts').Tunnel | null | undefined): boolean {
+  const ud = mt.userData as { w11_class?: string; tunnelClip?: boolean }
+  if (!tunnel || ud.tunnelClip || ud.w11_class !== 'water' || !mt.isMeshStandardMaterial) return false
+  ud.tunnelClip = true
+  const [a, b] = tunnel.water, pts: THREE.Vector2[] = []
+  for (let k = a; k <= b; k++) pts.push(new THREE.Vector2(tunnel.x[k], tunnel.z[k]))
+  const n = pts.length, f = (v: number) => v.toFixed(1)
+  const bx0 = Math.min(...pts.map(q => q.x)) - 10, bx1 = Math.max(...pts.map(q => q.x)) + 10, bz0 = Math.min(...pts.map(q => q.y)) - 10, bz1 = Math.max(...pts.map(q => q.y)) + 10
+  const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
+  mt.onBeforeCompile = (sh, r) => {
+    prev.call(mt, sh, r)
+    sh.uniforms.uW11Tun = { value: pts }
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vW11Tun;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvW11Tun = (modelMatrix * vec4(transformed, 1.0)).xz;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vW11Tun;\nuniform vec2 uW11Tun[${n}];`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+  if (vW11Tun.x > ${f(bx0)} && vW11Tun.x < ${f(bx1)} && vW11Tun.y > ${f(bz0)} && vW11Tun.y < ${f(bz1)}) { float dm = 1e9;   // boîte d'abord : le reste de la baie ne paie rien
+    for (int k = 0; k < ${n - 1}; k++) { vec2 e = uW11Tun[k + 1] - uW11Tun[k], q = vW11Tun - uW11Tun[k]; float t = clamp(dot(q, e) / max(dot(e, e), 1e-4), 0.0, 1.0); dm = min(dm, length(q - e * t)); }
+    if (dm < 10.0) discard; }`)
+  }
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|tunW'
+  mt.needsUpdate = true
+  return true
+}
