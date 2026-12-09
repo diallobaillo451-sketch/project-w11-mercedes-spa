@@ -1,0 +1,16 @@
+{
+ "scale": 2.0,
+ "encode": "x/(1+x), L=S*x",
+ "vMax": 0.533203125,
+ "sun": {
+  "u": 0.6,
+  "v": 0.53,
+  "elev": -5.0
+ },
+ "horizon": [
+  0.3,
+  0.205,
+  0.13
+ ],
+ "src": "proc\u00e9dural (tools/make_night_sky.py marina) : ciel de ville sous projecteurs"
+}
