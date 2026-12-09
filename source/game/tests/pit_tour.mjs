@@ -23,7 +23,7 @@ for (const v of views) {
     let S = s.s, Dd = s.d, ts = s.s, td = s.d
     for (let k = 0; k < 5; k++) { g.car.placeAt(S, Dd, 0, 0); const q = g.track.sample(g.car.pos[0], g.car.pos[2], 0, { ...smp }); S += ts - q.s; Dd += td - q.d }
     g.snapshot?.(); for (let i = 0; i < 3; i++) g.advance(0.02)
-    const V = { box: [0.5, 0.5, 10], wall: [1.15, 0.28, 4.2], garages: [-0.85, 0.2, 10], top: [0.3, 1.25, 38] }[v] ?? [0.5, 0.5, 10]
+    const V = { box: [-0.45, 0.5, 10], wall: [0.12, 0.22, 9], garages: [-0.85, 0.2, 10], top: [0.3, 1.25, 38] }[v] ?? [0.5, 0.5, 10]
     const a = V[0], yaw = Math.atan2(-B.tx * Math.cos(a) + B.ox * Math.sin(a), -B.tz * Math.cos(a) + B.oz * Math.sin(a))
     w.setCam('free'); const k = w.ren.cams; k.orbitYaw = yaw; k.orbitPitch = V[1]; k.orbitDist = V[2]
     return true
