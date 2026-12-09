@@ -995,9 +995,9 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     let adapt = 0
     if (P.get('adapt') !== '0') {
       const T = this.surf?.tunnel, cp = this.car.position
-      if (T) { const h = T.project(cp.x, cp.z, this.tunH); if (h && h.k >= T.cov[0] && h.k < T.cov[1] && h.l > -h.wl - 1 && h.l < h.wr + 1 && cp.y - h.y < 2.5) adapt = night ? 0.6 : 1.0 }
+      if (T) { const h = T.project(cp.x, cp.z, this.tunH); if (h && h.k >= T.cov[0] && h.k < T.cov[1] && h.l > -h.wl - 1 && h.l < h.wr + 1 && cp.y - h.y < 2.5) adapt = night ? -0.3 : 1.0 }   // la nuit le tunnel éclairé est plus clair que dehors : l’œil se referme un peu
       const el = this.tprobes?.envLum ?? -1
-      if (!night && el > 0) adapt = Math.max(adapt, THREE.MathUtils.clamp(0.5 * Math.log2(ADAPT_REF / el), -0.25, 0.7))
+      if (!night && el > 0 && adapt === 0) adapt = ( THREE.MathUtils.clamp(0.5 * Math.log2(ADAPT_REF / el), -0.25, 0.7))
     }
     this.adaptEV += (adapt - this.adaptEV) * Math.min(1, dt / (adapt > this.adaptEV ? 2.5 : 0.7))
     if (night || P.get('tvexp') === '0') { this.r.toneMappingExposure = this.look.exp * Math.pow(2, this.adaptEV); return }

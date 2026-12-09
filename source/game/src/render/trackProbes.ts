@@ -83,7 +83,7 @@ export class TrackProbes {
     mt.onBeforeCompile = (sh, rr) => {
       prev.call(mt, sh, rr)
       Object.assign(sh.uniforms, U)
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform samplerCube uPA, uPB; uniform float uPT, uPW, uPI;\nvec3 w11Probe( vec3 v, vec3 n, float rough ) { vec3 rv = inverseTransformDirection( reflect( -v, n ), viewMatrix ); float lod = sqrt( rough ) * 5.0; return mix( textureLod( uPA, rv, lod ).rgb, textureLod( uPB, rv, lod ).rgb, uPT ) * uPI; }')
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform samplerCube uPA, uPB; uniform float uPT, uPW, uPI;\nvec3 w11Probe( vec3 v, vec3 n, float rough ) { vec3 rv = inverseTransformDirection( reflect( -v, n ), viewMatrix ); float lod = clamp( rough * 5.5, 0.0, 5.0 ); return mix( textureLod( uPA, rv, lod ).rgb, textureLod( uPB, rv, lod ).rgb, uPT ) * uPI; }')
         .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
 #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
   if ( uPW > 0.001 ) {
