@@ -557,6 +557,8 @@ function frame(now: number) {
   hud.update(game)
   const ckMode = ren.cams.mode === 'cockpit'
   if (ckMode !== document.body.classList.contains('ck')) document.body.classList.toggle('ck', ckMode)
+  const tcMode = ren.cams.mode === 'tcam'
+  if (tcMode !== document.body.classList.contains('tc')) document.body.classList.toggle('tc', tcMode)
   wheel?.update(game, dt, ckMode || ren.cams.mode === 'free')
   const fl = game.session.flag, fe = $('hFlag')
   if (fe.dataset.f !== fl) { fe.dataset.f = fl; fe.hidden = fl === 'none' || fl === 'green' && game.autopilot; fe.className = 'flagban ' + fl; fe.textContent = FLAG_LABEL[fl] }
