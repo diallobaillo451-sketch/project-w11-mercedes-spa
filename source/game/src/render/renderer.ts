@@ -36,7 +36,7 @@ import { Mirrors, type MirrorPass } from './mirrors.ts'
 import { loadAsphalt, applyAsphalt, annotateSD, TrackState, asphaltU, setAsphaltFull, type AsphaltSet } from './asphalt.ts'
 import { applyBakedAO, stripBakedAO, BAKED_AO_DEFAULT } from './bakedAO.ts'
 import { ReflectionProbe } from './probe.ts'
-import { TREE_RE, prepTreeGeometry, prepTreeMaterial, treeUniforms, loadTreeKit, plantTrees, TREE_MIX, isClassTree, type TreeKit } from './trees.ts'
+import { TREE_RE, prepTreeGeometry, prepTreeMaterial, treeUniforms, loadTreeKit, plantTrees, TREE_MIX, isClassTree, finishTreeBatch, updateTreeBatches, type TreeKit } from './trees.ts'
 import { applyWet, wetU, SkidMarks, RainStreaks, LensDrops, DebrisView } from './weatherfx.ts'
 import { CarSpray, SPRAY_PLAYER } from './carSpray.ts'
 import { W11 } from '../physics/params.ts'
@@ -530,7 +530,8 @@ export class Renderer {
       prepTreeGeometry(m.geometry, /bush/i.test(mt.name)); prepTreeMaterial(mt, this.q.msaa)
       if (this.treeKit && !/bush/i.test(mt.name)) treesToPlant.push(m) })
     // tuiles proches : 3D < 150 m puis imposteurs ; tuiles LOD lointaines : imposteurs seuls (plus aucune ancienne carte d'arbre)
-    for (const m of treesToPlant) this.trees3d += plantTrees(m, this.treeKit!, TREE_MIX[this.circuit.id] ?? { broad: 1 }, { strict: strictT.has(m), farOnly: lod })
+    for (const m of treesToPlant) this.trees3d += plantTrees(m, this.treeKit!, TREE_MIX[this.circuit.id] ?? { broad: 1 }, { strict: strictT.has(m), farOnly: lod, root })
+    if (this.treeKit && treesToPlant.length) finishTreeBatch(root, this.treeKit, lod)
     // AO précalculée Cycles (COLOR_0) → éclairage indirect ; ?bao=0 pour comparer sans
     const P = new URLSearchParams(location.search), n = (k: string, d: number) => P.has(k) ? Number(P.get(k)) : d
     if (P.get('bao') !== '0') {
@@ -973,6 +974,7 @@ export class Renderer {
     this.weatherFrame(game, dt)
     this.fx.update(dt)
     treeUniforms.uTime.value = performance.now() / 1000
+    updateTreeBatches(this.cams.cam.position)
     this.cams.shake = shake
     const follow = this.camFollow ?? this.car
     this.cams.update(follow, this.rig.eye, this.rig.tcam, c.speed, dt, c.gLat, c.gLong)
