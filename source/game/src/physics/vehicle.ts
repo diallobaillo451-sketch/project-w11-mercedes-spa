@@ -486,6 +486,8 @@ export class Vehicle {
       const vy = vcx * rw[0] + vcy * rw[1] + vcz * rw[2]
       const sf = SURFACE[w.type] ?? SURFACE[1]
       let mu = muPeak(w.fz, w.tyre, S.compound, w.front) * sf.mu
+      // suspension faussée (bras tordus) : carrossage / pincement hors réglage → bande de roulement mal posée, moins d'adhérence sur CETTE roue
+      { const sd = this.damage.suspension[this.wheels.indexOf(w)] ?? 0; if (sd > 0.05) mu *= 1 - 0.32 * Math.min(1, sd) }
       let wet = 0
       if (this.env) {
         const g = this.env.grip(w.sample.s, w.sample.d, Math.abs(vx), w.tyre.kind, w.front ? W11.tyreWidthF : W11.tyreWidthR, gs)
