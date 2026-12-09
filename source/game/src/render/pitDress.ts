@@ -29,6 +29,8 @@ function pitFrame(game: Game, pit: Pitlane, p: number) {
 
 /** cap des perchoirs dans le fichier (Spa, pits.json → garages[].pitwall.yaw) */
 const SPA_STAND_YAW = 2.13103
+/** centre du perchoir, depuis la face côté stands du muret (vers la voie) : calé sur Spa ; et distance minimale au chemin (voie rapide libre) */
+const PERCH_IN = 0.55, PERCH_MIN = 3.4
 
 interface Ctx { game: Game; ren: Renderer; myTeam: string; myNum: string; off: boolean; stands: THREE.Object3D | null; headers: THREE.Texture | null; area: THREE.Box3 | null }
 let ctx: Ctx | null = null, root: THREE.Group | null = null, generation = 0, rebuildT: ReturnType<typeof setTimeout> | null = null
@@ -61,6 +63,27 @@ function groundAt(targets: THREE.Object3D[], x: number, z: number, y0: number) {
   return h.length ? h[0].point.y : y0
 }
 
+/** muret des stands RÉEL (géométrie des tuiles) : rayon horizontal tiré du chemin de la voie des stands vers la piste, à 0,5 m puis 0,9 m
+ *  du sol ; première face verticale entre 1,5 m et la bordure de piste = face côté stands du muret. Renvoie la distance depuis le chemin
+ *  (m) ou null. (x, z) : point du chemin ; (ox, oz) : direction vers les garages ; maxD : distance chemin → bord de piste. */
+export function pitWallFace(targets: THREE.Object3D[], x: number, z: number, y: number, ox: number, oz: number, maxD: number): number | null {
+  const nrm = new THREE.Vector3(), dir = new THREE.Vector3(-ox, 0, -oz)
+  let best: number | null = null
+  for (const h of [0.5, 0.9]) {
+    const hit = castAll(targets, new THREE.Vector3(x, y + h, z), dir, maxD).find(q => q.distance > 1.5 && (!q.face || Math.abs(nrm.copy(q.face.normal).transformDirection(q.object.matrixWorld).y) < 0.5))
+    if (hit && (best === null || hit.distance < best)) best = hit.distance
+  }
+  return best
+}
+/** sonde de mise au point (harnais tests/_pit_shot.mjs) : mur trouvé depuis le point du chemin le plus proche de (x, z) */
+export function probePitWall(game: Game, ren: Renderer, x: number, z: number) {
+  const pit = game.pit; if (!pit || !ren.track) return null
+  const pr = pit.probe(x, z), F = pitFrame(game, pit, pr.p), c = game.track.centre(F.s)
+  const smp = { h: 0, nx: 0, ny: 1, nz: 0, type: 0, s: 0, d: 0, i: 0 }, sp = game.track.sample(F.x, F.z, 0, smp)
+  const edge = Math.abs(sp.d) - (sp.d > 0 ? game.track.wr[sp.i] : game.track.wl[sp.i])
+  const y = groundAt([ren.track], F.x, F.z, c.y)
+  return { pathD: +sp.d.toFixed(2), edgeFromPath: +edge.toFixed(2), wall: pitWallFace([ren.track], F.x, F.z, y, F.ox, F.oz, edge + 0.5), perchFromPath: +pr.dist.toFixed(2) }
+}
 /** peinture d'un box : 6,4 m (le long de la voie) × 4 m ; u → sens de marche, v → vers le garage */
 /** `flip` : repère monde de l'autre main (voie à l'opposé) → la toile est dessinée en miroir vertical et l'UV aussi, le texte reste à l'endroit.
  *  Le texte se lit toujours depuis la voie rapide (haut des lettres vers le garage). */
@@ -196,28 +219,37 @@ async function build() {
     if (parts.length) { const g = mergeGeometries(parts); for (const x of parts) x.dispose(); owned.push(g); const m = new THREE.Mesh(g, mt); m.name = 'team_banners'; grp.add(m) }
   }
 
-  // ── perchoirs du muret (un par équipe, en face de son box) : 1,4 m derrière le mur côté stands comme à Spa, face à la piste
+  // ── perchoirs du muret (un par équipe, en face de son box, dans l'ordre des garages) : comme à Spa, contre le muret RÉEL côté stands,
+  // face à la piste. Le muret est cherché dans la géométrie (pitWallFace) ; un point aberrant (trou, autre objet) est ramené à la médiane
+  // pour garder une rangée alignée ; sans muret trouvé, milieu de l'espace entre la voie rapide et la piste. Jamais sur la voie rapide.
   let stands = 0
   if (c.stands) {
     const smp = { h: 0, nx: 0, ny: 1, nz: 0, type: 0, s: 0, d: 0, i: 0 }
-    for (const t of teams) {
-      const node = c.stands.getObjectByName('pitwall_' + t), F = frames.get(t)
-      if (!node || !F) continue
+    const probe = teams.map(t => { const F = frames.get(t); if (!F) return null
+      const sp = game.track.sample(F.x, F.z, 0, smp), edge = Math.abs(sp.d) - (sp.d > 0 ? game.track.wr[sp.i] : game.track.wl[sp.i])
+      return { t, F, edge, wf: pitWallFace(targets, F.x, F.z, F.y, F.ox, F.oz, edge + 0.5) } })
+    const found = probe.filter(q => q && q.wf !== null).map(q => q!.wf!).sort((a, b) => a - b), med = found.length ? found[found.length >> 1] : null
+    let nWall = 0
+    for (const q of probe) {
+      if (!q) continue
+      const node = c.stands.getObjectByName('pitwall_' + q.t); if (!node) continue
+      const { F, edge } = q
+      let back: number
+      if (q.wf !== null && (med === null || Math.abs(q.wf - med) < 0.8)) { back = q.wf - PERCH_IN; nWall++ }
+      else if (med !== null) back = med - PERCH_IN
+      else back = Math.max(3.6, Math.min(edge - 1.5, edge * 0.5))
+      back = Math.max(PERCH_MIN, Math.min(edge - 0.8, back))
+      const px = F.x - F.ox * back, pz = F.z - F.oz * back
       const box = new THREE.Box3().setFromObject(node), ctr = box.getCenter(new THREE.Vector3())
-      const s = game.track.sample(F.x, F.z, 0, smp), [wl, wr] = game.track.walls(s.i, s.s)
-      const wall = s.d > 0 ? wr : wl, dPit = Math.abs(s.d)
-      // sans entamer la voie rapide (3,6 m depuis l'axe du chemin) ; si le « mur » du fichier est au-delà de la voie, on reste à 3,6 m
-      let dw = Math.min(wall + 1.36, dPit - 3.6)
-      if (!(dw > 6)) dw = dPit - 3.6
-      const back = dPit - dw, px = F.x - F.ox * back, pz = F.z - F.oz * back
       const inst = node.clone(true)
       inst.position.sub(new THREE.Vector3(ctr.x, box.min.y, ctr.z))   // pied au sol, centre en 0, puis rotation de l'écart de cap
-      const pivot = new THREE.Group(); pivot.name = 'pitwall_' + t
+      const pivot = new THREE.Group(); pivot.name = 'pitwall_' + q.t
       pivot.add(inst)
       pivot.rotation.y = Math.atan2(F.ox, F.oz) + Math.PI - SPA_STAND_YAW
       pivot.position.set(px, groundAt(targets, px, pz, F.y) + 0.02, pz)
       grp.add(pivot); stands++
     }
+    grp.userData.pitWall = { found: found.length, med, aligned: nWall }
   }
 
   if (gen !== generation || ctx !== c) { for (const o of owned) o.dispose(); owned.length = 0; return }

@@ -43,7 +43,7 @@ import type { CarSpray } from './render/carSpray.ts'
 import { wetU } from './render/weatherfx.ts'
 import { MarshalCrew } from './render/marshalCrew.ts'
 import { loadSpaPits, openGarageDoors, resetSpaPits, updateGarageAnims } from './render/pitYard.ts'
-import { loadPitDress, pitDressTile, resetPitDress } from './render/pitDress.ts'
+import { loadPitDress, pitDressTile, resetPitDress, probePitWall } from './render/pitDress.ts'
 import { TyrePick } from './ui/tyrePick.ts'
 let tyrePick: TyrePick | null = null
 import { readPitAnchors } from './render/anchors.ts'
@@ -1398,7 +1398,7 @@ async function main() {
       if (params.has('careerAuto')) { if (startCareer()) clearCareerRoute() }
       else clearCareerRoute()
     }
-    ;(window as unknown as { __w11: unknown }).__w11 = { get game() { return game }, get ren() { return ren }, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, CrowdAudio, wheel, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get pitBoard() { return pitBoard }, get tower() { return tower }, skipFormation, get screen() { return screen }, get rec() { return rec }, openReplay, closeReplay, finishOverlay, tvIntro, get rp() { return rp }, tyrePick: () => (tyrePick ??= new TyrePick()), pitTyreTick, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
+    ;(window as unknown as { __w11: unknown }).__w11 = { get game() { return game }, get ren() { return ren }, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, CrowdAudio, wheel, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get pitBoard() { return pitBoard }, probePitWall: (x: number, z: number) => probePitWall(game, ren, x, z), get tower() { return tower }, skipFormation, get screen() { return screen }, get rec() { return rec }, openReplay, closeReplay, finishOverlay, tvIntro, get rp() { return rp }, tyrePick: () => (tyrePick ??= new TyrePick()), pitTyreTick, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
     ;(window as unknown as { __w11diag: unknown }).__w11diag = diag
   } catch (e) {
     console.error(e)

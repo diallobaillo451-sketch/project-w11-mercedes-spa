@@ -32,6 +32,7 @@ export class CameraRig {
   private yawS = 0
   private hp = [0, 0]; private hv = [0, 0]
   cockpitFov = 52
+  dbgPose: { p: THREE.Vector3; l: THREE.Vector3; fov: number } | null = null
   /** intensité de l'effet de vitesse T-cam (réglage « Effet de vitesse T-cam », 0 = coupé) : micro-vibrations selon vitesse et revêtement,
    *  à-coups aux vibreurs, champ +3° à haute vitesse, flou radial des bords au-delà de ~250 km/h, retard de caméra sous les G */
   tcamFx = 0.6
@@ -253,6 +254,8 @@ export class CameraRig {
     // plan proche : 8 cm seulement en vue pilote / T-cam (caméra contre la coque) ; 30 cm ailleurs. La précision du z-buffer
     // varie en 1/near : à 0,08 m elle tombait à ~7 cm vers 300 m, d'où vibreurs, lignes et marquages (posés 1 à 4 cm au-dessus de
     // l'asphalte) qui scintillaient puis disparaissaient au loin, surtout la nuit où ils sont la seule référence lumineuse.
+    // pose imposée (captures de contrôle : harnais tests/_pit_shot.mjs) : position + point visé, champ fixe
+    if (this.dbgPose) { c.position.copy(this.dbgPose.p); c.up.set(0, 1, 0); c.lookAt(this.dbgPose.l); fov = this.dbgPose.fov }
     const near = this.mode === 'cockpit' || this.mode === 'tcam' || this.mode === 'nose' || this.mode === 'wheel' || this.mode === 'garage' ? 0.08 : 0.3
     if (c.near !== near) { c.near = near; c.updateProjectionMatrix() }
     if (Math.abs(c.fov - fov) > 0.05) { c.fov += (fov - c.fov) * (this.first ? 1 : Math.min(1, dt * 4)); c.updateProjectionMatrix() }
