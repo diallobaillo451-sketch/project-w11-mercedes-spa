@@ -56,3 +56,24 @@ export function applyWeathering(mt: THREE.MeshStandardMaterial, factor = 0) {
   mt.needsUpdate = true
   return true
 }
+
+/** phase 9 · vitres réfléchissantes : rugosité quasi nulle, reflet du ciel renforcé et opacité de Fresnel (une vitre vue de
+ *  biais devient un miroir, de face elle reste transparente). Matériaux nommés glass / window(s) ou de classe « glass ». ?glass=0 pour comparer. */
+const GLASS_RE = /glass|window/i
+export function applyGlass(mt: THREE.MeshStandardMaterial, cid: string) {
+  const cls = (mt.userData as { w11_class?: string }).w11_class
+  if (cid === 'yas' || mt.userData.glass || !(GLASS_RE.test(mt.name) || cls === 'glass')) return false   // Yas : éclairage traité en fin de projet
+  mt.userData.glass = true
+  mt.roughness = Math.min(mt.roughness, mt.transparent ? 0.03 : 0.12); mt.metalness = 0; mt.envMapIntensity = Math.max(mt.envMapIntensity ?? 1, 1.6)
+  const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
+  mt.onBeforeCompile = (sh, r) => { prev.call(mt, sh, r)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `{
+        float gFr = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 5.0);
+        diffuseColor.a = mix(diffuseColor.a, 1.0, clamp(0.08 + gFr * 0.85, 0.0, 1.0));
+      }
+      #include <opaque_fragment>`)
+  }
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|glass'
+  mt.needsUpdate = true
+  return true
+}
