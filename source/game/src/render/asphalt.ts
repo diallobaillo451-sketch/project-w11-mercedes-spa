@@ -249,6 +249,18 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         col *= 1.0 + (aMic.a - 0.5) * 1.1 * A_KA * uAF.w * aFade * (1.0 - 0.7 * aWetM);                   // grain : granulats, cavités
         ${albedoTrack}
         ${repairs}
+        ${kind === 'kerb' ? /* glsl */`
+        // phase 9 · vibreurs usés : traces de gomme noires (passages de roues, plus marquées au centre du vibreur) et
+        // peinture écaillée (taches où l'asphalte gris réapparaît), de près surtout
+        {
+          float tm = aN(vec2(p.x * 0.9 + p.y * 0.3, p.y * 0.9 - p.x * 0.3) * 1.3) * 0.6 + aN(p * 5.0) * 0.4;
+          col *= 1.0 - 0.45 * smoothstep(0.5, 0.85, tm);
+          float chip = smoothstep(0.78, 0.86, aN(p * 7.0 + 11.0)) * (0.4 + 0.6 * aFade);
+          col = mix(col, vec3(0.16, 0.16, 0.155), chip * 0.8);
+        }` : ''}
+        ${kind === 'paint' ? /* glsl */`
+        // phase 9 · lignes blanches : peinture usée (gomme et salissure), légèrement moins blanche par endroits
+        col *= 1.0 - 0.28 * smoothstep(0.55, 0.9, aN(p * 2.3) * 0.7 + aN(p * 9.0) * 0.3);` : ''}
         col *= mix(1.0, 0.50, aWetM) * mix(1.0, 0.82, aPud);                                               // mouillé : sombre
         diffuseColor.rgb = col;
       }`)
@@ -257,6 +269,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         float rb = min(roughnessFactor, 0.93);
         rb *= mix(1.0, 0.80 + 0.45 * aMic.b, aFade * A_KN);                                                 // sommets de granulats polis / liant mat
         rb *= 1.0 - 0.42 * aRub; rb = mix(rb, 0.97, clamp(aMb + aDirt, 0.0, 1.0));                          // gomme lisse ; gravillons, terre mats
+        ${kind === 'paint' ? 'rb *= 0.72;' : ''}                                                              // peinture plus lisse que l'asphalte (reflet, glisse sous la pluie)
         float wr = mix(0.5, 0.2, smoothstep(0.3, 1.8, aWmm)); wr = mix(wr, 0.045, aPud);                  // film mince → rugueux, flaque → miroir
         roughnessFactor = clamp(mix(rb, wr, aWetM), 0.04, 1.0);
       }`)
