@@ -27,6 +27,8 @@ export interface AudioFrame {
   brake?: number; wheelW?: number
   /** pluie (mm/h), film d'eau sous les roues (mm), blocage de roue 0..1 */
   rain?: number; wet?: number; lock?: number
+  /** aquaplaning des roues avant (0–1) : sifflement d'eau plus fort, plus aigu */
+  aqua?: number
   src?: [number, number, number]; fwd?: [number, number, number]
   lis?: [number, number, number]; lisF?: [number, number, number]; lisU?: [number, number, number]
 }
@@ -328,8 +330,8 @@ export class AudioEngine {
     this.squealG.gain.setTargetAtTime(clamp((a.slip - 0.45) * 2, 0, 1) * 0.16 * dist * (1 - 0.8 * wetK), t, 0.04)
     this.lockG.gain.setTargetAtTime(clamp(a.lock ?? 0, 0, 1) * 0.14 * clamp(v / 15, 0, 1) * dist * (1 - 0.8 * wetK), t, 0.03)
     // eau : chuintement des pneus ∝ vitesse × film ; pluie : plus forte à bord (gouttes sur le casque)
-    this.hissG.gain.setTargetAtTime(wetK * clamp(v / 50, 0, 1.4) * 0.12 * dist, t, 0.1)
-    const rr = clamp((a.rain ?? 0) / 9, 0, 1)
+    this.hissG.gain.setTargetAtTime(wetK * clamp(v / 50, 0, 1.4) * 0.12 * dist * (1 + 1.6 * clamp(a.aqua ?? 0, 0, 1)), t, 0.1)
+    const rr = clamp((a.rain ?? 0) / 9, 0, 1) + 0.5 * clamp(((a.rain ?? 0) - 9) / 16, 0, 1)   // déluge : tambour sur la coque
     this.rainG.gain.setTargetAtTime(rr * (cam === 'cockpit' ? 0.09 : 0.05), t, 0.3); this.rainLowG.gain.setTargetAtTime(rr * (cam === 'cockpit' ? 0.12 : 0.03), t, 0.3)
     // vibreurs de Spa : bandes ≈ 1 m → battement = vitesse / 1 m
     this.kerbO.frequency.setTargetAtTime(clamp(v / 1.0, 8, 110), t, 0.02)
