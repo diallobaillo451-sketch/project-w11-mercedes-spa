@@ -1209,7 +1209,14 @@ async function main() {
     // mobile : départ sans GTAO et à 90 % de résolution ; l'adaptation remonte si l'iPhone tient 60 i/s
     adapt.baseMs = adapt.targetMs = 1000 / ren.q.fps
     // qualité réduite (mode sans échec / plantage antérieur) : TOUJOURS visible à l'écran, avec la raison
-    if (diag.safe || diag.drop > 0) { const b = document.createElement('div'); b.className = 'qwarn'; b.textContent = 'Qualité réduite : ' + (diag.safeReason || 'plantage GPU précédent') + ' · Options → Diagnostic'; document.body.appendChild(b) }
+    if (diag.safe || diag.drop > 0) {
+      // bandeau discret : raison + bouton « Rétablir » (recharge en qualité normale) ; disparaît seul après 12 s
+      const b = document.createElement('div'); b.className = 'qwarn'
+      b.textContent = 'Qualité réduite : ' + (diag.safeReason || 'plantage GPU précédent') + ' '
+      const k = document.createElement('button'); k.textContent = 'Rétablir'; k.style.cssText = 'margin-left:8px;pointer-events:auto;border:0;border-radius:8px;padding:2px 10px;font:inherit;background:#fff;color:#000'
+      k.onclick = () => reloadSafe(false); b.appendChild(k); b.style.pointerEvents = 'auto'; document.body.appendChild(b)
+      setTimeout(() => { b.style.transition = 'opacity .6s'; b.style.opacity = '0'; setTimeout(() => b.remove(), 700) }, 12000)
+    }
     mountCircuitButton()
     bootProgress('Prêt', 1)
     bootDone()
