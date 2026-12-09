@@ -4,6 +4,9 @@
  *  (src/render/bakedAO.ts), tone mapping ACES, GTAO (occlusion ambiante écran), bloom léger, niveaux de qualité. */
 import { applyLedShow } from './ledshow.ts'
 import * as THREE from 'three'
+import { hookTimeTower } from './timeTower.ts'
+/** éclaircissement des revêtements hors piste (matériaux « road » sans shader d'asphalte), par circuit */
+const OFFPAVE: Record<string, number> = { redbull: 1.38 }
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { diag, dlog } from '../diag.ts'
@@ -615,6 +618,13 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyAsphalt(mt as THREE.MeshStandardMaterial, this.circuit.id) })
     }
     root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyWet(mt as THREE.MeshStandardMaterial) })
+    hookTimeTower(root, this.circuit.id, this.circuit.sceneDir)
+    // revêtements hors piste (allées de service derrière les rails, paddock) : la texture d'origine est un gris très sombre et uniforme
+    // qui se lit comme un trou entre l'herbe et les tribunes (Red Bull Ring, capture 1 de Baillo) → même clarté que l'asphalte de la piste
+    { const k = OFFPAVE[this.circuit.id]; if (k && P.get('offpave') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
+      for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) {
+        if (!mt.isMeshStandardMaterial || mt.userData.offpave || mt.userData.w11_class !== 'road' || (mt.customProgramCacheKey?.() ?? '').includes('asph')) continue
+        mt.userData.offpave = true; mt.color.multiplyScalar(k) } }) }
     root.updateMatrixWorld(true)
     // grillages au fond opaque, panneaux M82, écran M68 (Interlagos) : APRÈS l'AO cuite, qui remplace onBeforeCompile au lieu de l'enchaîner
     root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; const mt = m.material as THREE.MeshStandardMaterial
@@ -1059,9 +1069,12 @@ vec3 w11ACES_orig( vec3 color ) {`) }
         const cmp = !!(tx as THREE.CompressedTexture).isCompressedTexture; E.bytes = w * w * (cmp ? 1 : 4) * 1.33
         tx.onUpdate = () => { if (cmp) (tx as THREE.CompressedTexture).mipmaps = []; else (tx as { image: unknown }).image = null }   // copie CPU libérée après l'envoi au GPU
         E.tex = tx; E.U.uLM.value = tx; E.ref = w * w * 1.33
-        // plafond : ≤ LM_BUDGET d’équivalent iPhone (ASTC 1 o/texel ; + ≈ 12 Mo de géométrie UV2 → ≤ 25 Mo au total) ; au-delà on rend la lightmap de la tuile la plus éloignée
-        const LM_BUDGET = 13 * 1048576, pc = this.car.position, tl = this.tiles?.man.tiles
-        for (;;) { let ref = 0; for (const x of this.lmTiles.values()) if (x.tex) ref += x.ref; if (ref <= LM_BUDGET || !tl) break
+        // plafond : ≤ LM_BUDGET d’équivalent iPhone (ASTC 1 o/texel) ; au-delà on rend la lightmap de la tuile la plus éloignée.
+        // 18 Mo (et non 13) : à Monza les trois tuiles 2048² (t01, t10, t13) bordent toutes la ligne droite des stands — avec 13 Mo l'une
+        // d'elles serait rendue sous les yeux du joueur (tuile soudain sans éclairage cuit). 3 × 5,3 + 1,3 = 17,3 Mo ≈ 0,4 % de la mémoire
+        // utilisable par une page sur iPhone 13 ; la géométrie UV2 (≈ 12 Mo) n'en dépend pas. Le plafond s'applique désormais même sans manifeste.
+        const LM_BUDGET = 18 * 1048576, pc = this.car.position, tl = this.tiles?.man.tiles ?? []
+        for (;;) { let ref = 0; for (const x of this.lmTiles.values()) if (x.tex) ref += x.ref; if (ref <= LM_BUDGET) break
           let far: string | null = null, fd = -1
           for (const [k, x] of this.lmTiles) if (x.tex && k !== id) { const ti = tl.find(q => q.id === k); const dd = ti ? Math.hypot(ti.cx - pc.x, ti.cz - pc.z) - ti.r : 0; if (dd > fd) { fd = dd; far = k } }
           if (!far) break; const x = this.lmTiles.get(far)!; x.gen++; x.tex!.dispose(); x.tex = null; x.U.uLM.value = LM_NEUTRAL; dlog('lightmap ' + far + ' rendue (budget)') }

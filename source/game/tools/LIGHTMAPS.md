@@ -23,5 +23,5 @@ d'habitude, nouvelle version de cache dans `sw.js`, commit, push normal (jamais 
 Les fichiers ne sont pas dans la branche (public/assets est ignoré) : la source durable est `/workspace/w11-work/lm/assets-lm/`.
 
 ## Budget
-2048² ≈ 5,6 Mo GPU (ASTC + mipmaps), 1024² ≈ 1,4 Mo ; UV2 4 o/sommet. Plafond LM_BUDGET = 13 Mo de lightmaps résidentes (renderer.ts), la plus éloignée est rendue au-delà. Monza : 2048 pour t01, t10, t13 (stands, ligne droite),
+2048² ≈ 5,6 Mo GPU (ASTC + mipmaps), 1024² ≈ 1,4 Mo ; UV2 4 o/sommet. Plafond LM_BUDGET = 18 Mo de lightmaps résidentes (renderer.ts ; Monza : 3 tuiles 2048² le long de la ligne droite = 17,3 Mo), la plus éloignée est rendue au-delà. Monza : 2048 pour t01, t10, t13 (stands, ligne droite),
 1024 ailleurs.

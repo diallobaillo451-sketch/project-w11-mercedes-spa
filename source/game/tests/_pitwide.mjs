@@ -16,6 +16,10 @@ const tLoad = Date.now() - T0
 if (process.env.EXTRA) await p.evaluate(() => { window.__EXTRA = 1 })
 if (process.env.HGT) await p.evaluate(v => { window.__H = v }, process.env.HGT)
 if (process.env.SIDE) await p.evaluate(v => { window.__SIDE = v }, process.env.SIDE)
+if (process.env.LOOKAT) { const [x, y, z] = process.env.LOOKAT.split(',').map(Number); process.env.POSE = JSON.stringify(await p.evaluate(([x, y, z]) => { const T = window.__w11.game.track; let bs = 0, bd = 1e18
+  for (let s = 0; s < T.length; s += 5) { const C = T.centre(s), d = (C.x - x) ** 2 + (C.z - z) ** 2; if (d < bd) { bd = d; bs = s } }
+  const C = T.centre(bs), out = []; for (const sg of [1, -1]) { const dx = C.x - x, dz = C.z - z, L = Math.hypot(dx, dz) || 1
+    out.push({ k: 'tt' + (sg > 0 ? 'a' : 'b'), s: bs, p: [x + dx / L * 22 + C.tx * 14 * sg, y + 3, z + dz / L * 22 + C.tz * 14 * sg], l: [x, y + 1, z], fov: 55 }) } return out }, [x, y, z])) }
 let poses = process.env.LAP ? await p.evaluate(L => L.split(',').map(Number).map(s => { const T = window.__w11.game.track, A = T.centre(s - 45), B = T.centre(s + 70), nx = -A.tz, nz = A.tx
   const sd = +(window.__SIDE || 0); if (sd) { const C = T.centre(s), mx = -C.tz, mz = C.tx; return { k: 'tour' + s, s, p: [C.x + mx * sd * 0.3 - C.tx * 6, C.y + 2.5, C.z + mz * sd * 0.3 - C.tz * 6], l: [C.x + mx * sd + C.tx * 4, C.y + 5, C.z + mz * sd + C.tz * 4], fov: 60 } }
   return { k: 'tour' + s, s, p: [A.x + nx * 2, A.y + (+window.__H || 6), A.z + nz * 2], l: [B.x, B.y + (window.__H ? 0.6 : 2), B.z], fov: 70 } }), process.env.LAP) : process.env.POSE ? JSON.parse(process.env.POSE) : await p.evaluate(() => {

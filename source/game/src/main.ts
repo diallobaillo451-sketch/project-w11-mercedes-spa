@@ -53,6 +53,7 @@ import { syncRaceSkipButton, wireSkipButton } from './ui/skip.ts'
 import { Engineer } from './race/engineer.ts'
 import { award, careerCalendar, careerTrack, leaders, loadCareer, newCareer, playerPos, resolveCareerConditions, rollEvents, rollWeather, saveCareer, Rng as CareerRng, type CareerState } from './core/career.ts'
 import { Tower } from './ui/tower.ts'
+import { updateTimeTowers, resetTimeTowers } from './render/timeTower.ts'
 import { Session } from './core/session.ts'
 import { excludedFor, approxSession, rankByLapTime, startingGrid } from './core/quali.ts'
 import { fmtT } from './race/control.ts'
@@ -522,7 +523,7 @@ function frame(now: number) {
   if (fview && game.field) { fview.update(game.field, dt, ren.cams.cam); if (ren.rearGlow && ren.rearGlow.group.visible) fview.glows(ren.rearGlow, ren.cams.cam.position, THREE.MathUtils.smoothstep(wetU.uWet.value, 0.25, 0.7)) }
   ren.sprayFrame(game, dt, fview && game.field ? pushAiSpray : null)
   if (game.field && game.field.kind === 'race' && screen === 'drive' && run && !run.ended) rec.record(game.field, ren.car, dt, game.car.wheels[0]?.steer ?? 0)
-  tower?.update(dt)
+  tower?.update(dt); updateTimeTowers(tower?.sim ?? game.field ?? null, dt)
   // audio : position de la voiture relative à la caméra
   const cam = ren.cams.cam
   carW.copy(ren.car.position)
@@ -705,7 +706,7 @@ async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promi
     const track = await loadTrack(target), targetPitData = pitData
     pitData = oldPitData
     fview?.root.removeFromParent(); fview?.resetCircuit()
-    crew?.dispose(); crew = null; resetSpaPits(); resetPitDress(); tower?.bind(null); screens?.bind(new Map()); garage = null; marshals = null
+    crew?.dispose(); crew = null; resetSpaPits(); resetPitDress(); resetTimeTowers(); tower?.bind(null); screens?.bind(new Map()); garage = null; marshals = null
     oldDisposed = true
     await oldRenderer.dispose()
     activeCircuit = target; pitData = targetPitData
