@@ -13,8 +13,8 @@
 <link rel="apple-touch-icon" href="./icons/icon-180.png" />
 <link rel="icon" href="icons/icon-192.png" />
 <script src="./w11-look.js?v=12"></script>
-  <script type="module" crossorigin src="./assets/index-CrORDmOm.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-PYFNuFXU.css">
+  <script type="module" crossorigin src="./assets/index-DypxjuI7.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-Daawiq8u.css">
 </head>
 <body>
 <div id="app">
@@ -35,6 +35,8 @@
         <p class="boot-kicker">PRÉPARATION DU CIRCUIT</p>
         <h1 id="bootCircuitName">Spa-Francorchamps</h1>
         <p id="bootCircuitSub" class="boot-subtitle">Carte du tracé issue des données du jeu</p>
+        <dl id="bootStats" class="boot-stats" hidden><div><dt>Longueur</dt><dd id="bsLen">—</dd></div><div><dt>Tours</dt><dd id="bsLaps">—</dd></div><div><dt>Grand Prix</dt><dd id="bsGp">—</dd></div></dl>
+        <p id="bootTip" class="boot-tip"></p>
       </section>
       <div class="boot-map-caption" aria-hidden="true"><i></i><span>GÉOMÉTRIE EXISTANTE</span></div>
     </main>
@@ -61,6 +63,7 @@
   </div>
 </div>
 
+<div id="visor" aria-hidden="true"></div>
 <div id="hud" hidden>
   <div class="top">
     <div style="display:flex;gap:6px"><div class="pill" id="hLap">Tour —</div><div class="pill sesschip" id="hSess" hidden></div><div class="pill" id="hPos" hidden>P—</div></div>

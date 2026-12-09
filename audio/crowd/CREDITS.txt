@@ -1,0 +1,10 @@
+Sons du public (tribunes) — sources libres, Wikimedia Commons :
+- crowd_cheer_f1.mp3 : extrait de « F1-Race-Crowd-Applause-Air-Horns.wav », WebbFilmsUK, Grand Prix de Grande-Bretagne 2012, CC BY 4.0
+  https://commons.wikimedia.org/wiki/File:F1-Race-Crowd-Applause-Air-Horns.wav
+- crowd_bed.mp3 : extrait bouclé de « 360703 eguobyte large-crowd-medium-distance-stereo.wav », eguobyte, CC0
+  https://commons.wikimedia.org/wiki/File:360703_eguobyte_large-crowd-medium-distance-stereo.wav
+- crowd_roar.mp3 : extrait de « WWS FootballAustriavs.Sweden.ogg », Work With Sounds, CC BY 4.0
+  https://commons.wikimedia.org/wiki/File:WWS_FootballAustriavs.Sweden.ogg
+- crowd_applause.mp3 : « Applause i.ogg », thore, domaine public
+  https://commons.wikimedia.org/wiki/File:Applause_i.ogg
+Traitement : mono, filtres passe-haut/passe-bas, fondus, boucle sans couture (tools : ffmpeg). Modifications sous les mêmes licences.

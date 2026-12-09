@@ -3,14 +3,14 @@
  "encode": "x/(1+x), L=S*x",
  "vMax": 0.533203125,
  "sun": {
-  "u": 0.60120849609375,
-  "v": 0.5278076171875,
-  "elev": -5.00537109375
+  "u": 0.6,
+  "v": 0.53,
+  "elev": -5.0
  },
  "horizon": [
-  1.7348999977111816,
-  2.3034000396728516,
-  2.327899932861328
+  1.9,
+  1.4,
+  1.04
  ],
- "src": "Poly Haven qwantani_night (CC0)"
+ "src": "proc\u00e9dural (tools/make_night_sky.py yas) : ciel de ville sous projecteurs"
 }
