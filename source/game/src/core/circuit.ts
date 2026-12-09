@@ -59,7 +59,7 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
   },
   silverstone: {
     id: 'silverstone', name: 'Silverstone', trackDir: './track_silverstone/', sceneDir: './assets/silverstone/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: false, pitlane: true, grassmask: false, crowd: false }, hasLods: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: false, crowd: false }, hasLods: false,   // barriers.bin : murs réels extraits de la scène (tools/extract_barriers.mjs)
     pit: { limitFromS: 5678, limitToS: 320 }, gates: [1750, 4500],
     drs: length => { const k = length / 5905.6; return [[5700 * k, length], [0, 200 * k], [1150 * k, 1700 * k]] },
   },
@@ -121,7 +121,7 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
   },
   shanghai: {
     id: 'shanghai', name: 'Shanghai International Circuit', trackDir: './track_shanghai/', sceneDir: './assets/shanghai/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: false, pitlane: false, grassmask: true, crowd: false }, hasLods: false,
+    optionalAssets: { barriers: true, pitlane: false, grassmask: true, crowd: false }, hasLods: false,   // barriers.bin : murs réels extraits de la scène (tools/extract_barriers.mjs)
     pit: { limitFromS: 0, limitToS: 0 }, gates: [1817, 3635],
     // zones DRS (m, de la piste de 5 452,3 m) : ligne droite des stands (elle franchit la ligne) et ligne droite arrière (virage 13 → épingle)
     drs: length => { const k = length / 5452.3; return [[5050 * k, length], [0, 480 * k], [3400 * k, 4570 * k]] },

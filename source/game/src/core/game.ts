@@ -281,11 +281,15 @@ export class Game {
     const P = this.pit
     const entryP = P.cum[P.iEntry], exitP = P.cum[P.iExit]
     const near = q.dist < 7 && q.p >= entryP - 4 && q.p <= exitP + 6
-    const limited = this.pit.inSpeedZone(c.pos[0], c.pos[2])
+    // engagé seulement une fois sorti de l'asphalte de la piste (centre de la voiture au-delà du bord) : longer l'entrée des stands
+    // en restant sur la piste ne déclenche plus « ligne de sortie des stands » ni la limitation à 80 km/h (bug : pénalité sans entrer)
+    const T = this.track, ti = c.trackIdx
+    const offTrack = !T.wl || !(c.d >= -T.wl[ti] - 0.3 && c.d <= T.wr[ti] + 0.3)
+    const limited = this.pit.inSpeedZone(c.pos[0], c.pos[2]) && (this.pitCommit || offTrack)
     if (near) {
       if (!this.pitNear) this.pitMark = q.p
       this.pitNear = true
-      if (!this.pitCommit && q.p >= entryP && q.p < exitP - 1) {
+      if (!this.pitCommit && offTrack && q.p >= entryP && q.p < exitP - 1) {
         this.pitCommit = true; this.events.pitEntry = true; this.bus.emit({ t: 'pitEntry', car: 0 }); this.field?.ctrl.pitEvent(this.field.player, 'in')
       }
       if (this.pitCommit && this.pitMark < exitP && q.p >= exitP) {

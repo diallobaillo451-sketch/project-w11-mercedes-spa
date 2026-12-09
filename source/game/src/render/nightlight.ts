@@ -24,11 +24,13 @@ export const NIGHT_CLASS: Record<string, NightClassLook> = {
 /** Yas uses emissive factors authored in its GLTFs; keep their baseline and only modulate with the lamp-derived lightmap. */
 const YAS_NIGHT_CLASS: Record<string, NightClassLook> = {
   ...NIGHT_CLASS,
-  road: { k: 1.0, lo: 1.0, hi: 1.75 }, kerb: { k: 1.0, lo: 1.0, hi: 1.7 }, paint: { k: 1.0, lo: 1.0, hi: 1.8 },
+  // asphalte / vibreurs / dégagements : émission du modèle (facteurs 1,5–1,9 × texture) ramenée à un asphalte éclairé par projecteurs ;
+  // à k = 1 la piste saturait en blanc moucheté (« des trucs sur la piste »)
+  road: { k: 0.25, lo: 1.0, hi: 1.75 }, kerb: { k: 0.5, lo: 1.0, hi: 1.7 }, paint: { k: 0.8, lo: 1.0, hi: 1.8 },
   barrier: { k: 1.0, lo: 1.0, hi: 1.8 }, banner: { k: 1.0, lo: 1.0, hi: 1.55 }, grass: { k: 1.0, lo: 1.0, hi: 1.5 }, gravel: { k: 1.0, lo: 1.0, hi: 1.5 },
   building: { k: 1.0, lo: 1.0, hi: 1.5 }, cutout: { k: 1.0, lo: 1.0, hi: 1.5 }, stand: { k: 1.0, lo: 1.0, hi: 1.4 }, crowd: { k: 1.0, lo: 1.0, hi: 1.35 },
   other: { k: 1.0, lo: 1.0, hi: 1.5 }, tree: { k: 1.0, lo: 1.0, hi: 1.35 }, bush: { k: 1.0, lo: 1.0, hi: 1.35 },
-  carpet: { k: 1.0, lo: 1.0, hi: 1.7 }, fence: { k: 1.0, lo: 0.15, hi: 1.75 }, glass: { k: 1.0, lo: 0.25, hi: 1.6 },
+  carpet: { k: 0.6, lo: 1.0, hi: 1.7 }, fence: { k: 1.0, lo: 0.15, hi: 1.75 }, glass: { k: 1.0, lo: 0.25, hi: 1.6 },
   lamp: { k: 1.0, lo: 1.0, hi: 1.8 }, overlay: { k: 1.0, lo: 0.15, hi: 1.6 }, water: { k: 1.0, lo: 1.0, hi: 1.4 },
 }
 

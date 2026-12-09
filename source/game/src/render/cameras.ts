@@ -170,6 +170,11 @@ export class CameraRig {
       }
     }
     if (this.mode !== 'wheel') c.up.set(0, 1, 0)
+    // plan proche : 8 cm seulement en vue pilote / T-cam (caméra contre la coque) ; 30 cm ailleurs. La précision du z-buffer
+    // varie en 1/near : à 0,08 m elle tombait à ~7 cm vers 300 m, d'où vibreurs, lignes et marquages (posés 1 à 4 cm au-dessus de
+    // l'asphalte) qui scintillaient puis disparaissaient au loin, surtout la nuit où ils sont la seule référence lumineuse.
+    const near = this.mode === 'cockpit' || this.mode === 'tcam' || this.mode === 'nose' || this.mode === 'wheel' || this.mode === 'garage' ? 0.08 : 0.3
+    if (c.near !== near) { c.near = near; c.updateProjectionMatrix() }
     if (Math.abs(c.fov - fov) > 0.05) { c.fov += (fov - c.fov) * (this.first ? 1 : Math.min(1, dt * 4)); c.updateProjectionMatrix() }
     this.first = false
     void this.m
