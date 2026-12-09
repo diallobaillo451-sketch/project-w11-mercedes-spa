@@ -98,6 +98,10 @@ export class CarRig {
     // en cockpit on masque seulement la tête (casque, visière, yeux) : bras, gants et volant restent visibles
     this.root.traverse(o => { if ((o as THREE.Mesh).isMesh && /Helmet|VISOR|Visor|Head|Eyes|HANS/i.test(o.name)) this.headMeshes.push(o) })
     if (opt.eye) this.eye.fromArray(opt.eye)
+    // vraie vue pilote (caméras « yeux du pilote » F1 depuis 2021) : l'œil est SOUS la barre supérieure du halo — on voit
+    // son dessous en haut de l'image et le montant central au milieu, jamais le dessus. La pupille du modèle était 3,6 cm trop haute
+    // par rapport à son halo (on regardait par-dessus) : on descend l'œil d'autant (mesuré : barre en haut du cadre, montant visible).
+    this.eye.y -= 0.036
     if (opt.tcam) this.tcam.fromArray(opt.tcam)
     const tv = byName('tvcam'); if (tv && !opt.tcam) { const b = new THREE.Box3().setFromObject(tv); b.getCenter(this.tcam); this.tcam.y = b.max.y + 0.06 }
     // matériaux : vernis carrosserie, carbone anisotrope, ombres

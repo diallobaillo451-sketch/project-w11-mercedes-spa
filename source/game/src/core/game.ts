@@ -250,8 +250,8 @@ export class Game {
     // piste / météo à 10 Hz ; débris
     this.envAcc += Math.min(realDt, 0.1)
     if (this.envAcc >= 0.1) {
-      if (this.weatherTarget && this.weatherTarget !== this.env.weather) this.env.approach(this.weatherTarget, 0.08)
-      else if (this.weatherTarget) this.env.approach(this.weatherTarget, 0.04)
+      // averse : le film d'eau monte sur ~30 s (τ ≈ 12 s), pas en 3 s — les équipes ont le temps d'appeler leurs pilotes
+      if (this.weatherTarget) this.env.approach(this.weatherTarget, 0.008)
       this.env.update(this.envAcc, this.session.timing.best?.time ?? 106); this.envAcc = 0
     }
     this.updateDebris(Math.min(realDt, 0.05))
@@ -357,7 +357,8 @@ export class Game {
    *  roule dessus à plus de 70 km/h peut crever (E : 30 %) et le débris est projeté. */
   private updateDebris(dt: number) {
     const c = this.car
-    for (const d of c.debris.splice(0)) this.debris.push({ ...d, rest: false, rot: [0, 0, 0], spin: [(Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20] })
+    const fd = this.field?.debrisOut.splice(0) ?? []
+    for (const d of [...c.debris.splice(0), ...fd]) this.debris.push({ ...d, rest: false, rot: [0, 0, 0], spin: [(Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20] })
     if (this.debris.length > 40) this.debris.splice(0, this.debris.length - 40)
     const smp = { h: 0, nx: 0, ny: 1, nz: 0, type: 1, s: 0, d: 0, i: c.hint }
     for (const d of this.debris) {

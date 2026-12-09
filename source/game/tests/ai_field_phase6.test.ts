@@ -1,0 +1,85 @@
+// Phase 6 : plateau IA 100 % physique par difficulté (DIFF), pluie (RAIN_AT s) : npx tsx tests/ai_field_phase6.test.ts
+// CIRCUIT_ID choisit la piste ; W11_PUBLIC_ASSETS peut pointer vers l’arbre statique gh-pages pour réutiliser ses assets.
+import { existsSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+async function run() {
+  const selectedId = process.env.CIRCUIT_ID ?? 'spa'
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    value: { search: `?circuit=${encodeURIComponent(selectedId)}`, href: `http://localhost/?circuit=${encodeURIComponent(selectedId)}` },
+  })
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem: () => {} } })
+  const [{ CIRCUIT }, { TrackSurface }, { Barriers }, { Pitlane }, { Game }] = await Promise.all([
+    import('../src/core/circuit.ts'), import('../src/track/surface.ts'), import('../src/track/barriers.ts'),
+    import('../src/track/pitlane.ts'), import('../src/core/game.ts'),
+  ])
+  if (CIRCUIT.id !== selectedId) throw new Error(`Circuit demandé ${selectedId}, chargé ${CIRCUIT.id}`)
+
+  const publicRoot = resolve(process.env.W11_PUBLIC_ASSETS ?? fileURLToPath(new URL('../public/', import.meta.url)))
+  const stripPrefix = (path: string) => path.replace(/^\.\//, '')
+  const trackRoot = join(publicRoot, stripPrefix(CIRCUIT.trackDir))
+  const rd = (name: string) => readFileSync(join(trackRoot, name))
+  const meta = JSON.parse(rd('surface.json').toString()), bin = rd('surface.bin')
+  const t = new TrackSurface(meta, new Uint16Array(bin.buffer, bin.byteOffset, bin.byteLength / 2))
+  const barriersPath = join(trackRoot, 'barriers.bin')
+  if (CIRCUIT.optionalAssets.barriers && existsSync(barriersPath)) {
+    const bb = readFileSync(barriersPath)
+    t.barriers = new Barriers(bb.buffer.slice(bb.byteOffset, bb.byteOffset + bb.byteLength))
+  }
+  const g = new Game(t, 'race')
+  const pitPath = join(trackRoot, 'pitlane.json')
+  if (CIRCUIT.optionalAssets.pitlane && existsSync(pitPath)) g.pit = new Pitlane(JSON.parse(readFileSync(pitPath, 'utf8')), CIRCUIT.pit)
+  const postsPath = CIRCUIT.marshals ? join(publicRoot, stripPrefix(CIRCUIT.marshals)) : null
+  const posts = postsPath && existsSync(postsPath) ? JSON.parse(readFileSync(postsPath, 'utf8')) : undefined
+
+  // ── phase 6 : plateau 100 % physique, une difficulté, pluie optionnelle
+  const DIFF = +(process.env.DIFF ?? 85), LAPS = +(process.env.LAPS ?? 3), RAIN_AT = +(process.env.RAIN_AT ?? -1), SEC = +(process.env.SEC ?? 400)
+  g.start('race')
+  if (process.env.START_W) g.setWeather(process.env.START_W as any)
+  const F = g.startField({ kind: 'race', laps: LAPS, player: process.env.P ?? 'ham', seed: +(process.env.SEED ?? 7), posts, exclude: process.env.EXCL ? process.env.EXCL.split(',') : undefined })
+  F.difficulty = DIFF
+  F.planRace()   // comme main.ts : gommes de départ et plan d'arrêts
+  const msgs: string[] = []
+  F.onMsg = m => { msgs.push(m.text); if (process.env.V) console.log(m.t.toFixed(1), m.text) }
+  F.ctrl.startFormation(); F.ctrl.skipFormation()
+  F.hybridOn = process.env.HYB !== '0'; F.hybridMax = +(process.env.HMAX ?? 19)
+  const inc = { spin: 0, stuck: 0, wreck: 0 }
+  const pi = F.physIncident.bind(F); F.physIncident = (r, k, y) => { inc[k]++; return pi(r, k, y) }
+  const p = F.player; let offSum = 0, offN = 0, t0 = -1, passes = 0, prev = new Map<string, number>(), rained = false, physMs = 0, physN = 0
+  for (let k = 0; k < 240 * (SEC + 20); k++) {
+    if (F.ctrl.placePlayerRequest) { F.ctrl.placePlayerRequest = false; const gp = F.gridPos(p.slot); g.car.placeAt(gp.s, gp.d, 0); g.snapshot(); F.syncPlayer(g.car); F.ctrl.jumpRef = { s: g.car.s, ok: F.ctrl.phase === 'lights' } }
+    g.autopilot = F.ctrl.phase === 'racing'
+    const a = performance.now(); g.advance(1 / 240); physMs += performance.now() - a; physN++
+    if (F.ctrl.phase === 'racing' && t0 < 0) t0 = F.t
+    if (t0 < 0) continue
+    const el = F.t - t0
+    if (RAIN_AT >= 0 && !rained && el > RAIN_AT) { rained = true; g.weatherTarget = (process.env.RAIN_W ?? 'wet') as any; console.log(`pluie à t+${el.toFixed(0)} s`) }
+    if (k % 60 === 0) {   // dépassements entre IA (changement d'ordre en piste, hors arrêts)
+      const ord = F.ordered().filter(r => !r.player && F.onTrack(r) && r.mode === 'race')
+      for (const r of ord) { offSum += Math.abs(r.d - F.line.e[F.idxOf(r.s)]); offN++ }
+      ord.forEach((r, q) => { const o = prev.get(r.code); if (o !== undefined && q < o && el > 20) passes += o - q; prev.set(r.code, q) })
+    }
+    if (process.env.WATCH && k % (240 * 5) === 0) for (const c of process.env.WATCH.split(',')) { const r = F.cars.find(x => x.code === c.toUpperCase()); if (r) console.log(`  ${r.code} t+${el.toFixed(0)} mode ${r.mode} s ${r.s.toFixed(0)} v ${(r.v * 3.6).toFixed(0)} pneu ${r.tyre.c} wantPit ${r.wantPit ?? '-'} tours ${r.laps} phys ${F.drives(r)}`) }
+    if (process.env.SPD && k % (240 * 4) === 0) { const A = F.cars.filter(r => !r.player && F.onTrack(r)); const vs = A.map(r => r.v * 3.6).sort((x, y) => x - y); console.log(`SPD t+${el.toFixed(0)} v med ${vs[vs.length >> 1]?.toFixed(0)} min ${vs[0]?.toFixed(0)} | s tête ${Math.max(...A.map(r => r.dist)).toFixed(0)} queue ${Math.min(...A.map(r => r.dist)).toFixed(0)} | lents: ${A.filter(r => r.v < 15).map(r => r.code + '@' + r.s.toFixed(0) + (F.drives(r) ? '' : '*') + r.mode).join(' ')}`) }
+    if (k % (240 * 30) === 0) console.log(`t+${el.toFixed(0)} pluie ${F.wetness().toFixed(2)} | ` + F.ordered().slice(0, 6).map(r => `${r.code}${r.tyre.c}`).join(' '))
+    if (F.ordered()[0].laps >= LAPS || el > SEC) break
+  }
+  const ai = F.cars.filter(r => !r.player)
+  const bests = ai.map(r => r.best).filter(Number.isFinite).sort((a, b) => a - b)
+  const med = bests[bests.length >> 1]
+  const wetTyres = ai.filter(r => r.tyre.c === 'I' || r.tyre.c === 'W').length
+  const dnf = ai.filter(r => r.mode === 'dnf').length
+  const dmgd = ai.filter(r => r.dmg.fw > 0.6 || r.dmg.rw > 0.6).length
+  const res = { DIFF, rain: RAIN_AT >= 0, best: +bests[0]?.toFixed(3), median: +med?.toFixed(3), passes, spins: inc.spin, stuck: inc.stuck, wrecks: inc.wreck, dnf, dmgParts: dmgd, wetTyres, pits: msgs.filter(m => /stand|pit/i.test(m)).length, physUsPerStep: +(physMs * 1000 / physN).toFixed(0), horsLigne: +(offSum / Math.max(1, offN)).toFixed(2) }
+  if (process.env.LAPT) for (const r of ai) console.log('  tours', r.code, F.drives(r) ? 'phys' : '1D', (r.lapTimes ?? []).map((x: number) => x.toFixed(1)).join(' '))
+  console.log('RESULT ' + JSON.stringify(res))
+  let ok = true
+  if (!(bests.length >= 15)) { console.error('ÉCHEC : trop peu de tours chronométrés', bests.length); ok = false }
+  if (RAIN_AT >= 0 && wetTyres < 10) { console.error('ÉCHEC : sous la pluie, seulement', wetTyres, 'IA en pneus pluie/inter'); ok = false }
+  if (dnf > 4) { console.error('ÉCHEC : trop d’abandons', dnf); ok = false }
+  if (!ok) process.exitCode = 1
+}
+
+void run().catch(error => { console.error(error); process.exitCode = 1 })

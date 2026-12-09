@@ -77,6 +77,13 @@ export class TrackEnv {
     for (let k = 0; k < this.water.length; k++) this.water[k] = W.water * (W.water > 0 ? this.puddle[k] : 0)
     // la pluie lave la gomme et disperse les marbles
     if (w === 'wet' || w === 'rain' || w === 'deluge') for (let k = 0; k < this.rubber.length; k++) { this.rubber[k] *= 0.6; this.marbles[k] *= 0.3 }
+    this.wetness = this.lineWater()   // lu tout de suite (choix des gommes au départ), sans attendre la première mise à jour
+  }
+  /** film d'eau moyen sur la trajectoire */
+  lineWater() {
+    let ws = 0, n = 0
+    for (let i = 0; i < this.NS; i++) { const ld = this.lineD(i * SS + SS / 2), j = Math.max(0, Math.min(NB - 1, Math.floor((ld - D0) / DD))); ws += this.water[i * NB + j]; n++ }
+    return n ? ws / n : 0
   }
   /** Repart d'un vent et d'un bruit reproductibles pour une nouvelle démo. */
   resetWind() {
