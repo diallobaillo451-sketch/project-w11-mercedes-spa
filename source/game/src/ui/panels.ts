@@ -28,7 +28,9 @@ function render(body: HTMLElement, fields: Field[], onChange: () => void) {
     } else if (f.kind === 'range') {
       const val = document.createElement('b'); val.textContent = f.fmt(f.get()); lab.appendChild(val)
       const r = document.createElement('input'); r.type = 'range'; r.min = String(f.min); r.max = String(f.max); r.step = String(f.step); r.value = String(f.get())
-      r.addEventListener('input', () => { f.set(Number(r.value)); val.textContent = f.fmt(Number(r.value)); onChange() })
+      const fill = () => r.style.setProperty('--p', ((Number(r.value) - f.min) / (f.max - f.min) * 100).toFixed(1) + '%')
+      fill()
+      r.addEventListener('input', () => { f.set(Number(r.value)); val.textContent = f.fmt(Number(r.value)); fill(); onChange() })
       el.appendChild(r)
     } else if (f.kind === 'button') {
       const b = document.createElement('button'); b.className = 'btn small'; b.textContent = f.text

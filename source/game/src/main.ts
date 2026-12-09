@@ -331,6 +331,7 @@ function openPanel(which: 'setup' | 'options' | 'about' | 'diag') {
   else if (which === 'diag') diagPanel(body, () => ren, () => adapt, reloadSafe)
   else aboutPanel(body)
   show('menu', false); show('pause', false); show('panel', true)
+  const bcp = document.getElementById('bCircuit'); if (bcp) bcp.hidden = true // la puce « Circuit » chevauchait le bouton OK
   if (game) game.paused = true
 }
 function closePanel() {
