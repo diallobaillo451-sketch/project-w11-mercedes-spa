@@ -50,7 +50,9 @@ export class AiDriver {
     // 1. écart latéral voulu par rapport à la ligne de course, lissé (vitesse latérale limitée)
     const goal = clamp(cmd.dT - L.e[i], -9, 9)
     if (!this.devInit) { this.dev = clamp(car.d - L.e[i], -9, 9); this.devInit = true }
-    const rate = 1.0 + 0.03 * v
+    // essai YLD : 1er virage du 1er tour, au freinage, on garde sa ligne (pas de changement de couloir = pas de plongeon)
+    const yld = !!XP.YLD && r.laps === 0 && r.dist < +(XP.YLDD ?? 900)
+    const rate = (1.0 + 0.03 * v) * (yld && (cmd.vtLook ?? cmd.vt) < v - 2 ? +(XP.YLDR ?? 0.3) : 1)
     this.dev += clamp((goal - this.dev) * Math.min(1, dt * 3), -rate * dt, rate * dt)
 
     // 1 b. trafic : voiture la plus proche devant dans mon couloir (freinage de suivi) et voisine roue dans roue (on s'écarte)
@@ -122,6 +124,8 @@ export class AiDriver {
     if (!XP.NOCURVE) { const off = Math.abs(this.dev + this.side); if (off > 0.8) vt *= Math.sqrt(Math.max(0.55, 1 - curveAhead * (off - 0.8) * 1.1)) }
     // freinage à deux de front : celui qui est un peu derrière cède et se range derrière (pas de plongeon à l'aveugle)
     if (!XP.NOCEDE && alongV < 1e8 && vCmd < v - 2) vt = Math.min(vt, alongV * 0.97)
+    // essai YLD : à deux de front au 1er virage, celui qui est à peine derrière cède franchement (même hors freinage)
+    if (yld && alongV < 1e8) vt = Math.min(vt, alongV * +(XP.YLDK ?? 0.9))
     // suivi : vitesse à laquelle on peut encore s'arrêter derrière la voiture de devant (≈ 1,9 g en aspiration, marge 2,5 m)
     if (leadG < 1e8 && !XP.NOFOLLOW) {
       const rel = XP.FOLLOW === '1'

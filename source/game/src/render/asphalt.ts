@@ -45,6 +45,8 @@ const NURBURGRING_TRACK_GRAIN: [number, number] = [0.65, 0.72]
 export const asphaltU = {
   uAMic: { value: null as THREE.Texture | null },
   uATrk: { value: null as THREE.Texture | null },
+  /** traces de freinage : intensité par tranche de s (NS × 1, R) */
+  uABrk: { value: null as THREE.Texture | null },
   /** d0 (m), 1/largeur de la table (m⁻¹), 1/longueur de la table (m⁻¹), — */
   uATP: { value: new THREE.Vector4(TRACK_GRID.D0, 1 / (TRACK_GRID.NB * TRACK_GRID.DD), 1 / 7000, 0) },
   /** fondu du grain : début (m), fin (m), force normale, force albédo */
@@ -55,6 +57,7 @@ export const asphaltU = {
 let dummy: THREE.DataTexture | null = null
 const dummyTex = () => dummy ??= (() => { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true; return t })()
 asphaltU.uATrk.value = dummyTex()
+asphaltU.uABrk.value = dummyTex()
 
 export interface AsphaltSet { mic: THREE.Texture; format: 'ktx2' | 'webp' }
 export async function loadAsphalt(base: string, ktx: KTX2Loader | null, an: number, quality: string): Promise<AsphaltSet> {
@@ -74,12 +77,41 @@ export async function loadAsphalt(base: string, ktx: KTX2Loader | null, an: numb
 /** niveau « full » (fissures, réparations, rides) ou « lite » : suit l'échelle d'effets adaptative du moteur */
 export function setAsphaltFull(on: boolean) { asphaltU.uAR.value.z = on ? 1 : 0 }
 
+/** Phase 9 · traces de freinage : zones de freinage déduites de la courbure du tracé (vitesse de virage √(μg/k), freinage
+ *  à ~35 m/s² en remontant). Intensité plus forte au début du freinage (roues qui bloquent à haute vitesse), nulle hors zone. */
+export function brakeZones(NS: number, SS: number, centre: (s: number) => { x: number; z: number }): THREE.DataTexture {
+  const L = NS * SS, h = new Float32Array(NS), vmax = new Float32Array(NS), vb = new Float32Array(NS)
+  for (let i = 0; i < NS; i++) { const a = centre(i * SS), b = centre(((i + 1) % NS) * SS); h[i] = Math.atan2(b.x - a.x, b.z - a.z) }
+  for (let i = 0; i < NS; i++) {
+    // courbure lissée sur ±12 m
+    const w = Math.max(1, Math.round(12 / SS)); let dh = h[(i + w) % NS] - h[(i - w + NS) % NS]; dh -= Math.round(dh / (2 * Math.PI)) * 2 * Math.PI
+    const k = Math.abs(dh) / (2 * w * SS) + 1e-5
+    vmax[i] = Math.min(92, Math.sqrt(2.6 * 9.81 / k))
+  }
+  for (let i = 0; i < NS; i++) vb[i] = vmax[i]
+  for (let pass = 0; pass < 2; pass++) for (let i = NS - 1; i >= 0; i--) { const n = vb[(i + 1) % NS]; vb[i] = Math.min(vb[i], Math.sqrt(n * n + 2 * 35 * SS)) }
+  const data = new Uint8Array(NS * 4)
+  for (let i = 0; i < NS; i++) {
+    const brk = vb[i] < 91.5 && vb[(i + 1) % NS] < vb[i] - 0.05
+    const hard = Math.max(0, Math.min(1, (vb[i] - 30) / 50))
+    data[i * 4] = brk ? Math.round(255 * (0.35 + 0.65 * hard)) : 0
+  }
+  void L
+  const t = new THREE.DataTexture(data, 1, NS, THREE.RGBAFormat, THREE.UnsignedByteType)
+  t.wrapS = THREE.ClampToEdgeWrapping; t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter
+  t.generateMipmaps = false; t.colorSpace = THREE.NoColorSpace; t.flipY = false; t.needsUpdate = true
+  return t
+}
+
 /** État de la piste côté GPU : une texture 26 (latéral) × NS (longitudinal) RGBA8 = gomme, gravillons, eau (÷ 4 mm), terre.
  *  Même disposition que les tableaux de la physique (i·NB + j) → copie directe, sans rééchantillonnage. */
 export class TrackState {
   tex: THREE.DataTexture; private data: Uint8Array; private acc = 99
   readonly NS: number
-  constructor(env: TrackEnv) {
+  brakeTex: THREE.DataTexture | null = null
+  constructor(env: TrackEnv, centre?: (s: number) => { x: number; z: number }) {
+    if (centre) this.brakeTex = brakeZones(env.NS, TRACK_GRID.SS, centre)
+    if (this.brakeTex) asphaltU.uABrk.value = this.brakeTex
     this.NS = env.NS
     this.data = new Uint8Array(TRACK_GRID.NB * this.NS * 4)
     const t = this.tex = new THREE.DataTexture(this.data, TRACK_GRID.NB, this.NS, THREE.RGBAFormat, THREE.UnsignedByteType)
@@ -128,7 +160,7 @@ export function annotateSD(root: THREE.Object3D, surf: TrackSurface, circuitId?:
 const FRAG_COMMON = (trk: boolean) => /* glsl */`
 varying vec3 vAW; varying float vAUp;
 ${trk ? 'varying vec3 vASD;' : ''}
-uniform sampler2D uAMic; uniform sampler2D uATrk; uniform vec4 uATP; uniform vec4 uAF; uniform vec4 uAR; uniform float uWet;
+uniform sampler2D uAMic; uniform sampler2D uATrk; uniform sampler2D uABrk; uniform vec4 uATP; uniform vec4 uAF; uniform vec4 uAR; uniform float uWet;
 float aH(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float aN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(aH(i), aH(i + vec2(1.0, 0.0)), f.x), mix(aH(i + vec2(0.0, 1.0)), aH(i + vec2(1.0, 1.0)), f.x), f.y); }
@@ -150,7 +182,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
   const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
   mt.onBeforeCompile = (sh, r) => {
     prev.call(mt, sh, r)
-    sh.uniforms.uAMic = asphaltU.uAMic; sh.uniforms.uATrk = asphaltU.uATrk; sh.uniforms.uATP = asphaltU.uATP
+    sh.uniforms.uAMic = asphaltU.uAMic; sh.uniforms.uATrk = asphaltU.uATrk; sh.uniforms.uABrk = asphaltU.uABrk; sh.uniforms.uATP = asphaltU.uATP
     sh.uniforms.uAF = asphaltU.uAF; sh.uniforms.uAR = asphaltU.uAR; sh.uniforms.uWet = wetU.uWet
     sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
       varying vec3 vAW; varying float vAUp;
@@ -171,6 +203,13 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       // gravillons de gomme (« marbles ») : petites boulettes sombres hors trajectoire
       aMb = mar * step(0.84, aH(floor(p * 30.0))) * aFade;
       col *= 1.0 - 0.5 * aMb;
+      // traces de freinage (phase 9) : stries fines et longues sur la trajectoire, dans les zones de freinage
+      float bz = texture2D(uABrk, vec2(0.5, sd.x * uATP.z)).r;
+      if (bz > 0.0) {
+        float st = aN(vec2(sd.x * 0.045, sd.y * 7.0)), seg = aN(vec2(sd.x * 0.11 + 3.1, sd.y * 1.3));
+        float mk = smoothstep(0.62, 0.8, st) * smoothstep(0.35, 0.6, seg) * clamp(aRub * 1.6, 0.0, 1.0) * inC;
+        col *= 1.0 - 0.42 * bz * mk;
+      }
       // terre / herbe ramenées en piste
       col = mix(col, vec3(0.21, 0.16, 0.10), aDirt * (0.35 + 0.5 * aN(p * 1.7)));` : ''
     const repairs = kind === 'track' ? /* glsl */`

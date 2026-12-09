@@ -368,7 +368,7 @@ export class Renderer {
     this.surf = track
     if (q.name !== 'low') { this.rearGlow = new RearGlow(20); this.scene.add(this.rearGlow.group) }
     if (q.name !== 'low' && new URLSearchParams(location.search).get('asph') !== '0') {
-      try { this.asph = await loadAsphalt('./assets/asphalt/', KTX, an, q.name); this.trkState = new TrackState(game.env); dlog(`asphalte 2.0 actif (${this.asph.format}, état de piste ${this.trkState.NS}×26)`) } catch (e) { dlog('asphalte 2.0 indisponible : ' + (e as Error).message) }
+      try { this.asph = await loadAsphalt('./assets/asphalt/', KTX, an, q.name); this.trkState = new TrackState(game.env, s2 => game.track.centre(s2)); dlog(`asphalte 2.0 actif (${this.asph.format}, état de piste ${this.trkState.NS}×26)`) } catch (e) { dlog('asphalte 2.0 indisponible : ' + (e as Error).message) }
     }
     if (this.circuit.night && this.circuit.optionalAssets.lightmap !== false) this.nlmP = loadNightLM(this.circuit.trackDir)
     this.memLog('avant chargement')
