@@ -213,6 +213,7 @@ Phase 2 : KTX2/ASTC partout (division de la mémoire par 4 environ), chargement 
 | **8** | **Interface** : menus Apple, carrière réécrite, écrans de chargement AAA, lisibilité du HUD, HUD de la T-cam | Tests d'interface |
 | **9** (`phase9-cockpit-realism`) | **En cours.** Livré : bord de visière et rembourrage du casque en vue cockpit ; herbe tondue en bandes (n° 6) ; **traces de freinage** (zones déduites de la courbure) (n° 3) ; **vibreurs usés** (gomme, peinture écaillée) (n° 4) ; **lignes blanches** usées, plus lisses et **glissantes sous la pluie** (−25 %) (n° 5) ; **perspective atmosphérique par circuit** (Bahreïn, Sepang, Shanghai, Spa, Nürburgring, Hungaroring, Interlagos ; `?haze=0` pour couper) (n° 9) ; **murs et rails** : traces de gomme horizontales par plaques (n° 7, effet discret, à vérifier de près). Corrigé : replay à piste blanche (streaming des tuiles autour de la voiture rejouée) et harnais de capture. Déjà en place : œil sous le halo, volant/gants/écran vivant, ombres de contact, gomme/marbles, terre en piste, flaques, feux de départ (Spa). **Arbres refaits dans Blender** : 8 modèles (2 épicéas, 2 feuillus, 2 pins parasols, 2 palmiers ; 100 à 214 triangles) et un atlas d'imposteurs cuit depuis ces mêmes modèles. Le 3D est rendu à moins de 150 m, les imposteurs au-delà et dans les tuiles lointaines : il ne reste plus d'anciennes cartes d'arbres. Chaque ancien arbre est remplacé par un nouveau, au même endroit. Les essences dépendent de la région, sur 13 circuits ; sur les circuits aux noms anonymes, les arbres sont repérés par la classe du matériau. **Livré aussi** : vitres réfléchissantes (Fresnel), brume de chaleur, exposition « TV », poussière de dégagement plus dense, voiture qui se salit, ombres de nuages (§ 8.2 n° 9), écran Performance `?perf=1` (§ 3.3 n° 10), tableau de bord T-cam remis en bas. **Reste** : arbres de Yas, Marina et Shanghai (aucun matériau d'arbre repéré), mesure i/s sur iPhone, panneaux lumineux des commissaires (§ 8.2 n° 3), panneau des stands (n° 7), autres éléments § 8.2 / § 3.3 non encore livrés | i/s en cockpit ≥ chase |
 | **10** | Voies des stands manquantes, commissaires et drapeaux partout, safety car 3D ; 10 immersions supplémentaires (§ 8.2) | Tests de course |
+| **11** | **Météo adaptative en course** (demande du 9 décembre, § 8.6) : soleil → chaleur → nuages → pluie progressive → accalmie → piste qui sèche, selon le climat réel de chaque circuit ; stratégie de pneus joueur et IA | 12 courses : DNF, temps au tour sec / mouillé, i/s iPhone |
 
 Chaque phase = une branche empilée sur la précédente et une PR contre `main` qui le signale.
 
@@ -373,6 +374,36 @@ phase 6 est de donner à chaque IA :
 - un PannerNode ;
 - le Doppler.
 
+
+### 8.6 Météo adaptative en course (phase 11, demande du propriétaire du 9 décembre)
+Une météo qui **évolue pendant la course**, de façon naturelle et progressive, seulement avec les états possibles sur le circuit (climat réel).
+
+**Enchaînement type** (chaque étape dure plusieurs minutes, avec des transitions lissées) :
+1. **Plein soleil**.
+2. **Plus chaud** : plus de brume de chaleur, piste plus chaude, l'adhérence change (pneus qui chauffent plus vite, dégradation plus forte).
+3. **Nuages qui se forment** : les ombres de nuages (phase 9) deviennent plus nombreuses et plus sombres, la lumière baisse, le vent se lève.
+4. **Pluie** : intensité qui monte puis redescend (bruine, puis pluie forte, puis accalmie). On réutilise les systèmes de la phase 5 : gouttes sur la caméra, gerbes, flaques, adhérence mouillée.
+5. **Retour au calme** : les flaques rétrécissent et une **trajectoire sèche apparaît** peu à peu sur la ligne idéale, alors que des zones mouillées restent hors trajectoire.
+6. **Pneus** : le moment où il faut changer de pneus (slicks ↔ intermédiaires ↔ pluie) découle de l'état de la piste. L'ingénieur le propose au joueur ; l'IA décide selon son niveau et son équipe.
+
+**Profils par circuit** (probabilités par course ; aucun état impossible sur un circuit) :
+
+| Circuit | Soleil / chaleur | Nuages | Pluie | Remarque |
+|---|---|---|---|---|
+| Bahreïn, Yas Marina | Très fréquent, forte brume de chaleur (Bahreïn de jour) | Rare | Presque jamais (≈ 1 %) | Désert. Yas et Bahreïn se courent de nuit : pas de chaleur visible de nuit |
+| Sepang, Marina Bay | Chaud et humide | Fréquent | Fréquente (averses tropicales courtes et fortes) | Marina de nuit : averses possibles, pas de brume de chaleur |
+| Interlagos | Variable | Fréquent | Fréquente | Météo très changeante |
+| Spa, Nürburgring | Doux, rarement chaud | Très fréquent | Très fréquente, parfois sur une partie du circuit seulement | Microclimat des Ardennes / de l'Eifel |
+| Silverstone | Doux | Fréquent | Fréquente (bruine) | |
+| Red Bull Ring, Hungaroring, Monza, Imola | Chaud l'été | Moyen | Orages possibles | |
+| Barcelone | Chaud et sec | Peu | Rare | |
+| Shanghai, Albert Park | Variable | Moyen | Possible | |
+
+**Technique** :
+- Un seul état météo continu (température de l'air et de la piste, couverture nuageuse, intensité de pluie, eau sur la piste) piloté par une courbe tirée au début de la course à partir du profil du circuit.
+- On réutilise : la pluie de la phase 5 (eau par zone, flaques, gerbes, gouttes sur l'objectif, adhérence mouillée), les ombres de nuages, la brume de chaleur et la perspective atmosphérique de la phase 9.
+- Séchage : l'eau diminue plus vite là où les voitures passent (trajectoire), plus lentement hors ligne et dans les creux.
+- Tests : 12 courses avec changement de temps (aucun DNF de plus qu'en sec ou en pluie fixe, stratégies de pneus cohérentes) ; i/s mesurées sur iPhone 13.
 
 ### Plan IA (mis en attente, à reprendre après la phase 9)
 - Constat (banc « IA seule », `PROF=1`) : sans trafic, l'IA physique est ~4,5 % plus lente que l'ancien modèle 1D (113,7 s contre 108,8 s au tour 3 à Spa) ; le trafic ajoute le reste (tour 2 en course ≈ 121–126 s).
