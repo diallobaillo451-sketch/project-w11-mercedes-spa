@@ -12,6 +12,9 @@ export function applyBakedAO(root: THREE.Object3D, o: BakedAOOpts = BAKED_AO_DEF
   root.traverse(obj => {
     const m = obj as THREE.Mesh
     if (!m.isMesh) return
+    // arbres (kit Blender et cartes) : leur shader (vent, alpha affûté, normales sphériques, feuillage mat, AO de couronne) serait REMPLACÉ ici
+    // (onBeforeCompile non enchaîné, vertexColors coupé) : c'était la cause des arbres blanchâtres/laiteux et des faces noires (9 déc.)
+    if ((Array.isArray(m.material) ? m.material : [m.material]).some(mt => (mt as THREE.Material)?.userData?.tree)) return
     const g = m.geometry as THREE.BufferGeometry, col = g.getAttribute('color')
     if (!col) return
     g.setAttribute('aoBake', col); g.deleteAttribute('color'); meshes++

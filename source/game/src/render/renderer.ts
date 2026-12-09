@@ -23,7 +23,8 @@ import { CameraRig } from './cameras.ts'
 import { Effects } from './effects.ts'
 import { Grass } from './grass.ts'
 import { Crowd } from './crowd.ts'
-import { applyWeathering } from './weathering.ts'
+import { applyWeathering, applyGlass } from './weathering.ts'
+import { applyCloudShadow, updateClouds } from './cloudShadow.ts'
 import { brightAlbedo, applyDecalOffset, applyLumaCutout, applyCatchFence, wantsCastShadow, fixAccidentalMetal, clipTall } from './trackFixes.ts'
 import { SkyDome, loadSky } from './skydome.ts'
 import { NightLamps, loadLamps, loadFloods } from './night.ts'
@@ -35,7 +36,7 @@ import { Mirrors, type MirrorPass } from './mirrors.ts'
 import { loadAsphalt, applyAsphalt, annotateSD, TrackState, asphaltU, setAsphaltFull, type AsphaltSet } from './asphalt.ts'
 import { applyBakedAO, stripBakedAO, BAKED_AO_DEFAULT } from './bakedAO.ts'
 import { ReflectionProbe } from './probe.ts'
-import { TREE_RE, prepTreeGeometry, prepTreeMaterial, treeUniforms } from './trees.ts'
+import { TREE_RE, prepTreeGeometry, prepTreeMaterial, treeUniforms, loadTreeKit, plantTrees, TREE_MIX, isClassTree, finishTreeBatch, updateTreeBatches, type TreeKit } from './trees.ts'
 import { applyWet, wetU, SkidMarks, RainStreaks, LensDrops, DebrisView } from './weatherfx.ts'
 import { CarSpray, SPRAY_PLAYER } from './carSpray.ts'
 import { W11 } from '../physics/params.ts'
@@ -328,7 +329,13 @@ export class Renderer {
         this.sunDir.copy(this.dome.sunDir)
         this.scene.add(this.dome.mesh)
         this.scene.environment = this.dome.envMap(this.r, 0x2c2e26); this.scene.environmentIntensity = n0('envH', NT?.env ?? 0.65) * this.q.envIntensity
-        this.scene.fog = new THREE.FogExp2(this.dome.fogColor(), n0('fog', NT?.fog ?? 0.00032))
+        // phase 9 · perspective atmosphérique par circuit (jour) : brume chaude et poussiéreuse à Bahreïn, humide à Sepang,
+        // pollution à Shanghai, brume de forêt à Spa et au Nürburgring ; densité × et teinte mêlée à la couleur du ciel
+        const HZ: Record<string, [number, number, number, number, number]> = { bahrain: [1.9, 0.86, 0.74, 0.56, 0.35], sepang: [1.7, 0.80, 0.84, 0.82, 0.3], shanghai: [2.0, 0.74, 0.74, 0.72, 0.35],
+          spa: [1.3, 0.78, 0.82, 0.86, 0.2], nurburgring: [1.3, 0.78, 0.82, 0.86, 0.2], hungaroring: [1.25, 0.86, 0.82, 0.72, 0.2], interlagos: [1.3, 0.8, 0.8, 0.78, 0.2] }
+        const hz = !NT && P0.get('haze') !== '0' ? HZ[this.circuit.id] : undefined
+        const fogC = this.dome.fogColor(); if (hz) fogC.lerp(new THREE.Color(hz[1], hz[2], hz[3]), hz[4])
+        this.scene.fog = new THREE.FogExp2(fogC, n0('fog', (NT?.fog ?? 0.00032) * (hz ? hz[0] : 1)))
         this.setupSun(); skyOk = true; dlog('ciel HDRI actif (soleil ' + meta.sun.elev.toFixed(1) + '°)')
       } catch (e) { dlog('ciel HDRI indisponible : ' + (e as Error).message) }
     }
@@ -364,11 +371,15 @@ export class Renderer {
     if (q.name !== 'low' && new URLSearchParams(location.search).get('det') !== '0') {
       try { this.detail = await loadDetail('./assets/detail/', KTX, an); dlog('détail gravier/herbe actif') } catch (e) { dlog('détail indisponible : ' + (e as Error).message) }
     }
+    // arbres 3D (Blender) : chargés avant les tuiles ; ?trees3d=0 pour garder les cartes d'origine
+    if (q.name !== 'low' && new URLSearchParams(location.search).get('trees3d') !== '0' && TREE_MIX[this.circuit.id] !== undefined) {
+      try { this.treeKit = await loadTreeKit('./assets/trees/trees_w11.glb', this.q.msaa, u => loadGLB(u, () => {})); dlog('arbres 3D actifs') } catch (e) { dlog('arbres 3D indisponibles : ' + (e as Error).message) }
+    }
     // asphalte 2.0 : grain PBR + état de piste de la physique envoyé au GPU ; chargé avant les tuiles pour être appliqué dès la première
     this.surf = track
     if (q.name !== 'low') { this.rearGlow = new RearGlow(20); this.scene.add(this.rearGlow.group) }
     if (q.name !== 'low' && new URLSearchParams(location.search).get('asph') !== '0') {
-      try { this.asph = await loadAsphalt('./assets/asphalt/', KTX, an, q.name); this.trkState = new TrackState(game.env); dlog(`asphalte 2.0 actif (${this.asph.format}, état de piste ${this.trkState.NS}×26)`) } catch (e) { dlog('asphalte 2.0 indisponible : ' + (e as Error).message) }
+      try { this.asph = await loadAsphalt('./assets/asphalt/', KTX, an, q.name); this.trkState = new TrackState(game.env, s2 => game.track.centre(s2)); dlog(`asphalte 2.0 actif (${this.asph.format}, état de piste ${this.trkState.NS}×26)`) } catch (e) { dlog('asphalte 2.0 indisponible : ' + (e as Error).message) }
     }
     if (this.circuit.night && this.circuit.optionalAssets.lightmap !== false) this.nlmP = loadNightLM(this.circuit.trackDir)
     this.memLog('avant chargement')
@@ -510,10 +521,17 @@ export class Renderer {
       m.receiveShadow = !lod; m.castShadow = !lod && (q.name === 'ultra' || (q.name === 'high' && tsh && wantsCastShadow(m)))
     })
     // arbres : normales sphériques, alpha-to-coverage affûté, vent, translucidité (src/render/trees.ts) ; ?trees=0 pour comparer
+    const treesToPlant: THREE.Mesh[] = [], strictT = new Set<THREE.Mesh>()
     if (P0trees()) root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       const nm = (m.name || '') + ' ' + (o.parent?.name || ''), mt = m.material as THREE.MeshStandardMaterial
-      if (!TREE_RE.test(mt.name || '') && !TREE_RE.test(nm)) return
-      prepTreeGeometry(m.geometry, /bush/i.test(mt.name)); prepTreeMaterial(mt, this.q.msaa) })
+      if (!TREE_RE.test(mt.name || '') && !TREE_RE.test(nm)) {
+        if (this.treeKit && isClassTree(mt, this.circuit.id)) { prepTreeGeometry(m.geometry, false, true); treesToPlant.push(m); strictT.add(m) }
+        return }
+      prepTreeGeometry(m.geometry, /bush/i.test(mt.name)); prepTreeMaterial(mt, this.q.msaa)
+      if (this.treeKit && !/bush/i.test(mt.name)) treesToPlant.push(m) })
+    // tuiles proches : 3D < 150 m puis imposteurs ; tuiles LOD lointaines : imposteurs seuls (plus aucune ancienne carte d'arbre)
+    for (const m of treesToPlant) this.trees3d += plantTrees(m, this.treeKit!, TREE_MIX[this.circuit.id] ?? { broad: 1 }, { strict: strictT.has(m), farOnly: lod, root })
+    if (this.treeKit && treesToPlant.length) finishTreeBatch(root, this.treeKit, lod)
     // AO précalculée Cycles (COLOR_0) → éclairage indirect ; ?bao=0 pour comparer sans
     const P = new URLSearchParams(location.search), n = (k: string, d: number) => P.has(k) ? Number(P.get(k)) : d
     if (P.get('bao') !== '0') {
@@ -534,6 +552,10 @@ export class Renderer {
       clipTall(m, cid, this.surf) })
     if (new URLSearchParams(location.search).get('weather') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyWeathering(mt as THREE.MeshStandardMaterial, brightAlbedo(cid, mt.name)) })
+    if (!this.circuit.night && new URLSearchParams(location.search).get('clouds') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
+      for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyCloudShadow(mt as THREE.MeshStandardMaterial) })
+    if (new URLSearchParams(location.search).get('glass') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
+      for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyGlass(mt as THREE.MeshStandardMaterial, cid) })
     if (this.nlmP) { const nlm = await this.nlmP; if (nlm) applyNightTile(root, nlm, this.surf ?? null, this.circuit.id === 'yas') }   // nuit : lightmap d'émission; vibreurs rayés Marina uniquement
     root.name = 'tile_' + t.id + (lod ? '_lod' : '')
     root.updateMatrixWorld(true)
@@ -588,7 +610,8 @@ export class Renderer {
     const fog = this.scene.fog as THREE.FogExp2 | null
     if (fog) { fog.density = B.fog * (1 + 2 * co * co + 2.5 * Math.min(1, e.rainRate / 9) + 8 * dl); fog.color.copy(B.fogC).lerp(new THREE.Color(0.36, 0.38, 0.41), co).multiplyScalar(1 - 0.18 * dl) }   // déluge : rideau de pluie, on voit à peine le virage suivant
     this.sun.intensity = B.sun * (1 - 0.9 * co); this.scene.environmentIntensity = B.env * (1 - 0.5 * co); this.hemi.intensity = B.hemi * (1 + 1.1 * co) * (1 - 0.2 * dl)
-    treeUniforms.uFill.value = 0.1 * this.scene.environmentIntensity
+    { const q = new URLSearchParams(location.search), f = q.get('treefill'), sp = q.get('treespec')
+      treeUniforms.uFill.value = (f !== null ? +f : 0.1) * this.scene.environmentIntensity; if (sp !== null) treeUniforms.uSpec.value = +sp; const tr = q.get('treetrans'), db = q.get('treedbg'); if (tr !== null) treeUniforms.uTrans.value = +tr; if (db !== null) treeUniforms.uDbg.value = +db }
     const wetT = Math.min(1, Math.max(e.wetness / 0.35, e.rainRate > 0 ? 0.55 + e.rainRate / 20 : 0))
     wetU.uWet.value = snap ? wetT : wetU.uWet.value + (wetT - wetU.uWet.value) * Math.min(1, dt * 0.3)
     if (this.rearGlow) { // feu arrière du joueur : actif seulement quand la piste est mouillée
@@ -721,8 +744,10 @@ export class Renderer {
   detail: DetailSet | null = null
   /** asphalte 2.0 (grain PBR + état de piste simulé : gomme, eau, gravillons) ; ?asph=0 pour comparer */
   speedPass: ShaderPass | null = null
+  hazeU = new THREE.Vector4(0, 0.5, 0, 0); tvEV = 0
   /** reflets des feux arrière sur piste mouillée (joueur ici ; IA via FieldView.glows) */
   rearGlow: RearGlow | null = null
+  treeKit: TreeKit | null = null; trees3d = 0
   asph: AsphaltSet | null = null; trkState: TrackState | null = null; surf: TrackSurface | null = null
   grass: Grass | null = null
   crowd: Crowd | null = null
@@ -862,14 +887,46 @@ export class Renderer {
     this.speedPass.enabled = false; this.composer.addPass(this.speedPass)
     // garde-fou HDR : NaN/Inf (spéculaires extrêmes, soleil) → sinon le flou du bloom contamine tout l'écran
     this.composer.addPass(new ShaderPass({
-      uniforms: { tDiffuse: { value: null }, sat: { value: this.look.sat }, con: { value: this.look.con }, cas: { value: CAS } },
+      uniforms: { tDiffuse: { value: null }, sat: { value: this.look.sat }, con: { value: this.look.con }, cas: { value: CAS }, uHz: { value: this.hazeU } },
       // NaN/Inf : remplacé par la moyenne des voisins valides (et non du noir) → aucun point noir (vu sous WebKit sur la carrosserie)
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
 // + étalonnage léger en linéaire HDR, avant ACES (même passe → coût nul) : saturation et contraste autour d'un gris moyen
-      fragmentShader: 'uniform sampler2D tDiffuse; uniform float sat, con, cas; varying vec2 vUv; bool bad3(vec3 v){ return any(isnan(v)) || any(isinf(v)); } void main(){ vec4 c = texture2D(tDiffuse, vUv); if (bad3(c.rgb)) { vec2 px = 1.0 / vec2(textureSize(tDiffuse, 0)); vec3 acc = vec3(0.0); float n = 0.0; for (int i = 0; i < 12; i++) { float a = float(i) * 0.5236; vec3 v = texture2D(tDiffuse, vUv + vec2(cos(a), sin(a)) * px * (i < 4 ? 1.0 : i < 8 ? 2.5 : 5.0)).rgb; if (!bad3(v)) { acc += min(v, vec3(48.0)); n += 1.0; } } c.rgb = n > 0.0 ? acc / n : vec3(0.0); } c.rgb = clamp(c.rgb, 0.0, 48.0); if (cas > 0.0) { vec2 px = 1.0 / vec2(textureSize(tDiffuse, 0)); vec3 n0 = texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb, n1 = texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb, n2 = texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb, n3 = texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb; if (!(bad3(n0) || bad3(n1) || bad3(n2) || bad3(n3))) { vec3 t = c.rgb / (1.0 + c.rgb), a0 = n0 / (1.0 + n0), a1 = n1 / (1.0 + n1), a2 = n2 / (1.0 + n2), a3 = n3 / (1.0 + n3); vec3 mn = min(t, min(min(a0, a1), min(a2, a3))), mx = max(t, max(max(a0, a1), max(a2, a3))); vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0)); vec3 w = -amp * cas; vec3 r = (t + (a0 + a1 + a2 + a3) * w) / (1.0 + 4.0 * w); r = clamp(r, 0.0, 0.999); c.rgb = r / (1.0 - r); } } float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)); c.rgb = max(mix(vec3(l), c.rgb, sat), 0.0); c.rgb = 0.22 * pow(c.rgb / 0.22, vec3(con)); gl_FragColor = vec4(min(c.rgb, 48.0), 1.0); }',
+      fragmentShader: 'uniform sampler2D tDiffuse; uniform float sat, con, cas; uniform vec4 uHz; varying vec2 vUv; bool bad3(vec3 v){ return any(isnan(v)) || any(isinf(v)); } void main(){ vec2 hu = vUv; if (uHz.x > 0.0) { float dy = (vUv.y - uHz.y) / 0.03; hu.x += sin(vUv.y * 700.0 + uHz.z * 9.0) * cos(vUv.x * 40.0 + uHz.z * 3.0) * uHz.x * exp(-dy * dy) * step(vUv.y, uHz.y + 0.004); } vec4 c = texture2D(tDiffuse, hu); if (bad3(c.rgb)) { vec2 px = 1.0 / vec2(textureSize(tDiffuse, 0)); vec3 acc = vec3(0.0); float n = 0.0; for (int i = 0; i < 12; i++) { float a = float(i) * 0.5236; vec3 v = texture2D(tDiffuse, vUv + vec2(cos(a), sin(a)) * px * (i < 4 ? 1.0 : i < 8 ? 2.5 : 5.0)).rgb; if (!bad3(v)) { acc += min(v, vec3(48.0)); n += 1.0; } } c.rgb = n > 0.0 ? acc / n : vec3(0.0); } c.rgb = clamp(c.rgb, 0.0, 48.0); if (cas > 0.0) { vec2 px = 1.0 / vec2(textureSize(tDiffuse, 0)); vec3 n0 = texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb, n1 = texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb, n2 = texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb, n3 = texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb; if (!(bad3(n0) || bad3(n1) || bad3(n2) || bad3(n3))) { vec3 t = c.rgb / (1.0 + c.rgb), a0 = n0 / (1.0 + n0), a1 = n1 / (1.0 + n1), a2 = n2 / (1.0 + n2), a3 = n3 / (1.0 + n3); vec3 mn = min(t, min(min(a0, a1), min(a2, a3))), mx = max(t, max(max(a0, a1), max(a2, a3))); vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0)); vec3 w = -amp * cas; vec3 r = (t + (a0 + a1 + a2 + a3) * w) / (1.0 + 4.0 * w); r = clamp(r, 0.0, 0.999); c.rgb = r / (1.0 - r); } } float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)); c.rgb = max(mix(vec3(l), c.rgb, sat), 0.0); c.rgb = 0.22 * pow(c.rgb / 0.22, vec3(con)); gl_FragColor = vec4(min(c.rgb, 48.0), 1.0); }',
     }))
     if (q.bloom) { this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.08, 0.15, 30.0); this.composer.addPass(this.bloom) }
     this.composer.addPass(new OutputPass())
+  }
+  /** phase 9 · brume de chaleur (miroitement au ras de l'horizon, circuits chauds, de jour) et exposition « TV » : diaphragme
+   *  automatique lent comme une caméra de retransmission (ciel / soleil dans le cadre → on ferme, regard vers la piste → on ouvre).
+   *  ?heat=0 / ?tvexp=0 pour comparer. */
+  private lookFrame(dt: number) {
+    const P = this.lookP ??= new URLSearchParams(location.search), cam = this.cams.cam, night = !!this.circuit.night
+    this.perfFrame(dt)
+    const fw = this.v3.set(0, 0, -1).applyQuaternion(cam.quaternion)
+    const HOT: Record<string, number> = { bahrain: 1, sepang: 0.8, hungaroring: 0.6, barcelona: 0.6, interlagos: 0.5, albertpark: 0.5, monza: 0.5, imola: 0.4, shanghai: 0.4 }
+    const heat = night || P.get('heat') === '0' ? 0 : (HOT[this.circuit.id] ?? 0.25)
+    { const cq = P.get('clouds'); updateClouds(dt, night || cq === '0' ? 0 : cq ? +cq : 0.3) }
+    if (heat > 0) { const hp = tmpGlow.copy(cam.position).addScaledVector(tmpGlow2.set(fw.x, 0, fw.z).normalize(), 800).project(cam)
+      this.hazeU.set(0.0011 * heat * (1 - Math.min(1, Math.abs(fw.y) * 4)), hp.y * 0.5 + 0.5, performance.now() / 1000, 0) } else this.hazeU.x = 0
+    if (night || P.get('tvexp') === '0') { this.r.toneMappingExposure = this.look.exp; return }
+    const tv = ['tv', 'trackside', 'heli', 'cine'].includes(this.cams.mode) ? 1 : 0.5
+    const sky = THREE.MathUtils.clamp(0.35 + fw.y * 2.2, 0, 1), sun = Math.max(0, fw.dot(this.sunDir) - 0.6) / 0.4
+    const target = (-0.3 * sky - 0.35 * sun * sun + 0.08 * (1 - sky)) * tv
+    this.tvEV += (target - this.tvEV) * Math.min(1, dt / 1.2)
+    this.r.toneMappingExposure = this.look.exp * Math.pow(2, this.tvEV)
+  }
+  private lookP: URLSearchParams | null = null
+  /** liste libre § 3.3 n° 10 · écran « Performance » (?perf=1) : i/s, appels de rendu, triangles, mémoire GPU, arbres 3D — en direct */
+  private perfEl: HTMLDivElement | null = null; private perfT = 0; private perfN = 0
+  private perfFrame(dt: number) {
+    if (!this.perfEl) { if (this.lookP?.get('perf') !== '1') return
+      const d = this.perfEl = document.createElement('div'); d.id = 'perfHud'
+      d.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:9999;padding:6px 9px;border-radius:10px;background:rgba(20,20,24,.72);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:#fff;font:600 11px/1.35 -apple-system,system-ui,sans-serif;pointer-events:none;white-space:pre'
+      document.body.appendChild(d); this.r.info.autoReset = false }
+    this.perfT += dt; this.perfN++
+    if (this.perfT >= 0.5) { const i = this.r.info, n = this.perfN
+      this.perfEl.textContent = `${(n / this.perfT).toFixed(0)} i/s · ${(1000 * this.perfT / n).toFixed(1)} ms\n${Math.round(i.render.calls / n)} appels · ${(i.render.triangles / n / 1e6).toFixed(2)} M tri\n${i.memory.geometries} géom. · ${i.memory.textures} tex. · ${this.trees3d} arbres 3D`
+      this.perfT = 0; this.perfN = 0; i.reset() }
   }
   resize() {
     const w = innerWidth, h = innerHeight
@@ -918,9 +975,11 @@ export class Renderer {
     this.weatherFrame(game, dt)
     this.fx.update(dt)
     treeUniforms.uTime.value = performance.now() / 1000
+    updateTreeBatches(this.cams.cam.position)
     this.cams.shake = shake
     const follow = this.camFollow ?? this.car
     this.cams.update(follow, this.rig.eye, this.rig.tcam, c.speed, dt, c.gLat, c.gLong)
+    this.lookFrame(dt)
     if (this.speedPass) { const k = this.cams.speedFx; this.speedPass.enabled = k > 0.03 && this.fxLevel < 2; this.speedPass.uniforms.uK.value = k; this.speedPass.uniforms.uAsp.value = this.cams.cam.aspect }
     this.night?.update(this.car.position, this.cams.cam, this.canvas.height)
     this.crowd?.update(this.cams.cam.position)

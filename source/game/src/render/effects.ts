@@ -68,7 +68,7 @@ export class Effects {
     this.sparks = new Pool(Math.max(64, budget), FS_SPARK, true, 9.8, 1.2, 2.4, 0)
     this.smoke = new Pool(Math.max(48, budget >> 1), FS_SMOKE, false, -0.4, 1.6, 0.45, 2.2)
     // poussière : monte peu, freinée par l'air, grossit, vit ~2 s ; cailloux : balistiques, petits, durs
-    this.dust = new Pool(Math.max(64, budget), FS_TINT, false, -0.15, 2.2, 0.5, 2.6)
+    this.dust = new Pool(Math.max(160, Math.round(budget * 1.6)), FS_TINT, false, -0.12, 1.8, 0.38, 3.2)   // phase 9 : nuage plus dense, plus haut, plus long (~2,6 s)
     this.stones = new Pool(Math.max(64, budget), FS_TINT, false, 9.8, 0.4, 1.6, 0)
     const sm = this.stones.points.material as THREE.ShaderMaterial
     sm.uniforms.uColor.value.setRGB(0.36, 0.33, 0.3); sm.uniforms.uAlpha.value = 1; sm.uniforms.uHard.value = 1
@@ -83,8 +83,10 @@ export class Effects {
     const dm = this.dust.points.material as THREE.ShaderMaterial, sm = this.stones.points.material as THREE.ShaderMaterial
     if (grav) { dm.uniforms.uColor.value.setRGB(0.62, 0.56, 0.47); sm.uniforms.uColor.value.setRGB(0.42, 0.39, 0.35) }
     else { dm.uniforms.uColor.value.setRGB(0.34, 0.3, 0.22); sm.uniforms.uColor.value.setRGB(0.2, 0.3, 0.12) }
-    if (this.rnd() < (grav ? 0.7 : 0.35) * k) this.dust.emit(x + (this.rnd() - 0.5) * 0.4, y + 0.1, z + (this.rnd() - 0.5) * 0.4,
-      v[0] * 0.25 + (this.rnd() - 0.5) * 2, 0.4 + this.rnd() * 0.8, v[2] * 0.25 + (this.rnd() - 0.5) * 2, 0.6 + this.rnd() * 0.5, 1)
+    dm.uniforms.uAlpha.value = grav ? 0.55 : 0.42
+    const nd = Math.floor((grav ? 2.2 : 1.0) * k + this.rnd())
+    for (let i = 0; i < nd; i++) this.dust.emit(x + (this.rnd() - 0.5) * 0.6, y + 0.1, z + (this.rnd() - 0.5) * 0.6,
+      v[0] * 0.3 + (this.rnd() - 0.5) * 2.5, 0.6 + this.rnd() * 1.4, v[2] * 0.3 + (this.rnd() - 0.5) * 2.5, 0.8 + this.rnd() * 0.9, 1)
     const n = Math.floor((grav ? 3 : 1.5) * k + this.rnd())
     for (let i = 0; i < n; i++) this.stones.emit(x, y + 0.05, z, v[0] * (0.2 + this.rnd() * 0.5) + (this.rnd() - 0.5) * 4, 1 + this.rnd() * 4,
       v[2] * (0.2 + this.rnd() * 0.5) + (this.rnd() - 0.5) * 4, 0.025 + this.rnd() * 0.03, 0.6 + this.rnd() * 0.4)

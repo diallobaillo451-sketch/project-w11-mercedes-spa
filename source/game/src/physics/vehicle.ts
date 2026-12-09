@@ -494,6 +494,10 @@ export class Vehicle {
         // herbe / gravier : l'eau aggrave l'adhérence déjà faible ; la gomme et les marbles ne concernent que la piste
         mu *= w.type <= 3 ? g.mu : Math.max(0.55, 1 - 0.6 * Math.min(1, g.water))
         wet = g.water
+        // phase 9 · lignes blanches (bord de piste, ~25 cm) : peinture lisse, glissante sous l'eau (−25 % dans un film d'eau)
+        if (w.type <= 3 && g.water > 0.05) { const e = this.surface.edges(w.sample.i, w.sample.s), d = w.sample.d
+          const near = Math.min(Math.abs(d - e[0]), Math.abs(d + e[0]), Math.abs(d - e[1]), Math.abs(d + e[1]))
+          if (near < 0.25) mu *= 1 - 0.25 * Math.min(1, g.water / 0.6) }
         if (w.front) { this.aqua = Math.max(this.aqua * 0.98, g.aqua); this.wetGrip = g.mu }
         if (g.marbles > 0.2 && Math.abs(vx) > 5) w.tyre.pickup = Math.min(1, w.tyre.pickup + g.marbles * 0.12 * dt)
       }

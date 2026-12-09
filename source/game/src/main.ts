@@ -1,7 +1,10 @@
 /** Point d'entrée : chargement, menus, boucle de jeu (physique 240 Hz → rendu interpolé → audio). */
+import { PitBoard } from './render/pitBoard.ts'
+import { StartLights } from './render/startLights.ts'
 import './ui/style.css'
 import './ui/apple.css'
 import './ui/apple8.css'
+import './ui/visor.css'
 import * as THREE from 'three'
 import { TrackSurface } from './track/surface.ts'
 import { Barriers } from './track/barriers.ts'
@@ -40,7 +43,7 @@ import type { CarSpray } from './render/carSpray.ts'
 import { wetU } from './render/weatherfx.ts'
 import { MarshalCrew } from './render/marshalCrew.ts'
 import { loadSpaPits, openGarageDoors, resetSpaPits, updateGarageAnims } from './render/pitYard.ts'
-import { loadPitDress, pitDressTile, resetPitDress } from './render/pitDress.ts'
+import { loadPitDress, pitDressTile, resetPitDress, probePitWall } from './render/pitDress.ts'
 import { TyrePick } from './ui/tyrePick.ts'
 let tyrePick: TyrePick | null = null
 import { readPitAnchors } from './render/anchors.ts'
@@ -118,7 +121,6 @@ function setBootMap(track: TrackSurface | null) {
   else clearTrackLoadingMap(canvas)
 }
 const BOOT_TIPS = [
-  'Astuce · en T-cam, le tableau de bord passe en haut à droite pour laisser voir la voiture',
   'Astuce · sous la pluie, les inters ou les pneus pluie se choisissent à l’entrée des stands',
   'Astuce · après la course, « Replay de la course » ouvre six caméras dont la caméra casque',
   'Astuce · le DRS s’ouvre seul en ligne droite si l’option « DRS auto » est active',
@@ -212,6 +214,8 @@ function applySettings() {
   menuMusic.setVolume(settings.musicVol)
   saveSettings(settings)
 }
+const startLights = new URLSearchParams(location.search).get('gantry') === '0' ? null : new StartLights()   // portique des feux de départ (§ 8.2 n° 2)
+const pitBoard = new URLSearchParams(location.search).get('pitboard') === '0' ? null : new PitBoard()   // panneau des stands (§ 8.2 n° 7)
 const CAM_SHORT: Record<CamMode, string> = { chase: 'Poursuite', close: 'Proche', tcam: 'T-cam', cockpit: 'Cockpit', nose: 'Aileron', wheel: 'Roue', rear: 'Arrière', tv: 'TV', free: 'Libre', garage: 'Garage', cine: 'Cinéma', helmet: 'Casque', heli: 'Hélico', trackside: 'Bord de piste' }
 const BACK_MODES: CamMode[] = ['cockpit', 'tcam', 'close', 'chase']
 let backLatched = false, backDown = 0
@@ -249,6 +253,13 @@ function setupField(k: SessionKind | 'demo') {
     screens?.bind(fv.anchors)
     ren.memLog('plateau IA chargé')
   }).catch(e => dlog('plateau IA : ' + (e as Error).message))
+}
+let rumbleT = 0
+function rumble(k: number, impact: number) {
+  const now = performance.now(); if (now - rumbleT < 90) return; rumbleT = now
+  const pads = navigator.getGamepads ? navigator.getGamepads() : []
+  for (const gp of pads) { const a = (gp as (Gamepad & { vibrationActuator?: { playEffect?: (t: string, o: object) => Promise<unknown> } }) | null)?.vibrationActuator
+    a?.playEffect?.('dual-rumble', { duration: 100, strongMagnitude: Math.min(1, impact * 0.6 + k * 0.3), weakMagnitude: Math.min(1, k) })?.catch?.(() => {}) }
 }
 function skipFormation() { const F = game.field; if (!F) return; F.ctrl.skipFormation(); hud.toast('Tour de formation passé · tout le monde en grille', 2000) }
 /** classement complet (plateau IA) pour l'écran de résultats */
@@ -496,10 +507,15 @@ function frame(now: number) {
   for (const w of c.wheels) { if (!w.contact) continue; if (w.type === 2) kerb += 0.25; if (w.type >= 4) gravel += 0.25; slip = Math.max(slip, Math.abs(w.slipVel ?? 0)) }
   const spd = c.speed
   const shake = Math.min(1, kerb * Math.min(1, spd / 30) * 0.8 + gravel * Math.min(1, spd / 20) + game.maxImpact * 0.3)
+  // § 8.2 n° 10 : retour haptique des manettes compatibles (Gamepad API, vibrationActuator) : vibreurs, gravier, chocs. iPhone : Safari n'expose pas le moteur Taptic
+  if (settings.haptics !== false && shake > 0.05) rumble(shake, game.maxImpact)
+  ren.cams.tcamFx = params.get('tcamfx') !== null ? +params.get('tcamfx')! : settings.tcamFx ?? 0.6
   ren.frame(game, dt, shake)
   tvChrome()
   { const ce = ren.cams.cineEnded; if (ce) { ren.cams.cineEnded = null; setCam(ce) } } // fin de cinématique : le bouton caméra retrouve son libellé
   if (crew) crew.update(game.field?.ctrl.posts ?? [], dt, ren.cams.cam.position, ren.surf?.length ?? 6998.256)
+  if (startLights) { if (startLights.group.parent !== ren.scene) ren.scene.add(startLights.group); startLights.update(game.field ?? null) }
+  if (pitBoard) { if (pitBoard.group.parent !== ren.scene) ren.scene.add(pitBoard.group); pitBoard.update(game.field ?? null, dt) }
   if (fview && game.field) { fview.update(game.field, dt, ren.cams.cam); if (ren.rearGlow && ren.rearGlow.group.visible) fview.glows(ren.rearGlow, ren.cams.cam.position, THREE.MathUtils.smoothstep(wetU.uWet.value, 0.25, 0.7)) }
   ren.sprayFrame(game, dt, fview && game.field ? pushAiSpray : null)
   if (game.field && game.field.kind === 'race' && screen === 'drive' && run && !run.ended) rec.record(game.field, ren.car, dt, game.car.wheels[0]?.steer ?? 0)
@@ -1382,7 +1398,7 @@ async function main() {
       if (params.has('careerAuto')) { if (startCareer()) clearCareerRoute() }
       else clearCareerRoute()
     }
-    ;(window as unknown as { __w11: unknown }).__w11 = { get game() { return game }, get ren() { return ren }, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, CrowdAudio, wheel, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get tower() { return tower }, skipFormation, get screen() { return screen }, get rec() { return rec }, openReplay, closeReplay, finishOverlay, tvIntro, get rp() { return rp }, tyrePick: () => (tyrePick ??= new TyrePick()), pitTyreTick, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
+    ;(window as unknown as { __w11: unknown }).__w11 = { get game() { return game }, get ren() { return ren }, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, CrowdAudio, wheel, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get pitBoard() { return pitBoard }, probePitWall: (x: number, z: number) => probePitWall(game, ren, x, z), get tower() { return tower }, skipFormation, get screen() { return screen }, get rec() { return rec }, openReplay, closeReplay, finishOverlay, tvIntro, get rp() { return rp }, tyrePick: () => (tyrePick ??= new TyrePick()), pitTyreTick, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
     ;(window as unknown as { __w11diag: unknown }).__w11diag = diag
   } catch (e) {
     console.error(e)

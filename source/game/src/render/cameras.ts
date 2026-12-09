@@ -32,6 +32,11 @@ export class CameraRig {
   private yawS = 0
   private hp = [0, 0]; private hv = [0, 0]
   cockpitFov = 52
+  dbgPose: { p: THREE.Vector3; l: THREE.Vector3; fov: number } | null = null
+  /** intensité de l'effet de vitesse T-cam (réglage « Effet de vitesse T-cam », 0 = coupé) : micro-vibrations selon vitesse et revêtement,
+   *  à-coups aux vibreurs, champ +3° à haute vitesse, flou radial des bords au-delà de ~250 km/h, retard de caméra sous les G */
+  tcamFx = 0.6
+  private tg = [0, 0]; private tgv = [0, 0]
   /** regarder derrière : maintenu ou verrouillé par le bouton, avec un fondu doux */
   lookBack = false; private lb = 0
   /** part lissée de la vue arrière (0 = vers l'avant, 1 = vers l'arrière) */
@@ -73,7 +78,9 @@ export class CameraRig {
     if (this.lb < 0.002) this.lb = 0; else if (this.lb > 0.998) this.lb = 1
     const e = this.lb * this.lb * (3 - 2 * this.lb)
     let fov = 60
-    this.speedFx += (THREE.MathUtils.clamp((speed - 35) / 70, 0, 1) * (SPEED_FX[this.mode] ?? 0) - this.speedFx) * (this.first ? 1 : Math.min(1, dt * 3))
+    // T-cam : flou radial des bords seulement au-delà de ~250 km/h (69 m/s), dosé par le réglage
+    const sfx = this.mode === 'tcam' ? THREE.MathUtils.clamp((speed - 69) / 22, 0, 1) * 0.55 * this.tcamFx : THREE.MathUtils.clamp((speed - 35) / 70, 0, 1) * (SPEED_FX[this.mode] ?? 0)
+    this.speedFx += (sfx - this.speedFx) * (this.first ? 1 : Math.min(1, dt * 3))
     const t = performance.now() * 0.001
     switch (this.mode) {
       case 'cockpit': case 'tcam': {
@@ -92,16 +99,32 @@ export class CameraRig {
         // vibrations : moteur (haute fréquence, très faible), revêtement (vitesse), vibreurs/herbe/chocs (this.shake)
         const sp = Math.min(1, speed / 90), buf = sp * sp * (ck ? 0.0007 : 0) // conserve le léger buffeting du cockpit, sans le nouvel effet T-cam
         const a = this.shake * (ck ? 0.006 : 0.009) + sp * 0.0006, eng = 0.00025
+        // T-cam « onboard TV » : caméra rigide sur la boîte à air → vibrations fines haute fréquence (pas de roulis de tête),
+        // à-coups secs aux vibreurs, léger retard sous les G (ressort amorti : avancée/plongée au freinage, recul/cabré à l'accélération)
+        const fx = ck ? 0 : this.tcamFx
+        if (fx > 0) {
+          const h = Math.min(dt, 0.05), kG = 60, cG = 2 * Math.sqrt(kG) * 0.8
+          const tz = THREE.MathUtils.clamp(gLong * 0.004, -0.03, 0.03), tp = THREE.MathUtils.clamp(gLong * 0.0022, -0.012, 0.012)
+          this.tgv[0] += ((tz - this.tg[0]) * kG - this.tgv[0] * cG) * h; this.tg[0] += this.tgv[0] * h
+          this.tgv[1] += ((tp - this.tg[1]) * kG - this.tgv[1] * cG) * h; this.tg[1] += this.tgv[1] * h
+          if (this.first) { this.tg[0] = tz; this.tg[1] = tp; this.tgv[0] = this.tgv[1] = 0 }
+          const v2 = sp * sp, hf = (0.00055 * v2 + this.shake * 0.006) * fx, jolt = this.shake * this.shake * 0.012 * fx
+          this.tmp2.z += this.tg[0] * fx
+          this.tmp2.y += (Math.sin(t * 89) + 0.6 * Math.sin(t * 157 + 1.3) + 0.35 * Math.sin(t * 263 + 0.4)) * hf + Math.sin(t * 23 + 0.7) * jolt
+          this.tmp2.x += (Math.sin(t * 71 + 2.1) + 0.5 * Math.sin(t * 199)) * hf * 0.6
+          this.pos.copy(this.tmp2).applyMatrix4(car.matrixWorld)
+        }
+
         this.pos.x += Math.sin(t * 61) * a + Math.sin(t * 173) * eng + (Math.sin(t * 83 + 3) + 0.5 * Math.sin(t * 137 + 1)) * buf
         this.pos.y += Math.sin(t * 47 + 1) * a + Math.sin(t * 211 + 2) * eng + (Math.sin(t * 97 + 2) + 0.5 * Math.sin(t * 151)) * buf
         c.position.copy(this.pos)
         c.quaternion.copy(q)
         // regard conducteur : ~1,1° sous l'horizon, afin de le garder au niveau des yeux tout en laissant le cockpit bas visible
         if (ck) { c.rotateY(THREE.MathUtils.clamp(gLat * 0.008, -0.05, 0.05)); c.rotateZ(THREE.MathUtils.clamp(-gLat * 0.01, -0.05, 0.05)); c.rotateX(THREE.MathUtils.clamp(gLong * 0.004, -0.03, 0.03) - 0.02) }
-        else c.rotateX(-0.05)
+        else c.rotateX(-0.05 + this.tg[1] * fx)   // plongée au freinage, léger cabré à l'accélération (horizon toujours lisible : ±0,7°)
         if (e > 0) c.rotateY(Math.PI * e)
         // FOV vertical de 52° (≈ 92° horizontal en paysage 19,5:9) : moins grand-angle, sans copier les curseurs propres à un autre jeu
-        fov = ck ? this.cockpitFov + 3 * sp ** 1.4 : 62 // l’élargissement de la vitesse reste propre au cockpit ; T-cam revient à 62°
+        fov = ck ? this.cockpitFov + 3 * sp ** 1.4 : 62 + 3.5 * fx * THREE.MathUtils.smoothstep(speed, 45, 88) // l’élargissement de la vitesse reste propre au cockpit ; T-cam revient à 62°
         break
       }
       case 'cine': {
@@ -231,6 +254,8 @@ export class CameraRig {
     // plan proche : 8 cm seulement en vue pilote / T-cam (caméra contre la coque) ; 30 cm ailleurs. La précision du z-buffer
     // varie en 1/near : à 0,08 m elle tombait à ~7 cm vers 300 m, d'où vibreurs, lignes et marquages (posés 1 à 4 cm au-dessus de
     // l'asphalte) qui scintillaient puis disparaissaient au loin, surtout la nuit où ils sont la seule référence lumineuse.
+    // pose imposée (captures de contrôle : harnais tests/_pit_shot.mjs) : position + point visé, champ fixe
+    if (this.dbgPose) { c.position.copy(this.dbgPose.p); c.up.set(0, 1, 0); c.lookAt(this.dbgPose.l); fov = this.dbgPose.fov }
     const near = this.mode === 'cockpit' || this.mode === 'tcam' || this.mode === 'nose' || this.mode === 'wheel' || this.mode === 'garage' ? 0.08 : 0.3
     if (c.near !== near) { c.near = near; c.updateProjectionMatrix() }
     if (Math.abs(c.fov - fov) > 0.05) { c.fov += (fov - c.fov) * (this.first ? 1 : Math.min(1, dt * 4)); c.updateProjectionMatrix() }

@@ -93,9 +93,6 @@ body.autogear #bUp,body.autogear #bDown{display:none}
 body.ck .dash{left:calc(10px + var(--safe-l));top:calc(46px + var(--safe-t));bottom:auto;transform:none;width:212px;padding:4px 10px 5px;border-radius:14px}
 body.ck .dash .spd b{font-size:22px}body.ck .dash .gear{font-size:26px}body.ck .dash .leds i{width:9px;height:4px}
 body.ck .dash .flags{display:none}
-/* phase 8 : en T-cam, le capot et l'aileron occupent le bas-centre → tableau de bord compact en haut à droite, sous les boutons (la colonne de classement occupe la gauche), verre dépoli */
-body.tc .dash{left:auto;right:calc(10px + var(--safe-r));top:calc(52px + var(--safe-t));bottom:auto;transform:none;width:212px;padding:4px 10px 5px;border-radius:14px;background:rgba(18,20,26,.5);-webkit-backdrop-filter:blur(18px) saturate(1.6);backdrop-filter:blur(18px) saturate(1.6)}
-body.tc .dash .spd b{font-size:22px}body.tc .dash .gear{font-size:26px}body.tc .dash .leds i{width:9px;height:4px}body.tc .dash .flags{display:none}
 .flagban{z-index:7;position:absolute;top:calc(70px + var(--safe-t));left:50%;transform:translateX(-50%);padding:5px 16px;border-radius:12px;font-weight:800;font-size:13px;letter-spacing:.06em;color:#000;
   box-shadow:0 6px 24px rgba(0,0,0,.35);animation:fl 1s steps(2) infinite}
 .flagban.green{background:#18d24a}.flagban.yellow,.flagban.double,.flagban.sc,.flagban.vsc{background:#ffd400}.flagban.red{background:#ff2a1f;color:#fff}.flagban.blue{background:#2f7bff;color:#fff}

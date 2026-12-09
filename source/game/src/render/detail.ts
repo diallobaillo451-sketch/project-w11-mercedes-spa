@@ -65,7 +65,16 @@ export function applyDetail(mt: THREE.MeshStandardMaterial, set: DetailSet) {
           vec3 m = c / max(dMean, vec3(0.005));
           diffuseColor.rgb *= mix(vec3(1.0), clamp(m, 0.0, 2.5), dW * dP.y);
         }
-      }`)
+      }` + (k === 'grass' ? `
+      {
+        // phase 9 · herbe tondue en bandes (6 m, brins couchés dans un sens puis dans l'autre = clair / foncé), visible de loin,
+        // + variation de teinte à grande échelle (zones plus sèches / plus vertes) : casse l'aplat uniforme
+        float sc = dot(vDW.xz, vec2(0.6, 0.8)) / 12.0, fw = max(fwidth(sc), 1e-4);
+        float band = clamp((abs(fract(sc) - 0.5) - 0.25) / fw + 0.5, 0.0, 1.0);
+        float big = sin(vDW.x * 0.013 + 1.7) * sin(vDW.z * 0.011 - 0.6) + 0.5 * sin((vDW.x + vDW.z) * 0.031);
+        diffuseColor.rgb *= mix(0.9, 1.07, band) * (1.0 + 0.07 * big);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.04, 0.82), clamp(-big * 0.5, 0.0, 0.35));
+      }` : ''))
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       if (dW > 0.0) {
         vec3 tn = 0.6 * (texture2D(dNrm, dUV1).xyz * 2.0 - 1.0) + 0.4 * (texture2D(dNrm, dUV2).xyz * 2.0 - 1.0);
