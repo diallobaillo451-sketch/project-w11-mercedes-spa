@@ -13,17 +13,19 @@ await p.click('#bootGo'); await p.waitForTimeout(600); await p.evaluate(() => wi
 await p.waitForFunction(() => !!window.__w11.ren.scene.getObjectByName('pit_dress'), null, { timeout: 120000 })
 const r = await p.evaluate(() => {
   const w = window.__w11, g = w.game, root = w.ren.scene.getObjectByName('pit_dress')
-  g.autopilot = false; g.paused = true
+  g.autopilot = false; g.paused = false
   const B = root.userData.boxes.find(x => x.team === 'mercedes'), smp = { h: 0, nx: 0, ny: 1, nz: 0, type: 0, s: 0, d: 0, i: 0 }, s = g.track.sample(B.x, B.z, 0, smp)
   const before = g.car.setup.compound
   // entrée de voie simulée : l'interface s'ouvre avec le conseil, on choisit les durs (touche 3)
-  g.pitCommit = true
-  w.pitTyreTick({ pitEntry: true })
+  g.pitCommit = true; w.pitTyreTick({ pitEntry: true })
   const tp = w.tyrePick(); const shown = tp.open, advice = tp.choice
   dispatchEvent(new KeyboardEvent('keydown', { key: '3' }))
-  g.car.placeAt(s.s, s.d, 0, 0); g.snapshot?.()
+  let S = s.s, Dd = s.d
+  for (let k = 0; k < 6; k++) { g.car.placeAt(S, Dd, 0, 0); const q = g.track.sample(g.car.pos[0], g.car.pos[2], 0, { ...smp }); S += s.s - q.s; Dd += s.d - q.d }
+  g.snapshot?.()
   let stop = false, t = 0
-  for (; t < 8 && !stop; t += 0.02) { g.ctl.throttle = 0; g.ctl.brake = 1; w.pitTyreTick(g.events); g.advance(0.02); if (g.events.pitStop) { stop = true; w.pitTyreTick(g.events) } }
+  g.pitCommit = true
+  for (; t < 8 && !stop; t += 0.02) { g.car.placeAt(S, Dd, 0, 0); g.ctl.throttle = 0; g.ctl.brake = 1; w.pitTyreTick(g.events); g.advance(0.02); if (g.events.pitStop) { stop = true; w.pitTyreTick(g.events) } }
   return { before, shown, advice, chosen: tp.choice, stop, t: +t.toFixed(2), after: g.car.setup.compound, inPit: g.inPit, closed: !tp.open }
 })
 console.log(JSON.stringify(r))
