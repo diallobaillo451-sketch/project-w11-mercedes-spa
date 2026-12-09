@@ -21,7 +21,8 @@ export function prepTreeGeometry(g: THREE.BufferGeometry, bush: boolean) {
   const box = new Map<number, number[]>()
   for (let i = 0; i < N; i++) { const r = find(i); let c = box.get(r); if (!c) box.set(r, c = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9])
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i); if (x < c[0]) c[0] = x; if (y < c[1]) c[1] = y; if (z < c[2]) c[2] = z; if (x > c[3]) c[3] = x; if (y > c[4]) c[4] = y; if (z > c[5]) c[5] = z }
-  g.userData.treeBoxes = [...box.values()]   // un arbre par composante connexe : [minX, minY, minZ, maxX, maxY, maxZ] (repère du maillage)
+  g.userData.treeBoxes = [...box.values()]
+  { const ri = new Map<number, number>(); [...box.keys()].forEach((r, i) => ri.set(r, i)); const of = new Int32Array(N); for (let i = 0; i < N; i++) of[i] = ri.get(find(i))!; g.userData.treeOf = of }   // un arbre par composante connexe : [minX, minY, minZ, maxX, maxY, maxZ] (repère du maillage)
   const nrm = new Float32Array(N * 3), at = new Float32Array(N * 3)
   for (let i = 0; i < N; i++) {
     const c = box.get(find(i))!, h = Math.max(0.3, c[4] - c[1]), cx = (c[0] + c[3]) / 2, cz = (c[2] + c[5]) / 2
@@ -111,30 +112,51 @@ export async function loadTreeKit(url: string, a2c: boolean, load: (u: string) =
 /** part d'épicéas selon la région (Ardennes / Eifel : forêt de résineux ; ailleurs : feuillus) */
 export const SPRUCE_SHARE: Record<string, number> = { spa: 0.96, nurburgring: 0.92, redbull: 0.9 }  // feuillus (Monza, Silverstone…) : cartes d'origine gardées tant que le hêtre 3D n'est pas assez dense de près
 /** remplace les arbres-cartes d'un maillage par des arbres 3D instanciés ; retourne le nombre d'arbres plantés */
+export const TREE3D_NEAR = 150   // m : arbres 3D en deçà, cartes d'origine (imposteurs) au-delà — budget iPhone 13
 export function plantTrees(m: THREE.Mesh, kit: TreeKit, spruceShare: number): number {
-  const boxes = m.geometry.userData.treeBoxes as number[][] | undefined
-  if (!boxes?.length || !m.parent) return 0
+  const g = m.geometry, boxes = g.userData.treeBoxes as number[][] | undefined, of = g.userData.treeOf as Int32Array | undefined
+  if (!boxes?.length || !of || !m.parent) return 0
   const spr = kit.names.map((n, i) => /spruce/.test(n) ? i : -1).filter(i => i >= 0), bch = kit.names.map((n, i) => /beech/.test(n) ? i : -1).filter(i => i >= 0)
-  const per: THREE.Matrix4[][] = kit.geos.map(() => []), tint: number[][] = kit.geos.map(() => [])
+  const CELL = 90, cells = new Map<string, { per: THREE.Matrix4[][]; tint: number[][]; trees: Set<number>; bb: THREE.Box3 }>()
   const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), M = new THREE.Matrix4(), P = new THREE.Vector3(), S = new THREE.Vector3()
-  for (const c of boxes) {
-    const h = c[4] - c[1]; if (h < 0.5) continue
-    const x = (c[0] + c[3]) / 2, z = (c[2] + c[5]) / 2, hh = Math.imul((Math.imul(Math.round(x * 8), 73856093) ^ Math.imul(Math.round(z * 8), 19349663)) >>> 0, 2654435761) >>> 0, seed = (hh % 65521) / 65521
+  boxes.forEach((c, ti) => {
+    const h = c[4] - c[1]; if (h < 0.5) return
+    const x = (c[0] + c[3]) / 2, z = (c[2] + c[5]) / 2
+    const hh = Math.imul((Math.imul(Math.round(x * 8), 73856093) ^ Math.imul(Math.round(z * 8), 19349663)) >>> 0, 2654435761) >>> 0, seed = (hh % 65521) / 65521
+    const key = Math.floor(x / CELL) + ',' + Math.floor(z / CELL)
+    let cell = cells.get(key); if (!cell) cells.set(key, cell = { per: kit.geos.map(() => []), tint: kit.geos.map(() => []), trees: new Set(), bb: new THREE.Box3() })
     const pool = seed < spruceShare && spr.length ? spr : bch.length ? bch : spr
     const k = pool[Math.floor(((seed * 7.31) % 1) * pool.length)]
-    const wide = Math.max(c[3] - c[0], c[5] - c[2]) / h
-    q.setFromAxisAngle(up, seed * 6.2832); P.set(x, c[1], z); S.set(h * Math.max(0.85, Math.min(1.3, wide * 1.6)), h * 1.04, h * Math.max(0.85, Math.min(1.3, wide * 1.6)))
+    const wide = Math.max(c[3] - c[0], c[5] - c[2]) / h, sw = h * Math.max(0.85, Math.min(1.3, wide * 1.6))
+    q.setFromAxisAngle(up, seed * 6.2832); P.set(x, c[1], z); S.set(sw, h * 1.04, sw)
     if (pool === bch) S.multiplyScalar(0.8)
-    per[k].push(M.compose(P, q, S).clone()); tint[k].push(0.82 + ((seed * 13.7) % 1) * 0.26)
-  }
-  let n = 0
-  per.forEach((list, k) => { if (!list.length) return
-    const im = new THREE.InstancedMesh(kit.geos[k], kit.mat, list.length); im.name = 'trees3d_' + kit.names[k]
-    const isB = /beech/.test(kit.names[k]), col = new THREE.Color()
-    list.forEach((mm, i) => { im.setMatrixAt(i, mm); const v = tint[k][i]; if (isB) col.setRGB(0.66 * v, 0.72 * v, 0.55 * v); else col.setRGB(v, v * 1.02, v * 0.98); im.setColorAt(i, col) })
-    im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true
-    im.position.copy(m.position); im.quaternion.copy(m.quaternion); im.scale.copy(m.scale); im.castShadow = false; im.receiveShadow = true
-    im.computeBoundingSphere(); m.parent!.add(im); n += list.length })
-  if (n) m.visible = false
+    cell.per[k].push(M.compose(P, q, S).clone()); cell.tint[k].push(0.82 + ((seed * 13.7) % 1) * 0.26)
+    cell.trees.add(ti); cell.bb.expandByPoint(P.set(c[0], c[1], c[2])).expandByPoint(P.set(c[3], c[4], c[5]))
+  })
+  // triangles des cartes d'origine regroupés par cellule (index seul : attributs partagés, aucune copie de sommets)
+  const idx = g.getIndex(), nT = idx ? idx.count / 3 : g.getAttribute('position').count / 3, tri: Map<string, number[]> = new Map()
+  const cellOfTree = new Map<number, string>(); cells.forEach((c, k) => c.trees.forEach(t => cellOfTree.set(t, k)))
+  for (let t = 0; t < nT; t++) { const v = idx ? idx.getX(t * 3) : t * 3, k = cellOfTree.get(of[v]); if (k === undefined) continue
+    let l = tri.get(k); if (!l) tri.set(k, l = []); l.push(v, idx ? idx.getX(t * 3 + 1) : t * 3 + 1, idx ? idx.getX(t * 3 + 2) : t * 3 + 2) }
+  const root = new THREE.Group(); root.name = 'trees3d'; root.position.copy(m.position); root.quaternion.copy(m.quaternion); root.scale.copy(m.scale)
+  let n = 0; const col = new THREE.Color(), sph = new THREE.Sphere()
+  cells.forEach((cell, key) => {
+    const lod = new THREE.LOD(), near = new THREE.Group(); cell.bb.getBoundingSphere(sph)
+    lod.position.copy(sph.center)
+    cell.per.forEach((list, k) => { if (!list.length) return
+      const im = new THREE.InstancedMesh(kit.geos[k], kit.mat, list.length), isB = /beech/.test(kit.names[k]); im.name = 'trees3d_' + kit.names[k]
+      const off = new THREE.Matrix4().makeTranslation(-sph.center.x, -sph.center.y, -sph.center.z)
+      list.forEach((mm, i) => { im.setMatrixAt(i, off.clone().multiply(mm)); const v = cell.tint[k][i]; if (isB) col.setRGB(0.66 * v, 0.72 * v, 0.55 * v); else col.setRGB(v, v * 1.02, v * 0.98); im.setColorAt(i, col) })
+      im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true
+      im.castShadow = false; im.receiveShadow = true; im.computeBoundingSphere(); near.add(im); n += list.length })
+    lod.addLevel(near, 0)
+    const l = tri.get(key)
+    if (l?.length) { const cg = new THREE.BufferGeometry(); for (const [a, at] of Object.entries(g.attributes)) cg.setAttribute(a, at); cg.setIndex(l)
+      cg.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0).add(sph.center), sph.radius); cg.boundingBox = cell.bb.clone()
+      const cm = new THREE.Mesh(cg, m.material); cm.name = m.name + '_far'; cm.castShadow = m.castShadow; cm.receiveShadow = m.receiveShadow; cm.position.copy(sph.center).negate()
+      const far = new THREE.Group(); far.add(cm); lod.addLevel(far, TREE3D_NEAR) }
+    root.add(lod)
+  })
+  if (n) { m.parent.add(root); m.visible = false }
   return n
 }
