@@ -298,14 +298,28 @@ export class RaceControl {
       if (S.t > this.resumeAt && S.cars.every(r => r.player || r.mode === 'garage' || r.out)) { this.red = false; this.greenT = S.t + 10; this.msg('REPRISE DE LA SÉANCE — feu vert en sortie des stands', 'rc') }
       return
     }
-    if (S.t > this.resumeAt && S.cars.every(r => r.player || r.mode === 'pit' || r.mode === 'garage' || r.out || r.mode === 'grid')) {
+    // les voitures arrêtées en file au bout de la voie des stands (« redq ») comptent comme rentrées, et repartent à la reprise
+    if (S.t > this.resumeAt && S.cars.every(r => r.player || r.mode === 'pit' || r.mode === 'redq' || r.mode === 'garage' || r.out || r.mode === 'grid')) {
+      for (const r of S.cars) if (!r.player && r.mode === 'redq') { r.mode = S.pit ? 'pit' : 'race'; r.v = 0; if (r.wantPit === 'drapeau rouge') r.wantPit = null }
       this.red = false; this.phase = 'racing'; this.restartHold = true; this.greenT = S.t + 8
       this.msg('REPRISE — file derrière la safety car, départ arrêté après', 'rc')
       this.scDeploy('reprise après drapeau rouge')
     }
   }
   private bluesLogic(_dt: number) {}
-  private panels() {}
+  /** panneaux des postes : rouge / SC / VSC partout ; sinon jaune (ou double) au poste qui précède un incident actif, vert au poste qui le suit */
+  private panels() {
+    const S = this.sim, P = this.posts; if (!P.length) return
+    const all: Panel | null = this.red ? 'red' : this.sc.active ? 'sc' : this.vsc ? 'vsc' : null
+    for (const p of P) { p.panel = all ?? 'off'; p.flag = all ?? 'off' }
+    if (all) return
+    for (const q of this.incidents) {
+      if (q.until <= S.t) continue
+      const a = this.postBefore(q.s), b = this.postAfter(q.s)
+      if (a.panel !== 'double') { a.panel = q.sev; a.flag = q.sev }
+      if (b !== a && b.panel === 'off') { b.panel = 'green'; b.flag = 'green' }
+    }
+  }
   private stewards() {
     const S = this.sim
     for (const c of this.cases) {

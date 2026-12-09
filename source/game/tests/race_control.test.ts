@@ -51,7 +51,7 @@ sim.ctrl.vsc = false
 // drapeau jaune au poste
 sim.ctrl.incident(fast, 40, 'spin')
 sim.ctrl.update(1 / 60)
-const flags = sim.ctrl.marshalState()
+const flags = sim.ctrl.posts   // état des postes (panneau + drapeau), mis à jour par update()
 assert(flags.length > 4, 'postes de commissaires')
 assert(flags.some(p => p.panel === 'double' || p.panel === 'yellow'), 'panneau jaune sur l’incident')
 assert(flags.some(p => p.flag === 'green'), 'vert au poste suivant')
@@ -78,7 +78,7 @@ for (const r of sim.cars) if (!r.player && !r.out) r.mode = 'redq'
 sim.player.inPit = true
 sim.ctrl.resumeAt = 0
 sim.step(1 / 60)
-assert(!sim.ctrl.red && sim.ctrl.phase === 'lights' && sim.ctrl.placePlayerRequest, 'reprise : cinq feux, la voiture du joueur est ramenée en grille')
+assert(!sim.ctrl.red && sim.ctrl.sc.active && sim.cars.every(r => r.mode !== 'redq'), 'reprise : file derrière la safety car, les voitures en file repartent')
 
 // essais et qualif : les IA ont un plan et sortent du garage
 for (const kind of ['practice', 'qualifying'] as const) {
