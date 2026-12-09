@@ -11,12 +11,14 @@ const BUILD: [RegExp, number][] = [
 export function weatherKind(name: string): number { const n = name.replace(/\.\d+$/, ''); for (const [re, f] of BUILD) if (re.test(n)) return f; return 0 }
 
 /** phase 9 · murs et rails : traces de gomme laissées par les roues (bandes horizontales sombres, par plaques) */
+const WSKIP = (() => { try { const v = new URLSearchParams(location.search).get('wskip'); return v ? new RegExp(v) : null } catch { return null } })()
 const BARRIER_RE = /concrete-barrie|barrier|guard_?rail|armco|tecpro|wall_?(con|bar)/i
 
 /** factor : facteur d'albédo propre au circuit (trackFixes.ts BRIGHT_ALBEDO) quand le nom n'est pas dans BUILD */
 export function applyWeathering(mt: THREE.MeshStandardMaterial, factor = 0) {
   const barrier = BARRIER_RE.test(mt.name)
   const f = weatherKind(mt.name) || factor || (barrier ? 1 : 0); if (!f || mt.userData.weather) return false
+  if (WSKIP && WSKIP.test(mt.name)) return false   // diagnostic : ?wskip=<regex> exclut des matériaux de la salissure
   mt.userData.weather = true
   const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
   mt.onBeforeCompile = (sh, r) => {
