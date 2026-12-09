@@ -34,6 +34,8 @@ export function applyLightmap(root: THREE.Object3D, U: LMUniforms): { meshes: nu
       const s0 = mt0 as THREE.MeshStandardMaterial
       if (!s0.isMeshStandardMaterial) return mt0
       if (done.has(mt0) || s0.userData.lm) return mt0
+      // arbres d'origine (cartes du GLB) : aspect de la version d'origine, pas de lightmap (elle les noircissait à Monza) ; ?lmtrees=1 pour comparer
+      if (s0.userData.treeOrig && new URLSearchParams(location.search).get('lmtrees') !== '1') return mt0
       // pas de clone (les textures différées sont échangées dans les matériaux d'origine) ; un maillage sans lmUv qui partage
       // ce matériau lit l'attribut par défaut (0,0) exactement : le shader le reconnaît et reste neutre (ciel 1, rebond 0, soleil 1)
       const s = s0; s.userData.lm = true

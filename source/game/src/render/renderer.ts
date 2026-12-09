@@ -46,6 +46,7 @@ import { TrackProbes } from './trackProbes.ts'
 import { applyLightmap, lmUniforms, LM_TILES, LM_NEUTRAL, type LMUniforms } from './lightmap.ts'
 /** luminance moyenne d'environnement « plein jour, terrain dégagé » (sondes de piste, linéaire) : au-dessous, l'œil s'ouvre */
 const ADAPT_REF = 0.45
+import * as TreesOrig from './treesOrig.ts'
 import { REMOVED, TREE_RE, prepTreeGeometry, prepTreeMaterial, treeUniforms, loadTreeKit, plantTrees, TREE_MIX, isClassTree, finishTreeBatch, updateTreeBatches, type TreeKit } from './trees.ts'
 import { applyWet, wetU, SkidMarks, RainStreaks, LensDrops, DebrisView } from './weatherfx.ts'
 import { CarSpray, SPRAY_PLAYER } from './carSpray.ts'
@@ -216,9 +217,11 @@ function tileLoader(sceneDir: string, namespace: string): GLTFLoader {
 /** netteté adaptative AMD CAS (0 = aucune, 0,125…0,2 = douce) ; ?cas=0 pour comparer */
 const CAS = (() => { const v = new URLSearchParams(location.search).get('cas'); return v !== null ? Number(v) : 0.16 })()
 const DBG_OVR = new URLSearchParams(location.search).get('ovr')
-// arbres D'ORIGINE par défaut (demande de Baillo : « remets les arbres comme avant ») : cartes du GLB, à leur place, sans shader ni
-// retrait ni arbres 3D. Les retouches restent testables : ?trees=1 (shader des arbres), ?trees3d=1 (arbres 3D Blender), ?tclear=1 (retrait près de la piste)
-const P0trees = () => new URLSearchParams(location.search).get('trees') === '1'
+// arbres D'ORIGINE par défaut (demande de Baillo : « remets les arbres comme avant ») : cartes du GLB à leur place, avec le shader
+// d'arbres de la version publiée d'origine (treesOrig.ts = trees.ts de fbaad5e, déploiement 6d7936d), sans retrait ni arbres 3D.
+// Les retouches restent testables : ?trees=new (nouveau shader), ?trees3d=1 (arbres 3D Blender, avec trees=new), ?tclear=1 (retrait) ; ?trees=0 : aucun shader
+const P0trees = () => new URLSearchParams(location.search).get('trees') === 'new'
+const ORIGtrees = () => { const v = new URLSearchParams(location.search).get('trees'); return v !== '0' && v !== 'new' }
 const tmpGlow = new THREE.Vector3(), tmpGlow2 = new THREE.Vector3()
 export class Renderer {
   canvas: HTMLCanvasElement; r: THREE.WebGLRenderer; scene = new THREE.Scene()
@@ -593,6 +596,10 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       const mt = m.material as THREE.MeshStandardMaterial; if (!TREE_RE.test(mt.name || '')) return; const nr = m.geometry.getAttribute('normal'); if (!nr) return
       let up = 0; const st = Math.max(1, Math.floor(nr.count / 400)); for (let i = 0; i < nr.count; i += st) if (Math.abs(nr.getY(i)) > 0.85) up++
       if (up / Math.ceil(nr.count / st) > 0.85) m.visible = false })
+    if (ORIGtrees()) root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || !m.visible) return
+      const nm = (m.name || '') + ' ' + (o.parent?.name || ''), mt = m.material as THREE.MeshStandardMaterial
+      if (!TreesOrig.TREE_RE.test(mt.name || '') && !TreesOrig.TREE_RE.test(nm)) return
+      TreesOrig.prepTreeGeometry(m.geometry, /bush/i.test(mt.name)); TreesOrig.prepTreeMaterial(mt, this.q.msaa); mt.userData.treeOrig = true })
     if (P0trees()) root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       const nm = (m.name || '') + ' ' + (o.parent?.name || ''), mt = m.material as THREE.MeshStandardMaterial
       // décalque plat mal nommé « bushesB » (Barcelone : traces de pneus noires MOTOROLA_66/67, albédo 0, alpha MASK) : rendu en
@@ -724,6 +731,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     if (fog) { fog.density = B.fog * (1 + 2 * co * co + 2.5 * Math.min(1, e.rainRate / 9) + 8 * dl); fog.color.copy(B.fogC).lerp(new THREE.Color(0.36, 0.38, 0.41), co).multiplyScalar(1 - 0.18 * dl) }   // déluge : rideau de pluie, on voit à peine le virage suivant
     this.sun.intensity = B.sun * (1 - 0.9 * co); this.scene.environmentIntensity = B.env * (1 - 0.5 * co); this.hemi.intensity = B.hemi * (1 + 1.1 * co) * (1 - 0.2 * dl)
     { const q = new URLSearchParams(location.search), f = q.get('treefill'), sp = q.get('treespec')
+      TreesOrig.treeUniforms.uFill.value = 0.1 * this.scene.environmentIntensity
       treeUniforms.uFill.value = (f !== null ? +f : 0.1) * this.scene.environmentIntensity; if (sp !== null) treeUniforms.uSpec.value = +sp; const tr = q.get('treetrans'), db = q.get('treedbg'); if (tr !== null) treeUniforms.uTrans.value = +tr; if (db !== null) treeUniforms.uDbg.value = +db }
     const wetT = Math.min(1, Math.max(e.wetness / 0.35, e.rainRate > 0 ? 0.55 + e.rainRate / 20 : 0))
     wetU.uWet.value = snap ? wetT : wetU.uWet.value + (wetT - wetU.uWet.value) * Math.min(1, dt * 0.3)
@@ -1154,7 +1162,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     }
     this.weatherFrame(game, dt)
     this.fx.update(dt)
-    treeUniforms.uTime.value = performance.now() / 1000
+    treeUniforms.uTime.value = performance.now() / 1000; TreesOrig.treeUniforms.uTime.value = treeUniforms.uTime.value
     updateTreeBatches(this.cams.cam.position)
     this.cams.shake = shake
     const follow = this.camFollow ?? this.car
@@ -1173,7 +1181,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     this.sun.target.position.set(lx, follow.position.y, lz)
     this.sun.position.set(lx + this.sunDir.x * 150, follow.position.y + this.sunDir.y * 150, lz + this.sunDir.z * 150)
     this.sun.target.updateMatrixWorld()
-    treeUniforms.uSunV.value.copy(this.sunDir).transformDirection(this.cams.cam.matrixWorldInverse)
+    treeUniforms.uSunV.value.copy(this.sunDir).transformDirection(this.cams.cam.matrixWorldInverse); TreesOrig.treeUniforms.uSunV.value.copy(treeUniforms.uSunV.value)
     this.probe?.update(this.r, this.scene, this.car.position, [this.car, this.fx.group, this.mirrors.group])
     this.tprobes?.update(this.r, this.scene, this.car.position, [this.car, this.fx.group, this.mirrors.group])
     if (this.lmU) this.lmU.uLMSun.value.copy(this.sun.color).multiplyScalar(this.sun.intensity)
