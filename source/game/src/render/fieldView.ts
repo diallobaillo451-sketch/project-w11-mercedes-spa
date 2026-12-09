@@ -16,7 +16,7 @@ import type { CarSpray } from './carSpray.ts'
 import { paintLight, shouldCreateFallbackMarshalBoards } from './signals.ts'
 
 type Mat = THREE.MeshStandardMaterial
-interface CarView { brk: boolean; r: Racer; obj: THREE.LOD; wheels: WheelRef[]; tyreMaterials: THREE.MeshStandardMaterial[]; tyreCompound: Racer['tyre']['c']; blob: THREE.Mesh; pitch: number; roll: number; spin: number; steerVis: number; hasHi: boolean; drsPivots: THREE.Object3D[]; drsPos: number }
+interface CarView { brk: boolean; r: Racer; obj: THREE.LOD; wheels: WheelRef[]; tyreMaterials: THREE.MeshStandardMaterial[]; tyreCompound: Racer['tyre']['c']; blob: THREE.Mesh; pitch: number; roll: number; spin: number; steerVis: number; hasHi: boolean; drsPivots: THREE.Object3D[]; drsPos: number ; fw: THREE.Object3D[]; rw: THREE.Object3D[]; dmgK: number }
 const TEAMS = ['mercedes', 'ferrari', 'redbull', 'mclaren', 'renault', 'alphatauri', 'racingpoint', 'alfaromeo', 'haas', 'williams']
 /** Distances (m). Les voitures les plus proches de la caméra utilisent le modèle HD (≈ 47 k tris, UV et textures d'origine,
  *  livrée complète) ; ensuite LOD1 (≈ 21 k) puis LOD2 (≈ 6 k). Le LOD1/LOD2 n'a pas d'UV propres : sa livrée est approximée,
@@ -41,6 +41,37 @@ function dropTopMip(t: THREE.Texture, keep = 256) {
   const m0 = ct.mipmaps[0] as { width: number; height: number }; if (m0.width <= keep) return
   ct.mipmaps = ct.mipmaps.slice(1); const m1 = ct.mipmaps[0] as { width: number; height: number }
   ;(ct.image as { width: number; height: number }) = { width: m1.width, height: m1.height } as never; ct.needsUpdate = true
+}
+/** Dégâts visibles des IA : dans chaque maillage de carrosserie, les triangles devant l'essieu AV (nez + aileron AV) et
+ *  derrière l'essieu AR au-dessus des roues (aileron AR + dérives) deviennent des sous-maillages « dmg_fw » / « dmg_rw »
+ *  (géométrie partagée par tous les clones, visibilité propre à chaque voiture). Même découpe que la voiture du joueur (carRig). */
+function splitWings(root: THREE.Object3D) {
+  let fl: THREE.Object3D | null = null, rl: THREE.Object3D | null = null
+  root.traverse(o => { if (!fl && /^W_FL(\.|$)/.test(o.name)) fl = o; if (!rl && /^W_RL(\.|$)/.test(o.name)) rl = o })
+  if (!fl || !rl) return 0
+  root.updateMatrixWorld(true)
+  const Fw = (fl as THREE.Object3D).getWorldPosition(new THREE.Vector3()), Rw = (rl as THREE.Object3D).getWorldPosition(new THREE.Vector3())
+  const ax = Fw.clone().sub(Rw), L = ax.length(); ax.normalize()
+  const meshes: THREE.Mesh[] = []
+  root.traverse(o => { const m = o as THREE.Mesh
+    if (!m.isMesh || !m.geometry.index || /^dmg_|^W_|spin|hub|Tyre|Tire|Rim|Brake|Disc|Caliper|helmet|DRS/i.test(m.name)) return
+    let p: THREE.Object3D | null = m.parent; while (p) { if (/^W_/.test(p.name)) return; p = p.parent }
+    meshes.push(m) })
+  const c = new THREE.Vector3(), v = new THREE.Vector3(); let n = 0
+  for (const m of meshes) {
+    const g = m.geometry, pos = g.getAttribute('position'), idx = g.index!.array, fr: number[] = [], rr: number[] = [], rest: number[] = []
+    for (let t = 0; t < idx.length; t += 3) {
+      c.set(0, 0, 0); for (let k = 0; k < 3; k++) c.add(v.fromBufferAttribute(pos, idx[t + k]))
+      c.multiplyScalar(1 / 3).applyMatrix4(m.matrixWorld); const d = c.clone().sub(Rw).dot(ax) / L
+      ;(d > 1.12 ? fr : d < -0.14 && c.y > Rw.y + 0.33 ? rr : rest).push(idx[t], idx[t + 1], idx[t + 2])
+    }
+    if (fr.length < 9 && rr.length < 9) continue
+    const mk = (ix: number[]) => { const ng = new THREE.BufferGeometry(); for (const [k, a] of Object.entries(g.attributes)) ng.setAttribute(k, a); ng.setIndex(ix); ng.computeBoundingSphere(); return ng }
+    const add = (ix: number[], name: string) => { if (ix.length < 9) { rest.push(...ix); return } const x = new THREE.Mesh(mk(ix), m.material); x.name = name; x.frustumCulled = m.frustumCulled; m.add(x); n++ }
+    add(fr, 'dmg_fw'); add(rr, 'dmg_rw')
+    m.geometry = mk(rest)
+  }
+  return n
 }
 /** Volet DRS : le nœud « DRS_pivot » (bord de fuite du volet, vérifié sur les 9 voitures) tourne autour de X ; +25° = volet à plat, comme le W11 du joueur. */
 const DRS_RAD = 25 * Math.PI / 180
@@ -262,6 +293,7 @@ export class FieldView {
     let seat = [0, 0, 0]
     if (id !== 'mercedes') { try { const meta = await (await fetch(`./cars/${id}.json`)).json() as { seat_gltf?: number[] }; seat = meta.seat_gltf ?? seat } catch { /* casque au défaut */ } }
     const hm = new THREE.MeshStandardMaterial({ color: teamAccent(team), roughness: 0.35, metalness: 0.1 })
+    for (const root of [l0, g1.scene]) if (root) splitWings(root)   // LOD2 (au-delà de 120 m) : pas de découpe
     for (const [root, seg] of [[l0, 16], [g1.scene, 10], [g2.scene, 6]] as [THREE.Object3D | null, number][]) {
       if (!root) continue
       const h = new THREE.Mesh(new THREE.SphereGeometry(0.14, seg, Math.max(4, seg - 2)), hm)
@@ -318,7 +350,10 @@ export class FieldView {
     const bg = new THREE.PlaneGeometry(2.3, 5.6).rotateX(-Math.PI / 2)
     for (const r of sim.cars) {
       if (r.player) continue
-      const p = this.protos.get(r.team); if (!p) continue
+      // équipe dont le modèle n'a pas pu se charger : on prend le modèle d'une autre équipe plutôt qu'une voiture invisible
+      const p = this.protos.get(r.team) ?? this.protos.get('mercedes') ?? [...this.protos.values()][0]
+      if (!p) { dlog('IA ' + r.id + ' : aucun modèle disponible'); continue }
+      if (!this.protos.has(r.team)) dlog(`IA ${r.id} : modèle ${r.team} absent, modèle de remplacement`)
       // niveaux : [HD] → LOD1 → LOD2 → rien. Géométries et matériaux sont partagés entre les clones (aucune copie GPU).
       const lod = new THREE.LOD(), h = p.l0 ? p.l0.clone() : null, a = p.l1.clone(), b = p.l2.clone()
       if (h) { lod.addLevel(h, 0); lod.addLevel(a, LOD_HI); lod.addLevel(b, LOD1) } else { lod.addLevel(a, 0); lod.addLevel(b, LOD1_NOHI) }
@@ -327,8 +362,10 @@ export class FieldView {
       const parts = h ? [h, a, b] : [a, b]
       const wheels = parts.flatMap(collectWheels), drsPivots = parts.flatMap(collectDrs)
       const tyreMaterials = cloneTyreMaterials(parts); setTyreCompoundColor(tyreMaterials, r.tyre.c)
+      const fw: THREE.Object3D[] = [], rw: THREE.Object3D[] = []
+      for (const q of parts) q.traverse(o => { if (o.name === 'dmg_fw') fw.push(o); else if (o.name === 'dmg_rw') rw.push(o) })
       const blob = new THREE.Mesh(bg, bm); blob.matrixAutoUpdate = false; blob.renderOrder = 1
-      this.root.add(lod, blob); this.views.push({ brk: false, r, obj: lod, wheels, tyreMaterials, tyreCompound: r.tyre.c, blob, pitch: 0, roll: 0, spin: 0, steerVis: 0, hasHi: !!h, drsPivots, drsPos: 0 })
+      this.root.add(lod, blob); this.views.push({ brk: false, r, obj: lod, wheels, tyreMaterials, tyreCompound: r.tyre.c, blob, pitch: 0, roll: 0, spin: 0, steerVis: 0, hasHi: !!h, drsPivots, drsPos: 0, fw, rw, dmgK: -1 })
     }
   }
   /** Remplace le modèle de safety car (GLB affiché + GLB haute définition pour les matériaux). */
@@ -415,6 +452,8 @@ export class FieldView {
       const hide = r.mode === 'garage' || (!!r.out && r.mode === 'dnf' && r.v < 0.5 && gone)
       v.obj.visible = !hide; v.blob.visible = !hide && r.v > 2
       if (hide) continue
+      { const k = (r.dmg.fw > 0.6 ? 1 : 0) + (r.dmg.rw > 0.6 ? 2 : 0)   // aileron arraché : la pièce disparaît (les débris tombent sur la piste)
+        if (k !== v.dmgK) { v.dmgK = k; for (const o of v.fw) o.visible = !(k & 1); for (const o of v.rw) o.visible = !(k & 2) } }
       const phase = (r as Racer & { pitPhase?: string }).pitPhase ?? ''
       const jacked = phase === 'jack' || phase === 'guns' || phase === 'off' || phase === 'on' || phase === 'drop'
       if (r.q) {

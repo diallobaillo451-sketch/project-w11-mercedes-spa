@@ -141,6 +141,7 @@ export class HybridBank {
       r.steer = ctl.steer
       r.steerRad = (v.wheels[0].steer + v.wheels[1].steer) / 2 // angle des roues avant (+ = droite), pincement inclus
       r.dmg.fw = v.damage.frontWing; r.dmg.rw = v.damage.rearWing; r.dmg.floor = v.damage.floor
+      if (v.debris.length) { sim.debrisOut.push(...v.debris.splice(0)); if (sim.debrisOut.length > 24) sim.debrisOut.splice(0, sim.debrisOut.length - 24) }
       // l'ERS du modèle physique se recharge à la ligne (sinon plus de déploiement après le 1er tour : ≈ −10 % de puissance)
       if (r.s < prevS - sim.L * 0.5) { v.ers.newLap(); v.ers.soc = Math.max(v.ers.soc, 3.4e6) }
       // tête-à-queue, immobilisée, épave : retour au modèle 1D avec incident (drapeaux jaunes, SC, abandon)

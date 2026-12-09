@@ -357,7 +357,8 @@ export class Game {
    *  roule dessus à plus de 70 km/h peut crever (E : 30 %) et le débris est projeté. */
   private updateDebris(dt: number) {
     const c = this.car
-    for (const d of c.debris.splice(0)) this.debris.push({ ...d, rest: false, rot: [0, 0, 0], spin: [(Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20] })
+    const fd = this.field?.debrisOut.splice(0) ?? []
+    for (const d of [...c.debris.splice(0), ...fd]) this.debris.push({ ...d, rest: false, rot: [0, 0, 0], spin: [(Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 20] })
     if (this.debris.length > 40) this.debris.splice(0, this.debris.length - 40)
     const smp = { h: 0, nx: 0, ny: 1, nz: 0, type: 1, s: 0, d: 0, i: c.hint }
     for (const d of this.debris) {

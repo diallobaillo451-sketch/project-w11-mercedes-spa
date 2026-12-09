@@ -801,6 +801,8 @@ export class RaceSim {
   focus: Racer | null = null
   /** nombre maximal d'IA en physique complète : 4 en jeu, davantage en mode TV */
   hybridMax = 19
+  /** débris des IA (physique complète ou modèle 1D) : repris par Game (balistique, crevaisons, rendu) */
+  debrisOut: { part: string; pos: number[]; vel: number[] }[] = []
   /** SAT activé par défaut pour l'essai; l'application accepte ?hull=0 pour le désactiver. */
   hullCollisions = true
   private hn = { nx: 0, nz: 0, pen: 0 }
@@ -973,11 +975,23 @@ export class RaceSim {
     }
     this.contactDamage(rear.r, front.r, side && (a.v || b.v) ? dv * 1.5 : dv, side)
   }
+  /** pièce arrachée d'une IA en modèle 1D (la physique complète produit ses propres débris) : z < 0 = vers l'avant */
+  private shed(r: Racer, part: string, z: number) {
+    const hx = r.hx || 0, hz = r.hz || 1, n = Math.hypot(hx, hz) || 1, fx = hx / n, fz = hz / n
+    this.debrisOut.push({ part, pos: [r.wx - fx * z, r.wy + 0.25, r.wz - fz * z], vel: [fx * r.v * 0.7 + (this.rng.next() - 0.5) * 5, 2 + this.rng.next() * 3, fz * r.v * 0.7 + (this.rng.next() - 0.5) * 5] })
+    if (this.debrisOut.length > 24) this.debrisOut.splice(0, this.debrisOut.length - 24)
+  }
   private contactDamage(rear: Racer, front: Racer, dv: number, side: boolean) {
     if ((globalThis as any).process?.env?.CDBG && dv > 2.5) console.log('CONTACT', this.t.toFixed(2), rear.code, front.code, 'dv', dv.toFixed(1), 'side', side, 's', rear.s.toFixed(0), front.s.toFixed(0), 'd', rear.d.toFixed(2), front.d.toFixed(2), 'v', rear.v.toFixed(1), front.v.toFixed(1), rear.mode, front.mode, rear.off?.toFixed(1), front.off?.toFixed(1), rear.err?.kind, front.err?.kind)
     if (dv < 2.5) return
     const sev = Math.min(1, (dv - 2.5) / 14)
-    if (!side) { if (!rear.player) rear.dmg.fw = Math.min(1, rear.dmg.fw + sev * 1.2); if (!front.player && this.rng.next() < sev * 0.6) front.tyre.punct = 1 }
+    const fw0 = rear.dmg.fw, rw0 = front.dmg.rw
+    if (!side) {
+      if (!rear.player) rear.dmg.fw = Math.min(1, rear.dmg.fw + sev * 1.2)
+      if (!front.player) { if (this.rng.next() < sev * 0.6) front.tyre.punct = 1; front.dmg.rw = Math.min(1, front.dmg.rw + sev * 0.8) }   // choc par l'arrière : aileron AR / diffuseur de la voiture touchée
+      if (!this.drives(rear) && fw0 <= 0.6 && rear.dmg.fw > 0.6) this.shed(rear, 'frontWing', -2.6)
+      if (!this.drives(front) && rw0 <= 0.6 && front.dmg.rw > 0.6) this.shed(front, 'rearWing', 2.2)
+    }
     else for (const r of [rear, front]) if (!r.player && this.rng.next() < sev * 0.5) r.tyre.punct = 1
     for (const r of [rear, front]) if (!r.player) { if (r.dmg.fw > 0.3 || r.tyre.punct) r.wantPit = 'dégâts'; if (sev > 0.8 && this.rng.next() < 0.3 && !r.err) { r.err = { kind: 'spin', t: 0.4 }; this.ctrl.incident(r, r.s, 'spin') } }
     this.ctrl.collision(rear, front, dv, side)
