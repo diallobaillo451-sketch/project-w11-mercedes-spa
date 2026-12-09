@@ -2,7 +2,7 @@
 import numpy as np, sys
 from PIL import Image
 from scipy import ndimage as nd
-D = 'out/'; L = lambda n: np.load(D + n + '.npy')
+T = sys.argv[1]; D = 'out/'; L = lambda n: np.load(D + n.replace('lm_', T + '_', 1) + '.npy')
 sky = np.maximum(L('lm_sky_f'), L('lm_sky_b'))
 sunb = np.maximum(L('lm_sunb_f'), L('lm_sunb_b'))
 sund = np.maximum(L('lm_sund_f'), L('lm_sund_b')) * np.pi
@@ -18,6 +18,6 @@ for _ in range(12):
     grow = (~m) & (c > 0); img[grow] = s[grow] / c[grow, None]; m = m | grow
 img[~m] = (0.6, 0.05, 0.8)
 out = (img[::-1] * 255 + 0.5).astype(np.uint8)   # Blender : rangée 0 = bas ; glTF/three (flipY=false) : rangée 0 = v=0 = haut
-Image.fromarray(out).save(D + 't01_lm.png', optimize=True)
+Image.fromarray(out).save(D + T + '_lm.png', optimize=True)
 nz = mask
 print('couverture', round(mask.mean(), 3), 'ciel p10/50/90', np.percentile(sky[nz], [10, 50, 90]).round(3), 'rebond p50/90', np.percentile(sunb[nz], [50, 90]).round(4), 'soleil p10/50', np.percentile(sund[nz], [10, 50]).round(3))

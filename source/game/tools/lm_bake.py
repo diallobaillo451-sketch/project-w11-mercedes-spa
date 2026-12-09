@@ -2,15 +2,14 @@
 import bpy, sys, math, time, numpy as np
 from mathutils import Vector
 a = sys.argv[sys.argv.index('--') + 1:]
-RES = int(a[0]) if a else 2048
-SKY_S, SUN_S, SH_S = (int(x) for x in (a[1:4] if len(a) >= 4 else (48, 32, 12)))
+TILE = a[0]; RES = int(a[1]); SKY_S, SUN_S, SH_S = (int(x) for x in a[2:5]); OCC = a[5].split(',') if len(a) > 5 and a[5] else []
 bpy.ops.wm.read_factory_settings(use_empty=True)
 D = '/workspace/w11-work/lm/out/'
 def imp(f):
     before = set(bpy.data.objects); bpy.ops.import_scene.gltf(filepath=D + f); return [o for o in bpy.data.objects if o not in before and o.type == 'MESH']
-tgt = imp('t01_lm_blend.gltf')
+tgt = imp(TILE + '_lm_blend.gltf')
 occ = []
-for n in ['t13', 't10', 't06', 't05']: occ += imp(n + '_occ.gltf')
+for n in OCC: occ += imp(n + '_occ.gltf')
 print('cibles', len(tgt), 'occulteurs', len(occ), flush=True)
 sc = bpy.context.scene; sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'
 sc.cycles.use_denoising = False; sc.render.threads_mode = 'AUTO'
@@ -50,9 +49,9 @@ def nrm():
 for side in ('f', 'b'):
     if side == 'b':
         bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.mesh.flip_normals(); bpy.ops.object.mode_set(mode='OBJECT')
-    np.save(D + 'lm_sky_' + side + '.npy', bake('DIFFUSE', SKY_S, ('DIRECT', 'INDIRECT'), 0.0, 1.0))
-    np.save(D + 'lm_sunb_' + side + '.npy', bake('DIFFUSE', SUN_S, ('INDIRECT',), 1.0, 0.0))
-    np.save(D + 'lm_sund_' + side + '.npy', bake('DIFFUSE', SH_S, ('DIRECT',), 1.0, 0.0))
+    np.save(D + TILE + '_sky_' + side + '.npy', bake('DIFFUSE', SKY_S, ('DIRECT', 'INDIRECT'), 0.0, 1.0))
+    np.save(D + TILE + '_sunb_' + side + '.npy', bake('DIFFUSE', SUN_S, ('INDIRECT',), 1.0, 0.0))
+    np.save(D + TILE + '_sund_' + side + '.npy', bake('DIFFUSE', SH_S, ('DIRECT',), 1.0, 0.0))
 
 np.save(D + 'sundir.npy', np.array(db))
 print('fini', flush=True)

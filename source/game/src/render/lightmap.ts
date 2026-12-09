@@ -7,11 +7,14 @@
 import * as THREE from 'three'
 
 export interface LMUniforms { uLM: { value: THREE.Texture | null }; uLMSun: { value: THREE.Color }; uLMk: { value: THREE.Vector3 } }
-export const LM_TILES: Record<string, string[]> = { monza: ['t01'] }
+/** tuiles cuites par circuit (tools/lm_*.{mjs,py}, docs : tools/LIGHTMAPS.md) */
+export const LM_TILES: Record<string, string[]> = { monza: ['t00', 't01', 't02', 't03', 't04', 't05', 't06', 't08', 't09', 't10', 't12', 't13'] }
+/** texel neutre (ciel 1, rebond 0, soleil 1) : tuile garée, lightmap pas encore là */
+export const LM_NEUTRAL = (() => { const t = new THREE.DataTexture(new Uint8Array([255, 0, 255, 255]), 1, 1); t.needsUpdate = true; return t })()
 
 export function lmUniforms(): LMUniforms {
   const P = new URLSearchParams(location.search), n = (k: string, d: number) => P.has(k) ? Number(P.get(k)) : d
-  return { uLM: { value: null }, uLMSun: { value: new THREE.Color(1, 1, 1) }, uLMk: { value: new THREE.Vector3(n('lmk', 1), n('lmb', 1), n('lms', 1)) } }
+  return { uLM: { value: LM_NEUTRAL }, uLMSun: { value: new THREE.Color(1, 1, 1) }, uLMk: { value: new THREE.Vector3(n('lmk', 1), n('lmb', 1), n('lms', 1)) } }
 }
 
 /** branche la lightmap dans les matériaux d'une tuile dont la géométrie porte un 2e jeu d'UV (attribut uv1) */
@@ -22,7 +25,11 @@ export function applyLightmap(root: THREE.Object3D, U: LMUniforms): { meshes: nu
     if (!m.isMesh) return
     const g = m.geometry as THREE.BufferGeometry, uv = g.getAttribute('uv1')
     if (!uv) return
-    g.setAttribute('lmUv', uv); g.deleteAttribute('uv1'); meshes++
+    // UV2 en Uint16 normalisé (4 o/sommet au lieu de 8)
+    const src = uv.array as ArrayLike<number>, q = new Uint16Array(uv.count * 2)
+    for (let i = 0; i < uv.count; i++) { q[i * 2] = Math.round(THREE.MathUtils.clamp(uv.getX(i), 0, 1) * 65535); q[i * 2 + 1] = Math.round(THREE.MathUtils.clamp(uv.getY(i), 0, 1) * 65535) }
+    void src
+    g.setAttribute('lmUv', new THREE.BufferAttribute(q, 2, true)); g.deleteAttribute('uv1'); meshes++
     const one = (mt0: THREE.Material) => {
       const s0 = mt0 as THREE.MeshStandardMaterial
       if (!s0.isMeshStandardMaterial) return mt0

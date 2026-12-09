@@ -38,7 +38,7 @@ import { loadAsphalt, applyAsphalt, annotateSD, TrackState, asphaltU, setAsphalt
 import { applyBakedAO, stripBakedAO, BAKED_AO_DEFAULT } from './bakedAO.ts'
 import { ReflectionProbe } from './probe.ts'
 import { TrackProbes } from './trackProbes.ts'
-import { applyLightmap, lmUniforms, LM_TILES, type LMUniforms } from './lightmap.ts'
+import { applyLightmap, lmUniforms, LM_TILES, LM_NEUTRAL, type LMUniforms } from './lightmap.ts'
 /** luminance moyenne d'environnement « plein jour, terrain dégagé » (sondes de piste, linéaire) : au-dessous, l'œil s'ouvre */
 const ADAPT_REF = 0.45
 import { TREE_RE, prepTreeGeometry, prepTreeMaterial, treeUniforms, loadTreeKit, plantTrees, TREE_MIX, isClassTree, finishTreeBatch, updateTreeBatches, type TreeKit } from './trees.ts'
@@ -553,12 +553,11 @@ vec3 w11ACES_orig( vec3 color ) {`) }
   /** charge une tuile, applique corrections d'albédo, AO cuite et ombres, précompile ses shaders puis l'ajoute. */
   async loadTile(t: TileInfo, lod = false) {
     // photoréalisme 5 · tuile à éclairage précalculé (lightmap Cycles sur UV2) : géométrie dépliée t??_lm.gltf + lm/t??_lm.ktx2
-    const useLM = !lod && !this.circuit.night && (LM_TILES[this.circuit.id] ?? []).includes(t.id) && new URLSearchParams(location.search).get('lm') !== '0'
-    if (useLM && !this.lmU) { this.lmU = lmUniforms(); const U = this.lmU, url = this.circuit.sceneDir + 'lm/' + t.id + '_lm'
-      this.lmTexP = (KTX ? loadKtx(url + '.ktx2', { wrapS: 33071, wrapT: 33071 }).catch(() => null) : Promise.resolve(null))
-        .then(tx => tx ?? new THREE.TextureLoader().loadAsync(url + '.png').then(p => { p.flipY = false; p.colorSpace = THREE.NoColorSpace; p.wrapS = p.wrapT = THREE.ClampToEdgeWrapping; return p as THREE.Texture }).catch(() => null))
-        .then(tx => { if (tx) { tx.colorSpace = THREE.NoColorSpace; U.uLM.value = tx; dlog('lightmap ' + t.id + ' chargée') } return tx }) }
-    const g = await tileLoader(this.circuit.sceneDir, this.cacheNamespace).loadAsync(this.circuit.sceneDir + (lod ? t.file.replace('.gltf', '_lod.gltf') : useLM ? t.file.replace('.gltf', '_lm.gltf') : t.file))
+    const useLM0 = !lod && !this.circuit.night && (LM_TILES[this.circuit.id] ?? []).includes(t.id) && new URLSearchParams(location.search).get('lm') !== '0'
+    if (useLM0) { this.lmU ??= lmUniforms(); this.lmLoad(t.id) }
+    const ld = tileLoader(this.circuit.sceneDir, this.cacheNamespace), base = this.circuit.sceneDir + (lod ? t.file.replace('.gltf', '_lod.gltf') : t.file)
+    let useLM = useLM0
+    const g = useLM ? await ld.loadAsync(this.circuit.sceneDir + t.file.replace('.gltf', '_lm.gltf')).catch(() => { useLM = false; dlog('lightmap ' + t.id + ' absente : tuile d’origine'); return ld.loadAsync(base) }) : await ld.loadAsync(base)
     const root = g.scene, q = this.q, an = this.an, cid = this.circuit.id
     if (this.disposed) { disposeTree(root); return }
     const tsh = new URLSearchParams(location.search).get('tsh') !== '0'
@@ -621,7 +620,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     if (new URLSearchParams(location.search).get('glass') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyGlass(mt as THREE.MeshStandardMaterial, cid) })
     if (this.nlmP) { const nlm = await this.nlmP; if (nlm) applyNightTile(root, nlm, this.surf ?? null, this.circuit.id === 'yas') }   // nuit : lightmap d'émission; vibreurs rayés Marina uniquement
-    if (useLM && this.lmU && await this.lmTexP) { const r = applyLightmap(root, this.lmU); this.lmStat = { tile: t.id, ...r }; dlog(`lightmap ${t.id} : ${r.meshes} maillages, ${r.materials} matériaux`) }
+    if (useLM && this.lmU) { const e = this.lmTiles.get(t.id)!, r = applyLightmap(root, e.U); this.lmStat = { tiles: this.lmTiles.size, meshes: (this.lmStat?.meshes ?? 0) + r.meshes, materials: (this.lmStat?.materials ?? 0) + r.materials }; dlog(`lightmap ${t.id} : ${r.meshes} maillages, ${r.materials} matériaux`) }
     root.name = 'tile_' + t.id + (lod ? '_lod' : '')
     root.updateMatrixWorld(true)
     if (this.cams) { // streaming en jeu : shaders compilés et textures envoyées au GPU avant l'ajout (pas de saccade visible)
@@ -897,7 +896,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     const FULL = (mobile ? 600 : 850) * mk, AHEAD = (mobile ? 1500 : 2000) * mk, BEHIND = (mobile ? 800 : 1100) * mk, HYST = 200
     const T = this.tiles!, wait = (ms: number) => delay(ms, this.streamAbort.signal)
     let prev: number[] | null = null, fx = 0, fz = 1
-    const drop = (root: THREE.Object3D) => { this.track!.remove(root); root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose() }) }
+    const drop = (root: THREE.Object3D) => { this.track!.remove(root); this.lmRelease(root); root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose() }) }
     for (;;) {
       await wait(250)
       if (!this.streaming || token !== this.streamToken || this.disposed) return
@@ -916,7 +915,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       const near = tl.filter(t => !full(t) && d(t) < FULL).sort((a, b) => d(a) - d(b))[0]
       if (near) {
         const pk = this.parked.get(near.id)
-        if (pk) { this.parked.delete(near.id); this.swapPlaceholders(pk); this.track.add(pk); this.lastTile = near.id; this.memLog('tuile ' + near.id + ' remise') }
+        if (pk) { this.parked.delete(near.id); if (this.lmTiles.has(near.id)) this.lmLoad(near.id); this.swapPlaceholders(pk); this.track.add(pk); this.lastTile = near.id; this.memLog('tuile ' + near.id + ' remise') }
         else try { await this.loadTile(near) } catch (e) { if (!this.streaming || token !== this.streamToken) return; dlog('tuile ' + near.id + ' : ' + (e as Error).message); await wait(3000); continue }
         if (!this.streaming || token !== this.streamToken || this.disposed) return
         const l = this.lodIn.get(near.id); if (l) { drop(l); this.lodIn.delete(near.id) }
@@ -1016,7 +1015,25 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     this.r.toneMappingExposure = this.look.exp * Math.pow(2, this.tvEV + this.adaptEV)
   }
   private lookP: URLSearchParams | null = null
-  lmU: LMUniforms | null = null; lmTexP: Promise<THREE.Texture | null> | null = null; lmStat: { tile: string; meshes: number; materials: number } | null = null
+  lmU: LMUniforms | null = null; lmStat: { tiles: number; meshes: number; materials: number } | null = null
+  /** lightmaps par tuile : chargées avec la tuile pleine qualité, libérées quand elle est garée (sortie de fenêtre ou passage en LOD) */
+  lmTiles = new Map<string, { U: LMUniforms; tex: THREE.Texture | null; bytes: number; gen: number }>()
+  lmPeak = 0
+  get lmBytes() { let b = 0; for (const e of this.lmTiles.values()) if (e.tex) b += e.bytes; return b }
+  lmLoad(id: string) {
+    const S = this.lmU!; let e = this.lmTiles.get(id)
+    if (!e) { e = { U: { uLM: { value: LM_NEUTRAL }, uLMSun: S.uLMSun, uLMk: S.uLMk }, tex: null, bytes: 0, gen: 0 }; this.lmTiles.set(id, e) }
+    if (e.tex) return
+    const E = e, gen = ++E.gen, url = this.circuit.sceneDir + 'lm/' + id + '_lm'
+    ;(KTX ? loadKtx(url + '.ktx2', { wrapS: 33071, wrapT: 33071 }).catch(() => null) : Promise.resolve(null))
+      .then(tx => tx ?? new THREE.TextureLoader().loadAsync(url + '.png').then(p => { p.flipY = false; p.wrapS = p.wrapT = THREE.ClampToEdgeWrapping; return p as THREE.Texture }).catch(() => null))
+      .then(tx => { if (!tx) return; if (gen !== E.gen || this.disposed) { tx.dispose(); return }
+        tx.colorSpace = THREE.NoColorSpace; const w = (tx.image as { width?: number })?.width ?? 1024
+        const cmp = !!(tx as THREE.CompressedTexture).isCompressedTexture; E.bytes = w * w * (cmp ? 1 : 4) * 1.33
+        tx.onUpdate = () => { if (cmp) (tx as THREE.CompressedTexture).mipmaps = []; else (tx as { image: unknown }).image = null }   // copie CPU libérée après l'envoi au GPU
+        E.tex = tx; E.U.uLM.value = tx; this.lmPeak = Math.max(this.lmPeak, this.lmBytes); dlog(`lightmap ${id} chargée · ${(this.lmBytes / 1048576).toFixed(1)} Mo résidents`) })
+  }
+  lmRelease(root: THREE.Object3D) { const id = root.name.replace(/^tile_/, ''), e = this.lmTiles.get(id); if (!e) return; e.gen++; if (e.tex) { e.tex.dispose(); e.tex = null } e.U.uLM.value = LM_NEUTRAL }
   adaptEV = 0; private tunH = { k: 0, t: 0, u: 0, l: 0, y: 0, slope: 0, tx: 0, tz: 1, wl: 0, wr: 0 }
   /** liste libre § 3.3 n° 10 · écran « Performance » (?perf=1) : i/s, appels de rendu, triangles, mémoire GPU, arbres 3D — en direct */
   private perfEl: HTMLDivElement | null = null; private perfT = 0; private perfN = 0
