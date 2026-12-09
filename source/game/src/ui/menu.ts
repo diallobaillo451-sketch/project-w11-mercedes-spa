@@ -290,7 +290,7 @@ export class Menu {
           row({ title: 'État', value: H.careerLabel() ?? 'Pas commencée' }),
         ))
         el.append(header('Météo du championnat'), group(ctlCol('Conditions', seg<CareerWeather>([
-          ['dynamic', 'Dynamique'], ['dry', 'Sec'], ['damp', 'Humide'], ['wet', 'Pluie légère'], ['rain', 'Forte pluie'],
+          ['dynamic', 'Dynamique'], ['dry', 'Sec'], ['damp', 'Humide'], ['wet', 'Pluie légère'], ['rain', 'Forte pluie'], ['deluge', 'Déluge'],
         ], P.careerWeather, v => { P.careerWeather = v; save() }))), footnote('Dynamique : météo tirée selon le climat du circuit, avec averses possibles. Un preset fixe s’applique à tout le week-end.'))
         const saved = loadCareer()
         if (saved) {
@@ -334,7 +334,7 @@ export class Menu {
   private conditions(el: HTMLElement) {
     const H = this.H
     el.append(header('Conditions'), group(
-      ctlCol('Météo', seg<Weather>([['dry', 'Sec'], ['damp', 'Humide'], ['wet', 'Mouillé'], ['rain', 'Pluie']], H.weather, v => { H.weather = v; H.save() })),
+      ctlCol('Météo', seg<Weather>([['dry', 'Sec'], ['damp', 'Humide'], ['wet', 'Mouillé'], ['rain', 'Pluie'], ['deluge', 'Déluge']], H.weather, v => { H.weather = v; H.save() })),
       ctlCol('Dégâts', seg<'off' | 'visual' | 'real'>([['off', 'Aucun'], ['visual', 'Visuels'], ['real', 'Réalistes']], H.damage, v => { H.damage = v; H.save() }))))
   }
 }

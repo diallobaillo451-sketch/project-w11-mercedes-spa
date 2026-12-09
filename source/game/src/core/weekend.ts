@@ -11,7 +11,7 @@ export const WK_DAY: Record<WkSessionId, string> = { FP1: 'Vendredi', FP2: 'Vend
 export const WK_ORDER: WkSessionId[] = ['FP1', 'FP2', 'FP3', 'Q1', 'Q2', 'Q3', 'RACE']
 /** durées réelles 2020 : EL1/EL2 90 min (60 min en 2021), EL3 60 min, Q1 18 / Q2 15 / Q3 12 min */
 export const REAL_MIN: Record<WkSessionId, number> = { FP1: 90, FP2: 90, FP3: 60, Q1: 18, Q2: 15, Q3: 12, RACE: 0 }
-export type Weather = 'dry' | 'damp' | 'wet' | 'rain'
+export type Weather = 'dry' | 'damp' | 'wet' | 'rain' | 'deluge'
 export interface WeekendPlan {
   circuit: string; car: string; driver: string
   fpMin: [number, number, number]; qMin: [number, number, number]; raceLaps: number
@@ -56,12 +56,12 @@ export const WORK_MIN: Partial<Record<keyof Setup | 'fuel', number>> = { wingF: 
 export function engineerProposals(T: Telemetry, S: Setup, next: WkSessionId, weather: Weather, fuel: number, raceLaps: number): { text: string; list: Proposal[] } {
   const L: Proposal[] = [], cl = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
   const add = (key: Proposal['key'], label: string, from: number | string, to: number | string, why: string) => { if (from !== to) L.push({ key, label, from, to, why, work: WORK_MIN[key] ?? 2, on: true }) }
-  const wet = weather === 'rain' || weather === 'wet'
+  const wet = weather === 'rain' || weather === 'wet' || weather === 'deluge'
   const comp = S.compound as Compound
   let text: string
   if (T.n < 300) {
     text = 'On n’a pas encore assez de données. Fais quelques tours propres, je regarde la télémétrie à ton retour.'
-    if (wet && !(comp === 'I' || comp === 'W')) add('compound', 'Pneus', comp, weather === 'rain' ? 'W' : 'I', 'Piste mouillée : il faut des pneus pluie.')
+    if (wet && !(comp === 'I' || comp === 'W')) add('compound', 'Pneus', comp, weather === 'rain' || weather === 'deluge' ? 'W' : 'I', 'Piste mouillée : il faut des pneus pluie.')
   } else {
     const f = T.tF / T.n, r = T.tR / T.n, w = WIN[comp] ?? [90, 120]
     const notes: string[] = []
