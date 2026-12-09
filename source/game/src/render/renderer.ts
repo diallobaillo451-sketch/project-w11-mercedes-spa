@@ -279,13 +279,45 @@ export class Renderer {
     // réglages d'éclairage surchargeables par l'URL (?tm=aces|agx&exp=&sun=&env=&hemi=) pour les comparaisons
     const P = new URLSearchParams(location.search), num = (k: string, d: number) => P.has(k) ? Number(P.get(k)) : d
     const NT = this.circuit.night // nuit (Marina Bay) : lune, exposition et hémisphère de nuit par défaut (toujours surchargeables par l'URL)
-    this.look = { tm: P.get('tm') ?? 'aces', exp: num('exp', NT?.exp ?? 0.85), sun: num('sun', NT?.moon ?? 3.3), env: num('env', 0.3), hemi: num('hemi', NT?.hemi ?? 0.1), sat: num('sat', NT?.sat ?? 1.0), con: num('con', NT?.con ?? 1.06) } // E : réglage visuel (comparatifs out/look/cmp_light.png)
-    this.r.toneMapping = this.look.tm === 'agx' ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping
+    this.look = { tm: P.get('tm') ?? 'gt7', exp: num('exp', NT?.exp ?? 0.85), sun: num('sun', NT?.moon ?? 3.3), env: num('env', 0.3), hemi: num('hemi', NT?.hemi ?? 0.1), sat: num('sat', NT?.sat ?? 1.0), con: num('con', NT?.con ?? 1.06) } // E : réglage visuel (comparatifs out/look/cmp_light.png)
+    this.r.toneMapping = this.look.tm === 'agx' ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping   // « gt7 » : remplace le corps d'ACES (ci-dessous)
     this.r.toneMappingExposure = this.look.exp
     // rendu direct (iPhone : sans composeur) → même étalonnage que la passe HDR (saturation, contraste) dans le shader, avant ACES
     { const C = THREE.ShaderChunk as unknown as Record<string, string>, f = (v: number) => v.toFixed(4)
       if (!C.tonemapping_fragment.includes('w11grade')) C.tonemapping_fragment = C.tonemapping_fragment.replace('gl_FragColor.rgb = toneMapping( gl_FragColor.rgb );',
         `/*w11grade*/ { vec3 gc = max(gl_FragColor.rgb, 0.0); float gl = dot(gc, vec3(0.2126, 0.7152, 0.0722)); gc = max(mix(vec3(gl), gc, ${f(this.look.sat)}), 0.0); gl_FragColor.rgb = 0.22 * pow(gc / 0.22, vec3(${f(this.look.con)})); }\n\tgl_FragColor.rgb = toneMapping( gl_FragColor.rgb );`) }
+    // photoréalisme 1 · courbe de tons « GT » (Uchimura, Gran Turismo Sport / GT7) à la place d'ACES : section linéaire autour du gris moyen,
+    // pied et épaule doux ; appliquée à la luminance (la teinte est gardée : plus de rouges qui virent à l'orange ni de bleus cyan) puis
+    // mélangée à 40 % avec la version par canal (les très hautes lumières blanchissent naturellement). Gris moyen calé sur ACES (× 1,15).
+    // ?tm=aces pour comparer. Même fonction dans le rendu direct (iPhone) et dans la passe de sortie du composeur. Coût : ~30 instructions/pixel.
+    if (this.look.tm === 'gt7') { const C = THREE.ShaderChunk as unknown as Record<string, string>
+      if (!C.tonemapping_pars_fragment.includes('w11GT')) C.tonemapping_pars_fragment = C.tonemapping_pars_fragment.replace('vec3 ACESFilmicToneMapping( vec3 color ) {', `
+float w11GTc( float x ) {
+  const float P = 1.0, a = 1.0, m = 0.22, l = 0.2, c = 1.33;
+  const float l0 = ( ( P - m ) * l ) / a, S0 = m + l0, S1 = m + a * l0, C2 = ( a * P ) / ( P - S1 ), CP = -C2 / P;
+  float w0 = 1.0 - smoothstep( 0.0, m, x ), w2 = step( m + l0, x ), w1 = 1.0 - w0 - w2;
+  float T = m * pow( max( x, 0.0 ) / m, c ), S = P - ( P - S1 ) * exp( CP * ( x - S0 ) ), L = m + a * ( x - m );
+  return T * w0 + L * w1 + S * w2;
+}
+vec3 w11GT( vec3 color ) {
+  color = max( color * toneMappingExposure * 1.15, 0.0 );
+  vec3 pc = vec3( w11GTc( color.r ), w11GTc( color.g ), w11GTc( color.b ) );
+  float Y = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) ), Yt = w11GTc( Y );
+  vec3 hc = color * ( Yt / max( Y, 1e-5 ) );
+  float over = max( max( hc.r, hc.g ), hc.b );
+  hc = over > 1.0 ? mix( hc / over, pc, 0.5 ) : hc;   // couleur saturée trop lumineuse : on garde la teinte et on blanchit
+  return saturate( mix( hc, pc, 0.4 ) );
+}
+vec3 ACESFilmicToneMapping( vec3 color ) { return w11GT( color ); }
+vec3 w11ACES_orig( vec3 color ) {`) }
+    // photoréalisme 2 · anticrénelage spéculaire (Tokuyoshi & Kaplanyan 2019) : la variation à l'écran de la normale ÉCLAIRÉE (avec la carte
+    // de normales, que three ignore : il ne mesure que la normale géométrique) élargit le lobe spéculaire → fin du scintillement des reflets
+    // sur l'asphalte grenu, les vibreurs, les grillages et la carrosserie au loin. 2 dérivées + 6 opérations par pixel. ?saa=0 pour comparer.
+    if (P.get('saa') !== '0') { const C = THREE.ShaderChunk as unknown as Record<string, string>
+      if (!C.lights_physical_fragment.includes('w11SAA')) C.lights_physical_fragment = C.lights_physical_fragment.replace('material.roughness = min( material.roughness, 1.0 );',
+        `material.roughness = min( material.roughness, 1.0 );
+{ /*w11SAA*/ vec3 snx = dFdx( normal ), sny = dFdy( normal ); float k2 = min( 0.5 * ( dot( snx, snx ) + dot( sny, sny ) ), 0.18 );
+  float a2 = material.roughness * material.roughness; material.roughness = min( sqrt( sqrt( a2 * a2 + k2 ) ), 1.0 ); }`) }
     this.sun.intensity = this.look.sun; this.hemi.intensity = this.look.hemi
     if (NT) this.sun.color.setHex(NT.moonColor) // lumière de lune bleutée
     this.r.shadowMap.enabled = true
