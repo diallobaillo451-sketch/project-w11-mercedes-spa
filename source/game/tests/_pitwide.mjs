@@ -14,7 +14,9 @@ await p.evaluate(() => window.__w11.startQuick())
 await p.waitForFunction(() => window.__w11.game.field && window.__w11.fview?.ready, null, { timeout: 200000 })
 const tLoad = Date.now() - T0
 if (process.env.EXTRA) await p.evaluate(() => { window.__EXTRA = 1 })
+if (process.env.SIDE) await p.evaluate(v => { window.__SIDE = v }, process.env.SIDE)
 let poses = process.env.LAP ? await p.evaluate(L => L.split(',').map(Number).map(s => { const T = window.__w11.game.track, A = T.centre(s - 45), B = T.centre(s + 70), nx = -A.tz, nz = A.tx
+  const sd = +(window.__SIDE || 0); if (sd) { const C = T.centre(s), mx = -C.tz, mz = C.tx; return { k: 'tour' + s, s, p: [C.x + mx * sd * 0.3 - C.tx * 6, C.y + 2.5, C.z + mz * sd * 0.3 - C.tz * 6], l: [C.x + mx * sd + C.tx * 4, C.y + 5, C.z + mz * sd + C.tz * 4], fov: 60 } }
   return { k: 'tour' + s, s, p: [A.x + nx * 2, A.y + 6, A.z + nz * 2], l: [B.x, B.y + 2, B.z], fov: 70 } }), process.env.LAP) : process.env.POSE ? JSON.parse(process.env.POSE) : await p.evaluate(() => {
   const g = window.__w11.game, T = g.track, out = []
   if (g.pit && g.pit.n > 4) { const P = g.pit, m = Math.floor(P.n / 2), px = P.x[m], pz = P.z[m], C = T.centre(P.s[m])
@@ -33,7 +35,7 @@ await p.evaluate((s) => { const w = window.__w11, g = w.game, F = g.field; w.ski
 if (process.env.LAP) await p.evaluate(() => { window.__LAP = 1 })
 if (process.env.NOHUD) await p.addStyleTag({ content: '*{visibility:hidden!important} canvas{visibility:visible!important}' })
 for (const q of poses) { await p.evaluate((q) => { window.__pp = q; if (window.__LAP) { const g = window.__w11.game; g.car.placeAt(q.s, 0, 0); g.snapshot?.(); g.field?.syncPlayer?.(g.car) } }, q); await p.waitForTimeout(+(process.env.W || 12000)); await p.screenshot({ path: `${out}_${q.k}.png`, timeout: 200000 }); console.log('ok', `${out}_${q.k}.png`) }
-console.log('stat', JSON.stringify(await p.evaluate(() => { const w = window.__w11, r = w.ren; r.memLog?.('mesure'); return { lm: r.lmStat, lmMo: +(r.lmBytes / 1048576).toFixed(1), lmPicMo: +(r.lmPeak / 1048576).toFixed(1), lmPicIphoneMo: +(r.lmPeakRef / 1048576).toFixed(1), lmRes: [...r.lmTiles].filter(([, e]) => e.tex).map(([k]) => k), gpu: w.diag?.gpu, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null, tex: r.r.info.memory.textures, geo: r.r.info.memory.geometries } })), 'chargement_ms', tLoad)
+console.log('stat', JSON.stringify(await p.evaluate(() => { const w = window.__w11, r = w.ren; r.memLog?.('mesure'); return { trees3d: r.trees3d, treesRemoved: r.treesRemoved, lm: r.lmStat, lmMo: +(r.lmBytes / 1048576).toFixed(1), lmPicMo: +(r.lmPeak / 1048576).toFixed(1), lmPicIphoneMo: +(r.lmPeakRef / 1048576).toFixed(1), lmRes: [...r.lmTiles].filter(([, e]) => e.tex).map(([k]) => k), gpu: w.diag?.gpu, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null, tex: r.r.info.memory.textures, geo: r.r.info.memory.geometries } })), 'chargement_ms', tLoad)
 console.log('errs', errs.length, errs.slice(0, 2).join(' | '))
 console.log('cerr', cerr.length, JSON.stringify(cerr.slice(0, 4)))
 await b.close()
