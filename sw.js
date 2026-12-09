@@ -6,7 +6,8 @@
 // après une première session ; tiles.json en réseau d'abord (mise à jour), le reste en cache d'abord.
 // v20 : traces noires (asphalte), arbres hors piste, murs invisibles Barcelone, lightmaps Monza
 // v21 : tour de chronométrage Nürburgring en direct, allées hors piste RBR, plafond lightmaps
-const V = 'w11-v21-tower-20261209'
+// v22 : RBR allées et muret éclaircis, touffes d'herbe plus naturelles
+const V = 'w11-v22-rbr-20261209'
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(['./', './index.html', './manifest.webmanifest', './assets/spa/tiles.json']).catch(() => {}))) })
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())) })
 self.addEventListener('fetch', e => {
