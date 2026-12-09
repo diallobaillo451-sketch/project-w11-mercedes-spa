@@ -473,6 +473,7 @@ function frame(now: number) {
   const spd = c.speed
   const shake = Math.min(1, kerb * Math.min(1, spd / 30) * 0.8 + gravel * Math.min(1, spd / 20) + game.maxImpact * 0.3)
   ren.frame(game, dt, shake)
+  tvChrome()
   { const ce = ren.cams.cineEnded; if (ce) { ren.cams.cineEnded = null; setCam(ce) } } // fin de cinématique : le bouton caméra retrouve son libellé
   if (crew) crew.update(game.field?.ctrl.posts ?? [], dt, ren.cams.cam.position, ren.surf?.length ?? 6998.256)
   if (fview && game.field) { fview.update(game.field, dt, ren.cams.cam); if (ren.rearGlow && ren.rearGlow.group.visible) fview.glows(ren.rearGlow, ren.cams.cam.position, THREE.MathUtils.smoothstep(wetU.uWet.value, 0.25, 0.7)) }
@@ -831,12 +832,20 @@ function garageTick() { if (screen === 'garage' && garage && Math.random() < 0.1
 /** fin de séance : résultat enregistré, écran de résultats */
 // ── Phase 7 : habillage TV, classement d'arrivée, replay ─────────────────────────────────────────────
 const rec = new ReplayRec()
+let introCard: HTMLElement | null = null, tvMode = false
+/** habillage TV : HUD et commandes masqués pendant les cinématiques ; le carton titre suit la durée de l'intro */
+function tvChrome() {
+  const on = ren.cams.mode === 'cine'
+  if (on !== tvMode) { tvMode = on; document.body.classList.toggle('bc-tv', on) }
+  if (introCard && !on) { const c = introCard; introCard = null; c.classList.remove('on'); setTimeout(() => c.remove(), 700) }
+}
 /** carton d'ouverture façon retransmission pendant le plan hélico / travelling de grille */
 function tvIntro() {
   if (game.field) rec.reset(game.field)
   const laps = run?.laps ?? 0, e = game.env
   const wx = e.rainRate > 0.2 ? 'Pluie' : e.wetness > 0.25 ? 'Piste humide' : 'Sec'
-  titleCard('Grand Prix', activeCircuit.name, `${laps} tour${laps > 1 ? 's' : ''} · ${wx} · ${game.field?.cars.length ?? 20} voitures`, 9000)
+  introCard?.remove()
+  introCard = titleCard('Grand Prix', activeCircuit.name, `${laps} tour${laps > 1 ? 's' : ''} · ${wx} · ${game.field?.cars.length ?? 20} voitures`, 60000)
 }
 function gapTxt(x: { finished: boolean; finishT: number; laps: number; out: string | null }, ld: { finishT: number; laps: number }, i: number) {
   if (x.out) return x.out === 'Éliminé' ? '—' : 'ABANDON'

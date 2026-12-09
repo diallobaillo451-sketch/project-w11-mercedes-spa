@@ -1,6 +1,7 @@
 /** Habillage TV (phase 7) : carton d'ouverture façon retransmission, classement final animé, barre du replay.
  *  DOM pur, CSS injectée une fois ; aucune dépendance au rendu 3D. */
 const CSS = `
+body.bc-tv #hud,body.bc-tv #controls,body.bc-tv #hSess,body.bc-tv .radiob{visibility:hidden}
 .bc-card{position:fixed;left:4vw;bottom:14vh;z-index:40;pointer-events:none;font-family:-apple-system,'SF Pro Display',system-ui,sans-serif;color:#fff;opacity:0;transform:translateX(-30px);transition:opacity .6s,transform .6s}
 .bc-card.on{opacity:1;transform:none}
 .bc-card .bc-ey{display:inline-block;background:#e10600;font-weight:800;font-size:13px;letter-spacing:.14em;padding:5px 10px;text-transform:uppercase}

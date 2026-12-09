@@ -27,6 +27,8 @@ export class CameraRig {
   private pos = new THREE.Vector3(); private look = new THREE.Vector3(); private first = true
   private tmp = new THREE.Vector3(); private tmp2 = new THREE.Vector3(); private m = new THREE.Matrix4()
   private tvPoints: THREE.Vector3[] = []; private tvIdx = -1
+  /** caméras bord de piste : au ras du dégagement (1 m de haut, 1,2 m au-delà du bord), en deçà des murs */
+  private sidePoints: THREE.Vector3[] = []
   private yawS = 0
   private hp = [0, 0]; private hv = [0, 0]
   cockpitFov = 52
@@ -54,6 +56,11 @@ export class CameraRig {
       const off = side > 0 ? track.WR[i] + 4 : -(track.WL[i] + 4)
       const tx = track.tx[i], tz = track.tz[i]
       this.tvPoints.push(new THREE.Vector3(track.cx[i] - tz * off, track.cy[i] + 4.5, track.cz[i] + tx * off))
+    }
+    for (let s = 70; s < track.length; s += 150) {
+      const i = Math.floor(s / track.ds) % track.N, side = (Math.floor(s / 150) % 2) ? 1 : -1
+      const off = side > 0 ? track.WR[i] + 1.2 : -(track.WL[i] + 1.2)
+      this.sidePoints.push(new THREE.Vector3(track.cx[i] - track.tz[i] * off, track.cy[i] + 1.0, track.cz[i] + track.tx[i] * off))
     }
   }
   setMode(m: CamMode) { this.mode = m; this.first = true; this.tvIdx = -1; this.cine = null; this.lookBack = false; this.lb = 0 }
@@ -195,9 +202,9 @@ export class CameraRig {
       case 'trackside': {
         // bord de piste au ras du sol : caméra la plus proche, 1 m de haut, panoramique et zoom ; on coupe vers la suivante
         let best = 0, bd = Infinity
-        for (let i = 0; i < this.tvPoints.length; i++) { const d = this.tvPoints[i].distanceToSquared(car.position); if (d < bd) { bd = d; best = i } }
+        for (let i = 0; i < this.sidePoints.length; i++) { const d = this.sidePoints[i].distanceToSquared(car.position); if (d < bd) { bd = d; best = i } }
         if (best !== this.tvIdx) { this.tvIdx = best; this.first = true }
-        c.position.copy(this.tvPoints[best]); c.position.y -= 3.4
+        c.position.copy(this.sidePoints[best])
         this.look.lerp(car.position, this.first ? 1 : 1 - Math.exp(-dt * 12)); c.lookAt(this.look)
         fov = THREE.MathUtils.clamp(2 * Math.atan(6 / Math.max(1, Math.sqrt(bd))) * 57.3, 5, 60)
         break
