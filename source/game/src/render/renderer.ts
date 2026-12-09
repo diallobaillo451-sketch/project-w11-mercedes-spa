@@ -1032,8 +1032,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
         const cmp = !!(tx as THREE.CompressedTexture).isCompressedTexture; E.bytes = w * w * (cmp ? 1 : 4) * 1.33
         tx.onUpdate = () => { if (cmp) (tx as THREE.CompressedTexture).mipmaps = []; else (tx as { image: unknown }).image = null }   // copie CPU libérée après l'envoi au GPU
         E.tex = tx; E.U.uLM.value = tx; E.ref = w * w * 1.33
-        // plafond : ≤ LM_BUDGET d'équivalent iPhone (ASTC 1 o/texel) ; au-delà on rend la lightmap de la tuile la plus éloignée
-        const LM_BUDGET = 20 * 1048576, pc = this.car.position, tl = this.tiles?.man.tiles
+        // plafond : ≤ LM_BUDGET d’équivalent iPhone (ASTC 1 o/texel ; + ≈ 12 Mo de géométrie UV2 → ≤ 25 Mo au total) ; au-delà on rend la lightmap de la tuile la plus éloignée
+        const LM_BUDGET = 13 * 1048576, pc = this.car.position, tl = this.tiles?.man.tiles
         for (;;) { let ref = 0; for (const x of this.lmTiles.values()) if (x.tex) ref += x.ref; if (ref <= LM_BUDGET || !tl) break
           let far: string | null = null, fd = -1
           for (const [k, x] of this.lmTiles) if (x.tex && k !== id) { const ti = tl.find(q => q.id === k); const dd = ti ? Math.hypot(ti.cx - pc.x, ti.cz - pc.z) - ti.r : 0; if (dd > fd) { fd = dd; far = k } }
