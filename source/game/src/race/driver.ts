@@ -14,6 +14,7 @@ import { W11 } from '../physics/params.ts'
 export interface DriveCmd { vt: number; vtLook?: number; dT: number; cap?: number }
 export type PhysEvent = 'spin' | 'stuck' | 'wreck'
 
+const XP = ((globalThis as any).process?.env ?? {}) as Record<string, string | undefined>   // réglages d'essai (Node uniquement)
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x)
 const fin = (x: number) => (Number.isFinite(x) ? x : 0)
 /** accélérateur qui maintient la vitesse en palier (traînée ∝ v³, carte d'accélérateur ∝ t^1,25 ; ≈ 0,68 à 80 m/s) */
@@ -30,8 +31,10 @@ export class AiDriver {
   private gS = 1
   private spinT = 0
   private stuckT = 0
+  private side = 0
+  private hardB = 0
 
-  reset() { this.event = null; this.yaw = 0; this.dev = 0; this.devInit = false; this.bScale = 1; this.gS = 1; this.spinT = 0; this.stuckT = 0 }
+  reset() { this.event = null; this.yaw = 0; this.dev = 0; this.devInit = false; this.bScale = 1; this.gS = 1; this.spinT = 0; this.stuckT = 0; this.side = 0 }
 
   control(sim: RaceSim, r: Racer, car: Vehicle, cmd: DriveCmd, dt: number): Controls {
     const L = sim.line, T = sim.track, N = sim.N, ds = sim.ds
@@ -46,6 +49,19 @@ export class AiDriver {
     const rate = 1.0 + 0.03 * v
     this.dev += clamp((goal - this.dev) * Math.min(1, dt * 3), -rate * dt, rate * dt)
 
+    // 1 b. trafic : voiture la plus proche devant dans mon couloir (freinage de suivi) et voisine roue dans roue (on s'écarte)
+    let leadG = 1e9, leadV = 0, push = 0
+    for (const o of sim.cars) {
+      if (o === r || !sim.onTrack(o) || o.mode === 'pit' || o.mode === 'garage') continue
+      const g = sim.road(r.s, o.s); if (g < -6 || g > 90) continue
+      const dd = o.d - car.d, ad = Math.abs(dd)
+      // couloir : écart actuel OU écart à l'endroit où j'irai (ma ligne + mon décalage) quand j'arriverai à sa hauteur
+      const io = o.idx ?? i, mine = L.e[io % N] + this.dev
+      if (g > 0 && (ad < 2.1 || Math.abs(o.d - mine) < 2.1) && g < leadG) { leadG = g; leadV = o.v }
+      if (Math.abs(g) < 5.8 && ad < 2.5) push += -Math.sign(dd || 1) * (2.5 - ad)   // roue dans roue : on garde ~2,5 m d'axe à axe
+    }
+    if (XP.NOPUSH) push = 0
+    this.side += (clamp(push, -2, 2) - this.side) * Math.min(1, dt * 4)
     // 2. direction : poursuite d'un point de la ligne (+ écart), regard raccourci dans les virages serrés
     const baseLook = 5 + v * 0.30
     let curveAhead = 0
@@ -53,7 +69,7 @@ export class AiDriver {
     for (let q = 0; q <= samples; q++) curveAhead = Math.max(curveAhead, Math.abs(L.k[(i + Math.round(q * baseLook / samples / ds)) % N]))
     const look = Math.min(baseLook, 6 + 2.4 / Math.sqrt(Math.max(curveAhead, 0.002)))
     const j = (i + Math.round(look / ds)) % N
-    const dAbs = clamp(L.e[j] + this.dev, -(T.wlR[j] - 0.9), T.wrR[j] - 0.9)
+    const dAbs = clamp(L.e[j] + this.dev + this.side, -(T.wlR[j] - 0.9), T.wrR[j] - 0.9)
     const tx = L.x[j] - T.tz[j] * (dAbs - L.e[j]) - car.pos[0]
     const tz = L.z[j] + T.tx[j] * (dAbs - L.e[j]) - car.pos[2]
     const lx = tx * R[0] + tz * R[2], lz = tx * R[6] + tz * R[8]
@@ -87,6 +103,14 @@ export class AiDriver {
     if (trouble > 0 && v > 15) this.gS = Math.max(0.8, this.gS - trouble * dt * 1.5)
     else this.gS = Math.min(1, this.gS + dt * 0.05)
     let vt = vCmd * this.gS
+    // suivi : vitesse à laquelle on peut encore s'arrêter derrière la voiture de devant (≈ 1,9 g en aspiration, marge 2,5 m)
+    if (leadG < 1e8 && !XP.NOFOLLOW) {
+      const free = leadG - 5.6 - 2.5 - v * 0.12
+      const dec = 13 + 0.2 * v                       // décélération sûre (m/s²) : l'appui aéro chute derrière une voiture
+      const vSafe = Math.sqrt(Math.max(0, leadV * leadV + 2 * dec * Math.max(0, free)))
+      vt = Math.min(vt, vSafe)
+      if (v > leadV + 0.5) { const need = (v * v - leadV * leadV) / (2 * Math.max(0.8, leadG - 5.6 - 1)); if (need > 6) this.hardB = Math.min(1, need / 32) }
+    }
     if (car.wheelsOut >= 3) vt = Math.min(vt, Math.max(14, Math.min(45, v - 3)))
     const err = vt - v
     let throttle = 0, brake = 0
@@ -94,6 +118,7 @@ export class AiDriver {
     else if (err > 0.3) throttle = Math.min(1, 0.55 + err * 0.5)
     else if (err < -1.2) brake = Math.min(1, -err * 0.16)
     else throttle = clamp(holdThrottle(v) + err * 0.2, 0, 1)
+    if (this.hardB > 0) { throttle = 0; brake = Math.max(brake, this.hardB); this.hardB = 0 }   // freinage d'urgence derrière une voiture
     // modulation pilote : pas de blocage et budget d'adhérence combiné en courbe
     const kF = Math.max(-fl.kappa, -fr.kappa)
     if (brake > 0 && kF > W11.tyre.kPeak * 0.85) this.bScale = Math.max(0.35, this.bScale - 0.01 * k240 * (kF / (W11.tyre.kPeak * 0.85)))
@@ -114,7 +139,7 @@ export class AiDriver {
     else {
       this.spinT = Math.abs(this.yaw) > 1.9 && v < 45 ? this.spinT + dt : Math.max(0, this.spinT - dt)
       this.stuckT = v < 1.5 && vCmd > 10 && r.err?.kind !== 'launch' ? this.stuckT + dt : Math.max(0, this.stuckT - dt)
-      if (this.spinT > 0.3) this.event = 'spin'
+      if (this.spinT > 0.3) { this.event = 'spin'; if (XP.CDBG) console.log('SPIN', r.code, 's', r.s.toFixed(0), 'v', v.toFixed(1), 'lead', leadG < 1e8 ? leadG.toFixed(1) : '-', 'k', L.k[i].toFixed(4), 'gS', this.gS.toFixed(2), 'wet', (car.env?.wetness ?? 0).toFixed(2), 'out', car.wheelsOut, 'dmg', car.damage.total.toFixed(2)) }
       else if (this.stuckT > 4) this.event = 'stuck'
     }
     return { throttle: fin(Math.max(0, throttle)), brake: fin(brake), steer: fin(steer), drs: !!(r.drs && sim.inZone(r.s)), noReverse: true }

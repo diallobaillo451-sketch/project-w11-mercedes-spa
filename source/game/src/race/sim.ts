@@ -800,7 +800,7 @@ export class RaceSim {
   /** voiture suivie en mode TV / spectateur : la physique complète (hybride) se recentre sur elle ; null = le joueur */
   focus: Racer | null = null
   /** nombre maximal d'IA en physique complète : 4 en jeu, davantage en mode TV */
-  hybridMax = 4
+  hybridMax = 19
   /** SAT activé par défaut pour l'essai; l'application accepte ?hull=0 pour le désactiver. */
   hullCollisions = true
   private hn = { nx: 0, nz: 0, pen: 0 }

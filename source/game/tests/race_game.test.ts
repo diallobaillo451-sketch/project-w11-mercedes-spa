@@ -39,7 +39,8 @@ async function run() {
   const F = g.startField({ kind: 'race', laps, player: process.env.P ?? 'ham', seed: 7, posts })
   F.onMsg = m => console.log(m.t.toFixed(1), m.text)
   F.ctrl.startFormation(); F.ctrl.skipFormation()
-  if (process.env.HYBRID === '1') F.hybridOn = true // physique complète pour les IA proches du joueur, comme en jeu
+  if (process.env.HYBRID === '1') F.hybridOn = true // physique complète pour les IA, comme en jeu
+  if (process.env.HMAX) F.hybridMax = +process.env.HMAX
   const p = F.player; let t0 = -1
   for (let k = 0; k < 240 * (SEC + 20); k++) {
     if (F.ctrl.placePlayerRequest) { F.ctrl.placePlayerRequest = false; const gp = F.gridPos(p.slot); g.car.placeAt(gp.s, gp.d, 0); g.snapshot(); F.syncPlayer(g.car); F.ctrl.jumpRef = { s: g.car.s, ok: F.ctrl.phase === 'lights' } }

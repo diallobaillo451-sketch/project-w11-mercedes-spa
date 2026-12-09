@@ -517,7 +517,7 @@ function frame(now: number) {
       const tv = ren.cams?.mode === 'tv' || !!game.spectate
       fview.tvBoost = tv
       game.field.focus = game.spectate === 'tv' ? game.field.leader() : game.spectate ? (fview.views.find(x => x.r.id === game.spectate)?.r ?? null) : null
-      game.field.hybridMax = tv && !adapt.lock30 && adapt.fx < 3 ? 6 : 4
+      game.field.hybridMax = adapt.lock30 || adapt.fx >= 3 ? 10 : 19   // physique complète pour tout le plateau ; 10 voitures si l'iPhone sature
     }
     if (game.spectate && game.spectate !== 'tv' && fview) {
       const step = Math.floor(game.spectateT / 8)
