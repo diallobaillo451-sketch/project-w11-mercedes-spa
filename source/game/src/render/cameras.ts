@@ -3,9 +3,11 @@
 import * as THREE from 'three'
 import type { TrackSurface } from '../track/surface.ts'
 
-export type CamMode = 'cockpit' | 'tcam' | 'nose' | 'wheel' | 'rear' | 'close' | 'chase' | 'tv' | 'free' | 'garage' | 'cine'
+export type CamMode = 'cockpit' | 'tcam' | 'nose' | 'wheel' | 'rear' | 'close' | 'chase' | 'tv' | 'free' | 'garage' | 'cine' | 'helmet' | 'heli' | 'trackside'
+/** caméras du replay (hub d'après-course) */
+export const REPLAY_CAMS: CamMode[] = ['tv', 'trackside', 'heli', 'helmet', 'chase', 'tcam']
 export const CAM_ORDER: CamMode[] = ['chase', 'close', 'tcam', 'cockpit', 'nose', 'wheel', 'rear', 'tv', 'free']
-export const CAM_LABEL: Record<CamMode, string> = { cockpit: 'Cockpit', tcam: 'T-cam', nose: 'Aileron avant', wheel: 'Roue avant', rear: 'Arrière bas', close: 'Poursuite proche', chase: 'Poursuite', tv: 'TV', free: 'Libre', garage: 'Garage', cine: 'Cinéma' }
+export const CAM_LABEL: Record<CamMode, string> = { cockpit: 'Cockpit', tcam: 'T-cam', nose: 'Aileron avant', wheel: 'Roue avant', rear: 'Arrière bas', close: 'Poursuite proche', chase: 'Poursuite', tv: 'TV', free: 'Libre', garage: 'Garage', cine: 'Cinéma', helmet: 'Caméra casque', heli: 'Hélicoptère', trackside: 'Bord de piste' }
 /** caméras embarquées fixées à la caisse (repère modèle de la W11 : avant = −Z, roues avant à z = −1,82, nez à −3,03, aileron arrière à +2,3) :
  *  point de montage, cible du regard (sinon lacet/tangage), champ de vue de base et gain avec la vitesse, secousses aérodynamiques */
 const MOUNT: Partial<Record<CamMode, { p: [number, number, number]; look?: [number, number, number]; yaw: number; pitch: number; fov: number; gain: number; buf: number }>> = {
@@ -32,13 +34,18 @@ export class CameraRig {
   lookBack = false; private lb = 0
   /** part lissée de la vue arrière (0 = vers l'avant, 1 = vers l'arrière) */
   get rear() { return this.lb }
+  /** plan en cours de l'intro TV (0 hélico, 1 travelling bas sur la grille, 2 descente derrière la voiture) ; −1 hors intro */
+  get cineShot() { const C = this.cine; return C && C.shot === 'tv' ? Math.min(2, Math.floor(C.t / (C.dur / 3))) : -1 }
+  private hy = 0
+  private tvSeg = -1
+  private heliP = new THREE.Vector3()
   /** 0..1 : intensité de la sensation de vitesse (lue par le post-traitement) */
   speedFx = 0
   /** cinématique en cours : 'intro' = survol de la grille qui descend derrière la voiture, 'finish' = orbite lente à l'arrivée (damier) */
-  private cine: { shot: 'intro' | 'finish'; t: number; dur: number; back: CamMode } | null = null
+  private cine: { shot: 'intro' | 'finish' | 'tv'; t: number; dur: number; back: CamMode } | null = null
   /** mode à restaurer, posé quand une cinématique se termine d'elle-même (lu et remis à null par main.ts) */
   cineEnded: CamMode | null = null
-  startCine(shot: 'intro' | 'finish', dur: number, back: CamMode) { this.setMode('cine'); this.cine = { shot, t: 0, dur, back } }
+  startCine(shot: 'intro' | 'finish' | 'tv', dur: number, back: CamMode) { this.setMode('cine'); this.cine = { shot, t: 0, dur, back } }
   constructor(aspect: number, far: number, track: TrackSurface) {
     this.cam = new THREE.PerspectiveCamera(60, aspect, 0.08, far)
     // caméras TV : tous les ~260 m, côté extérieur alterné, 3–6 m de haut, au-delà du mur
@@ -94,6 +101,18 @@ export class CameraRig {
         const C = this.cine; if (!C) { this.setMode('chase'); break }
         C.t += dt; const u = Math.min(1, C.t / C.dur), e = u * u * u * (u * (u * 6 - 15) + 10) // lissage « smootherstep »
         const yaw = Math.atan2(-fwd.x, -fwd.z), P = car.position
+        if (C.shot === 'tv') {
+          // intro TV en 3 plans (coupes franches, comme une réalisation) : hélicoptère large autour du circuit, travelling bas le
+          // long de la grille, puis la descente derrière la voiture (plan « intro » d'origine)
+          const seg = C.dur / 3, k = Math.min(2, Math.floor(C.t / seg)), v = (C.t - k * seg) / seg, w = v * v * (3 - 2 * v)
+          if (k !== this.tvSeg) { this.tvSeg = k; this.first = true }
+          if (k === 0) { const az = yaw + 0.9 + w * 0.9; this.tmp2.set(P.x + Math.sin(az) * 140, P.y + 75 - w * 15, P.z + Math.cos(az) * 140); this.look.set(P.x, P.y, P.z); fov = 34 - w * 8 }
+          else if (k === 1) { const sx = -fwd.z, sz = fwd.x, a = THREE.MathUtils.lerp(-40, 4, w); this.tmp2.set(P.x + fwd.x * a + sx * 3.2, P.y + 0.45, P.z + fwd.z * a + sz * 3.2); this.look.set(P.x + fwd.x * (a + 6), P.y + 0.5, P.z + fwd.z * (a + 6)); fov = 38 }
+          else { const az = yaw + THREE.MathUtils.lerp(2.6, 0, w), R = THREE.MathUtils.lerp(34, 7.8, w), H = THREE.MathUtils.lerp(26, 2.1, w); this.tmp2.set(P.x + Math.sin(az) * R, P.y + H, P.z + Math.cos(az) * R); this.look.set(P.x - Math.sin(yaw) * 6 * w, P.y + 0.7, P.z - Math.cos(yaw) * 6 * w); fov = THREE.MathUtils.lerp(44, 58, w) }
+          this.pos.copy(this.tmp2); c.position.copy(this.pos); c.lookAt(this.look)
+          if (C.t >= C.dur) { this.tvSeg = -1; this.cineEnded = C.back; this.setMode(C.back) }
+          break
+        }
         if (C.shot === 'intro') {
           // du ciel vers la voiture : on tourne de ~150° autour de la grille en descendant, puis on se cale en poursuite
           const az = yaw + THREE.MathUtils.lerp(2.6, 0, e), R = THREE.MathUtils.lerp(34, 7.8, e), H = THREE.MathUtils.lerp(26, 2.1, e)
@@ -149,6 +168,38 @@ export class CameraRig {
         this.look.lerp(car.position, this.first ? 1 : k)
         c.lookAt(this.look)
         fov = THREE.MathUtils.clamp(2 * Math.atan(9 / Math.max(1, Math.sqrt(bd))) * 57.3, 6, 55)
+        break
+      }
+      case 'helmet': {
+        // caméra casque : œil du pilote + mouvements de tête (regard qui anticipe le virage, ballottement sous les G, vibrations)
+        this.tmp2.copy(eye); this.tmp2.y += 0.05
+        this.pos.copy(this.tmp2).applyMatrix4(car.matrixWorld)
+        const sp = Math.min(1, speed / 90), a = 0.0012 + this.shake * 0.007 + sp * 0.0009
+        this.pos.x += Math.sin(t * 53) * a; this.pos.y += Math.sin(t * 41 + 1) * a
+        this.hy += (THREE.MathUtils.clamp(gLat * 0.025, -0.22, 0.22) - this.hy) * (this.first ? 1 : 1 - Math.exp(-dt * 3))
+        c.position.copy(this.pos); c.quaternion.copy(q)
+        c.rotateY(this.hy); c.rotateZ(THREE.MathUtils.clamp(-gLat * 0.02, -0.09, 0.09)); c.rotateX(THREE.MathUtils.clamp(gLong * 0.006, -0.05, 0.05) - 0.04)
+        fov = 66
+        break
+      }
+      case 'heli': {
+        // hélicoptère : suit de loin, en hauteur, derrière et à côté, longue focale
+        const yaw = Math.atan2(-fwd.x, -fwd.z)
+        this.tmp2.set(car.position.x + Math.sin(yaw + 0.7) * 70, car.position.y + 48, car.position.z + Math.cos(yaw + 0.7) * 70)
+        this.heliP.lerp(this.tmp2, this.first ? 1 : 1 - Math.exp(-dt * 0.8)); if (this.first) this.heliP.copy(this.tmp2)
+        c.position.copy(this.heliP)
+        this.look.lerp(car.position, this.first ? 1 : 1 - Math.exp(-dt * 6)); c.lookAt(this.look)
+        fov = 26
+        break
+      }
+      case 'trackside': {
+        // bord de piste au ras du sol : caméra la plus proche, 1 m de haut, panoramique et zoom ; on coupe vers la suivante
+        let best = 0, bd = Infinity
+        for (let i = 0; i < this.tvPoints.length; i++) { const d = this.tvPoints[i].distanceToSquared(car.position); if (d < bd) { bd = d; best = i } }
+        if (best !== this.tvIdx) { this.tvIdx = best; this.first = true }
+        c.position.copy(this.tvPoints[best]); c.position.y -= 3.4
+        this.look.lerp(car.position, this.first ? 1 : 1 - Math.exp(-dt * 12)); c.lookAt(this.look)
+        fov = THREE.MathUtils.clamp(2 * Math.atan(6 / Math.max(1, Math.sqrt(bd))) * 57.3, 5, 60)
         break
       }
       case 'garage': {
