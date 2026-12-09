@@ -125,19 +125,24 @@ export async function loadTreeKit(url: string, a2c: boolean, load: (u: string) =
   let impMat: THREE.MeshStandardMaterial | null = null
   try { const tex = await new THREE.TextureLoader().loadAsync(url.replace(/[^/]+$/, 'trees_imp.png')); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4
     const base = mat as THREE.MeshStandardMaterial, im = base.clone(); im.name = 'trees3d_imp'; im.map = tex; im.userData.tree = false; prepTreeMaterial(im, a2c); im.color.copy(base.color); impMat = im } catch { impMat = null }
+  ;(mat as THREE.MeshStandardMaterial).userData.w11_class = 'tree'; if (impMat) impMat.userData.w11_class = 'tree'   // nuit : carte de lumière des projecteurs
   const imp = names.map(n => impostorGeo(Math.max(0, IMP_ORDER.indexOf(n))))
   return { geos, names, mat, imp, impMat }
 }
 /** part d'épicéas selon la région (Ardennes / Eifel : forêt de résineux ; ailleurs : feuillus) */
 /** essences par région (parts) : Ardennes/Eifel/Styrie = épicéas ; Méditerranée = pins parasols ; parcs = feuillus ; désert/tropiques = palmiers.
- *  Yas et Marina Bay : aucun matériau d'arbre repéré dans les tuiles (nuit), cartes d'origine gardées. */
+ *  Yas / Marina : classe « tree » ; Shanghai : détourés repérés par leur texture. */
 export const TREE_MIX: Record<string, Record<string, number>> = {
   spa: { spruce: 1 }, nurburgring: { spruce: 0.97, broad: 0.03 }, redbull: { spruce: 0.7, broad: 0.3 },
   monza: { broad: 0.85, pine: 0.15 }, barcelona: { pine: 0.6, broad: 0.4 }, imola: { pine: 0.5, broad: 0.5 },
   silverstone: { broad: 1 }, hungaroring: { broad: 0.9, pine: 0.1 }, albertpark: { broad: 1 }, shanghai: { broad: 1 },
-  interlagos: { broad: 0.65, palm: 0.35 }, bahrain: { palm: 1 }, sepang: { palm: 0.5, broad: 0.5 } }
+  interlagos: { broad: 0.65, palm: 0.35 }, bahrain: { palm: 1 }, sepang: { palm: 0.5, broad: 0.5 },
+  yas: { palm: 1 }, marina: { palm: 0.7, broad: 0.3 } }
 /** matériau d'arbres « anonyme » (classe extras.w11_class = trees), hors Imola où la classe englobe aussi grillages et tribunes */
-export const isClassTree = (mt: THREE.Material, cid: string) => cid === 'imola' ? /^(it_pines|trees_new2)/.test(mt.name) : (mt.userData as { w11_class?: string }).w11_class === 'trees' && !/bush|hedge/i.test(mt.name)
+export const isClassTree = (mt: THREE.Material, cid: string) => {
+  if (cid === 'imola') return /^(it_pines|trees_new2)/.test(mt.name)
+  if (cid === 'shanghai') return /^advert_side_a_2[567]$/.test(mt.name)   // détourés d'arbres repérés par leur texture (feuillus photo, fond alpha)
+  const c = (mt.userData as { w11_class?: string }).w11_class; return (c === 'trees' || c === 'tree') && !/bush|hedge/i.test(mt.name) }
 /** remplace les arbres-cartes d'un maillage par des arbres 3D instanciés ; retourne le nombre d'arbres plantés */
 export const TREE3D_NEAR = 150   // m : arbres 3D en deçà, imposteurs au-delà — budget iPhone 13
 /** Lot d'arbres d'une tuile : UN InstancedMesh par essence pour le 3D proche et UN pour les imposteurs (au lieu d'un par

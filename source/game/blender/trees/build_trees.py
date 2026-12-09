@@ -53,7 +53,7 @@ def rnd_ball():
     while True:
         p = Vector((random.uniform(-1, 1), random.uniform(-1, 1), random.uniform(-1, 1)))
         if 0.25 < p.length <= 1: return p
-def broad(name, seed, n=46, rx=0.40, cz=0.64, rz=0.30, h0=0.42):
+def broad(name, seed, n=84, rx=0.40, cz=0.64, rz=0.30, h0=0.42):
     """feuillu (hêtre / chêne / platane) : tronc, 4 charpentières, touffes de feuilles sur la coque de la couronne"""
     random.seed(seed); bm = bmesh.new(); uvl = bm.loops.layers.uv.new()
     trunk(bm, uvl, h0 + 0.08, 0.035, 0.022, sides=5)
@@ -62,8 +62,8 @@ def broad(name, seed, n=46, rx=0.40, cz=0.64, rz=0.30, h0=0.42):
         a = k * 1.57 + random.uniform(-0.4, 0.4); t = Vector((math.cos(a) * rx * 0.55, math.sin(a) * rx * 0.55, cz + random.uniform(-0.05, 0.1)))
         limb(bm, uvl, Vector((0, 0, h0)), t, 0.016); tops.append(t)
     for i in range(n):
-        p = rnd_ball(); p = p / p.length * (0.6 + 0.4 * p.length)           # surtout près de la coque : silhouette découpée
-        c = Vector((p.x * rx, p.y * rx, cz + p.z * rz)); s = random.uniform(0.15, 0.22)
+        p = rnd_ball(); p = p / p.length * (0.72 + 0.28 * p.length)           # surtout près de la coque : silhouette découpée
+        c = Vector((p.x * rx, p.y * rx, cz + p.z * rz)); s = random.uniform(0.10, 0.155)
         out = Vector((p.x, p.y, p.z * 0.6)).normalized()
         yaw = math.atan2(out.y, out.x) + math.pi / 2 + random.uniform(-0.5, 0.5)
         rot = Matrix.Rotation(yaw, 3, 'Z') @ Matrix.Rotation(random.uniform(-0.6, 0.6), 3, 'X')
@@ -113,7 +113,7 @@ def finish(bm, name):
     me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
     me.materials.append(mat); ob = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(ob)
     return ob
-obs = [spruce('spruce_a', 1), spruce('spruce_b', 2, tiers=12, per=8, rmax=0.30), broad('broad_a', 3), broad('broad_b', 4, n=40, rx=0.34, cz=0.68, rz=0.26, h0=0.46),
+obs = [spruce('spruce_a', 1), spruce('spruce_b', 2, tiers=12, per=8, rmax=0.30), broad('broad_a', 3), broad('broad_b', 4, n=72, rx=0.34, cz=0.68, rz=0.26, h0=0.46),
        umbrella_pine('pine_a', 5), umbrella_pine('pine_b', 6, n=30), palm('palm_a', 7), palm('palm_b', 8, fronds=10, h=0.86)]
 for i, ob in enumerate(obs): ob.location.x = i * 1.2   # rendu d'aperçu ; remis à 0 avant export
 tris = {ob.name: sum(len(p.vertices) - 2 for p in ob.data.polygons) for ob in obs}
