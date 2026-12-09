@@ -52,6 +52,8 @@ export interface Racer {
   pen: number; dtPend: number; sgPend: number; penServed: number; warnings: number; bw: boolean; gridPen: number
   gap: number; int: number; pos: number; finished: boolean; finishT: number; blueT: number; slot: number
   runs: number[]; runIdx: number; pushLeft: number
+  /** moteur (audio) : régime réel et accélérateur, écrits par la physique complète ou estimés par aiEngineState() */
+  rpm?: number; thr?: number; gear?: number
   wx: number; wy: number; wz: number; hx: number; hz: number; nx: number; ny: number; nz: number; steer: number; spin: number
   /** angle réel des roues avant en radians (+ = droite), défini par la physique hybride */
   steerRad?: number

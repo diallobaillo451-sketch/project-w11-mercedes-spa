@@ -29,6 +29,7 @@ import { Menu } from './ui/menu.ts'
 import { Garage, showResults } from './ui/garage.ts'
 import { driverById, carOfTeam, TEAMS } from './data/drivers.ts'
 import { applyCarPhysics, CARS2020, isGT } from './physics/cars2020.ts'
+import { aiEngineState } from './race/aiEngineState.ts'
 import { Weekend, WK_LABEL, WK_SHORT, WK_ORDER, newTelemetry, sampleTelemetry, sessionKind, sessionMinutes, type SessionResult, type Telemetry, type WkSessionId, type WeekendPlan } from './core/weekend.ts'
 import { fmtClock } from './ui/kit.ts'
 import { FieldView } from './render/fieldView.ts'
@@ -496,9 +497,11 @@ function frame(now: number) {
   audio.update(aFrame, dt)
   if (audio.crowd && screen === 'drive') crowdTick(inside, dt)
   if (game.field && screen === 'drive') {
-    const near = game.field.cars.filter(r => game.field!.near.has(r.i) && !r.player).slice(0, 3).map(r => ({
-      pu: CARS2020[r.car]?.pu ?? 'mercedes', rpm: 4200 + r.v * 68, x: r.wx, y: r.wy + 0.4, z: r.wz, throttle: Math.min(1, r.v / 70),
-    }))
+    // moteurs des IA : les plus proches de la caméra (pas du joueur), régime réel ou boîte émulée, PU de LEUR équipe
+    const cx = cam.position.x, cz = cam.position.z, F = game.field
+    const near = F.cars.filter(r => !r.player && F.onTrack(r) && r.mode !== 'garage' && r.mode !== 'dnf')
+      .map(r => ({ r, d: (r.wx - cx) ** 2 + (r.wz - cz) ** 2 })).filter(o => o.d < 400 * 400).sort((a, b) => a.d - b.d).slice(0, 6)
+      .map(({ r }) => { const e = aiEngineState(r, dt, F.near.has(r.i) && !!r.q); return { id: r.id, pu: CARS2020[r.car]?.pu ?? 'mercedes', rpm: e.rpm, x: r.wx, y: r.wy + 0.4, z: r.wz, throttle: e.thr } })
     void audio.updateNearby(near, [cam.position.x, cam.position.y, cam.position.z])
     const note = engineer?.tick(game.field, dt)
     if (game.field.ctrl.red && !radioRedFlagActive) {

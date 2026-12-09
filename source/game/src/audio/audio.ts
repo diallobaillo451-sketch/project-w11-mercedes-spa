@@ -12,6 +12,7 @@
  *    gravier (crépitement granulaire + cailloux sur la coque), frottement du plancher, chocs (sourd + métal + débris),
  *    passage de rapport, vent. Déverrouillage iOS au premier geste, reprise auto après interruption (appel, Siri). */
 import { GtEngine } from './gtEngine.ts'
+import { AiEngines, type AiEngineCar } from './aiEngines.ts'
 interface Sample { id: string; load: 'on' | 'off'; rpm_measured: number; file: string }
 interface Loop { rpm: number; src: AudioBufferSourceNode; g: GainNode }
 export type AudioCam = 'cockpit' | 'tcam' | 'nose' | 'wheel' | 'rear' | 'close' | 'chase' | 'tv' | 'free' | 'cine'
@@ -122,6 +123,7 @@ export class AudioEngine {
     }
     this.air = ctx.createBiquadFilter(); this.air.type = 'lowpass'; this.air.frequency.value = 16000; this.air.Q.value = 0.4
     const bus = ctx.createGain(); this.air.connect(bus); bus.connect(this.master); bus.connect(conv)
+    { const send = ctx.createGain(); send.gain.value = 0.6; send.connect(conv); this.aiEng = new AiEngines(ctx, bus, send) }   // moteurs des IA : leur propre spatialisation, même réverbération
     this.engP = mkPanner(); this.engP.connect(this.air)
     this.wheelP = mkPanner(); this.wheelP.connect(this.air)
     this.engLP = ctx.createBiquadFilter(); this.engLP.type = 'lowpass'; this.engLP.frequency.value = 9000; this.engLP.Q.value = 0.5
@@ -203,41 +205,14 @@ export class AudioEngine {
     if (!this.ctx || !this.ready) return
     await this.loadBank(base)
   }
-  private aiNodes: { src: AudioBufferSourceNode; g: GainNode; buf: AudioBuffer }[] = []
-  private aiBuf = new Map<string, AudioBuffer>()
-  /** 3–4 moteurs proches : une couche, le bank de LEUR unité, Doppler par le taux de lecture. */
-  async updateNearby(cars: { pu: string; rpm: number; x: number; y: number; z: number; throttle: number }[], cam: [number, number, number]) {
-    if (!this.ready || !this.ctx) return
-    const ctx = this.ctx
-    while (this.aiNodes.length < 3) {
-      const src = ctx.createBufferSource(); const g = ctx.createGain(); g.gain.value = 0
-      src.connect(g); g.connect(this.air); src.loop = true; src.start()
-      this.aiNodes.push({ src, g, buf: ctx.createBuffer(1, 1, ctx.sampleRate) })
-    }
-    const used = cars.slice(0, 3)
-    for (let i = 0; i < this.aiNodes.length; i++) {
-      const n = this.aiNodes[i], c = used[i]
-      if (!c) { n.g.gain.setTargetAtTime(0, ctx.currentTime, 0.05); continue }
-      let buf = c.pu === this.pu ? this.ref : this.aiBuf.get(c.pu)
-      if (!buf && c.pu !== this.pu && !this.aiBuf.has(c.pu)) {
-        this.aiBuf.set(c.pu, n.buf)
-        const base = `./audio/engine/${c.pu}/`
-        void fetch(base + 'engine-map.json').then(r => r.ok ? r.json() : null).then(async (map: { samples: Sample[] } | null) => {
-          const s = map?.samples?.find(x => x.load === 'on' && x.rpm_measured > 9000) ?? map?.samples?.find(x => x.load === 'on')
-          if (!s) return
-          const ab = await (await fetch(base + s.file)).arrayBuffer()
-          const b = await ctx.decodeAudioData(ab.slice(0))
-          this.aiBuf.set(c.pu, b)
-        }).catch(() => {})
-      }
-      buf = c.pu === this.pu ? this.ref : this.aiBuf.get(c.pu)
-      if (!buf || buf.length < 10) { n.g.gain.setTargetAtTime(0, ctx.currentTime, 0.05); continue }
-      if (n.buf !== buf) { try { n.src.stop() } catch { /* */ } n.src.disconnect(); const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(n.g); src.start(); n.src = src; n.buf = buf }
-      const dx = c.x - cam[0], dy = c.y - cam[1], dz = c.z - cam[2]
-      const dist = Math.hypot(dx, dy, dz)
-      n.g.gain.setTargetAtTime(Math.min(0.35, 8 / Math.max(6, dist)) * (0.35 + 0.65 * c.throttle), ctx.currentTime, 0.08)
-      n.src.playbackRate.setTargetAtTime(Math.max(0.5, Math.min(1.6, c.rpm / (n.buf === this.ref ? 10500 : 10000))), ctx.currentTime, 0.05)
-    }
+  /** moteurs des IA (aiEngines.ts) : banques multi-régimes de LEUR unité de puissance, régime réel, stéréo, Doppler */
+  aiEng: AiEngines | null = null
+  private aiT = -1
+  /** cars : voitures triées de la plus proche à la plus lointaine de la caméra (au plus VOICES jouées) */
+  async updateNearby(cars: AiEngineCar[], cam: [number, number, number]) {
+    if (!this.ready || !this.ctx || !this.aiEng) return
+    const t = this.ctx.currentTime, dt = this.aiT < 0 ? 1 / 60 : Math.max(1 / 240, Math.min(0.1, t - this.aiT)); this.aiT = t
+    this.aiEng.update(this.wantSim ? [] : cars, cam, dt)
   }
   setVolume(v: number) { this.volume = v; if (this.master && this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : v, this.ctx.currentTime, 0.05) }
   setMuted(m: boolean) { this.muted = m; this.setVolume(this.volume) }
