@@ -7,7 +7,7 @@ import type { CamMode } from '../render/cameras.ts'
 import { defaultProfile, type Profile } from './menu.ts'
 export interface Settings {
   setup: Setup; ersMode: ErsMode; input: InputSettings; quality: QualityName; adaptive: boolean
-  volume: number; muted: boolean; music: boolean; musicVol: number; weather: 'dry' | 'damp' | 'wet' | 'rain'; blanketF: number; blanketR: number; damage: 'off' | 'visual' | 'real'; mirrors: 'off' | 'low' | 'high'; radio: boolean; radioVol: number; camera: CamMode; perf: boolean; autoDrs: boolean; haptics: boolean
+  volume: number; muted: boolean; music: boolean; musicVol: number; weather: 'dry' | 'damp' | 'wet' | 'rain' | 'deluge'; blanketF: number; blanketR: number; damage: 'off' | 'visual' | 'real'; mirrors: 'off' | 'low' | 'high'; radio: boolean; radioVol: number; camera: CamMode; perf: boolean; autoDrs: boolean; haptics: boolean
   /** lot 7 : choix du menu (pilote, circuit, voiture, mode, tours, durées du week-end) */
   profile: Profile
 }

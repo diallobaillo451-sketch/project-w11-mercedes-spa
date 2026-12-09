@@ -94,7 +94,7 @@ export class Garage {
       ctl('Diff. entrée', st(Math.round(D.diffOff * 10), { min: 0, max: 10, step: 1 }, v => String(v), v => { D.diffOff = v / 10 })),
       ctl('Diff. sortie', st(Math.round(D.diffOn * 10), { min: 0, max: 10, step: 1 }, v => String(v), v => { D.diffOn = v / 10 })),
       ctl('Répartition', st(+(D.brakeBias * 100).toFixed(1), { min: 50, max: 65, step: 0.5 }, v => v.toFixed(1).replace('.', ',') + ' %', v => { D.brakeBias = v / 100 }))))
-    const wet = this.G.weather === 'rain' || this.G.weather === 'wet'
+    const wet = this.G.weather === 'rain' || this.G.weather === 'wet' || this.G.weather === 'deluge'
     B.append(header('Pneus · Pirelli Spa 2020 (C2 · C3 · C4)'), group(
       ctlCol('Composé', seg<Compound>([['C2', 'Dur'], ['C3', 'Medium'], ['C4', 'Tendre'], ['I', 'Inter'], ['W', 'Pluie']], D.compound, v => { D.compound = v; up() }), wet ? 'piste mouillée' : 'piste sèche'),
       ctl('Pression AV', st(D.pressF, { min: 0, max: 3, step: 0.5 }, v => '+' + v.toFixed(1).replace('.', ',') + ' psi', v => { D.pressF = v }), '24,5 min.'),

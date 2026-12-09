@@ -92,10 +92,10 @@ export class RainStreaks {
   }
   update(cam: THREE.Vector3, t: number, rate: number, wind: number[], carV: number[]) {
     this.mesh.visible = rate > 0.2; if (!this.mesh.visible) return
-    const n = Math.min(this.n, Math.round(this.n * Math.min(1, rate / 9))), fall = 9, P = this.p
-    ;(this.mesh.material as THREE.LineBasicMaterial).opacity = 0.24 + 0.2 * Math.min(1, rate / 9) // averse : plus dense et visible
+    const n = Math.min(this.n, Math.round(this.n * Math.min(1, rate / 14))), fall = 9, P = this.p   // forte pluie (9 mm/h) ≈ 2/3, déluge = tout
+    ;(this.mesh.material as THREE.LineBasicMaterial).opacity = 0.1 + 0.14 * Math.min(1, rate / 14) // à la télé la pluie se voit peu en traits : surtout en brume et en gerbes
     // traits étirés par la vitesse relative (pluie + vent − voiture), longueur = 1/30 s
-    const vx = wind[0] - carV[0], vy = -fall, vz = wind[2] - carV[2], k = Math.min(1 / 24, 1.2 / Math.max(1, Math.hypot(vx, vy, vz))) // longueur ≤ 1,2 m
+    const vx = wind[0] - carV[0], vy = -fall, vz = wind[2] - carV[2], k = Math.min(1 / 30, 0.7 / Math.max(1, Math.hypot(vx, vy, vz))) // longueur ≤ 0,7 m (pose 1/30 s)
     for (let i = 0; i < this.n; i++) {
       const o = i * 6
       if (i >= n) { P[o] = P[o + 3] = 0; P[o + 1] = P[o + 4] = -9999; P[o + 2] = P[o + 5] = 0; continue }
@@ -107,27 +107,52 @@ export class RainStreaks {
   }
 }
 
-/** gouttes sur la caméra cockpit (calque 2D au-dessus du rendu, 15 Hz) : apparaissent avec la pluie, chassées par la vitesse */
+/** gouttes sur l'objectif des caméras embarquées (cockpit, T-cam, nez) : calque 2D au-dessus du rendu, 15 Hz.
+ *  Comme à la télé : perles qui se posent avec la pluie, assombries sur le bord et éclairées en haut (effet de lentille),
+ *  puis chassées par l'air au-delà de ~110 km/h en filets qui filent vers le haut et l'extérieur en laissant une traînée.
+ *  `k` : taille / densité relative selon la caméra (T-cam plus petite). */
 export class LensDrops {
-  cv = document.createElement('canvas'); private g: CanvasRenderingContext2D; private d: { x: number; y: number; r: number; vy: number; life: number }[] = []; private acc = 0
+  cv = document.createElement('canvas'); private g: CanvasRenderingContext2D
+  private d: { x: number; y: number; r: number; vx: number; vy: number; life: number; tx: number; ty: number }[] = []; private acc = 0
   constructor() { this.cv.className = 'lensdrops'; this.g = this.cv.getContext('2d')!; document.body.appendChild(this.cv) }
-  update(dt: number, on: boolean, rate: number, speed: number) {
-    this.acc += dt; if (this.acc < 1 / 15) return; const h = this.acc; this.acc = 0
+  /** nombre de gouttes affichées (diagnostic / tests) */
+  get count() { return this.d.length }
+  update(dt: number, on: boolean, rate: number, speed: number, k = 1) {
+    this.acc += dt; if (this.acc < 1 / 15) return; const h = Math.min(0.2, this.acc); this.acc = 0
     if (!on || (rate < 0.2 && !this.d.length)) { if (this.cv.style.display !== 'none') { this.cv.style.display = 'none'; this.d = [] } return }
     this.cv.style.display = ''
     const W = Math.round(innerWidth / 1.5), H = Math.round(innerHeight / 1.5); if (this.cv.width !== W) { this.cv.width = W; this.cv.height = H }
     const g = this.g; g.clearRect(0, 0, W, H)
-    const spawn = rate * h * 2.2 * (1 + Math.min(2, speed / 40))
-    for (let i = 0; i < spawn; i++) if (this.d.length < 90 && Math.random() < spawn - i) this.d.push({ x: Math.random() * W, y: Math.random() * H * 0.85, r: 1.5 + Math.random() * 4.5, vy: 0, life: 1 })
-    for (const p of this.d) {
-      // l'air chasse les gouttes vers le haut et l'extérieur au-delà de ~120 km/h
-      const a = Math.max(0, speed - 30) * 0.9
-      p.vy -= a * h * (p.r / 4); p.y += p.vy * h; p.x += (p.x - W / 2) / W * a * h * 0.6; p.life -= h * (0.12 + speed / 400)
-      const gr = g.createRadialGradient(p.x - p.r * 0.3, p.y - p.r * 0.35, p.r * 0.1, p.x, p.y, p.r)
-      gr.addColorStop(0, `rgba(255,255,255,${0.55 * p.life})`); gr.addColorStop(0.6, `rgba(190,205,215,${0.18 * p.life})`); gr.addColorStop(1, `rgba(20,25,30,${0.35 * p.life})`)
-      g.fillStyle = gr; g.beginPath(); g.ellipse(p.x, p.y, p.r, p.r * (1 + Math.min(2, -p.vy / 200)), 0, 0, Math.PI * 2); g.fill()
+    const air = Math.max(0, speed - 30)          // m/s au-delà de ~110 km/h : l'air chasse les gouttes
+    const spawn = Math.min(rate, 25) * h * 1.8 * k * (1 + Math.min(1.5, speed / 50))
+    const cap = Math.round(110 * k)
+    for (let i = 0; i < spawn; i++) if (this.d.length < cap && Math.random() < spawn - i) {
+      const x = Math.random() * W, y = Math.random() * H * 0.9
+      this.d.push({ x, y, r: (1.2 + Math.random() * Math.random() * 6) * k * (H / 600), vx: 0, vy: 0, life: 1, tx: x, ty: y })
     }
-    this.d = this.d.filter(p => p.life > 0 && p.y > -10 && p.x > -10 && p.x < W + 10)
+    for (const p of this.d) {
+      // les grosses gouttes partent en premier ; les petites perles restent collées plus longtemps
+      const grip = p.r < 2 ? 0.35 : 1
+      const a = air * 1.1 * grip
+      p.vy -= a * h * (p.r / 3); p.vx += (p.x - W / 2) / W * a * h * 1.4
+      p.vy *= 0.92; p.vx *= 0.92
+      p.tx += (p.x - p.tx) * Math.min(1, h * 3); p.ty += (p.y - p.ty) * Math.min(1, h * 3)
+      p.x += p.vx * h; p.y += p.vy * h
+      p.life -= h * (0.07 + speed / 600 + (rate < 0.2 ? 0.25 : 0))
+      const al = Math.max(0, Math.min(1, p.life * 1.6))
+      const mv = Math.hypot(p.x - p.tx, p.y - p.ty)
+      if (mv > p.r * 1.5) {   // filet d'eau : traînée fine derrière la goutte qui file
+        g.strokeStyle = `rgba(200,212,222,${0.16 * al})`; g.lineWidth = Math.max(1, p.r * 0.7); g.lineCap = 'round'
+        g.beginPath(); g.moveTo(p.tx, p.ty); g.lineTo(p.x, p.y); g.stroke()
+      }
+      const ry = p.r * (1 + Math.min(1.5, mv / Math.max(2, p.r * 6)))
+      // lentille : bord sombre (l'objectif voit le fond retourné et assombri), reflet clair en haut, cœur transparent
+      const gr = g.createRadialGradient(p.x - p.r * 0.25, p.y - ry * 0.35, p.r * 0.08, p.x, p.y, Math.max(p.r, ry))
+      gr.addColorStop(0, `rgba(255,255,255,${0.6 * al})`); gr.addColorStop(0.25, `rgba(220,230,238,${0.14 * al})`)
+      gr.addColorStop(0.75, `rgba(120,130,140,${0.10 * al})`); gr.addColorStop(1, `rgba(15,18,22,${0.42 * al})`)
+      g.fillStyle = gr; g.beginPath(); g.ellipse(p.x, p.y, p.r, ry, 0, 0, Math.PI * 2); g.fill()
+    }
+    this.d = this.d.filter(p => p.life > 0 && p.y > -20 && p.x > -20 && p.x < W + 20)
   }
 }
 

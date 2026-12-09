@@ -16,16 +16,16 @@ const REAR = 2.45
 const LED_H = 0.32
 const AXLE = 1.8
 const DRAG = 1.5, GRAV = 0.55, GROW = 2.6
-const GLOW_REACH = 0.8 // 1/m : la brume n'est rouge que tout près du feu
+const GLOW_REACH = 1.5 // 1/m : la brume n'est rouge que tout près du feu (≈ 1 m)
 const NEAR = 45, FAR = 140
 const RATE = 260
 
 const mistVS = (glow: boolean) => /* glsl */`
 attribute float aLife; attribute float aSize; attribute float aAlpha; attribute float aLit;
-varying float vLife; varying float vAlpha; varying float vLit; varying float vFade;
+varying float vLife; varying float vAlpha; varying float vLit; varying float vFade; varying float vSeed;
 uniform float uScale;
 void main() {
-  vLife = aLife; vAlpha = aAlpha; vLit = aLit;
+  vLife = aLife; vAlpha = aAlpha; vLit = aLit; vSeed = fract(aSize * 13.37 + position.x * 0.071);
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   float dist = max(0.1, -mv.z);
   vFade = smoothstep(0.6, 3.5, dist); // pas de voile blanc collé à la caméra
@@ -34,19 +34,25 @@ void main() {
   gl_Position = projectionMatrix * mv;
 }`
 const mistFS = /* glsl */`
-varying float vLife; varying float vAlpha; varying float vLit; varying float vFade;
+varying float vLife; varying float vAlpha; varying float vLit; varying float vFade; varying float vSeed;
 uniform vec3 uTint;
+float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
 void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0; float r = dot(p, p); if (r > 1.0) discard;
-  float soft = (1.0 - r) * (1.0 - r);
-  gl_FragColor = vec4(uTint, soft * clamp(vLife * 1.5, 0.0, 1.0) * vAlpha * vFade);
+  // bouffée d'embrun : bord doux déchiqueté par un bruit propre à chaque goutte (pas de disque parfait), cœur un peu plus clair en haut (ciel)
+  vec2 q = p * 2.2 + vSeed * 17.0;
+  float n = n2(q) * 0.65 + n2(q * 2.3 + 5.1) * 0.35;
+  float soft = clamp((1.0 - r) * (0.55 + 0.9 * n) - 0.15, 0.0, 1.0);
+  vec3 c = uTint * (0.92 + 0.14 * (0.5 - p.y * 0.5));
+  gl_FragColor = vec4(c, soft * soft * clamp(vLife * 1.4, 0.0, 1.0) * vAlpha * vFade);
 }`
 const glowFS = /* glsl */`
-varying float vLife; varying float vAlpha; varying float vLit; varying float vFade;
+varying float vLife; varying float vAlpha; varying float vLit; varying float vFade; varying float vSeed;
 void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0; float r = dot(p, p); if (r > 1.0) discard;
   float soft = (1.0 - r) * (1.0 - r);
-  float a = soft * clamp(vLife * 1.6, 0.0, 1.0) * vLit * vFade * 0.3;
+  float a = soft * clamp(vLife * 1.6, 0.0, 1.0) * vLit * vFade * 0.14;   // lueur seulement dans l'embrun tout près du feu (pas de nuage rose)
   gl_FragColor = vec4(vec3(1.0, 0.07, 0.04) * 1.6, a);
 }`
 const ledVS = /* glsl */`
@@ -147,15 +153,27 @@ export class CarSpray {
   private emit(id: number, x: number, y: number, z: number, fx: number, fz: number, rx: number, rz: number, sp: number, amount: number, dt: number) {
     const i = this.next; this.next = (this.next + 1) % this.n
     const R = Math.random
-    let back: number, lat: number, h: number, up: number, spread: number
-    if (R() < 0.6) { back = AXLE + 0.1 + R() * 0.35; lat = (R() < 0.5 ? -1 : 1) * (0.78 + R() * 0.1); h = 0.1 + R() * 0.35; up = 1.6 + R() * 3.2; spread = 3.0 } // roues arrière
-    else { back = 2.1 + R() * 0.4; lat = (R() - 0.5) * 0.9; h = 0.15 + R() * 0.35; up = 0.6 + R() * 2.6; spread = 1.8 } // sortie du diffuseur
+    let back: number, lat: number, h: number, up: number, spread: number, dec: number, sz: number, al: number, carry = 0.5 + R() * 0.22, side = 0
+    const t = R(), am = Math.min(1, amount)
+    if (id === SPRAY_PLAYER && t < 0.14) {          // roues avant du joueur : gerbe latérale vue du cockpit / de la T-cam
+      back = -AXLE + 0.1 - R() * 0.3; lat = (R() < 0.5 ? -1 : 1) * (0.85 + R() * 0.1); h = 0.15 + R() * 0.25; up = 1.0 + R() * 1.8; spread = 1.2
+      dec = 1.1 + R() * 0.4; sz = 0.35 + R() * 0.35; al = 0.10 + 0.12 * am; carry = 0.35 + R() * 0.2; side = 2 + R() * 2.5
+    } else if (t < 0.55) {                           // « rooster tail » des roues arrière : jet dense qui monte à 3–5 m
+      back = AXLE + 0.1 + R() * 0.35; lat = (R() < 0.5 ? -1 : 1) * (0.78 + R() * 0.1); h = 0.1 + R() * 0.35; up = 2.2 + R() * 3.4; spread = 2.4
+      dec = 0.75 + R() * 0.2; sz = 0.55 + R() * 0.45; al = 0.14 + 0.16 * am
+    } else if (t < 0.78) {                           // panache du diffuseur, au centre
+      back = 2.1 + R() * 0.4; lat = (R() - 0.5) * 0.9; h = 0.2 + R() * 0.4; up = 0.8 + R() * 2.2; spread = 1.8
+      dec = 0.6 + R() * 0.15; sz = 0.9 + R() * 0.6; al = 0.10 + 0.12 * am
+    } else {                                         // rideau qui reste en suspension et bouche la vue des suivants
+      back = 2.4 + R() * 1.5; lat = (R() - 0.5) * 2.6; h = 0.6 + R() * 1.2; up = 0.2 + R() * 0.9; spread = 1.4
+      dec = 0.32 + R() * 0.12; sz = 1.6 + R() * 1.0; al = 0.05 + 0.07 * am; carry = 0.45 + R() * 0.15
+    }
     const u = R() * dt * sp // la voiture était un peu plus en arrière dans l'image : répartit les gouttes le long de la trajectoire
-    const k = 0.5 + R() * 0.22, i3 = i * 3
+    const k = carry, i3 = i * 3, sl = lat < 0 ? -1 : 1
     this.pos[i3] = x - fx * (back + u) + rx * lat; this.pos[i3 + 1] = y + h; this.pos[i3 + 2] = z - fz * (back + u) + rz * lat
-    this.vel[i3] = fx * sp * k + (R() - 0.5) * spread + rx * lat * 0.8; this.vel[i3 + 1] = up; this.vel[i3 + 2] = fz * sp * k + (R() - 0.5) * spread + rz * lat * 0.8
-    this.life[i] = 0.75 + R() * 0.25; this.dec[i] = 0.5 + R() * 0.18
-    this.size[i] = 0.8 + R() * 0.7; this.alpha[i] = 0.08 + 0.1 * Math.min(1, amount)
+    this.vel[i3] = fx * sp * k + (R() - 0.5) * spread + rx * (lat * 0.8 + sl * side); this.vel[i3 + 1] = up; this.vel[i3 + 2] = fz * sp * k + (R() - 0.5) * spread + rz * (lat * 0.8 + sl * side)
+    this.life[i] = 0.85 + R() * 0.15; this.dec[i] = dec
+    this.size[i] = sz; this.alpha[i] = al
     this.lit[i] = 0; this.own[i] = id
   }
 
@@ -163,7 +181,7 @@ export class CarSpray {
     dt = Math.max(0, Math.min(dt, 0.05))
     const rain = w.rainRate, wetK = Math.min(1, Math.max(w.wetness / 0.35, rain > 0 ? 0.55 + rain / 20 : 0))
     const lightsOn = rain > 0.2 || w.wetness > 0.2 // FIA : feu de pluie allumé quand la séance est déclarée mouillée
-    this.mistColor().setRGB(0.74 * brightness, 0.77 * brightness, 0.8 * brightness)
+    this.mistColor().setRGB(0.8 * brightness, 0.82 * brightness, 0.85 * brightness)   // embrun éclairé par un ciel couvert : gris clair
     this.lightI.fill(0); this.poolI.fill(0); this.litK.fill(0); this.lightsOn = 0
     const e = this.em, wetPool = wetK * wetK
     for (let kk = 0; kk < this.ne; kk++) {
@@ -205,7 +223,7 @@ export class CarSpray {
       vel[i3 + 1] -= g
       vel[i3] *= k; vel[i3 + 1] *= k; vel[i3 + 2] *= k
       pos[i3] += vel[i3] * dt + wdx; pos[i3 + 1] += vel[i3 + 1] * dt; pos[i3 + 2] += vel[i3 + 2] * dt + wdz
-      size[i] += grow
+      size[i] += grow * (0.55 + 0.35 * size[i])   // les grosses bouffées s'étalent plus vite
       const o = own[i], lk = o >= 0 ? this.litK[o] : 0
       if (lk > 0) {
         const dx = pos[i3] - this.lightPos[o * 3], dy = pos[i3 + 1] - this.lightPos[o * 3 + 1], dz = pos[i3 + 2] - this.lightPos[o * 3 + 2]

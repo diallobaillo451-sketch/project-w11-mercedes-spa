@@ -580,7 +580,7 @@ export class Renderer {
       this.refreshSkyEnv(co)
     }
     const fog = this.scene.fog as THREE.FogExp2 | null
-    if (fog) { fog.density = B.fog * (1 + 2 * co * co + 2.5 * Math.min(1, e.rainRate / 9)); fog.color.copy(B.fogC).lerp(new THREE.Color(0.36, 0.38, 0.41), co) }
+    if (fog) { fog.density = B.fog * (1 + 2 * co * co + 2.5 * Math.min(1, e.rainRate / 9) + 3.5 * Math.min(1, Math.max(0, e.rainRate - 9) / 16)); fog.color.copy(B.fogC).lerp(new THREE.Color(0.36, 0.38, 0.41), co) }   // déluge : rideau de pluie, on voit à peine le virage suivant
     this.sun.intensity = B.sun * (1 - 0.9 * co); this.scene.environmentIntensity = B.env * (1 - 0.5 * co); this.hemi.intensity = B.hemi * (1 + 1.1 * co)
     treeUniforms.uFill.value = 0.1 * this.scene.environmentIntensity
     const wetT = Math.min(1, Math.max(e.wetness / 0.35, e.rainRate > 0 ? 0.55 + e.rainRate / 20 : 0))
@@ -605,7 +605,7 @@ export class Renderer {
       this.skid.add(i, [w.px, w.py, w.pz], w.front ? W11.tyreWidthF : W11.tyreWidthR, k, off ? (w.type === 5 ? 1 : 2) : 0)
     }
     this.rain.update(this.cams.cam.position, performance.now() / 1000, e.rainRate, e.wind, c.vel)
-    this.drops.update(dt, this.cams.mode === 'cockpit' && !game.paused, e.rainRate, c.speed)
+    this.drops.update(dt, (this.cams.mode === 'cockpit' || this.cams.mode === 'tcam' || this.cams.mode === 'nose') && !game.paused, e.rainRate, c.speed, this.cams.mode === 'cockpit' ? 1 : 0.7)   // caméras embarquées : gouttes sur l'objectif
     // débris : apparition → étincelles + fumée ; roue arrachée → la coque racle
     if (game.debris.length > X.nDeb) { for (const d of game.debris.slice(X.nDeb)) { this.fx.spark(d.pos, c.vel, 2.5); this.fx.burst(d.pos, c.vel, 6) } }
     X.nDeb = game.debris.length

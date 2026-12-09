@@ -77,6 +77,17 @@ export class RaceControl {
     this.msg('DRAPEAU ROUGE — ' + why + (this.sim.kind === 'race' ? ' · toutes les voitures dans la voie des stands, écarts figés' : ' · séance suspendue'), 'rc')
     for (const r of this.sim.cars) if (!r.player && !r.out && r.mode !== 'garage') { r.wantPit = 'drapeau rouge'; if (this.sim.kind !== 'race') r.mode = r.mode === 'pit' ? r.mode : 'in' }
   }
+  /** pluie torrentielle (FIA : visibilité et aquaplaning) : safety car après 20 s d'eau très profonde à la trajectoire, drapeau rouge
+   *  si ça dure 90 s (une fois par course ; ensuite, reprise derrière la safety car). Seuils en mm de film moyen (TrackEnv.wetness). */
+  private wxSC = 0; private wxRed = 0; private wxRedDone = false
+  private weatherLogic(dt: number) {
+    if (this.sim.kind !== 'race' || this.phase !== 'racing' || this.red) { this.wxSC = 0; this.wxRed = 0; return }
+    const w = this.sim.wetness()
+    this.wxSC = w > 2.4 ? this.wxSC + dt : Math.max(0, this.wxSC - dt)
+    this.wxRed = w > 2.9 ? this.wxRed + dt : Math.max(0, this.wxRed - dt * 0.5)
+    if (this.wxSC > 20 && !this.sc.active && !this.vsc) this.scDeploy('pluie torrentielle, aquaplaning')
+    if (this.wxRed > 90 && !this.wxRedDone) { this.wxRedDone = true; this.redFlag('pluie torrentielle, visibilité nulle') }
+  }
   redSlot(r: Racer) { if (!this.red || this.sim.kind !== 'race') return null; const k = this.redOrder.indexOf(r); return k < 0 ? null : k }
   update(dt: number) {
     const S = this.sim
@@ -86,6 +97,7 @@ export class RaceControl {
     if (this.vscEnding && S.t > this.vscEnding) { this.vsc = false; this.vscEnding = 0; this.greenT = S.t + 10; this.msg('PISTE LIBRE', 'flag') }
     if (this.sc.active) this.scLogic(dt)
     if (this.red) this.redLogic()
+    this.weatherLogic(dt)
     this.bluesLogic(dt)
     this.panels()
     this.stewards()

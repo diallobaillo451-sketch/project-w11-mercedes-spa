@@ -11,7 +11,7 @@
  *  - Températures air / piste (soleil, nuages, pluie) ; densité de l'air (pression à 400 m, humidité) ; vent + rafales.
  * P = publié, E = estimation.
  */
-export type Weather = 'dry' | 'damp' | 'wet' | 'rain'
+export type Weather = 'dry' | 'damp' | 'wet' | 'rain' | 'deluge'
 export type TyreKind = 'slick' | 'inter' | 'wet'
 export const WEATHER: Record<Weather, { rain: number; water: number; air: number; track: number; cloud: number; label: string }> = {
   //        pluie mm/h   film initial mm   air °C   piste °C   couverture
@@ -19,6 +19,8 @@ export const WEATHER: Record<Weather, { rain: number; water: number; air: number
   damp: { rain: 0, water: 0.25, air: 15, track: 17, cloud: 0.8, label: 'Humide' },
   wet:  { rain: 3, water: 0.5, air: 13, track: 15, cloud: 0.95, label: 'Pluie légère' },
   rain: { rain: 9, water: 1.5, air: 12, track: 14, cloud: 1, label: 'Forte pluie' },
+  // déluge (E) : orage tropical / Spa 2021, 25 mm/h ; rivières aux points bas, aquaplaning même en pneus pluie au-delà de ~280 km/h
+  deluge: { rain: 25, water: 3.0, air: 11, track: 12, cloud: 1, label: 'Déluge' },
 }
 /** capacité d'évacuation d'eau par pneu à 300 km/h (L/s) : P pour pluie/inter (Pirelli 2017→2020), E pour le slick (pas de rainures) */
 export const EVAC: Record<TyreKind, number> = { slick: 4, inter: 30, wet: 85 }
@@ -74,7 +76,7 @@ export class TrackEnv {
     const W = WEATHER[w]; this.weather = w; this.rainRate = W.rain; this.cloud = W.cloud; this.airT = W.air; this.trackT = this.trackTTarget = W.track
     for (let k = 0; k < this.water.length; k++) this.water[k] = W.water * (W.water > 0 ? this.puddle[k] : 0)
     // la pluie lave la gomme et disperse les marbles
-    if (w === 'wet' || w === 'rain') for (let k = 0; k < this.rubber.length; k++) { this.rubber[k] *= 0.6; this.marbles[k] *= 0.3 }
+    if (w === 'wet' || w === 'rain' || w === 'deluge') for (let k = 0; k < this.rubber.length; k++) { this.rubber[k] *= 0.6; this.marbles[k] *= 0.3 }
   }
   /** Repart d'un vent et d'un bruit reproductibles pour une nouvelle démo. */
   resetWind() {
@@ -94,7 +96,7 @@ export class TrackEnv {
       const dest = W.water > 0 ? W.water * this.puddle[i] : 0
       this.water[i] += (dest - this.water[i]) * k
     }
-    if ((target === 'wet' || target === 'rain') && k > 0.2) for (let i = 0; i < this.rubber.length; i++) { this.rubber[i] *= 1 - 0.02 * k; this.marbles[i] *= 1 - 0.04 * k }
+    if ((target === 'wet' || target === 'rain' || target === 'deluge') && k > 0.2) for (let i = 0; i < this.rubber.length; i++) { this.rubber[i] *= 1 - 0.02 * k; this.marbles[i] *= 1 - 0.04 * k }
   }
   /** film d'eau moyen à la trajectoire (pour l'affichage, l'audio, les gerbes) */
   wetness = 0
