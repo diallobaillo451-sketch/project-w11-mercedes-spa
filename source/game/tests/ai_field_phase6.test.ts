@@ -71,6 +71,7 @@ async function run() {
   const dnf = ai.filter(r => r.mode === 'dnf').length
   const dmgd = ai.filter(r => r.dmg.fw > 0.6 || r.dmg.rw > 0.6).length
   const res = { DIFF, rain: RAIN_AT >= 0, best: +bests[0]?.toFixed(3), median: +med?.toFixed(3), passes, spins: inc.spin, stuck: inc.stuck, wrecks: inc.wreck, dnf, dmgParts: dmgd, wetTyres, pits: msgs.filter(m => /stand|pit/i.test(m)).length, physUsPerStep: +(physMs * 1000 / physN).toFixed(0) }
+  if (process.env.LAPT) for (const r of ai) console.log('  tours', r.code, F.drives(r) ? 'phys' : '1D', (r.lapTimes ?? []).map((x: number) => x.toFixed(1)).join(' '))
   console.log('RESULT ' + JSON.stringify(res))
   let ok = true
   if (!(bests.length >= 15)) { console.error('ÉCHEC : trop peu de tours chronométrés', bests.length); ok = false }

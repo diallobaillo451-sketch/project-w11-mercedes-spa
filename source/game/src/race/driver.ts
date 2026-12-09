@@ -112,8 +112,9 @@ export class AiDriver {
     let vt = vCmd * this.gS
     // suivi : vitesse à laquelle on peut encore s'arrêter derrière la voiture de devant (≈ 1,9 g en aspiration, marge 2,5 m)
     if (leadG < 1e8 && !XP.NOFOLLOW) {
-      const free = leadG - 5.6 - 2.5 - v * 0.12
-      const dec = 13 + 0.2 * v                       // décélération sûre (m/s²) : l'appui aéro chute derrière une voiture
+      const rel = XP.FOLLOW === '1'
+      const free = leadG - 5.6 - (rel ? 1.6 : 2.5) - v * (rel ? 0.08 : 0.12)
+      const dec = (rel ? 16 : 13) + 0.2 * v                       // décélération sûre (m/s²) : l'appui aéro chute derrière une voiture
       const vSafe = Math.sqrt(Math.max(0, leadV * leadV + 2 * dec * Math.max(0, free)))
       vt = Math.min(vt, vSafe)
       if (v > leadV + 0.5) { const need = (v * v - leadV * leadV) / (2 * Math.max(0.8, leadG - 5.6 - 1)); if (need > 6) this.hardB = Math.min(1, need / 32) }

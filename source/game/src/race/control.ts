@@ -374,8 +374,9 @@ export class RaceControl {
       this.msg(`${kind === 'crash' ? 'ACCIDENT' : 'VOITURE ARRÊTÉE'} : ${r?.code ?? ''} (${where}) · double drapeau jaune`, 'flag')
       const x = S.rng.next()
       if (S.kind === 'race' && this.phase === 'racing') {
+        // drapeau rouge : 3 accidents en 30 s (deux voitures sorties d'un même accrochage = safety car, comme en F1)
         const bad = this.incidents.filter(q => q.kind === 'crash' && S.t - q.t < 30).length
-        if (kind === 'crash' && (bad >= 2 || x < 0.04)) this.redFlag(bad >= 2 ? 'plusieurs voitures accidentées' : 'barrière endommagée')
+        if (kind === 'crash' && (bad >= 3 || x < 0.04)) this.redFlag(bad >= 3 ? 'plusieurs voitures accidentées' : 'barrière endommagée')
         else if (kind === 'crash' && x < 0.6) this.scDeploy(`accident de ${r?.code}`)
         else if (x < 0.85) this.vscDeploy(`${r?.code} arrêté en bord de piste`)
       } else if (S.kind !== 'race' && kind === 'crash') this.redFlag(`${r?.code} dans le mur`)
