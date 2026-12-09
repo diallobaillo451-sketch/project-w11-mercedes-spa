@@ -38,7 +38,7 @@ async function run() {
   const DIFF = +(process.env.DIFF ?? 85), LAPS = +(process.env.LAPS ?? 3), RAIN_AT = +(process.env.RAIN_AT ?? -1), SEC = +(process.env.SEC ?? 400)
   g.start('race')
   if (process.env.START_W) g.setWeather(process.env.START_W as any)
-  const F = g.startField({ kind: 'race', laps: LAPS, player: process.env.P ?? 'ham', seed: +(process.env.SEED ?? 7), posts })
+  const F = g.startField({ kind: 'race', laps: LAPS, player: process.env.P ?? 'ham', seed: +(process.env.SEED ?? 7), posts, exclude: process.env.EXCL ? process.env.EXCL.split(',') : undefined })
   F.difficulty = DIFF
   F.planRace()   // comme main.ts : gommes de départ et plan d'arrêts
   const msgs: string[] = []
@@ -61,6 +61,7 @@ async function run() {
       ord.forEach((r, q) => { const o = prev.get(r.code); if (o !== undefined && q < o && el > 20) passes += o - q; prev.set(r.code, q) })
     }
     if (process.env.WATCH && k % (240 * 5) === 0) for (const c of process.env.WATCH.split(',')) { const r = F.cars.find(x => x.code === c.toUpperCase()); if (r) console.log(`  ${r.code} t+${el.toFixed(0)} mode ${r.mode} s ${r.s.toFixed(0)} v ${(r.v * 3.6).toFixed(0)} pneu ${r.tyre.c} wantPit ${r.wantPit ?? '-'} tours ${r.laps} phys ${F.drives(r)}`) }
+    if (process.env.SPD && k % (240 * 4) === 0) { const A = F.cars.filter(r => !r.player && F.onTrack(r)); const vs = A.map(r => r.v * 3.6).sort((x, y) => x - y); console.log(`SPD t+${el.toFixed(0)} v med ${vs[vs.length >> 1]?.toFixed(0)} min ${vs[0]?.toFixed(0)} | s tête ${Math.max(...A.map(r => r.dist)).toFixed(0)} queue ${Math.min(...A.map(r => r.dist)).toFixed(0)} | lents: ${A.filter(r => r.v < 15).map(r => r.code + '@' + r.s.toFixed(0) + (F.drives(r) ? '' : '*') + r.mode).join(' ')}`) }
     if (k % (240 * 30) === 0) console.log(`t+${el.toFixed(0)} pluie ${F.wetness().toFixed(2)} | ` + F.ordered().slice(0, 6).map(r => `${r.code}${r.tyre.c}`).join(' '))
     if (F.ordered()[0].laps >= LAPS || el > SEC) break
   }
