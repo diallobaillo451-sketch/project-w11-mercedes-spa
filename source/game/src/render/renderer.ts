@@ -234,6 +234,8 @@ export class Renderer {
   bakedAO: { meshes: number; materials: number } | null = null
   look: { tm: string; exp: number; sun: number; env: number; hemi: number; sat: number; con: number }
   camFollow: THREE.Object3D | null = null
+  /** replay : réécrit la pose du joueur après syncCar (la physique est figée) */
+  poseHook: ((car: THREE.Object3D) => void) | null = null
   private pose: Pose = { pos: [0, 0, 0], q: [0, 0, 0, 1] }
   private cgOff = new THREE.Vector3(); private v3 = new THREE.Vector3()
   private ckPrev = false
@@ -886,6 +888,7 @@ export class Renderer {
     this.car.quaternion.set(p.q[0], p.q[1], p.q[2], p.q[3])
     this.v3.copy(this.cgOff).applyQuaternion(this.car.quaternion)
     this.car.position.set(p.pos[0] - this.v3.x, p.pos[1] - this.v3.y + (game.pitShow?.lift ?? 0), p.pos[2] - this.v3.z)
+    if (this.poseHook) this.poseHook(this.car)
     this.car.updateMatrixWorld(true)
   }
   private mirrorHide() { const h = this.mHide; h.length = 0; h.push(this.rain.mesh); if (this.crowd) h.push(this.crowd.group); if (this.grass) h.push(this.grass.mesh); return h }
