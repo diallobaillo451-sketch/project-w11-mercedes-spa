@@ -20,14 +20,16 @@ for (const v of views) {
     const w = window.__w11, g = w.game, root = w.ren.scene.getObjectByName('pit_dress'); if (!root) return false
     const B = root.userData.boxes.find(b => b.team === team) ?? root.userData.boxes[0]
     const smp = { h: 0, nx: 0, ny: 1, nz: 0, type: 0, s: 0, d: 0, i: 0 }; const s = g.track.sample(B.x, B.z, 0, smp)
-    g.car.placeAt(s.s, s.d, 0, 0); g.snapshot?.(); for (let i = 0; i < 3; i++) g.advance(0.02)
-    const V = { box: [0.5, 0.5, 10], wall: [1.15, 0.28, 4.2], garages: [-1.25, 0.18, 8.5], top: [0.3, 1.25, 38] }[v] ?? [0.5, 0.5, 10]
+    let S = s.s, Dd = s.d, ts = s.s, td = s.d
+    for (let k = 0; k < 5; k++) { g.car.placeAt(S, Dd, 0, 0); const q = g.track.sample(g.car.pos[0], g.car.pos[2], 0, { ...smp }); S += ts - q.s; Dd += td - q.d }
+    g.snapshot?.(); for (let i = 0; i < 3; i++) g.advance(0.02)
+    const V = { box: [0.5, 0.5, 10], wall: [1.15, 0.28, 4.2], garages: [-0.85, 0.2, 10], top: [0.3, 1.25, 38] }[v] ?? [0.5, 0.5, 10]
     const a = V[0], yaw = Math.atan2(-B.tx * Math.cos(a) + B.ox * Math.sin(a), -B.tz * Math.cos(a) + B.oz * Math.sin(a))
     w.setCam('free'); const k = w.ren.cams; k.orbitYaw = yaw; k.orbitPitch = V[1]; k.orbitDist = V[2]
     return true
   }, [v, team])
   if (!ok) break
-  await p.waitForTimeout(3500)
+  await p.waitForTimeout(Number(process.env.WAIT || 7000))
   await p.evaluate(() => document.querySelectorAll('#hud,.hud,#touch,#controls,.qwarn').forEach(e => e.style.visibility = 'hidden'))
   await p.screenshot({ path: `${OUT}${prefix}_${v}.png`, timeout: 200000 }); console.log('ok', `${prefix}_${v}.png`)
 }
