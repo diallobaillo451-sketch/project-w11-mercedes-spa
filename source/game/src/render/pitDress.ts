@@ -1,4 +1,6 @@
-/** Stands des circuits autres que Spa (phase 4) : on reprend ce qui est déjà dans le dépôt, sans toucher aux garages ni aux animations.
+/** Stands des circuits autres que Spa. Depuis le 9 déc. (demande du propriétaire) : SEUL l'emplacement du joueur est peint (là où il
+ *  s'arrête, change de pneus et répare) ; perchoirs, bandeaux et box des autres équipes de la phase 4 sont retirés (stands « comme avant »).
+ *  `?pitdress=full` remet l'habillage complet de la phase 4 pour comparaison. Ancienne description :
  *  - les 10 perchoirs du muret (`assets/spa_pits/pitwall_stands.glb`, auvent aux couleurs de chaque équipe), posés sur le muret de chaque circuit
  *    en face du box de l'équipe (même rapport qu'à Spa : 1,4 m derrière le mur côté voie des stands, face à la piste) ;
  *  - les bandeaux d'équipe (bandeau haut des textures `team_<id>` du dépôt, en atlas `assets/team_panels/headers.webp`) au-dessus des garages,
@@ -32,7 +34,7 @@ const SPA_STAND_YAW = 2.13103
 /** centre du perchoir, depuis la face côté stands du muret (vers la voie) : calé sur Spa ; et distance minimale au chemin (voie rapide libre) */
 const PERCH_IN = 0.55, PERCH_MIN = 3.4
 
-interface Ctx { game: Game; ren: Renderer; myTeam: string; myNum: string; off: boolean; stands: THREE.Object3D | null; headers: THREE.Texture | null; area: THREE.Box3 | null }
+interface Ctx { game: Game; ren: Renderer; myTeam: string; myNum: string; off: boolean; full: boolean; stands: THREE.Object3D | null; headers: THREE.Texture | null; area: THREE.Box3 | null }
 let ctx: Ctx | null = null, root: THREE.Group | null = null, generation = 0, rebuildT: ReturnType<typeof setTimeout> | null = null
 /** géométries et matériaux propres à la construction en cours (les perchoirs clonés partagent ceux du fichier, gardé en cache) */
 const owned: { dispose(): void }[] = []
@@ -117,8 +119,9 @@ export async function loadPitDress(game: Game, ren: Renderer, myTeam: string, my
   resetPitDress()
   if (!game.pit || !ren.track || game.circuit.spaPits) return
   const gen = generation
-  const c: Ctx = { game, ren, myTeam, myNum, off: new URLSearchParams(location.search).get('pitdress') === '0', stands: null, headers: null, area: null }
-  if (!c.off) {
+  const qp = new URLSearchParams(location.search).get('pitdress')
+  const c: Ctx = { game, ren, myTeam, myNum, off: qp === '0', full: qp === 'full', stands: null, headers: null, area: null }
+  if (!c.off && c.full) {
     const [st, hd] = await Promise.all([
       loadGLB('./assets/spa_pits/pitwall_stands.glb', () => {}, ren.ktxAny()).then(g => g.scene).catch(e => { dlog('muret : ' + (e as Error).message); return null }),
       new THREE.TextureLoader().loadAsync('./assets/team_panels/headers.webp').catch(e => { dlog('bandeaux équipes : ' + (e as Error).message); return null }),
@@ -164,13 +167,13 @@ async function build() {
     // sens des triangles selon la main du repère (voie à gauche ou à droite de la piste) : face toujours vers le haut
     const up = F.oz * F.tx - F.ox * F.tz > 0
     if (mine) paintBox(mineCv, 0, 0, 512, 320, t, true, myNum, !up)
-    else paintBox(atlas, (i % 4) * 256, Math.floor(i / 4) * 160, 256, 160, t, false, '', !up)
+    else if (c.full) paintBox(atlas, (i % 4) * 256, Math.floor(i / 4) * 160, 256, 160, t, false, '', !up)
     // la voiture s'arrête en voie de travail : 2,7 m du chemin vers les garages (RaceSim.pose)
     const bx = F.x + F.ox * 2.7, bz = F.z + F.oz * 2.7
     const y = groundAt(targets, bx, bz, game.track.centre(F.s).y)
     frames.set(t, { ...F, y, bx, bz })
     area.expandByPoint(new THREE.Vector3(bx, y, bz))
-    if (c.off) return
+    if (c.off || (!mine && !c.full)) return
     // quad 6,4 × 4 m découpé en 4 × 2 pour épouser le sol ; u le long de la voie, v vers le garage
     const pos: number[] = [], uv: number[] = [], idx: number[] = []
     const u0 = mine ? 0 : (i % 4) * 256 / 1024, v0 = mine ? 0 : Math.floor(i / 4) * 160 / 640, du = mine ? 1 : 0.25, dv = mine ? 1 : 0.25
