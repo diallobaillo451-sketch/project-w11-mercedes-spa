@@ -134,6 +134,9 @@ export class AiDriver {
       vt = Math.min(vt, XP.SIOFF || free < -1.5 ? vSafe : Math.max(vSafe, leadV * 0.75))
       if (v > leadV + 0.5) { const need = (v * v - leadV * leadV) / (2 * Math.max(0.8, leadG - 5.6 - 1)); if (need > 6) this.hardB = Math.min(1, need / 32) }
     }
+    // file du 1er tour dans une épingle : sans voisin à côté et sans chevauchement, la voiture qui suit garde au moins la vitesse
+    // de celle de devant (bornée à la vitesse de virage) au lieu de freiner un peu plus qu'elle → la file roule au lieu de s'arrêter
+    if (XP.CF && r.laps === 0 && alongV > 1e8 && leadG < 1e8 && leadG > 7.5 && v < 22) vt = Math.max(vt, Math.min(vCmd, leadV * +(XP.CF)))
     if (car.wheelsOut >= 2 && vCmd < v - 3 && !XP.NOOUTB) vt *= 0.9   // freinage avec des roues dans l'herbe : adhérence moindre, on freine plus tôt
     // 3-4 roues hors piste : on ralentit jusqu'à ~90 km/h puis on rejoint (avant : min(45, v − 3) recalculé à chaque pas → spirale jusqu'à 50 km/h)
     if (car.wheelsOut >= 3) vt = Math.min(vt, XP.OUTOLD ? Math.max(14, Math.min(45, v - 3)) : Math.min(45, Math.max(25, v - 3)))
