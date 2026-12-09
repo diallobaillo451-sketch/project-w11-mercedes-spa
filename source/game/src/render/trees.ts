@@ -87,7 +87,7 @@ export function prepTreeMaterial(mt: THREE.MeshStandardMaterial, a2c: boolean) {
 /** Phase 9 · arbres 3D refaits dans Blender (blender/trees/build_trees.py → assets/trees/trees_w11.glb) : épicéas et hêtres en
  *  cartes de branches (~70–210 triangles), plantés à la place de chaque arbre-carte des tuiles proches (instanciés : 1 appel de
  *  rendu par espèce et par tuile). Les tuiles LOD lointaines gardent les cartes d'origine (imposteurs). ?trees3d=0 pour comparer. */
-export interface TreeKit { geos: THREE.BufferGeometry[]; names: string[]; mat: THREE.MeshStandardMaterial; imp: THREE.BufferGeometry[]; impMat: THREE.MeshStandardMaterial | null }
+export interface TreeKit { geos: THREE.BufferGeometry[]; names: string[]; mat: THREE.MeshStandardMaterial; imp: THREE.BufferGeometry[]; impMat: THREE.MeshStandardMaterial | null; impOff: number[][] }
 /** ordre des cases de l'atlas d'imposteurs (blender/trees/build_trees.py, IMP_DIR) : 4 × 2 cases de 256², cadre x ±0,7, y −0,2..1,2 */
 const IMP_ORDER = ['spruce_a', 'spruce_b', 'broad_a', 'broad_b', 'pine_a', 'pine_b', 'palm_a', 'palm_b']
 /** imposteur : deux cartes croisées texturées par le rendu Blender de l'essence (4 triangles) */
@@ -100,7 +100,7 @@ function impostorGeo(i: number): THREE.BufferGeometry {
       A.push(Math.max(0, Math.min(1, y)), 0.5, 0.02) }
     I.push(b, b + 1, b + 2, b, b + 2, b + 3) }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2))
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('aTree', new THREE.Float32BufferAttribute(A, 3)); g.setIndex(I); return g
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('aTree', new THREE.Float32BufferAttribute(A, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(new Array(P.length).fill(1), 3)); g.setIndex(I); return g
 }
 export async function loadTreeKit(url: string, a2c: boolean, load: (u: string) => Promise<{ scene: THREE.Object3D }>): Promise<TreeKit> {
   const g = await load(url), geos: THREE.BufferGeometry[] = [], names: string[] = []
@@ -117,17 +117,27 @@ export async function loadTreeKit(url: string, a2c: boolean, load: (u: string) =
       nrm[i * 3] = nx / l2; nrm[i * 3 + 1] = ny / l2; nrm[i * 3 + 2] = nz / l2
       at[i * 3] = Math.max(0, Math.min(1, pos.getY(i))); at[i * 3 + 1] = 0.5; at[i * 3 + 2] = 0.02
     }
-    geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3)); geo.setAttribute('aTree', new THREE.BufferAttribute(at, 3))
+    // occlusion dans la couronne : le cœur et le dessous du feuillage plus sombres, l'écorce sous la couronne aussi (comme l'imposteur cuit)
+    const rad = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) / 2 || 1, ao = new Float32Array(n * 3)
+    for (let i = 0; i < n; i++) { const rr = Math.min(1, Math.hypot(pos.getX(i), pos.getZ(i)) / rad), hf = (pos.getY(i) - bb.min.y) / (bb.max.y - bb.min.y || 1)
+      const a = 0.5 + 0.5 * THREE.MathUtils.smoothstep(rr, 0.1, 0.85) * (0.75 + 0.25 * hf) + 0.12 * THREE.MathUtils.smoothstep(hf, 0.75, 1)
+      ao[i * 3] = ao[i * 3 + 1] = ao[i * 3 + 2] = Math.min(1, a) }
+    geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3)); geo.setAttribute('aTree', new THREE.BufferAttribute(at, 3)); geo.setAttribute('color', new THREE.BufferAttribute(ao, 3))
     geos.push(geo); names.push(m.name)
-    if (!mat) { mat = (m.material as THREE.MeshStandardMaterial).clone(); mat.name = 'trees3d'; mat.userData.tree = false; mat.alphaTest = 0.5; prepTreeMaterial(mat, a2c); mat.color.setRGB(1.1, 1.1, 1.05); mat.roughness = 0.9; mat.metalness = 0 }
+    if (!mat) { mat = (m.material as THREE.MeshStandardMaterial).clone(); mat.name = 'trees3d'; mat.userData.tree = false; mat.alphaTest = 0.5; prepTreeMaterial(mat, a2c); mat.color.setRGB(1.1, 1.1, 1.05); mat.roughness = 0.9; mat.metalness = 0; mat.vertexColors = true }
   })
   if (!mat || !geos.length) throw new Error('kit d’arbres vide')
   let impMat: THREE.MeshStandardMaterial | null = null
   try { const tex = await new THREE.TextureLoader().loadAsync(url.replace(/[^/]+$/, 'trees_imp.png')); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4
     const base = mat as THREE.MeshStandardMaterial, im = base.clone(); im.name = 'trees3d_imp'; im.map = tex; im.userData.tree = false; prepTreeMaterial(im, a2c); im.color.copy(base.color); impMat = im } catch { impMat = null }
   ;(mat as THREE.MeshStandardMaterial).userData.w11_class = 'tree'; if (impMat) impMat.userData.w11_class = 'tree'   // nuit : carte de lumière des projecteurs
-  const imp = names.map(n => impostorGeo(Math.max(0, IMP_ORDER.indexOf(n))))
-  return { geos, names, mat, imp, impMat }
+  const imp = names.map(() => impostorGeo(0))   // case 0 ; décalage d'atlas par instance (aImp) → un seul lot d'imposteurs par tuile, toutes essences
+  const impOff = names.map(n => { const i = Math.max(0, IMP_ORDER.indexOf(n)); return [(i % 4) / 4, -Math.floor(i / 4) * 0.5] })
+  if (impMat) { const prev = impMat.onBeforeCompile, pk = impMat.customProgramCacheKey
+    impMat.onBeforeCompile = (sh, r) => { prev.call(impMat, sh, r)
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aImp;').replace('#include <uv_vertex>', '#include <uv_vertex>\n#ifdef USE_MAP\n vMapUv += aImp;\n#endif') }
+    impMat.customProgramCacheKey = () => (pk ? pk.call(impMat) : '') + '|imp'; impMat.needsUpdate = true }
+  return { geos, names, mat, imp, impMat, impOff }
 }
 /** part d'épicéas selon la région (Ardennes / Eifel : forêt de résineux ; ailleurs : feuillus) */
 /** essences par région (parts) : Ardennes/Eifel/Styrie = épicéas ; Méditerranée = pins parasols ; parcs = feuillus ; désert/tropiques = palmiers.
@@ -144,11 +154,14 @@ export const isClassTree = (mt: THREE.Material, cid: string) => {
   if (cid === 'shanghai') return /^advert_side_a_2[567]$/.test(mt.name)   // détourés d'arbres repérés par leur texture (feuillus photo, fond alpha)
   const c = (mt.userData as { w11_class?: string }).w11_class; return (c === 'trees' || c === 'tree') && !/bush|hedge/i.test(mt.name) }
 /** remplace les arbres-cartes d'un maillage par des arbres 3D instanciés ; retourne le nombre d'arbres plantés */
+/** albédo par essence, calé sur des photos de référence (verts un peu désaturés) : épicéa sombre et bleuté, feuillu vert moyen,
+ *  pin parasol olive / gris-vert, palmier vert-jaune ; multiplié par l'atlas, identique pour le 3D et l'imposteur (aucun saut de couleur) */
+const SPECIES_TINT: Record<string, [number, number, number]> = { spruce: [0.66, 0.74, 0.68], broad: [0.84, 0.88, 0.70], pine: [0.86, 0.86, 0.70], palm: [1.0, 0.98, 0.70] }
 export const TREE3D_NEAR = 150   // m : arbres 3D en deçà, imposteurs au-delà — budget iPhone 13
 /** Lot d'arbres d'une tuile : UN InstancedMesh par essence pour le 3D proche et UN pour les imposteurs (au lieu d'un par
  *  maillage × cellule × essence) ; la répartition proche / loin est refaite sur le processeur quand la caméra a bougé de 8 m.
  *  → 2 appels de rendu par essence et par tuile au plus. */
-interface Batch { root: THREE.Object3D; mat: Float32Array[]; col: Float32Array[]; xz: Float32Array[]; n: number[]; near: (THREE.InstancedMesh | null)[]; far: THREE.InstancedMesh[]; last: THREE.Vector3; farOnly: boolean; inv: THREE.Matrix4 }
+interface Batch { root: THREE.Object3D; mat: Float32Array[]; col: Float32Array[]; xz: Float32Array[]; n: number[]; near: (THREE.InstancedMesh | null)[]; far: THREE.InstancedMesh | null; farOff: Float32Array; last: THREE.Vector3; farOnly: boolean; inv: THREE.Matrix4 }
 const batches: Batch[] = []
 type Pending = { mats: number[][]; cols: number[][] }
 const pending = new WeakMap<THREE.Object3D, Pending>()
@@ -170,7 +183,7 @@ export function plantTrees(m: THREE.Mesh, kit: TreeKit, mix: Record<string, numb
     const x = (c[0] + c[3]) / 2, z = (c[2] + c[5]) / 2
     const hh = Math.imul((Math.imul(Math.round(x * 8), 73856093) ^ Math.imul(Math.round(z * 8), 19349663)) >>> 0, 2654435761) >>> 0, seed = (hh % 65521) / 65521
     let r = seed * tot, e = sp[0]; for (const x2 of sp) { e = x2; if ((r -= x2.w) < 0) break }
-    const pool = e.ids, k = pool[Math.floor(((seed * 7.31) % 1) * pool.length)], isBroad = /broad/.test(kit.names[k]), isB = /broad|palm|pine/.test(kit.names[k])
+    const pool = e.ids, k = pool[Math.floor(((seed * 7.31) % 1) * pool.length)], isBroad = /broad/.test(kit.names[k])
     // touffe large (plusieurs arbres collés) : un arbre par tranche de largeur ≈ hauteur, alignés sur le grand axe
     const nClump = wd > 1.6 * h ? Math.min(6, Math.round(wd / h)) : 1, alongX = (c[3] - c[0]) >= (c[5] - c[2])
     for (let a = 0; a < nClump; a++) {
@@ -178,7 +191,8 @@ export function plantTrees(m: THREE.Mesh, kit: TreeKit, mix: Record<string, numb
       const wide = Math.min(wd / nClump, wd) / h, sw = h * Math.max(0.85, Math.min(1.3, wide * 1.6))
       q.setFromAxisAngle(up, (seed + a * 0.37) * 6.2832); P.set(cx, c[1], cz); S.set(sw, h * 1.04, sw); if (isBroad) S.multiplyScalar(0.9)
       M.compose(P, q, S).premultiply(rel); pd.mats[k].push(...M.elements)
-      const v = 0.82 + (((seed + a * 0.29) * 13.7) % 1) * 0.26; if (isB) col.setRGB(0.82 * v, 0.86 * v, 0.74 * v); else col.setRGB(v, v * 1.02, v * 0.98)
+      const v = 0.86 + (((seed + a * 0.29) * 13.7) % 1) * 0.24, hu = (((seed + a * 0.17) * 29.3) % 1) - 0.5, base = SPECIES_TINT[kit.names[k].split('_')[0]] ?? SPECIES_TINT.broad
+      col.setRGB(base[0] * v * (1 + 0.10 * hu), base[1] * v, base[2] * v * (1 - 0.08 * hu))   // variation de teinte (jaune ↔ bleu) et de valeur par arbre
       pd.cols[k].push(col.r, col.g, col.b); n++ }
     kept[ti] = 1
   })
@@ -195,42 +209,49 @@ export function plantTrees(m: THREE.Mesh, kit: TreeKit, mix: Record<string, numb
 /** crée le lot de la tuile (après plantTrees sur tous ses maillages) */
 export function finishTreeBatch(root: THREE.Object3D, kit: TreeKit, farOnly: boolean) {
   const pd = pending.get(root); if (!pd) return; pending.delete(root)
-  const b: Batch = { root, mat: [], col: [], xz: [], n: [], near: [], far: [], last: new THREE.Vector3(1e9, 0, 0), farOnly, inv: new THREE.Matrix4() }
+  const tot = pd.mats.reduce((a, m) => a + m.length / 16, 0); if (!tot) return
+  const b: Batch = { root, mat: [], col: [], xz: [], n: [], near: [], far: null, farOff: new Float32Array(tot * 2), last: new THREE.Vector3(1e9, 0, 0), farOnly, inv: new THREE.Matrix4() }
   const bs = new THREE.Sphere(), box = new THREE.Box3(), v = new THREE.Vector3()
+  const allM = new Float32Array(tot * 16), allC = new Float32Array(tot * 3); let o = 0
+  box.makeEmpty()
   pd.mats.forEach((ml, k) => { const N = ml.length / 16
     const mat = new Float32Array(ml), col = new Float32Array(pd.cols[k]), xz = new Float32Array(N * 2)
-    box.makeEmpty(); for (let i = 0; i < N; i++) { xz[i * 2] = mat[i * 16 + 12]; xz[i * 2 + 1] = mat[i * 16 + 14]; box.expandByPoint(v.set(mat[i * 16 + 12], mat[i * 16 + 13], mat[i * 16 + 14])) }
-    b.mat.push(mat); b.col.push(col); b.xz.push(xz); b.n.push(N)
-    if (!N) { b.near.push(null); b.far.push(null as unknown as THREE.InstancedMesh); return }
-    box.getBoundingSphere(bs); bs.radius += 40
-    const mk = (geo: THREE.BufferGeometry, mt: THREE.Material, name: string) => { const im = new THREE.InstancedMesh(geo, mt, N); im.name = name
-      im.instanceMatrix.array.set(mat); im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(col), 3)
-      im.boundingSphere = bs.clone(); im.castShadow = false; im.receiveShadow = true; root.add(im); return im }
-    b.far.push(kit.impMat ? mk(kit.imp[k], kit.impMat, 'trees3d_imp_' + kit.names[k]) : mk(kit.geos[k], kit.mat, 'trees3d_far_' + kit.names[k]))
-    const ne = farOnly || !kit.impMat ? null : mk(kit.geos[k], kit.mat, 'trees3d_' + kit.names[k]); if (ne) { ne.count = 0; ne.visible = false }
-    b.near.push(ne)
-  })
+    for (let i = 0; i < N; i++) { xz[i * 2] = mat[i * 16 + 12]; xz[i * 2 + 1] = mat[i * 16 + 14]; box.expandByPoint(v.set(mat[i * 16 + 12], mat[i * 16 + 13], mat[i * 16 + 14]))
+      b.farOff[(o + i) * 2] = kit.impOff[k][0]; b.farOff[(o + i) * 2 + 1] = kit.impOff[k][1] }
+    allM.set(mat, o * 16); allC.set(col, o * 3); o += N
+    b.mat.push(mat); b.col.push(col); b.xz.push(xz); b.n.push(N) })
+  box.getBoundingSphere(bs); bs.radius += 40
+  const mk = (geo: THREE.BufferGeometry, mt: THREE.Material, n: number, name: string) => { const im = new THREE.InstancedMesh(geo, mt, n); im.name = name
+    im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3)
+    im.boundingSphere = bs.clone(); im.castShadow = false; im.receiveShadow = true; root.add(im); return im }
+  if (kit.impMat) { const geo = kit.imp[0].clone(); geo.setAttribute('aImp', new THREE.InstancedBufferAttribute(new Float32Array(b.farOff), 2))
+    const f = b.far = mk(geo, kit.impMat, tot, 'trees3d_imp'); (f.instanceMatrix.array as Float32Array).set(allM); (f.instanceColor!.array as Float32Array).set(allC) }
+  pd.mats.forEach((_, k) => { const N = b.n[k]
+    const ne = N && !farOnly && kit.impMat ? mk(kit.geos[k], kit.mat, N, 'trees3d_' + kit.names[k]) : (N && !kit.impMat ? mk(kit.geos[k], kit.mat, N, 'trees3d_' + kit.names[k]) : null)
+    if (ne && kit.impMat) { ne.count = 0; ne.visible = false } else if (ne) { (ne.instanceMatrix.array as Float32Array).set(b.mat[k]); (ne.instanceColor!.array as Float32Array).set(b.col[k]) }
+    b.near.push(ne) })
   batches.push(b)
 }
 const camL = new THREE.Vector3()
-/** à chaque image : répartition proche (3D) / loin (imposteurs) des lots visibles, refaite seulement si la caméra a bougé de 8 m */
+/** à chaque image : répartition proche (3D, un lot par essence) / loin (un seul lot d'imposteurs), refaite si la caméra a bougé de 8 m */
 export function updateTreeBatches(cam: THREE.Vector3) {
-  for (let bi = batches.length - 1; bi >= 0; bi--) { const b = batches[bi]
-    if (b.farOnly) continue
-    if (!b.root.parent) continue
+  for (const b of batches) {
+    if (b.farOnly || !b.far || !b.root.parent) continue
     b.inv.copy(b.root.matrixWorld).invert(); camL.copy(cam).applyMatrix4(b.inv)
     if (camL.distanceToSquared(b.last) < 64) continue
-    b.last.copy(camL); const R2 = TREE3D_NEAR * TREE3D_NEAR
-    for (let k = 0; k < b.mat.length; k++) { const N = b.n[k], ne = b.near[k], fa = b.far[k]; if (!N || !ne) continue
-      const src = b.mat[k], sc = b.col[k], xz = b.xz[k], nm = ne.instanceMatrix.array as Float32Array, fm = fa.instanceMatrix.array as Float32Array
-      const nc = ne.instanceColor!.array as Float32Array, fc = fa.instanceColor!.array as Float32Array
-      let a = 0, f = 0
+    b.last.copy(camL); const R2 = TREE3D_NEAR * TREE3D_NEAR, fa = b.far
+    const fm = fa.instanceMatrix.array as Float32Array, fc = fa.instanceColor!.array as Float32Array, fo = (fa.geometry.getAttribute('aImp') as THREE.InstancedBufferAttribute), foa = fo.array as Float32Array
+    let f = 0, base = 0
+    for (let k = 0; k < b.mat.length; k++) { const N = b.n[k], ne = b.near[k], src = b.mat[k], sc = b.col[k], xz = b.xz[k]
+      const nm = ne ? ne.instanceMatrix.array as Float32Array : null, nc = ne ? ne.instanceColor!.array as Float32Array : null
+      let a = 0
       for (let i = 0; i < N; i++) { const dx = xz[i * 2] - camL.x, dz = xz[i * 2 + 1] - camL.z
-        if (dx * dx + dz * dz < R2) { nm.set(src.subarray(i * 16, i * 16 + 16), a * 16); nc[a * 3] = sc[i * 3]; nc[a * 3 + 1] = sc[i * 3 + 1]; nc[a * 3 + 2] = sc[i * 3 + 2]; a++ }
-        else { fm.set(src.subarray(i * 16, i * 16 + 16), f * 16); fc[f * 3] = sc[i * 3]; fc[f * 3 + 1] = sc[i * 3 + 1]; fc[f * 3 + 2] = sc[i * 3 + 2]; f++ } }
-      ne.count = a; fa.count = f; ne.visible = a > 0; fa.visible = f > 0
-      ne.instanceMatrix.needsUpdate = true; fa.instanceMatrix.needsUpdate = true; ne.instanceColor!.needsUpdate = true; fa.instanceColor!.needsUpdate = true
-    }
+        if (nm && nc && dx * dx + dz * dz < R2) { nm.set(src.subarray(i * 16, i * 16 + 16), a * 16); nc[a * 3] = sc[i * 3]; nc[a * 3 + 1] = sc[i * 3 + 1]; nc[a * 3 + 2] = sc[i * 3 + 2]; a++ }
+        else { fm.set(src.subarray(i * 16, i * 16 + 16), f * 16); fc[f * 3] = sc[i * 3]; fc[f * 3 + 1] = sc[i * 3 + 1]; fc[f * 3 + 2] = sc[i * 3 + 2]
+          foa[f * 2] = b.farOff[(base + i) * 2]; foa[f * 2 + 1] = b.farOff[(base + i) * 2 + 1]; f++ } }
+      base += N
+      if (ne) { ne.count = a; ne.visible = a > 0; ne.instanceMatrix.needsUpdate = true; ne.instanceColor!.needsUpdate = true } }
+    fa.count = f; fa.visible = f > 0; fa.instanceMatrix.needsUpdate = true; fa.instanceColor!.needsUpdate = true; fo.needsUpdate = true
   }
 }
 /** tuile déchargée : retire son lot */
