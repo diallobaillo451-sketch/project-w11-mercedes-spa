@@ -12,6 +12,7 @@ export class PitBoard {
     const board = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 0.79), new THREE.MeshStandardMaterial({ map: this.tex, emissive: 0xffffff, emissiveMap: this.tex, emissiveIntensity: 0.35, roughness: 0.6, side: THREE.DoubleSide }))
     board.position.set(0.25, 2.25, 0); board.name = 'pit_board'
     this.arm = new THREE.Group(); this.arm.add(pole, board); this.group.add(this.arm); this.group.visible = false; this.group.name = 'pitBoard'
+    this.group.scale.setScalar(1.35)   // taille réelle d'un panneau FIA (~1,4 × 1 m), tendu juste au-dessus du muret, côté piste
   }
   private draw(sim: RaceSim) {
     const p = sim.player, n = sim.cars.length, x = this.cv.getContext('2d')!
@@ -31,7 +32,7 @@ export class PitBoard {
     if (!this.placed) { this.placed = true
       const pit = sim.pit, mid = pit ? pit.d[Math.floor(pit.n / 2)] ?? 1 : 1, side = Math.sign(mid) || 1
       this.s0 = (sim.L - 70) % sim.L; const c = sim.track.centre(this.s0)
-      const edge = (side < 0 ? sim.track.WL[c.i] : sim.track.WR[c.i]) + 0.9, x = c.x - c.tz * side * edge, z = c.z + c.tx * side * edge
+      const edge = (side < 0 ? sim.track.WL[c.i] : sim.track.WR[c.i]) + 0.3, x = c.x - c.tz * side * edge, z = c.z + c.tx * side * edge
       const smp = { h: 0, nx: 0, ny: 1, nz: 0, type: 1, s: 0, d: 0, i: 0 }; sim.track.sample(x, z, c.i, smp)
       this.group.position.set(x, smp.h, z); this.group.lookAt(c.x, smp.h, c.z); this.group.rotateY(Math.PI / 2 * side) }
     // tendu quand la voiture arrive (300 m avant), rentré ensuite
