@@ -7,6 +7,7 @@ import { W11, type Compound } from '../physics/params.ts'
 import { glossPaint } from './livery.ts'
 import { cloneTyreMaterials, setTyreCompoundColor } from './tyreColor.ts'
 import { applyTyreWear, updateTyreWear } from './tyreWear.ts'
+import { applyCarDirt, updateCarDirt } from './carDirt.ts'
 
 const WN = ['FL', 'FR', 'RL', 'RR'] as const
 export class CarRig {
@@ -61,7 +62,7 @@ export class CarRig {
   setCockpit(on: boolean) { for (const o of this.headMeshes) o.visible = !on }
   constructor(gltf: { scene: THREE.Object3D; animations: THREE.AnimationClip[] }, anisotropy: number, opt: { tcam?: number[]; eye?: number[]; noDriver?: boolean } = {}) {
     this.root = gltf.scene
-    this.tyreMaterials = cloneTyreMaterials([this.root]); applyTyreWear(this.tyreMaterials) // usure visible : grain, cloques, gravillons (état de la physique)
+    this.tyreMaterials = cloneTyreMaterials([this.root]); applyTyreWear(this.tyreMaterials); if (!opt.noDriver) applyCarDirt(this.root) // usure visible : grain, cloques, gravillons (état de la physique)
     const byName = (n: string) => this.root.getObjectByName(n) ?? null
     WN.forEach((n, i) => {
       const hub = byName('W_' + n)!, spin = byName('W_' + n + '_spin')!
@@ -222,7 +223,7 @@ export class CarRig {
   }
   /** wheels : états interpolés (compression, angle, braquage). */
   update(car: Vehicle, wheels: { c: number; angle: number; steer: number }[], dt: number) {
-    updateTyreWear(car)
+    updateTyreWear(car); this.root.updateWorldMatrix(true, false); updateCarDirt(car, dt, this.root.matrixWorld.elements[13])
     if (this.tyreCompound !== car.setup.compound) { this.tyreCompound = car.setup.compound; setTyreCompoundColor(this.tyreMaterials, this.tyreCompound) }
     const fw = car.wheels
     for (let i = 0; i < 4; i++) {
