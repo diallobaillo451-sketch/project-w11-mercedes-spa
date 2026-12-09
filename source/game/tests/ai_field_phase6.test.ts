@@ -48,6 +48,7 @@ async function run() {
   const inc = { spin: 0, stuck: 0, wreck: 0 }
   const pi = F.physIncident.bind(F); F.physIncident = (r, k, y) => { inc[k]++; return pi(r, k, y) }
   const p = F.player; let offSum = 0, offN = 0, t0 = -1, passes = 0, prev = new Map<string, number>(), rained = false, physMs = 0, physN = 0
+  const PROF = !!process.env.PROF, prof = new Map<string, number>()
   for (let k = 0; k < 240 * (SEC + 20); k++) {
     if (F.ctrl.placePlayerRequest) { F.ctrl.placePlayerRequest = false; const gp = F.gridPos(p.slot); g.car.placeAt(gp.s, gp.d, 0); g.snapshot(); F.syncPlayer(g.car); F.ctrl.jumpRef = { s: g.car.s, ok: F.ctrl.phase === 'lights' } }
     g.autopilot = F.ctrl.phase === 'racing'
@@ -63,6 +64,7 @@ async function run() {
     }
     if (process.env.WATCH && k % (240 * 5) === 0) for (const c of process.env.WATCH.split(',')) { const r = F.cars.find(x => x.code === c.toUpperCase()); if (r) console.log(`  ${r.code} t+${el.toFixed(0)} mode ${r.mode} s ${r.s.toFixed(0)} v ${(r.v * 3.6).toFixed(0)} pneu ${r.tyre.c} wantPit ${r.wantPit ?? '-'} tours ${r.laps} phys ${F.drives(r)}`) }
     if (process.env.SPD && k % (240 * 4) === 0) { const A = F.cars.filter(r => !r.player && F.onTrack(r)); const vs = A.map(r => r.v * 3.6).sort((x, y) => x - y); console.log(`SPD t+${el.toFixed(0)} v med ${vs[vs.length >> 1]?.toFixed(0)} min ${vs[0]?.toFixed(0)} | s tête ${Math.max(...A.map(r => r.dist)).toFixed(0)} queue ${Math.min(...A.map(r => r.dist)).toFixed(0)} | lents: ${A.filter(r => r.v < 15).map(r => r.code + '@' + r.s.toFixed(0) + (F.drives(r) ? '' : '*') + r.mode).join(' ')}`) }
+    if (PROF) for (const r of F.cars) { if (r.player || r.laps > 2 || !F.onTrack(r)) continue; const key = r.code + ':' + r.laps + ':' + Math.floor(r.s / 200); prof.set(key, (prof.get(key) ?? 0) + 1 / 240) }
     if (k % (240 * 30) === 0) console.log(`t+${el.toFixed(0)} pluie ${F.wetness().toFixed(2)} | ` + F.ordered().slice(0, 6).map(r => `${r.code}${r.tyre.c}`).join(' '))
     if (F.ordered()[0].laps >= LAPS || el > SEC) break
   }
@@ -74,6 +76,7 @@ async function run() {
   const dmgd = ai.filter(r => r.dmg.fw > 0.6 || r.dmg.rw > 0.6).length
   const res = { DIFF, rain: RAIN_AT >= 0, best: +bests[0]?.toFixed(3), median: +med?.toFixed(3), passes, spins: inc.spin, stuck: inc.stuck, wrecks: inc.wreck, dnf, dmgParts: dmgd, wetTyres, pits: msgs.filter(m => /stand|pit/i.test(m)).length, physUsPerStep: +(physMs * 1000 / physN).toFixed(0), horsLigne: +(offSum / Math.max(1, offN)).toFixed(2) }
   if (process.env.LAPT) for (const r of ai) console.log('  tours', r.code, F.drives(r) ? 'phys' : '1D', (r.lapTimes ?? []).map((x: number) => x.toFixed(1)).join(' '))
+  if (PROF) { const lines: string[] = []; for (const [k2, v2] of prof) lines.push(k2 + ' ' + v2.toFixed(3)); console.log('PROF ' + lines.join(';')) }
   console.log('RESULT ' + JSON.stringify(res))
   let ok = true
   if (!(bests.length >= 15)) { console.error('ÉCHEC : trop peu de tours chronométrés', bests.length); ok = false }
