@@ -35,7 +35,9 @@ export const GROUND_TINT: Record<string, Partial<Record<'grass' | 'terrain' | 'g
   yas: { grass: T(0x5e7238, 0.45), gravel: T(0xc9b48e, 0.5) },
 }
 /** dégagements peints : couleur cible (Yas : Pantone 321 C ≈ #008C95, mesuré sur le site du peintre Roadgrip) */
-const PAINT_TARGET: Record<string, number> = { yas: 0x008c95 }
+// valeur d'albédo compensée : de nuit, l'éclairage bleuté des projecteurs et de la lune décale le rendu vers le bleu ;
+// 0x00a487 donne à l'écran le turquoise du Pantone 321 (mesuré sur capture : vert ≈ bleu)
+const PAINT_TARGET: Record<string, number> = { yas: 0x00a487 }
 
 const lin = (c: THREE.Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
 let cv: HTMLCanvasElement | null = null
@@ -111,7 +113,7 @@ export function tintGround(mt: THREE.MeshStandardMaterial, cid: string) {
   if (role === 'paint' && PAINT_TARGET[cid] !== undefined) {
     // zone peinte : seulement si elle est déjà colorée (pas les zébras blancs ni l'asphalte gris)
     const hsl = { h: 0, s: 0, l: 0 }; M.clone().convertLinearToSRGB().getHSL(hsl)
-    if (hsl.s > 0.18 && hsl.h > 0.42 && hsl.h < 0.72) { tgt = new THREE.Color(PAINT_TARGET[cid]); s = 0.9; keepLum = 0.2 }
+    if (hsl.s > 0.18 && hsl.h > 0.42 && hsl.h < 0.72) { tgt = new THREE.Color(PAINT_TARGET[cid]); s = 1.0; keepLum = 0.15 }
   } else if (role === 'grass' || role === 'terrain' || role === 'gravel') {
     const t = GROUND_TINT[cid]?.[role]; if (t) { tgt = new THREE.Color(t.c); s = t.s }
   }
