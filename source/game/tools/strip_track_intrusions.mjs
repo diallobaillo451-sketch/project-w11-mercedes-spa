@@ -2,9 +2,11 @@
 // partie basse sous 1,5 m (la voiture les percuterait) et matériau hors marquages au sol. Réécrit les indices dans le .bin (en place,
 // compte réduit) ; positions et textures inchangées. Affiche ce qui est retiré.
 //   node tools/strip_track_intrusions.mjs <dossier scène> <dossier piste> <tuiles t01,t09> <regex matériaux> [MARGE=0.3] [--dry]
+// Options (env) : MINH (défaut 0.25 m ; -9 = aussi les plaques à plat, ex. masses noires d'un ancien tracé), SMIN/SMAX (tranche d'abscisse s)
 import fs from 'node:fs'; import path from 'node:path'
 import { TrackSurface, newSample } from '../src/track/surface.ts'
 const [sceneDir, trackDir, tileList, matRe, MARGIN = '0.3', dry] = process.argv.slice(2)
+const MINH = Number(process.env.MINH ?? 0.25), SMIN = Number(process.env.SMIN ?? -1e9), SMAX = Number(process.env.SMAX ?? 1e9)
 const RE = new RegExp(matRe), SAFE = /^(road|kerb|paint|line|groove|overlay|carpet|grass|gravel)$/
 const meta = JSON.parse(fs.readFileSync(path.join(trackDir, 'surface.json'), 'utf8')); const raw = fs.readFileSync(path.join(trackDir, 'surface.bin'))
 const surf = new TrackSurface(meta, new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength / 2)); const smp = newSample()
@@ -30,7 +32,7 @@ for (const t of tileList.split(',')) {
         const xs = v.map(i => pos[i * 3] + T[0]), ys = v.map(i => pos[i * 3 + 1] + T[1]), zs = v.map(i => pos[i * 3 + 2] + T[2])
         const cx = (xs[0] + xs[1] + xs[2]) / 3, cz = (zs[0] + zs[1] + zs[2]) / 3
         surf.sample(cx, cz, -1, smp); const edge = smp.d < 0 ? surf.wl[smp.i] : surf.wr[smp.i]
-        const on = Math.abs(smp.d) < edge - +MARGIN && Math.min(...ys) - smp.h < 1.5 && Math.max(...ys) - smp.h > 0.25
+        const on = Math.abs(smp.d) < edge - +MARGIN && Math.min(...ys) - smp.h < 1.5 && Math.max(...ys) - smp.h > MINH && smp.s >= SMIN && smp.s <= SMAX
         if (on) rm++; else keep.push(v[0], v[1], v[2])
       }
       if (!rm) continue
