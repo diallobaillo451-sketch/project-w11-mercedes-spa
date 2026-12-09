@@ -31,6 +31,7 @@ await p.waitForTimeout(9000); const brk = await p.evaluate(() => { const r = win
       if (v.isCompressedTexture) { nK++; cpuK += v.mipmaps.reduce((a, m) => a + (m.data?.byteLength ?? 0), 0) } else if (typeof ImageBitmap !== 'undefined' && v.image instanceof ImageBitmap) { nBmp++; bmpPx += v.image.width * v.image.height } else nOther++ } })
   const M = 1048576; return { ktxN: nK, ktxCpuMB: Math.round(cpuK / M), bmpN: nBmp, bmpMB: Math.round(bmpPx * 4 / M), otherTex: nOther, geoCpuMB: Math.round(geoCpu / M), parked: r.parked?.size ?? null } })
 console.log('BRK ' + JSON.stringify(brk))
+if (process.env.OUT) { await p.evaluate(() => { const g = window.__w11.game; g.car.placeAt(200, 0, 0); g.snapshot?.(); g.field?.syncPlayer?.(g.car) }); await p.waitForTimeout(5000); await p.screenshot({ path: process.env.OUT }) }
 const pk = k => Math.max(...S.map(x => x[k]))
 console.log('MEM ' + JSON.stringify({ cid, q: S[0].q, start: S[0], peak: { tex: pk('tex'), gpuScene: pk('gpuScene'), heap: pk('heapCdp'), glTex: pk('glTex'), tiles: pk('tiles'), audio: pk('audio') }, end: S[S.length - 1], errs: errs.length }))
 if (process.env.ALL) console.log(JSON.stringify(S))
