@@ -583,6 +583,12 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     const treesToPlant: THREE.Mesh[] = [], strictT = new Set<THREE.Mesh>()
     if (P0trees()) root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       const nm = (m.name || '') + ' ' + (o.parent?.name || ''), mt = m.material as THREE.MeshStandardMaterial
+      // décalque plat mal nommé « bushesB » (Barcelone : traces de pneus noires MOTOROLA_66/67, albédo 0, alpha MASK) : rendu en
+      // taches noires dures sur la piste (capture de Baillo) → masqué. ?flatbush=1 pour comparer
+      if (TREE_RE.test(mt.name || '') && new URLSearchParams(location.search).get('flatbush') !== '1') { const nr = m.geometry.getAttribute('normal')
+        // couché au sol : ≥ 85 % des normales vers le haut (une carte d'arbre est verticale) — le relief de la piste rend la boîte haute
+        if (nr) { let up = 0; const st = Math.max(1, Math.floor(nr.count / 400)); for (let i = 0; i < nr.count; i += st) if (Math.abs(nr.getY(i)) > 0.85) up++
+          if (up / Math.ceil(nr.count / st) > 0.85) { m.visible = false; return } } }
       if (!TREE_RE.test(mt.name || '') && !TREE_RE.test(nm)) {
         if (this.treeKit && isClassTree(mt, this.circuit.id)) { prepTreeGeometry(m.geometry, false, true); treesToPlant.push(m); strictT.add(m) }
         return }

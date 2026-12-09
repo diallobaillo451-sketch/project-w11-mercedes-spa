@@ -217,7 +217,8 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       if (bz > 0.0) {
         float st = aN(vec2(sd.x * 0.045, sd.y * 7.0)), seg = aN(vec2(sd.x * 0.11 + 3.1, sd.y * 1.3));
         float mk = smoothstep(0.62, 0.8, st) * smoothstep(0.35, 0.6, seg) * clamp(aRub * 1.6, 0.0, 1.0) * inC;
-        col *= 1.0 - 0.42 * bz * mk;
+        // déc. : 0,42 → 0,12 et fondu de loin — les stries suivaient la courbe en arcs noirs bien visibles (Barcelone, capture de Baillo)
+        col *= 1.0 - 0.12 * bz * mk * aFade;
       }
       // terre / herbe ramenées en piste
       col = mix(col, vec3(0.21, 0.16, 0.10), aDirt * (0.35 + 0.5 * aN(p * 1.7)));` : ''
@@ -234,7 +235,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         vec2 pw = p * 1.35 + 0.30 * vec2(aN(p * 4.7), aN(p * 4.7 + 9.1));
         float ridge = 1.0 - abs(2.0 * aN(pw) - 1.0);
         float age = smoothstep(0.55, 0.85, aN(p * 0.05 + 17.0)) * (1.0 - aRub) * (1.0 - smoothstep(6.0, 22.0, aDist));
-        col *= 1.0 - 0.5 * smoothstep(0.975, 1.0, ridge) * age;
+        col *= 1.0 - 0.28 * smoothstep(0.975, 1.0, ridge) * age;
       }` : ''
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${FRAG_COMMON(trk)}\nconst float A_KN = ${KN.toFixed(3)}, A_KA = ${KA.toFixed(3)};`)
       .replace('#include <map_fragment>', `#include <map_fragment>
