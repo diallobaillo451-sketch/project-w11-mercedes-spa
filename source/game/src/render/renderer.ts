@@ -223,6 +223,8 @@ export class Renderer {
   tiles: { man: TileManifest; loaded: Set<string>; total: number; bytes: number } | null = null
   fxLevel = 0
   tilesAtStart = 0
+  /** point de streaming imposé (replay) ; null = voiture du joueur */
+  streamFocus: THREE.Vector3 | null = null
   private an = 1; private streaming = false
   scale = 1
   mobile = false
@@ -789,7 +791,7 @@ export class Renderer {
       await wait(250)
       if (!this.streaming || token !== this.streamToken || this.disposed) return
       if (!this.track) continue
-      const p = game.pose(this.pose).pos
+      const sf = this.streamFocus, p = sf ? [sf.x, sf.y, sf.z] : game.pose(this.pose).pos // replay : tuiles autour de la voiture suivie, pas de la voiture garée à l'arrivée
       if (prev) { const dx = p[0] - prev[0], dz = p[2] - prev[2], l = Math.hypot(dx, dz); if (l > 2) { fx = dx / l; fz = dz / l; prev = [p[0], p[1], p[2]] } } else prev = [p[0], p[1], p[2]]
       const d = (t: TileInfo) => Math.max(0, Math.hypot(t.cx - p[0], t.cz - p[2]) - t.r)
       const lim = (t: TileInfo) => ((t.cx - p[0]) * fx + (t.cz - p[2]) * fz >= 0 ? AHEAD : BEHIND)

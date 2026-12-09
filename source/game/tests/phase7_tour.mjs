@@ -23,7 +23,7 @@ for (const [n, t] of [['intro_1_helico', 2.2], ['intro_2_travelling', 6], ['intr
 // course : 45 s en pilote automatique, enregistrement manuel (la boucle rAF est trop lente en rendu logiciel)
 await p.evaluate(() => { const w = window.__w11, g = w.game; g.autopilot = true; g.paused = false; w.setCam('chase')
   w.rec.reset(g.field)
-  for (let i = 0; i < 60 * Number(45); i++) { g.advance(1 / 60); w.ren.syncCar(g, 0); w.rec.record(g.field, w.ren.car, 1 / 60) } })
+  for (let i = 0; i < 60 * Number(45); i++) { const F = g.field, C = F.ctrl; if (C.placePlayerRequest) { C.placePlayerRequest = false; const gp = F.gridPos(F.player.slot); g.car.placeAt(gp.s, gp.d, 0); g.snapshot(); F.syncPlayer(g.car); C.jumpRef = { s: g.car.s, ok: C.phase === 'lights' } } g.advance(1 / 60); w.ren.syncCar(g, 0); w.rec.record(g.field, w.ren.car, 1 / 60) } })
 await p.evaluate(() => window.__w11.finishOverlay()); await p.waitForTimeout(3500); await shot('arrivee_classement')
 await p.evaluate(() => window.__w11.endSession()); await p.waitForTimeout(3000); await shot('resultats_bouton_replay')
 const okBtn = await p.evaluate(() => { const b = [...document.querySelectorAll('#results button')].find(x => /Replay/.test(x.textContent)); b?.click(); return !!b })
@@ -31,7 +31,7 @@ console.log('bouton replay', okBtn)
 await p.waitForTimeout(1500)
 await p.evaluate(() => { const r = window.__w11.rp; r.t = window.__w11.rec.t0 + 22; r.playing = false })
 for (let i = 0; i < 6; i++) {
-  await p.waitForTimeout(3500); const cam = await p.evaluate(() => window.__w11.ren.cams.mode); await shot('replay_' + i + '_' + cam)
+  await p.waitForTimeout(i === 0 ? 20000 : 3500); const cam = await p.evaluate(() => window.__w11.ren.cams.mode); await shot('replay_' + i + '_' + cam)
   await p.evaluate(() => [...document.querySelectorAll('.rp-bar button')].find(x => x.textContent === 'Caméra').click())
 }
 await p.evaluate(() => [...document.querySelectorAll('.rp-bar button')].find(x => x.textContent === '▶').click())
