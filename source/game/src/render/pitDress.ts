@@ -69,9 +69,14 @@ function groundAt(targets: THREE.Object3D[], x: number, z: number, y0: number) {
 export function pitWallFace(targets: THREE.Object3D[], x: number, z: number, y: number, ox: number, oz: number, maxD: number): number | null {
   const nrm = new THREE.Vector3(), dir = new THREE.Vector3(-ox, 0, -oz)
   let best: number | null = null
+  // dernière face verticale AVANT la bordure (la plus proche de la piste) : bornes, clôtures ou bâtiments côté voie des stands sont ignorés ;
+  // c'est bien le muret qui borde la piste (Spa 3,7 m, Monza 2,1 m, Silverstone 2,2 m de la bordure, mesures du 9 déc.)
   for (const h of [0.5, 0.9]) {
-    const hit = castAll(targets, new THREE.Vector3(x, y + h, z), dir, maxD).find(q => q.distance > 1.5 && (!q.face || Math.abs(nrm.copy(q.face.normal).transformDirection(q.object.matrixWorld).y) < 0.5))
-    if (hit && (best === null || hit.distance < best)) best = hit.distance
+    const hits = castAll(targets, new THREE.Vector3(x, y + h, z), dir, maxD).filter(q => q.distance > 1.5 && q.distance < maxD - 0.8 && (!q.face || Math.abs(nrm.copy(q.face.normal).transformDirection(q.object.matrixWorld).y) < 0.5))
+    // face côté stands du même muret : on recule tant que la face précédente est à moins de 0,8 m (épaisseur du mur, faces doubles)
+    let k = hits.length - 1; while (k > 0 && hits[k].distance - hits[k - 1].distance < 0.8) k--
+    const hit = k >= 0 ? hits[k] : null
+    if (hit && (best === null || hit.distance > best)) best = hit.distance
   }
   return best
 }
@@ -228,10 +233,14 @@ async function build() {
     const probe = teams.map(t => { const F = frames.get(t); if (!F) return null
       const sp = game.track.sample(F.x, F.z, 0, smp), edge = Math.abs(sp.d) - (sp.d > 0 ? game.track.wr[sp.i] : game.track.wl[sp.i])
       return { t, F, edge, wf: pitWallFace(targets, F.x, F.z, F.y, F.ox, F.oz, edge + 0.5) } })
-    const found = probe.filter(q => q && q.wf !== null).map(q => q!.wf!).sort((a, b) => a - b), med = found.length ? found[found.length >> 1] : null
+    const found = probe.filter(q => q && q.wf !== null).map(q => q!.wf!).sort((a, b) => a - b), gmed = found.length ? found[found.length >> 1] : null
+    // le muret suit la bordure de piste (Spa 3,7 m, Barcelone 3,2 m, Silverstone 2,2 m) : on raisonne sur l'écart muret↔bordure,
+    // une valeur isolée (borne, objet bas côté voie des stands) est ramenée sur l'écart médian du circuit
+    const gaps = probe.filter(q => q && q.wf !== null).map(q => q!.edge - q!.wf!).sort((x, y) => x - y), gGap = gaps.length ? gaps[gaps.length >> 1] : null
     let nWall = 0
     for (const q of probe) {
       if (!q) continue
+      const med = gGap === null ? null : q.edge - gGap
       const node = c.stands.getObjectByName('pitwall_' + q.t); if (!node) continue
       const { F, edge } = q
       let back: number
@@ -249,7 +258,7 @@ async function build() {
       pivot.position.set(px, groundAt(targets, px, pz, F.y) + 0.02, pz)
       grp.add(pivot); stands++
     }
-    grp.userData.pitWall = { found: found.length, med, aligned: nWall }
+    grp.userData.pitWall = { found: found.length, med: gmed, aligned: nWall, wf: probe.map(q => q?.wf == null ? null : +q.wf.toFixed(2)) }
   }
 
   if (gen !== generation || ctx !== c) { for (const o of owned) o.dispose(); owned.length = 0; return }
