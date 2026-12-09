@@ -34,7 +34,8 @@ const firstShader = compile(firstMaterials[0]), secondShader = compile(secondMat
 const uniforms = (shader: ReturnType<typeof compile>) => shader.uniforms as Record<string, { value: THREE.Color }>
 assert(uniforms(firstShader).uTyreCompoundColor.value.equals(new THREE.Color('#ff3b30')), 'la première voiture reçoit la teinte soft rouge')
 assert(uniforms(secondShader).uTyreCompoundColor.value.equals(new THREE.Color('#30d158')), 'la seconde voiture reçoit la teinte inter verte')
-assert(secondShader.fragmentShader.includes('tyreYellowStripe'), 'seule la bande jaune de la texture est remplacée par la couleur du composé')
+assert(secondShader.fragmentShader.includes('tyrePaint'), 'la peinture colorée de la bande (jaune ou bleue d\'origine) est remplacée par la couleur du composé')
+assert(!secondShader.fragmentShader.includes('tyreYellowStripe'), 'plus de détecteur « jaune seulement »')
 setTyreCompoundColor(firstMaterials, 'W')
 assert(uniforms(firstShader).uTyreCompoundColor.value.equals(new THREE.Color('#0a84ff')), 'un arrêt au stand peut passer au bleu pluie')
 assert(uniforms(secondShader).uTyreCompoundColor.value.equals(new THREE.Color('#30d158')), 'changer le composé d’une voiture ne recolore pas l’autre')

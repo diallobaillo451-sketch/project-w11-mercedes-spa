@@ -1,0 +1,250 @@
+{
+ "circuit": "Autódromo José Carlos Pace (Interlagos)",
+ "source": "Interlagos Circuit 2023 layout (Dave Love, https://sketchfab.com/Tyler_Dave), CC BY 4.0 — modifié : recentré, matériaux renommés/calibrés, inscriptions de Silverstone effacées, tuilé",
+ "license": "CC BY 4.0",
+ "length_m": 4322.4,
+ "length_official_m": 4309.0,
+ "stations": 4322,
+ "direction": "antihoraire",
+ "elevation_range_m": 42.4,
+ "start": {
+  "note": "ligne d'arrivée = fine ligne transversale 2,4 m devant la grille peinte ; monde du jeu = monde du GLB − origine",
+  "origin": {
+   "x": -478.25,
+   "y": 13.480908577748131,
+   "z": 102.96352448173954
+  }
+ },
+ "pit": {
+  "speed_kmh": 80,
+  "entry_s": 3903,
+  "exit_s": 814,
+  "wall_from_s": 4283,
+  "wall_to_s": 271,
+  "limitFromS": 4268,
+  "limitToS": 281,
+  "path_length_m": 1295.0
+ },
+ "drs_estimated": [
+  [
+   761,
+   1235
+  ],
+  [
+   3744,
+   4321
+  ],
+  [
+   0,
+   167
+  ]
+ ],
+ "gates_estimated": [
+  1431,
+  3300
+ ],
+ "named_sections": [
+  {
+   "name": "S do Senna",
+   "s0": 257,
+   "s1": 458
+  },
+  {
+   "name": "Curva do Sol",
+   "s0": 485,
+   "s1": 731
+  },
+  {
+   "name": "Reta Oposta",
+   "s0": 731,
+   "s1": 1340
+  },
+  {
+   "name": "Descida do Lago",
+   "s0": 1340,
+   "s1": 1431
+  },
+  {
+   "name": "Junção",
+   "s0": 3208,
+   "s1": 3300
+  },
+  {
+   "name": "Subida dos Boxes",
+   "s0": 3300,
+   "s1": 3714
+  }
+ ],
+ "corners_detected": [
+  {
+   "s0": 40,
+   "s1": 47,
+   "angle": -1.9,
+   "rmin": 226.2,
+   "dir": "droite"
+  },
+  {
+   "s0": 257,
+   "s1": 373,
+   "angle": 117.5,
+   "rmin": 32.0,
+   "dir": "gauche"
+  },
+  {
+   "s0": 396,
+   "s1": 458,
+   "angle": -76.4,
+   "rmin": 32.1,
+   "dir": "droite"
+  },
+  {
+   "s0": 485,
+   "s1": 731,
+   "angle": 97.1,
+   "rmin": 106.4,
+   "dir": "gauche"
+  },
+  {
+   "s0": 1340,
+   "s1": 1431,
+   "angle": 93.2,
+   "rmin": 37.7,
+   "dir": "gauche"
+  },
+  {
+   "s0": 1514,
+   "s1": 1645,
+   "angle": 57.5,
+   "rmin": 99.7,
+   "dir": "gauche"
+  },
+  {
+   "s0": 1974,
+   "s1": 2183,
+   "angle": -127.6,
+   "rmin": 47.7,
+   "dir": "droite"
+  },
+  {
+   "s0": 2266,
+   "s1": 2368,
+   "angle": -133.4,
+   "rmin": 24.7,
+   "dir": "droite"
+  },
+  {
+   "s0": 2380,
+   "s1": 2536,
+   "angle": 170.0,
+   "rmin": 40.7,
+   "dir": "gauche"
+  },
+  {
+   "s0": 2605,
+   "s1": 2638,
+   "angle": -22.8,
+   "rmin": 56.5,
+   "dir": "droite"
+  },
+  {
+   "s0": 2642,
+   "s1": 2653,
+   "angle": 9.6,
+   "rmin": 50.6,
+   "dir": "gauche"
+  },
+  {
+   "s0": 2656,
+   "s1": 2673,
+   "angle": -11.7,
+   "rmin": 52.9,
+   "dir": "droite"
+  },
+  {
+   "s0": 2703,
+   "s1": 2807,
+   "angle": -154.8,
+   "rmin": 21.7,
+   "dir": "droite"
+  },
+  {
+   "s0": 2810,
+   "s1": 2822,
+   "angle": 11.4,
+   "rmin": 44.2,
+   "dir": "gauche"
+  },
+  {
+   "s0": 2825,
+   "s1": 2834,
+   "angle": -4.0,
+   "rmin": 111.5,
+   "dir": "droite"
+  },
+  {
+   "s0": 2873,
+   "s1": 3060,
+   "angle": 99.3,
+   "rmin": 86.0,
+   "dir": "gauche"
+  },
+  {
+   "s0": 3208,
+   "s1": 3300,
+   "angle": 101.1,
+   "rmin": 27.1,
+   "dir": "gauche"
+  },
+  {
+   "s0": 3362,
+   "s1": 3409,
+   "angle": 25.4,
+   "rmin": 67.2,
+   "dir": "gauche"
+  },
+  {
+   "s0": 3484,
+   "s1": 3499,
+   "angle": 5.5,
+   "rmin": 137.9,
+   "dir": "gauche"
+  },
+  {
+   "s0": 3589,
+   "s1": 3714,
+   "angle": 42.2,
+   "rmin": 118.4,
+   "dir": "gauche"
+  },
+  {
+   "s0": 3982,
+   "s1": 4015,
+   "angle": 6.3,
+   "rmin": 220.1,
+   "dir": "gauche"
+  },
+  {
+   "s0": 4040,
+   "s1": 4060,
+   "angle": 7.7,
+   "rmin": 119.7,
+   "dir": "gauche"
+  }
+ ],
+ "measured": [
+  "géométrie du tracé (ligne centrale, largeur, altitude)",
+  "types de surface",
+  "murs et barrières",
+  "voie des stands (axe, entrée, sortie, zone du muret)"
+ ],
+ "estimated": [
+  "zones DRS (déduites des virages ; FIA : activation 30 m après T3 et T13)",
+  "fins de secteurs (aucune donnée officielle de position)"
+ ],
+ "not_modelled": [
+  "postes de commissaires",
+  "LOD des tuiles",
+  "AO cuite",
+  "côté de la pole (droite en réel, gauche dans le jeu)"
+ ]
+}

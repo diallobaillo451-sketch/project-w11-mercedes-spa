@@ -86,7 +86,7 @@ export class Grass {
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vGT; varying float vGF; varying vec3 vTint; varying vec2 vGW;' + (det ? '\nuniform sampler2D gCol; uniform vec3 gMean;\n#define GDET' : ''))
         .replace('#include <alphamap_fragment>', 'float gA = texture2D(alphaMap, vAlphaMapUv).g; diffuseColor.a *= clamp((gA - 0.5) / max(fwidth(gA), 1e-4) + 0.5, 0.0, 1.0);')
         .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = pow(vTint, vec3(2.2)) * mix(0.7, 1.08, vGT);\n#ifdef GDET\ndiffuseColor.rgb *= mix(vec3(1.0), clamp(texture2D(gCol, vGW / 1.8).rgb / gMean, 0.0, 2.5), 0.85);\n#endif')
-        .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(mat3(viewMatrix) * vec3(0.0, 1.0, 0.0));')
+        .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(mat3(viewMatrix) * vec3(0.0, 1.0, 0.0)); nonPerturbedNormal = normal; /* sans cela le garde-fou anti-NaN (renderer.ts) restaure la normale d origine, inversée sur les faces arrière : touffes éclairées par en dessous = taches noires */')
     }
     mt.customProgramCacheKey = () => 'w11grass'
     this.mesh = new THREE.InstancedMesh(g, mt, cap); this.mesh.count = 0; this.mesh.frustumCulled = false
