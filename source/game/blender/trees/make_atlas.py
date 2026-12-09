@@ -29,23 +29,53 @@ def spruce(ox, oy, sz):
                     base = (int(28 * shade), int(58 * shade), int(30 * shade))
                     d.line([(px, py), (px + math.cos(a2) * ln * 3, py + math.sin(a2) * ln * 3)], fill=col(base, 10), width=int(2 * S))
 spruce(0, 0, 512 * S)
-# --- touffe de hêtre (512..1024, 0..512)
+# --- touffe de feuillus (512..1024, 0..512) : 5 à 7 sous-touffes de feuilles distinctes, trous entre elles (alpha)
+def leaf(x, y, l, rot, base):
+    w = l * 0.5
+    pts = [(x + math.cos(rot) * l, y + math.sin(rot) * l), (x + math.cos(rot + 1.57) * w * 0.6, y + math.sin(rot + 1.57) * w * 0.6),
+           (x - math.cos(rot) * l * 0.25, y - math.sin(rot) * l * 0.25), (x + math.cos(rot - 1.57) * w * 0.6, y + math.sin(rot - 1.57) * w * 0.6)]
+    d.polygon(pts, fill=col(base, 10))
+    d.line([(x - math.cos(rot) * l * 0.2, y - math.sin(rot) * l * 0.2), (x + math.cos(rot) * l * 0.9, y + math.sin(rot) * l * 0.9)], fill=col((int(base[0] * 0.7), int(base[1] * 0.7), int(base[2] * 0.7)), 4), width=max(1, S))
 cx, cy, R = 768 * S, 256 * S, 236 * S
-for i in range(1400):
-    r = R * math.sqrt(random.random()); a = random.random() * 2 * math.pi
-    x, y = cx + r * math.cos(a), cy + r * math.sin(a) * 0.95
-    if (x - cx) ** 2 + (y - cy) ** 2 > R * R: continue
-    l = random.uniform(13, 22) * S; w = l * 0.55; rot = random.random() * math.pi
-    shade = 0.62 + 0.5 * (1 - (y - (cy - R)) / (2 * R)) + random.uniform(-0.08, 0.08)
-    base = (int(62 * shade), int(104 * shade), int(36 * shade))
-    poly = [(x + math.cos(rot + k * math.pi / 4) * (l if k % 4 == 0 else w * (1 if k % 2 else 0.8)) * (1 if k % 4 == 0 else 0.6), y + math.sin(rot + k * math.pi / 4) * (l if k % 4 == 0 else w) * (1 if k % 4 == 0 else 0.6)) for k in range(8)]
-    d.polygon(poly, fill=col(base, 12))
-# --- écorce (0..1024, 512..1024), opaque
-bark = Image.new('RGBA', (W, W // 2), (88, 78, 66, 255)); bd = ImageDraw.Draw(bark)
-for i in range(2600):
-    x = random.random() * W; y = random.random() * W / 2; ln = random.uniform(20, 120) * S
+subs = [(cx + random.uniform(-0.55, 0.55) * R, cy + random.uniform(-0.5, 0.45) * R, R * random.uniform(0.34, 0.5)) for _ in range(9)]
+# brindilles
+for (sx, sy, sr) in subs: d.line([(cx, cy + R * 0.9), (sx, sy)], fill=(70, 58, 44, 255), width=int(3 * S))
+for (sx, sy, sr) in subs:
+    for i in range(260):
+        r = sr * math.sqrt(random.random()); a = random.random() * 2 * math.pi
+        x, y = sx + r * math.cos(a), sy + r * math.sin(a)
+        if (x - cx) ** 2 + (y - cy) ** 2 > R * R: continue
+        shade = 0.55 + 0.55 * (1 - (y - (sy - sr)) / (2 * sr)) * (1 - 0.5 * r / sr) + random.uniform(-0.08, 0.08)
+        leaf(x, y, random.uniform(11, 17) * S, random.random() * 6.28, (int(58 * shade), int(98 * shade), int(34 * shade)))
+# --- palme (0..512, 512..768) : rachis de gauche à droite, folioles pendantes des deux côtés
+oy = 640 * S
+d.line([(6 * S, oy), (506 * S, oy + 10 * S)], fill=(96, 92, 50, 255), width=int(5 * S))
+for k in range(70):
+    t = k / 70; x = (10 + t * 490) * S; y = oy + t * 10 * S; ln = (118 * math.sin(math.pi * min(1, 0.15 + t)) + 14) * S * 0.98
+    for sgn in (-1, 1):
+        ang = sgn * (1.15 + random.uniform(-0.1, 0.1)) + 0.35
+        ex, ey = x + math.cos(ang) * ln * 0.35, y + math.sin(ang) * ln
+        shade = 0.8 + random.uniform(-0.12, 0.12)
+        d.line([(x, y), (ex, ey)], fill=col((int(70 * shade), int(100 * shade), int(38 * shade)), 8), width=int(5 * S))
+# --- pin parasol (512..1024, 512..768) : touffes d'aiguilles en éventail
+for i in range(190):
+    x = random.uniform(540, 996) * S; y = random.uniform(530, 750) * S
+    for q in range(34):
+        a = -math.pi / 2 + random.uniform(-1.4, 1.4); ln = random.uniform(10, 24) * S
+        shade = 0.7 + 0.4 * (1 - (y / S - 530) / 220) + random.uniform(-0.08, 0.08)
+        d.line([(x, y), (x + math.cos(a) * ln, y + math.sin(a) * ln)], fill=col((int(40 * shade), int(72 * shade), int(36 * shade)), 8), width=int(2 * S))
+# --- écorce (0..512, 768..1024) et stipe de palmier (512..1024, 768..1024), opaques
+bark = Image.new('RGBA', (W // 2, W // 4), (88, 78, 66, 255)); bd = ImageDraw.Draw(bark)
+for i in range(1300):
+    x = random.random() * W / 2; y = random.random() * W / 4; ln = random.uniform(20, 120) * S
     c = random.randint(-28, 22); bd.line([(x, y), (x + random.uniform(-3, 3) * S, y + ln)], fill=(88 + c, 78 + c, 66 + c, 255), width=int(random.uniform(2, 6) * S))
-img.paste(bark, (0, W // 2))
+img.paste(bark, (0, 3 * W // 4))
+palm = Image.new('RGBA', (W // 2, W // 4), (120, 104, 82, 255)); pd = ImageDraw.Draw(palm)
+for k in range(0, W // 4, 14 * S):
+    for x in range(0, W // 2, 22 * S):
+        c = random.randint(-20, 15); pd.polygon([(x, k), (x + 11 * S, k + 12 * S), (x + 22 * S, k)], fill=(104 + c, 88 + c, 66 + c, 255))
+    pd.line([(0, k), (W // 2, k)], fill=(78, 66, 50, 255), width=int(2 * S))
+img.paste(palm, (W // 2, 3 * W // 4))
 img = img.resize((1024, 1024), Image.LANCZOS)
 # bords de l'alpha : dilatation de la couleur sous l'alpha nul (évite les franges noires au mipmapping)
 rgb = img.convert('RGB'); a = img.getchannel('A')
