@@ -119,7 +119,6 @@ function setBootMap(track: TrackSurface | null) {
   else clearTrackLoadingMap(canvas)
 }
 const BOOT_TIPS = [
-  'Astuce · en T-cam, le tableau de bord passe en haut à droite pour laisser voir la voiture',
   'Astuce · sous la pluie, les inters ou les pneus pluie se choisissent à l’entrée des stands',
   'Astuce · après la course, « Replay de la course » ouvre six caméras dont la caméra casque',
   'Astuce · le DRS s’ouvre seul en ligne droite si l’option « DRS auto » est active',
