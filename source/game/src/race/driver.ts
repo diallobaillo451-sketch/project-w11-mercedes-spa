@@ -111,9 +111,13 @@ export class AiDriver {
     const vCmd = cmd.vtLook ?? cmd.vt
     const latErr = Math.abs(car.d - clamp(L.e[i] + this.dev, -60, 60))
     const slipF = Math.abs(aF) / aPk, slipR = Math.abs(aR) / aPk
-    const trouble = Math.max(0, slipF - 1.3) * 0.8 + Math.max(0, slipR - 1.2) * 1.2 + Math.max(0, latErr - 1.8) * 0.25
+    // patinage en sortie de virage lent (v < 30 m/s) : géré par l'accélérateur (antipatinage du pilote), pas par une baisse de rythme
+    const trouble = Math.max(0, slipF - 1.3) * 0.8 + Math.max(0, slipR - 1.2) * (v < 30 && !XP.GSREC ? 0.4 : 1.2) + Math.max(0, latErr - 1.8) * 0.25
+    // gouverneur : on lève le pied quand ça glisse, puis on revient vite au rythme (≈ 1,3 s de 0,8 à 1 : un pilote ne roule pas
+    // 4 s au ralenti après une petite glissade — c'était l'essentiel des ≈ 5 % perdus au tour en air libre)
+    const rec = XP.GSREC ? +XP.GSREC : 0.15
     if (trouble > 0 && v > 15) this.gS = Math.max(0.8, this.gS - trouble * dt * 1.5)
-    else this.gS = Math.min(1, this.gS + dt * 0.05)
+    else this.gS = Math.min(1, this.gS + dt * rec)
     let vt = vCmd * this.gS
     // hors trajectoire en courbe : rayon effectif plus court (ou ligne plus longue) → vitesse de virage réduite (≈ √(1 − k·écart))
     if (!XP.NOCURVE) { const off = Math.abs(this.dev + this.side); if (off > 0.8) vt *= Math.sqrt(Math.max(0.55, 1 - curveAhead * (off - 0.8) * 1.1)) }
