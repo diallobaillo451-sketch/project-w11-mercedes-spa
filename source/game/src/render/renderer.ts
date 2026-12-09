@@ -1017,12 +1017,12 @@ vec3 w11ACES_orig( vec3 color ) {`) }
   private lookP: URLSearchParams | null = null
   lmU: LMUniforms | null = null; lmStat: { tiles: number; meshes: number; materials: number } | null = null
   /** lightmaps par tuile : chargées avec la tuile pleine qualité, libérées quand elle est garée (sortie de fenêtre ou passage en LOD) */
-  lmTiles = new Map<string, { U: LMUniforms; tex: THREE.Texture | null; bytes: number; gen: number }>()
-  lmPeak = 0
+  lmTiles = new Map<string, { U: LMUniforms; tex: THREE.Texture | null; bytes: number; ref: number; gen: number }>()
+  lmPeak = 0; lmPeakRef = 0
   get lmBytes() { let b = 0; for (const e of this.lmTiles.values()) if (e.tex) b += e.bytes; return b }
   lmLoad(id: string) {
     const S = this.lmU!; let e = this.lmTiles.get(id)
-    if (!e) { e = { U: { uLM: { value: LM_NEUTRAL }, uLMSun: S.uLMSun, uLMk: S.uLMk }, tex: null, bytes: 0, gen: 0 }; this.lmTiles.set(id, e) }
+    if (!e) { e = { U: { uLM: { value: LM_NEUTRAL }, uLMSun: S.uLMSun, uLMk: S.uLMk }, tex: null, bytes: 0, ref: 0, gen: 0 }; this.lmTiles.set(id, e) }
     if (e.tex) return
     const E = e, gen = ++E.gen, url = this.circuit.sceneDir + 'lm/' + id + '_lm'
     ;(KTX ? loadKtx(url + '.ktx2', { wrapS: 33071, wrapT: 33071 }).catch(() => null) : Promise.resolve(null))
@@ -1031,7 +1031,14 @@ vec3 w11ACES_orig( vec3 color ) {`) }
         tx.colorSpace = THREE.NoColorSpace; const w = (tx.image as { width?: number })?.width ?? 1024
         const cmp = !!(tx as THREE.CompressedTexture).isCompressedTexture; E.bytes = w * w * (cmp ? 1 : 4) * 1.33
         tx.onUpdate = () => { if (cmp) (tx as THREE.CompressedTexture).mipmaps = []; else (tx as { image: unknown }).image = null }   // copie CPU libérée après l'envoi au GPU
-        E.tex = tx; E.U.uLM.value = tx; this.lmPeak = Math.max(this.lmPeak, this.lmBytes); dlog(`lightmap ${id} chargée · ${(this.lmBytes / 1048576).toFixed(1)} Mo résidents`) })
+        E.tex = tx; E.U.uLM.value = tx; E.ref = w * w * 1.33
+        // plafond : ≤ LM_BUDGET d'équivalent iPhone (ASTC 1 o/texel) ; au-delà on rend la lightmap de la tuile la plus éloignée
+        const LM_BUDGET = 20 * 1048576, pc = this.car.position, tl = this.tiles?.man.tiles
+        for (;;) { let ref = 0; for (const x of this.lmTiles.values()) if (x.tex) ref += x.ref; if (ref <= LM_BUDGET || !tl) break
+          let far: string | null = null, fd = -1
+          for (const [k, x] of this.lmTiles) if (x.tex && k !== id) { const ti = tl.find(q => q.id === k); const dd = ti ? Math.hypot(ti.cx - pc.x, ti.cz - pc.z) - ti.r : 0; if (dd > fd) { fd = dd; far = k } }
+          if (!far) break; const x = this.lmTiles.get(far)!; x.gen++; x.tex!.dispose(); x.tex = null; x.U.uLM.value = LM_NEUTRAL; dlog('lightmap ' + far + ' rendue (budget)') }
+        this.lmPeak = Math.max(this.lmPeak, this.lmBytes); { let ref = 0; for (const x of this.lmTiles.values()) if (x.tex) ref += x.ref; this.lmPeakRef = Math.max(this.lmPeakRef, ref) } dlog(`lightmap ${id} chargée · ${(this.lmBytes / 1048576).toFixed(1)} Mo résidents`) })
   }
   lmRelease(root: THREE.Object3D) { const id = root.name.replace(/^tile_/, ''), e = this.lmTiles.get(id); if (!e) return; e.gen++; if (e.tex) { e.tex.dispose(); e.tex = null } e.U.uLM.value = LM_NEUTRAL }
   adaptEV = 0; private tunH = { k: 0, t: 0, u: 0, l: 0, y: 0, slope: 0, tx: 0, tz: 1, wl: 0, wr: 0 }
