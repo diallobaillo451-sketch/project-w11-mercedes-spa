@@ -24,6 +24,7 @@ import { Effects } from './effects.ts'
 import { Grass } from './grass.ts'
 import { Crowd } from './crowd.ts'
 import { applyWeathering, applyGlass } from './weathering.ts'
+import { applyCloudShadow, updateClouds } from './cloudShadow.ts'
 import { brightAlbedo, applyDecalOffset, applyLumaCutout, applyCatchFence, wantsCastShadow, fixAccidentalMetal, clipTall } from './trackFixes.ts'
 import { SkyDome, loadSky } from './skydome.ts'
 import { NightLamps, loadLamps, loadFloods } from './night.ts'
@@ -549,6 +550,8 @@ export class Renderer {
       clipTall(m, cid, this.surf) })
     if (new URLSearchParams(location.search).get('weather') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyWeathering(mt as THREE.MeshStandardMaterial, brightAlbedo(cid, mt.name)) })
+    if (!this.circuit.night && new URLSearchParams(location.search).get('clouds') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
+      for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyCloudShadow(mt as THREE.MeshStandardMaterial) })
     if (new URLSearchParams(location.search).get('glass') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyGlass(mt as THREE.MeshStandardMaterial, cid) })
     if (this.nlmP) { const nlm = await this.nlmP; if (nlm) applyNightTile(root, nlm, this.surf ?? null, this.circuit.id === 'yas') }   // nuit : lightmap d'émission; vibreurs rayés Marina uniquement
@@ -895,9 +898,11 @@ export class Renderer {
    *  ?heat=0 / ?tvexp=0 pour comparer. */
   private lookFrame(dt: number) {
     const P = this.lookP ??= new URLSearchParams(location.search), cam = this.cams.cam, night = !!this.circuit.night
+    this.perfFrame(dt)
     const fw = this.v3.set(0, 0, -1).applyQuaternion(cam.quaternion)
     const HOT: Record<string, number> = { bahrain: 1, sepang: 0.8, hungaroring: 0.6, barcelona: 0.6, interlagos: 0.5, albertpark: 0.5, monza: 0.5, imola: 0.4, shanghai: 0.4 }
     const heat = night || P.get('heat') === '0' ? 0 : (HOT[this.circuit.id] ?? 0.25)
+    { const cq = P.get('clouds'); updateClouds(dt, night || cq === '0' ? 0 : cq ? +cq : 0.3) }
     if (heat > 0) { const hp = tmpGlow.copy(cam.position).addScaledVector(tmpGlow2.set(fw.x, 0, fw.z).normalize(), 800).project(cam)
       this.hazeU.set(0.0011 * heat * (1 - Math.min(1, Math.abs(fw.y) * 4)), hp.y * 0.5 + 0.5, performance.now() / 1000, 0) } else this.hazeU.x = 0
     if (night || P.get('tvexp') === '0') { this.r.toneMappingExposure = this.look.exp; return }
@@ -908,6 +913,18 @@ export class Renderer {
     this.r.toneMappingExposure = this.look.exp * Math.pow(2, this.tvEV)
   }
   private lookP: URLSearchParams | null = null
+  /** liste libre § 3.3 n° 10 · écran « Performance » (?perf=1) : i/s, appels de rendu, triangles, mémoire GPU, arbres 3D — en direct */
+  private perfEl: HTMLDivElement | null = null; private perfT = 0; private perfN = 0
+  private perfFrame(dt: number) {
+    if (!this.perfEl) { if (this.lookP?.get('perf') !== '1') return
+      const d = this.perfEl = document.createElement('div'); d.id = 'perfHud'
+      d.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:9999;padding:6px 9px;border-radius:10px;background:rgba(20,20,24,.72);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:#fff;font:600 11px/1.35 -apple-system,system-ui,sans-serif;pointer-events:none;white-space:pre'
+      document.body.appendChild(d); this.r.info.autoReset = false }
+    this.perfT += dt; this.perfN++
+    if (this.perfT >= 0.5) { const i = this.r.info, n = this.perfN
+      this.perfEl.textContent = `${(n / this.perfT).toFixed(0)} i/s · ${(1000 * this.perfT / n).toFixed(1)} ms\n${Math.round(i.render.calls / n)} appels · ${(i.render.triangles / n / 1e6).toFixed(2)} M tri\n${i.memory.geometries} géom. · ${i.memory.textures} tex. · ${this.trees3d} arbres 3D`
+      this.perfT = 0; this.perfN = 0; i.reset() }
+  }
   resize() {
     const w = innerWidth, h = innerHeight
     this.r.setSize(w, h, false)
