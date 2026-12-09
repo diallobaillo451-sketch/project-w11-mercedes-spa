@@ -250,8 +250,8 @@ export class Game {
     // piste / météo à 10 Hz ; débris
     this.envAcc += Math.min(realDt, 0.1)
     if (this.envAcc >= 0.1) {
-      if (this.weatherTarget && this.weatherTarget !== this.env.weather) this.env.approach(this.weatherTarget, 0.08)
-      else if (this.weatherTarget) this.env.approach(this.weatherTarget, 0.04)
+      // averse : le film d'eau monte sur ~30 s (τ ≈ 12 s), pas en 3 s — les équipes ont le temps d'appeler leurs pilotes
+      if (this.weatherTarget) this.env.approach(this.weatherTarget, 0.008)
       this.env.update(this.envAcc, this.session.timing.best?.time ?? 106); this.envAcc = 0
     }
     this.updateDebris(Math.min(realDt, 0.05))

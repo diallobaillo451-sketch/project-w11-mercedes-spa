@@ -57,7 +57,14 @@ export class AiDriver {
       const dd = o.d - car.d, ad = Math.abs(dd)
       // couloir : écart actuel OU écart à l'endroit où j'irai (ma ligne + mon décalage) quand j'arriverai à sa hauteur
       const io = o.idx ?? i, mine = L.e[io % N] + this.dev
-      if (g > 0 && (ad < 2.1 || Math.abs(o.d - mine) < 2.1) && g < leadG) { leadG = g; leadV = o.v }
+      // voiture bien plus lente (accident, retour de piste, épingle bouchée) : couloir élargi, on lève le pied tôt
+      const lane = 2.1 + Math.min(1.6, Math.max(0, v - o.v - 6) * 0.06)
+      if (g > 0 && (ad < lane || Math.abs(o.d - mine) < lane) && g < leadG) { leadG = g; leadV = o.v }
+      // de près, dans les virages lents (épingle), l'écart latéral (s, d) trompe : test géométrique dans MON repère (capot vers l'avant)
+      if (Math.abs(g) < 22) {
+        const wx = o.wx - car.pos[0], wz = o.wz - car.pos[2], fwd = -(wx * R[6] + wz * R[8]), lat = wx * R[0] + wz * R[2]
+        if (fwd > 2 && Math.abs(lat) < 2.3 && fwd < leadG) { leadG = fwd; const dp = -(o.hx * R[6] + o.hz * R[8]); leadV = o.v * (o.hx || o.hz ? clamp(dp, 0, 1) : 1) }
+      }
       if (Math.abs(g) < 5.8 && ad < 2.5) push += -Math.sign(dd || 1) * (2.5 - ad)   // roue dans roue : on garde ~2,5 m d'axe à axe
     }
     if (XP.NOPUSH) push = 0

@@ -24,6 +24,11 @@ import { HybridBank, type DriveCmd } from './hybrid.ts'
 import { AI_GRIP, AI_SPREAD, AI_BOOST_T, physKFor } from './tuning.ts'
 import { aiDifficultyTuning } from './ai-difficulty.ts'
 
+/** adhérence relative au sec d'un composé sur piste mouillée (film d'eau moyen w, mm) : reprise de Env.grip */
+export function wetGrip(c: Comp, w: number) {
+  const wf = Math.min(1, w / 0.6), sm = wf * wf * (3 - 2 * wf)
+  return c === 'I' ? 0.88 - 0.14 * wf : c === 'W' ? 0.8 - 0.12 * wf : 1 - 0.5 * sm
+}
 interface CBody { r: Racer; v: Vehicle | null; x: number; z: number; fx: number; fz: number; vx: number; vz: number; m: number }
 interface Contact { a: CBody; b: CBody; h: Hit; dv: number }
 
@@ -35,7 +40,7 @@ export class Rng {
   pick<T>(a: T[]) { return a[Math.floor(this.next() * a.length)] }
 }
 export type AiMode = 'garage' | 'grid' | 'formation' | 'race' | 'out' | 'push' | 'cool' | 'in' | 'pit' | 'spun' | 'dnf' | 'redq' | 'sc'
-export interface TeamProf { v: Float64Array; vD: Float64Array; /** plafond physique (voitures hybrides) : profil μ = 1 × PHYS_K, sans / avec DRS */ vP: Float64Array; vPD: Float64Array; T: number; mu: number; aMax: number }
+export interface TeamProf { v: Float64Array; vD: Float64Array; /** plafond physique (voitures hybrides) : profil μ = 1 × PHYS_K, sans / avec DRS */ vP: Float64Array; vPD: Float64Array; T: number; mu: number; aMax: number; /** masse et aéro de l'équipe (profils mouillés) */ car?: { m: number; ClA: number; CdA: number } }
 export interface Racer {
   i: number; id: string; code: string; num: number; team: string; car: string; player: boolean; sk: Skill
   dist: number; s: number; d: number; v: number; lat: number; idx: number; lastS: number
@@ -83,6 +88,17 @@ export class RaceSim {
   crit: Float32Array; critSum = 0
   ctrl: RaceControl
   profs = new Map<string, TeamProf>()
+  private wetCaps = new Map<string, Float64Array>()
+  /** plafond de vitesse « virage + freinage » à μ réduit (puissance illimitée : l'accélération reste plafonnée par le profil sec) */
+  wetCap(pf: TeamProf, mu: number, drs: boolean) {
+    const q = Math.max(0.3, Math.round(mu / 0.02) * 0.02), c = pf.car ?? { m: W11.massMin + 12, ClA: W11.ClA, CdA: W11.CdA }
+    const key = q.toFixed(2) + (drs ? 'D' : '') + c.ClA.toFixed(2) + c.CdA.toFixed(2)
+    let v = this.wetCaps.get(key)
+    if (!v) { v = speedProfile(this.track, this.line, { ...c, power: () => 5e6 }, q, drs ? this.drsMask() : undefined); for (let k = 0; k < this.N; k++) v[k] *= this.physK; this.wetCaps.set(key, v) }
+    return v
+  }
+  private drsM: Uint8Array | null = null
+  private drsMask() { if (!this.drsM) { const m = this.drsM = new Uint8Array(this.N); for (const [a, b] of this.zones) for (let i = 0; i < this.N; i++) { const s = i * this.ds; if (s >= a && s <= b) m[i] = 1 } } return this.drsM }
   leaderT: Float64Array; binW = 25
   msgs: Msg[] = []; onMsg: ((m: Msg) => void) | null = null
   vehicle: Vehicle | null = null
@@ -166,7 +182,7 @@ export class RaceSim {
       // plafond « physique » (voitures hybrides) : profil à μ = 1 × PHYS_K, sans et avec DRS
       const vP = speedProfile(this.track, this.line, P, 1), vPD = speedProfile(this.track, this.line, P, 1, drs)
       for (let q = 0; q < this.N; q++) { vP[q] *= this.physK; vPD[q] *= this.physK }
-      this.profs.set(team, { v: vN, vD, vP, vPD, T: profileLapTime(vD, this.ds), mu, aMax })
+      this.profs.set(team, { v: vN, vD, vP, vPD, T: profileLapTime(vD, this.ds), mu, aMax, car: { m: P.m, ClA: P.ClA, CdA: P.CdA } })
     }
     applyCarPhysics(keep)
   }
@@ -284,6 +300,12 @@ export class RaceSim {
     const i = r.idx = this.idxOf(r.s), ln = this.line
     // qualif / essais : double jaune dans mon secteur = tour lancé abandonné (on lève, on refroidit les pneus, on relance au tour suivant)
     if (this.kind !== 'race' && r.mode === 'push' && C.yellowAt(r.s) === 'double') { r.mode = 'cool'; r.lapValid = false }
+    // ─ appel radio météo (« box, box ») : la pluie arrive en plein tour → on rentre au prochain passage devant les stands,
+    //   sans attendre la ligne ; seuil plus fin (réaction plus rapide) pour une IA plus forte ; slicks dans l'eau = arrêt même au dernier tour
+    if (this.kind === 'race' && r.mode === 'race' && r.wantPit === null && !r.player && (r.tyre.c === 'S' || r.tyre.c === 'M' || r.tyre.c === 'H')) {
+      const wet = this.wetness(), lv = aiDifficultyTuning(this.difficulty).level, left = this.laps - r.laps
+      if ((wet > 0.42 - 0.12 * lv && left > 1) || (wet > 0.7 && left > 0)) r.wantPit = 'pluie'
+    }
     // ─ décision de rentrer
     if (r.wantPit && this.pit && this.road(r.s, this.pitEntryS) > 0 && this.road(r.s, this.pitEntryS) < r.v * dt + 0.5 && C.pitOpenFor(r)) { this.enterPit(r); return }
     // ─ vitesse cible
@@ -296,6 +318,9 @@ export class RaceSim {
     // plafond « physique » : personne ne roule au-delà de ce que le modèle physique de sa voiture sait tenir (même rythme pour les voitures 1D et physiques)
     const cap = useD ? r.prof.vPD : r.prof.vP
     vt = Math.min(vt, cap[i])
+    // piste mouillée (voitures physiques) : vitesse de virage et freinage limités par l'adhérence RÉELLE du composé dans l'eau
+    //   (même loi que Env.grip) ; marge de prudence d'autant plus grande que le pilote est peu à l'aise sous la pluie
+    if (phys) { const w = this.wetness(); if (w > 0.04) { const mu = wetGrip(r.tyre.c, w) * (0.93 + 0.05 * r.sk.wet); if (mu < 0.985) vt = Math.min(vt, this.wetCap(r.prof, mu, useD)[i]) } }
     const modeK = r.mode === 'out' ? 0.86 : r.mode === 'cool' ? 0.78 : r.mode === 'in' ? 0.8 : 1
     vt *= modeK
     if (r.mode === 'spun') vt = 0
@@ -738,6 +763,9 @@ export class RaceSim {
       const top10 = r.slot < 10
       r.tyre.c = top10 ? 'S' : this.rng.next() < 0.7 ? 'M' : this.rng.next() < 0.6 ? 'H' : 'S'
       r.tyre.used = [r.tyre.c]; (r as Racer & { _sb?: number })._sb = (this.rng.next() - 0.5) * 2 * (1 + (100 - difficulty.value) / 100 * 2)
+      // départ sous la pluie : intermédiaires ou pneus pluie selon le film d'eau ; l'arrêt « piste sèche » se décide en course
+      const w0 = this.wetness()
+      if (w0 > 0.3) { r.tyre.c = w0 > 0.75 ? 'W' : 'I'; r.tyre.used = [r.tyre.c]; r.plan = []; continue }
       const life = TYRE[r.tyre.c].cliff / this.wearScale
       const agg = difficulty.strategyAggression
       const two = this.laps >= 20 && this.rng.next() < (difficulty.value > 60 ? 0.45 : 0.15)
