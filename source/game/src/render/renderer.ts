@@ -31,7 +31,7 @@ import { NightLamps, loadLamps, loadFloods } from './night.ts'
 import { loadNightLM, applyNightTile, type NightLM } from './nightlight.ts'
 import { loadKerbs, buildKerbs } from './kerbs.ts'
 import { loadDetail, applyDetail, type DetailSet } from './detail.ts'
-import { classifyGround, tintGround, GROUND_KEEP } from './groundRoles.ts'
+import { classifyGround, tintGround, GROUND_KEEP, setTexMeans } from './groundRoles.ts'
 import { RearGlow } from './rearGlow.ts'
 import { Mirrors, type MirrorPass } from './mirrors.ts'
 import { loadAsphalt, applyAsphalt, annotateSD, TrackState, asphaltU, setAsphaltFull, type AsphaltSet } from './asphalt.ts'
@@ -100,11 +100,17 @@ let KTX: KTX2Loader | null = null, KTX_LIST: Record<string, [number, number]> = 
 const GL_FILTER: Record<number, THREE.TextureFilter> = { 9728: THREE.NearestFilter, 9729: THREE.LinearFilter, 9984: THREE.NearestMipmapNearestFilter, 9985: THREE.LinearMipmapNearestFilter, 9986: THREE.NearestMipmapLinearFilter, 9987: THREE.LinearMipmapLinearFilter }
 const GL_WRAP: Record<number, THREE.Wrapping> = { 33071: THREE.ClampToEdgeWrapping, 33648: THREE.MirroredRepeatWrapping, 10497: THREE.RepeatWrapping }
 function texBytes(t: THREE.Texture) {
+  if (t.userData.gpuBytes) return t.userData.gpuBytes as number
   const c = t as THREE.CompressedTexture
   if (c.isCompressedTexture) return c.mipmaps.reduce((a, m) => a + ((m as { data: ArrayBufferView }).data?.byteLength ?? 0), 0)
   const im = t.image as { width?: number; height?: number } | undefined
   return im?.width && im.height ? im.width * im.height * 4 * 1.33 : 0
 }
+/** iPhone : une fois la texture envoyée au GPU, la copie CPU (mips ASTC ou image décodée) ne sert plus → libérée
+ *  (Renderer.freeUploaded). Safari compte les deux dans la limite de l'onglet (~1,5 Go) : ~200 Mo en double à Yas.
+ *  La perte du contexte WebGL recharge la page : aucun renvoi n'est nécessaire. ?keepcpu=1 pour comparer. */
+const KEEP_CPU = (() => { try { return new URLSearchParams(location.search).get('keepcpu') === '1' } catch { return false } })()
+export const cpuFreed = { bytes: 0, n: 0 }
 async function loadKtx(url: string, sampler: { magFilter?: number; minFilter?: number; wrapS?: number; wrapT?: number }): Promise<THREE.Texture> {
   const t = await KTX!.loadAsync(url)
   t.flipY = false
@@ -152,14 +158,14 @@ function tileLoader(sceneDir: string, namespace: string): GLTFLoader {
           const job = LAZY_CHAIN.then(() => loadKtx(url, smp)); LAZY_CHAIN = job.catch(() => {})
           void job.catch(e => { dlog('KTX2 → repli WebP ' + m[1] + ' : ' + (e as Error).message); return orig(ti, si, ld) })
             .then(t => { PH_WAIT.delete(key); if (CANCELLED_CACHES.has(namespace)) { t.dispose(); return }
-              diag.texBytes += texBytes(t); PH_READY.set(key, t); SHARED_TEX.set(key, Promise.resolve(t)); onLazyReady?.(key) })
+              t.userData.texHash = m[1]; diag.texBytes += texBytes(t); PH_READY.set(key, t); SHARED_TEX.set(key, Promise.resolve(t)); onLazyReady?.(key) })
             .catch(e => { PH_WAIT.delete(key); dlog('texture ' + m[1] + ' : ' + (e as Error).message) })
           p = Promise.resolve(placeholder(key) as THREE.Texture)
           SHARED_TEX.set(key, p)
           return p
         }
         p = (m && KTX && KTX_LIST[m[1]]) ? loadKtx(sceneDir + 'tex/' + m[1] + '.ktx2', parser.json.samplers?.[td.sampler] ?? {}).catch(e => { dlog('KTX2 → repli WebP ' + m[1] + ' : ' + (e as Error).message); return orig(ti, si, ld) }) : orig(ti, si, ld)
-        p = p.then(t => { if (CANCELLED_CACHES.has(namespace)) { t.dispose(); return t } diag.texBytes += texBytes(t); return t })
+        p = p.then(t => { if (CANCELLED_CACHES.has(namespace)) { t.dispose(); return t } if (m) t.userData.texHash = m[1]; diag.texBytes += texBytes(t); return t })
         SHARED_TEX.set(key, p)
       }
       return p
@@ -228,6 +234,8 @@ export class Renderer {
   /** point de streaming imposé (replay) ; null = voiture du joueur */
   streamFocus: THREE.Vector3 | null = null
   private an = 1; private streaming = false
+  /** cran d'économie MÉMOIRE après un plantage (0-3) : fenêtre de tuiles plus courte, ombre ≤ 1024 ; jamais la résolution ni les textures */
+  memTier = 0
   scale = 1
   mobile = false
   private ctex = new Set<THREE.CompressedTexture>()
@@ -246,7 +254,7 @@ export class Renderer {
   private cgOff = new THREE.Vector3(); private v3 = new THREE.Vector3()
   private ckPrev = false
   private wheelsBuf: { c: number; angle: number; steer: number }[] = []
-  constructor(canvas: HTMLCanvasElement, quality: QualityName, opt: { safe?: boolean; mobile?: boolean; ktx?: boolean; onLost?: () => void } = {}, circuit: Circuit = CIRCUIT) {
+  constructor(canvas: HTMLCanvasElement, quality: QualityName, opt: { safe?: boolean; mobile?: boolean; ktx?: boolean; onLost?: () => void; memTier?: number } = {}, circuit: Circuit = CIRCUIT) {
     this.canvas = canvas
     this.circuit = circuit
     this.cacheNamespace = `${circuit.id}:${++rendererSerial}`
@@ -258,12 +266,13 @@ export class Renderer {
     const post = this.q.bloom || this.q.gtao
     this.r = new THREE.WebGLRenderer({ canvas, antialias: this.q.msaa && !post, depth: !post, powerPreference: 'high-performance', alpha: false, stencil: false })
     this.mobile = !!opt.mobile
+    this.memTier = Math.max(0, Math.min(3, opt.memTier ?? 0))
     LAZY = false // plus de textures grises provisoires : une tuile n'entre dans la scène qu'avec ses vraies textures
     onLazyReady = () => { if (this.track) this.swapPlaceholders(this.track) }
     this.contextLostHandler = e => { e.preventDefault(); dlog('contexte WebGL perdu'); opt.onLost?.() }
     canvas.addEventListener('webglcontextlost', this.contextLostHandler)
     if (opt.ktx) {
-      try { KTX = new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(opt.mobile ? 3 : 4); KTX.detectSupport(this.r) } catch (e) { KTX = null; dlog('KTX2 indisponible : ' + (e as Error).message) }
+      try { KTX = new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(opt.mobile ? 1 : 4); KTX.detectSupport(this.r) } catch (e) { KTX = null; dlog('KTX2 indisponible : ' + (e as Error).message) }
     }
     this.r.outputColorSpace = THREE.SRGBColorSpace
     this.r.info.autoReset = false // compteurs sur l'image complète (toutes les passes), remis à zéro dans frame()
@@ -350,6 +359,8 @@ export class Renderer {
     const sceneDir = this.circuit.sceneDir
     const man = await (await fetch(sceneDir + 'tiles.json')).json() as TileManifest
     this.tiles = { man, loaded: new Set(), total: man.tiles.length, bytes: 0 }
+    // couleurs moyennes précalculées des textures (tools/tex_means.py) : teinte du sol sans lire les pixels (KTX2 / copie CPU libérée)
+    try { const r = await fetch(sceneDir + 'tex/means.json'); if (r.ok) setTexMeans(await r.json()) } catch { /* absent : lecture directe */ }
     if (KTX) {
       try {
         KTX_LIST = await (await fetch(sceneDir + 'tex/ktx2.json')).json()
@@ -572,6 +583,7 @@ export class Renderer {
       // envoi au GPU étalé : une grosse texture d'un coup = un pic d'image ; on travaille ~4 ms puis on rend la main (les images continuent d'être dessinées)
       let tu = performance.now()
       for (const tx of texs) { this.r.initTexture(tx); if (performance.now() - tu > 4) { await new Promise<void>(res => setTimeout(res, 0)); tu = performance.now() } }
+      this.freeUploaded(root)
     }
     if (this.disposed) { disposeTree(root); return }
     this.swapPlaceholders(root)
@@ -581,6 +593,23 @@ export class Renderer {
     this.lastTile = t.id + (lod ? ' (LOD)' : '')
     if (this.cams) this.memLog('tuile ' + this.lastTile + ' ajoutée')
   }
+  /** libère la copie CPU des textures de piste/voiture déjà envoyées au GPU (version à jour), voir KEEP_CPU */
+  freeUploaded(root: THREE.Object3D = this.scene) {
+    if (KEEP_CPU) return
+    const seen = new Set<THREE.Texture>()
+    root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || !m.material) return
+      for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) for (const v of Object.values(mt)) {
+        const t = v as THREE.Texture; if (!t || !t.isTexture || seen.has(t)) continue; seen.add(t)
+        if (t.userData.cpuFreed || t.userData.keepCpu || (t as THREE.CanvasTexture).isCanvasTexture || (t as THREE.DataTexture).isDataTexture || t.userData.ph) continue
+        const pr = this.r.properties.get(t) as { __webglTexture?: unknown; __version?: number }
+        if (!pr.__webglTexture || pr.__version !== t.version) continue
+        const c = t as THREE.CompressedTexture
+        if (c.isCompressedTexture) { if (!c.mipmaps?.length) continue; let n = 0; const b = texBytes(t); for (const mm of c.mipmaps as { data?: ArrayBufferView }[]) { n += mm.data?.byteLength ?? 0; mm.data = new Uint8Array(0) }
+          t.userData.gpuBytes = b; t.userData.cpuFreed = true; cpuFreed.bytes += n; cpuFreed.n++ }
+        else if (typeof ImageBitmap !== 'undefined' && t.image instanceof ImageBitmap && t.image.width > 0) { const b = texBytes(t); t.userData.gpuBytes = b; t.image.close(); t.userData.cpuFreed = true; cpuFreed.bytes += b; cpuFreed.n++ }
+      } })
+  }
+  private freeT = 0
   lodIn = new Map<string, THREE.Object3D>(); dbgDone = false
   skK = [0, 0, 0, 0]
   skid!: SkidMarks; rain!: RainStreaks; drops!: LensDrops; debrisV!: DebrisView
@@ -813,7 +842,9 @@ export class Renderer {
   private async streamNear(game: Game, token: number) {
     // pleine qualité < FULL m ; LOD (géométrie simplifiée, mêmes textures) jusqu'à AHEAD m devant / BEHIND m derrière ; au-delà retirée
     const mobile = this.mobile, hasLods = this.circuit.hasLods
-    const FULL = mobile ? 600 : 850, AHEAD = mobile ? 1500 : 2000, BEHIND = mobile ? 800 : 1100, HYST = 200
+    // cran mémoire (plantage précédent) : fenêtre réduite (moins de tuiles résidentes), la qualité de ce qui est affiché ne change pas
+    const mk = [1, 0.85, 0.75, 0.65][this.memTier]
+    const FULL = (mobile ? 600 : 850) * mk, AHEAD = (mobile ? 1500 : 2000) * mk, BEHIND = (mobile ? 800 : 1100) * mk, HYST = 200
     const T = this.tiles!, wait = (ms: number) => delay(ms, this.streamAbort.signal)
     let prev: number[] | null = null, fx = 0, fz = 1
     const drop = (root: THREE.Object3D) => { this.track!.remove(root); root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose() }) }
@@ -861,6 +892,7 @@ export class Renderer {
     if (this.gtao) this.gtao.enabled = level < 1
     if (this.bloom) this.bloom.enabled = level < 2
     let sm = level >= 3 ? this.q.shadowMap / 2 : this.q.shadowMap; const s = this.sun.shadow
+    if (this.memTier >= 2) sm = Math.min(1024, sm)
     if (this.mobile && !this.upgraded) sm = Math.min(1024, sm) // iPhone : ombre ≤ 1024 tant que la montée en qualité n'est pas faite
     if (s.mapSize.x !== sm) { s.mapSize.set(sm, sm); s.map?.dispose(); s.map = null }
     this.probe?.setEvery(level >= 3 ? this.q.probeEvery * 2 : this.q.probeEvery)
@@ -907,6 +939,8 @@ export class Renderer {
   private lookFrame(dt: number) {
     const P = this.lookP ??= new URLSearchParams(location.search), cam = this.cams.cam, night = !!this.circuit.night
     this.perfFrame(dt)
+    // copies CPU des textures déjà sur le GPU : balayage toutes les 8 s (tuiles du départ, voiture, plateau, arbres)
+    { const now = performance.now(); if (now - this.freeT > 8000) { this.freeT = now; this.freeUploaded() } }   // horloge réelle (dt = 0 en pause)
     const fw = this.v3.set(0, 0, -1).applyQuaternion(cam.quaternion)
     const HOT: Record<string, number> = { bahrain: 1, sepang: 0.8, hungaroring: 0.6, barcelona: 0.6, interlagos: 0.5, albertpark: 0.5, monza: 0.5, imola: 0.4, shanghai: 0.4 }
     const heat = night || P.get('heat') === '0' ? 0 : (HOT[this.circuit.id] ?? 0.25)

@@ -37,7 +37,7 @@ function blobTex() {
 }
 function dropTopMip(t: THREE.Texture, keep = 256) {
   const ct = t as THREE.CompressedTexture
-  if (!ct.isCompressedTexture || !ct.mipmaps || ct.mipmaps.length < 2) return
+  if (!ct.isCompressedTexture || !ct.mipmaps || ct.mipmaps.length < 2 || t.userData.cpuFreed) return   // copie CPU libérée (déjà sur le GPU) : on n'y touche plus
   const m0 = ct.mipmaps[0] as { width: number; height: number }; if (m0.width <= keep) return
   ct.mipmaps = ct.mipmaps.slice(1); const m1 = ct.mipmaps[0] as { width: number; height: number }
   ;(ct.image as { width: number; height: number }) = { width: m1.width, height: m1.height } as never; ct.needsUpdate = true

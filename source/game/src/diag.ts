@@ -41,8 +41,8 @@ export function decideSafe(params: URLSearchParams) {
   else if (ls.get(ALIVE) && crashedEarly()) { bumpDrop('la session précédente s’est arrêtée brutalement < 45 s après le démarrage (mémoire ?)') }
   else if (ls.get(SAFE) === '1') { diag.safe = true; diag.safeReason = 'mode sans échec conservé (plantage antérieur)' }
   diag.drop = Math.min(3, Number(ls.get(DROP) || 0) | 0)
-  if (diag.drop >= 3 && !diag.safe && params.get('safe') !== '0') { diag.safe = true; diag.safeReason = diag.safeReason || 'plusieurs plantages GPU' }
-  if (diag.drop) dlog('qualité réduite de ' + diag.drop + ' cran(s) après plantage · ' + (ls.get(DROP + '.why') || ''))
+  // plus de bascule automatique en mode sans échec (basse qualité, DPR 1) : les plantages répétés réduisent la mémoire, pas l'image
+  if (diag.drop) dlog('économie mémoire ' + diag.drop + ' cran(s) après plantage (image inchangée) · ' + (ls.get(DROP + '.why') || ''))
   const boot = Date.now(); ls.set(ALIVE, String(boot)); ls.set(HB, String(boot)); ls.set(STAGE, 'load')
   const off = () => ls.del(ALIVE), on = () => { ls.set(ALIVE, String(boot)); ls.set(HB, String(Date.now())) }
   // battement de cœur + récupération : 2 min stables → la baisse mémorisée diminue d'un cran (retour à la qualité max)

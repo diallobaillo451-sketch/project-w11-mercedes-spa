@@ -215,7 +215,7 @@ function applySettings() {
   saveSettings(settings)
 }
 const startLights = new URLSearchParams(location.search).get('gantry') === '0' ? null : new StartLights()   // portique des feux de départ (§ 8.2 n° 2)
-const pitBoard = new URLSearchParams(location.search).get('pitboard') === '0' ? null : new PitBoard()   // panneau des stands (§ 8.2 n° 7)
+const pitBoard = new URLSearchParams(location.search).get('pitboard') === '1' ? new PitBoard() : null   // panneau des stands (§ 8.2 n° 7) : retiré le 9 déc. (stands « comme avant »), ?pitboard=1 pour l'essayer
 const CAM_SHORT: Record<CamMode, string> = { chase: 'Poursuite', close: 'Proche', tcam: 'T-cam', cockpit: 'Cockpit', nose: 'Aileron', wheel: 'Roue', rear: 'Arrière', tv: 'TV', free: 'Libre', garage: 'Garage', cine: 'Cinéma', helmet: 'Casque', heli: 'Hélico', trackside: 'Bord de piste' }
 const BACK_MODES: CamMode[] = ['cockpit', 'tcam', 'close', 'chase']
 let backLatched = false, backDown = 0
@@ -1287,13 +1287,15 @@ async function main() {
     if (pitData) game.pit = new Pitlane(pitData, activeCircuit.pit)
     game.autopilot = true
     const QL = ['low', 'medium', 'high', 'ultra'] as const, q0 = (params.get('q') as typeof settings.quality) || settings.quality
-    const qn = (params.has('q') ? q0 : QL[Math.max(0, QL.indexOf(q0 as typeof QL[number]) - diag.drop)]) as typeof settings.quality
+    // un plantage précédent ne baisse PLUS la qualité d'image (résolution, textures, préréglage) : il réduit seulement la mémoire
+    // résidente (fenêtre de tuiles, ombre) via memTier — avant, haute → moyenne → basse → sans échec rendait le jeu flou (9 déc.)
+    void QL; const qn = q0 as typeof settings.quality
     // KTX2 (textures compressées GPU) sur mobile, ou forcé par ?ktx=1 ; ?ktx=0 pour le désactiver
     const ktx = params.has('ktx') ? params.get('ktx') !== '0' : diag.mobile
     rendererKtx = ktx
     const canvas = document.getElementById('c') ?? document.getElementById('gl')
     if (!canvas) throw new Error('Canvas de rendu introuvable')
-    ren = new Renderer(canvas as HTMLCanvasElement, qn, { safe: diag.safe, mobile: diag.mobile, ktx, onLost: () => gpuLost() }, activeCircuit)
+    ren = new Renderer(canvas as HTMLCanvasElement, qn, { safe: diag.safe, mobile: diag.mobile, ktx, onLost: () => gpuLost(), memTier: diag.drop }, activeCircuit)
     ren.onTile = root => bindPit(root)
     diag.preset = (diag.safe ? 'sans échec (' + ren.q.name + ')' : ren.q.name) + ' · DPR max ' + ren.q.dprMax + (ktx ? ' · KTX2' : ' · WebP')
     dlog('préréglage ' + diag.preset)
@@ -1364,7 +1366,7 @@ async function main() {
     // mobile : départ sans GTAO et à 90 % de résolution ; l'adaptation remonte si l'iPhone tient 60 i/s
     adapt.baseMs = adapt.targetMs = 1000 / ren.q.fps
     // qualité réduite (mode sans échec / plantage antérieur) : TOUJOURS visible à l'écran, avec la raison
-    if (diag.safe || diag.drop > 0) {
+    if (diag.safe) {
       // bandeau discret : raison + bouton « Rétablir » (recharge en qualité normale) ; disparaît seul après 12 s
       const b = document.createElement('div'); b.className = 'qwarn'
       b.textContent = 'Qualité réduite : ' + (diag.safeReason || 'plantage GPU précédent') + ' '
@@ -1398,7 +1400,7 @@ async function main() {
       if (params.has('careerAuto')) { if (startCareer()) clearCareerRoute() }
       else clearCareerRoute()
     }
-    ;(window as unknown as { __w11: unknown }).__w11 = { get game() { return game }, get ren() { return ren }, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, CrowdAudio, wheel, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get pitBoard() { return pitBoard }, probePitWall: (x: number, z: number) => probePitWall(game, ren, x, z), probeGround: (x: number, z: number) => { const rc = new THREE.Raycaster(new THREE.Vector3(x, 400, z), new THREE.Vector3(0, -1, 0), 0, 900); const h = rc.intersectObjects(ren.scene.children, true).find(q => (q.object as THREE.Mesh).isMesh && !(q.object as THREE.InstancedMesh).isInstancedMesh && q.object.visible); if (!h) return null; const m = (q => Array.isArray(q.material) ? q.material[h.face?.materialIndex ?? 0] : q.material)(h.object as THREE.Mesh) as THREE.MeshStandardMaterial; return m?.name ?? '?' }, get tower() { return tower }, skipFormation, get screen() { return screen }, get rec() { return rec }, openReplay, closeReplay, finishOverlay, tvIntro, get rp() { return rp }, tyrePick: () => (tyrePick ??= new TyrePick()), pitTyreTick, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
+    ;(window as unknown as { __w11: unknown }).__w11 = { get game() { return game }, get ren() { return ren }, diag, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, CrowdAudio, wheel, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get pitBoard() { return pitBoard }, probePitWall: (x: number, z: number) => probePitWall(game, ren, x, z), probeGround: (x: number, z: number) => { const rc = new THREE.Raycaster(new THREE.Vector3(x, 400, z), new THREE.Vector3(0, -1, 0), 0, 900); const h = rc.intersectObjects(ren.scene.children, true).find(q => (q.object as THREE.Mesh).isMesh && !(q.object as THREE.InstancedMesh).isInstancedMesh && q.object.visible); if (!h) return null; const m = (q => Array.isArray(q.material) ? q.material[h.face?.materialIndex ?? 0] : q.material)(h.object as THREE.Mesh) as THREE.MeshStandardMaterial; return m?.name ?? '?' }, probeLayers: (x: number, z: number) => { const rc = new THREE.Raycaster(new THREE.Vector3(x, 400, z), new THREE.Vector3(0, -1, 0), 0, 900); return rc.intersectObjects(ren.scene.children, true).filter(q => (q.object as THREE.Mesh).isMesh && !(q.object as THREE.InstancedMesh).isInstancedMesh && q.object.visible).map(h => { const mm = (h.object as THREE.Mesh).material, m = (Array.isArray(mm) ? mm[h.face?.materialIndex ?? 0] : mm) as THREE.Material; return [+h.point.y.toFixed(2), m?.name ?? '?', h.object.name, h.face ? +h.face.normal.clone().transformDirection(h.object.matrixWorld).y.toFixed(2) : 0] }) }, get tower() { return tower }, skipFormation, get screen() { return screen }, get rec() { return rec }, openReplay, closeReplay, finishOverlay, tvIntro, get rp() { return rp }, tyrePick: () => (tyrePick ??= new TyrePick()), pitTyreTick, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
     ;(window as unknown as { __w11diag: unknown }).__w11diag = diag
   } catch (e) {
     console.error(e)

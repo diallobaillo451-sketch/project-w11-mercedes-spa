@@ -41,9 +41,14 @@ const PAINT_TARGET: Record<string, number> = { yas: 0x00a487 }
 
 const lin = (c: THREE.Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
 let cv: HTMLCanvasElement | null = null
+/** moyennes sRGB précalculées par texture (tex/means.json, tools/tex_means.py) : seules lisibles avec KTX2 sur iPhone */
+let MEANS: Record<string, [number, number, number]> = {}
+export function setTexMeans(m: Record<string, [number, number, number]>) { MEANS = m || {} }
 function meanColor(mt: THREE.MeshStandardMaterial): THREE.Color | null {
   const c = mt.color.clone(), im = mt.map?.image as CanvasImageSource & { width?: number } | undefined
   if (!mt.map) return c
+  const pre = MEANS[mt.map.userData.texHash as string]
+  if (pre) return new THREE.Color().setRGB(pre[0] / 255, pre[1] / 255, pre[2] / 255, THREE.SRGBColorSpace).multiply(c)
   try {
     if (!im || !(im as { width?: number }).width) return null
     cv ??= document.createElement('canvas'); cv.width = cv.height = 8
