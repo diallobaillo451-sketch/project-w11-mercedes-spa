@@ -1,0 +1,68 @@
+/** Photoréalisme 5 · éclairage précalculé (Blender Cycles) des décors statiques, prototype Monza (tuile t01 : stands,
+ *  tribunes principales, murs, sol autour de la ligne droite). Lightmap 2048² sur un 2e jeu d'UV (xatlas), KTX2 UASTC linéaire :
+ *    R = ciel : visibilité du ciel + rebond de la lumière du ciel (1 = sol dégagé) → multiplie l'ambiant / l'IBL diffus
+ *    G = rebond du soleil (E/π × 16) → ajouté à l'éclairage indirect, teinté par la couleur du soleil du jeu
+ *    B = lumière directe du soleil cuite (visibilité × N·L, disque de 4°) → ombre douce = B / N·L, multiplie la lumière directe
+ *  Le soleil, les voitures et leurs ombres restent dynamiques. ?lm=0 pour comparer ; lmk / lms / lmb règlent les 3 termes. */
+import * as THREE from 'three'
+
+export interface LMUniforms { uLM: { value: THREE.Texture | null }; uLMSun: { value: THREE.Color }; uLMk: { value: THREE.Vector3 } }
+export const LM_TILES: Record<string, string[]> = { monza: ['t01'] }
+
+export function lmUniforms(): LMUniforms {
+  const P = new URLSearchParams(location.search), n = (k: string, d: number) => P.has(k) ? Number(P.get(k)) : d
+  return { uLM: { value: null }, uLMSun: { value: new THREE.Color(1, 1, 1) }, uLMk: { value: new THREE.Vector3(n('lmk', 1), n('lmb', 1), n('lms', 1)) } }
+}
+
+/** branche la lightmap dans les matériaux d'une tuile dont la géométrie porte un 2e jeu d'UV (attribut uv1) */
+export function applyLightmap(root: THREE.Object3D, U: LMUniforms): { meshes: number; materials: number } {
+  const done = new Map<THREE.Material, THREE.Material>(); let meshes = 0
+  root.traverse(o => {
+    const m = o as THREE.Mesh
+    if (!m.isMesh) return
+    const g = m.geometry as THREE.BufferGeometry, uv = g.getAttribute('uv1')
+    if (!uv) return
+    g.setAttribute('lmUv', uv); g.deleteAttribute('uv1'); meshes++
+    const one = (mt0: THREE.Material) => {
+      const s0 = mt0 as THREE.MeshStandardMaterial
+      if (!s0.isMeshStandardMaterial) return mt0
+      if (done.has(mt0) || s0.userData.lm) return mt0
+      // pas de clone (les textures différées sont échangées dans les matériaux d'origine) ; un maillage sans lmUv qui partage
+      // ce matériau lit l'attribut par défaut (0,0) exactement : le shader le reconnaît et reste neutre (ciel 1, rebond 0, soleil 1)
+      const s = s0; s.userData.lm = true
+      const prev = s0.onBeforeCompile, prevKey = s0.customProgramCacheKey
+      s.onBeforeCompile = (sh, r) => {
+        prev.call(s, sh, r)
+        Object.assign(sh.uniforms, U)
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 lmUv;\nvarying vec2 vLmUv;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLmUv = lmUv;')
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vLmUv;\nuniform sampler2D uLM;\nuniform vec3 uLMSun, uLMk;\nvec3 lmS;')
+          .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
+  lmS = dot( vLmUv, vLmUv ) < 1e-12 ? vec3( 1.0, 0.0, 1.0 ) : texture2D( uLM, vLmUv ).rgb;   // sans UV2 (maillage d'une autre tuile) : neutre
+  {
+    float skyV = mix( 1.0, lmS.r, uLMk.x );
+    irradiance *= skyV;
+    iblIrradiance *= skyV;
+    irradiance += uLMSun * ( lmS.g * 0.0625 * PI * uLMk.y );
+  }`)
+          .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+  {
+    // B = visibilité × N·L (lumière directe cuite × π) : visibilité = B / |N·L| (faces doubles : le côté éclairé)
+    float lmNL = 1.0;
+    #if NUM_DIR_LIGHTS > 0
+      lmNL = abs( dot( geometryNormal, directionalLights[ 0 ].direction ) );
+    #endif
+    float lmVis = lmNL < 0.12 ? 1.0 : clamp( lmS.b / lmNL, 0.0, 1.0 );
+    lmVis = mix( 1.0, lmVis, smoothstep( 0.12, 0.25, lmNL ) );
+    float lmSh = mix( 1.0, lmVis, uLMk.z );
+    reflectedLight.directDiffuse *= lmSh; reflectedLight.directSpecular *= lmSh;
+  }`)
+      }
+      s.customProgramCacheKey = () => (prevKey ? prevKey.call(s) : '') + '|lm'
+      s.needsUpdate = true
+      done.set(mt0, s); return s
+    }
+    m.material = Array.isArray(m.material) ? m.material.map(one) : one(m.material)
+  })
+  return { meshes, materials: done.size }
+}

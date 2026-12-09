@@ -9,15 +9,19 @@ const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args
 const p = await (await b.newContext({ viewport: { width: 1280, height: 592 } })).newPage()
 const errs = [], cerr = []; p.on('pageerror', e => errs.push(String(e))); p.on('console', m => { if (m.type() === 'error' || /Shader Error|WebGLProgram/.test(m.text())) cerr.push(m.text().slice(0, 400)) })
 await p.goto(base + '?q=medium&circuit=' + (process.env.CIRCUIT || 'spa') + (process.env.QS || '')); await p.waitForSelector('#bootGo:not([hidden])', { timeout: 300000 })
-await p.click('#bootGo', { timeout: 180000 }); await p.waitForTimeout(800)
+const T0 = Date.now(); await p.click('#bootGo', { timeout: 180000 }); await p.waitForTimeout(800)
 await p.evaluate(() => window.__w11.startQuick())
 await p.waitForFunction(() => window.__w11.game.field && window.__w11.fview?.ready, null, { timeout: 200000 })
+const tLoad = Date.now() - T0
+if (process.env.EXTRA) await p.evaluate(() => { window.__EXTRA = 1 })
 let poses = process.env.POSE ? JSON.parse(process.env.POSE) : await p.evaluate(() => {
   const g = window.__w11.game, T = g.track, out = []
   if (g.pit && g.pit.n > 4) { const P = g.pit, m = Math.floor(P.n / 2), px = P.x[m], pz = P.z[m], C = T.centre(P.s[m])
     let nx = px - C.x, nz = pz - C.z; const l = Math.hypot(nx, nz) || 1; nx /= l; nz /= l; const tx = C.tx, tz = C.tz
     out.push({ k: 'large', s: P.s[m], p: [C.x - nx * 12 - tx * 70, C.y + 16, C.z - nz * 12 - tz * 70], l: [px + nx * 14 + tx * 25, C.y + 3, pz + nz * 14 + tz * 25], fov: 62 })
     out.push({ k: 'face', s: P.s[m], p: [C.x - nx * 6, C.y + 7, C.z - nz * 6], l: [px + nx * 18, C.y + 4, pz + nz * 18], fov: 75 })
+    if (window.__EXTRA) { out.push({ k: 'tribune', s: P.s[m], p: [C.x + nx * 4 + tx * 30, C.y + 3, C.z + nz * 4 + tz * 30], l: [C.x - nx * 30 + tx * 70, C.y + 8, C.z - nz * 30 + tz * 70], fov: 62 })
+      out.push({ k: 'mur', s: P.s[m], p: [C.x + nx * 3 - tx * 10, C.y + 1.6, C.z + nz * 3 - tz * 10], l: [px + nx * 2 + tx * 40, C.y + 1.5, pz + nz * 2 + tz * 40], fov: 60 }) }
   } else { const s = T.length - 80, C = T.centre(s)
     for (const sd of [1, -1]) { const nx = -C.tz * sd, nz = C.tx * sd
       out.push({ k: sd > 0 ? 'gauche' : 'droite', s, p: [C.x - C.tx * 60, C.y + 14, C.z - C.tz * 60], l: [C.x + nx * 35 + C.tx * 30, C.y + 3, C.z + nz * 35 + C.tz * 30], fov: 70 }) } }
@@ -26,6 +30,7 @@ console.log('pose', JSON.stringify(poses))
 await p.evaluate((s) => { const w = window.__w11, g = w.game, F = g.field; w.skipFormation?.(); if (F?.ctrl) F.ctrl.placePlayerRequest = false; g.autopilot = false; g.car.placeAt(s, 0, 0); g.snapshot?.(); F?.syncPlayer?.(g.car); g.paused = true; w.setCam('chase')
   const c = w.ren.cams, o = c.update.bind(c); c.update = (...a) => { o(...a); if (window.__pp) { const q = window.__pp; c.cam.position.set(...q.p); c.cam.up.set(0, 1, 0); c.cam.lookAt(...q.l); if (c.cam.fov !== q.fov) { c.cam.fov = q.fov; c.cam.updateProjectionMatrix() } } } }, poses[0].s)
 for (const q of poses) { await p.evaluate((q) => { window.__pp = q }, q); await p.waitForTimeout(+(process.env.W || 12000)); await p.screenshot({ path: `${out}_${q.k}.png`, timeout: 200000 }); console.log('ok', `${out}_${q.k}.png`) }
+console.log('stat', JSON.stringify(await p.evaluate(() => { const w = window.__w11, r = w.ren; r.memLog?.('mesure'); return { lm: r.lmStat, gpu: w.diag?.gpu, heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null, tex: r.r.info.memory.textures, geo: r.r.info.memory.geometries } })), 'chargement_ms', tLoad)
 console.log('errs', errs.length, errs.slice(0, 2).join(' | '))
 console.log('cerr', cerr.length, JSON.stringify(cerr.slice(0, 4)))
 await b.close()
