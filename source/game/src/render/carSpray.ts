@@ -196,7 +196,7 @@ export class CarSpray {
       if (lightsOn) {
         this.lightsOn++
         this.lightI[id] = dir * (dist < 250 ? 1 : dist < 400 ? 1 - (dist - 250) / 150 : 0)
-        this.poolI[id] = wetPool * (0.25 + 0.75 * dir) * 0.6 * (dist < 120 ? 1 : dist < 200 ? 1 - (dist - 120) / 80 : 0)
+        this.poolI[id] = wetPool * (0.25 + 0.75 * dir) * 0.32 * (dist < 120 ? 1 : dist < 200 ? 1 - (dist - 120) / 80 : 0)
         this.litK[id] = dist < 160 ? 0.35 + 0.65 * dir : 0
         // reflet sur la chaussée : de l'arrière du diffuseur à ~7 m derrière
         const d = REAR + 3.5

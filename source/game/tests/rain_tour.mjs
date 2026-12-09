@@ -27,6 +27,10 @@ for (const v of (process.env.VIEWS || 'chase,tcam,cockpit,tv').split(',')) {
   await p.evaluate(() => { const g = window.__w11.game; for (let i = 0; i < 40; i++) g.advance(1 / 60) })
   await p.waitForTimeout(4000)
   await p.evaluate(() => document.querySelectorAll('#hud,.hud,#touch,#controls,.qwarn,#toast,.toast').forEach(e => e.style.visibility = 'hidden'))
+  // le rendu logiciel du box tourne à ~2 i/s : on rattrape 4 s de gouttes sur l'objectif (ce qu'un iPhone accumule à 60 i/s)
+  await p.evaluate(v => { const w = window.__w11, r = w.ren, g = w.game; if (!['cockpit', 'tcam', 'nose'].includes(v)) return
+    for (let i = 0; i < 60; i++) r.drops.update(1 / 15, true, g.env.rainRate, g.car.speed, v === 'cockpit' ? 1 : 0.7) }, v)
+  console.log('gouttes', await p.evaluate(() => { const r = window.__w11.ren, d = r.drops; return JSON.stringify({ n: d?.count, disp: d?.cv.style.display, w: d?.cv.width, mode: r.cams.mode, paused: window.__w11.game.paused }) }))
   await p.screenshot({ path: `${OUT}${prefix}_${W}_${v}.png`, timeout: 200000 }); console.log('ok', `${prefix}_${W}_${v}.png`)
 }
 await b.close()

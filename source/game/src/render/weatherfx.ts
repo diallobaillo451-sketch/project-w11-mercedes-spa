@@ -120,19 +120,19 @@ export class LensDrops {
   update(dt: number, on: boolean, rate: number, speed: number, k = 1) {
     this.acc += dt; if (this.acc < 1 / 15) return; const h = Math.min(0.2, this.acc); this.acc = 0
     if (!on || (rate < 0.2 && !this.d.length)) { if (this.cv.style.display !== 'none') { this.cv.style.display = 'none'; this.d = [] } return }
-    this.cv.style.display = ''
+    this.cv.style.display = 'block'   // '' retomberait sur le display:none de la feuille de style : gouttes jamais affichées
     const W = Math.round(innerWidth / 1.5), H = Math.round(innerHeight / 1.5); if (this.cv.width !== W) { this.cv.width = W; this.cv.height = H }
     const g = this.g; g.clearRect(0, 0, W, H)
     const air = Math.max(0, speed - 30)          // m/s au-delà de ~110 km/h : l'air chasse les gouttes
     const spawn = Math.min(rate, 25) * h * 1.8 * k * (1 + Math.min(1.5, speed / 50))
-    const cap = Math.round(110 * k)
+    const cap = Math.round(140 * k)
     for (let i = 0; i < spawn; i++) if (this.d.length < cap && Math.random() < spawn - i) {
       const x = Math.random() * W, y = Math.random() * H * 0.9
-      this.d.push({ x, y, r: (1.2 + Math.random() * Math.random() * 6) * k * (H / 600), vx: 0, vy: 0, life: 1, tx: x, ty: y })
+      this.d.push({ x, y, r: (2.5 + Math.random() * Math.random() * 11) * k * (H / 400), vx: 0, vy: 0, life: 1, tx: x, ty: y })
     }
     for (const p of this.d) {
       // les grosses gouttes partent en premier ; les petites perles restent collées plus longtemps
-      const grip = p.r < 2.5 ? 0.15 : 1
+      const grip = p.r < 4.5 * k * (H / 400) ? 0.15 : 1
       const a = air * 1.1 * grip
       p.vy -= a * h * (p.r / 3); p.vx += (p.x - W / 2) / W * a * h * 1.4
       p.vy *= 0.92; p.vx *= 0.92
@@ -142,14 +142,14 @@ export class LensDrops {
       const al = Math.max(0, Math.min(1, p.life * 1.6))
       const mv = Math.hypot(p.x - p.tx, p.y - p.ty)
       if (mv > p.r * 1.5) {   // filet d'eau : traînée fine derrière la goutte qui file
-        g.strokeStyle = `rgba(200,212,222,${0.16 * al})`; g.lineWidth = Math.max(1, p.r * 0.7); g.lineCap = 'round'
+        g.strokeStyle = `rgba(205,215,225,${0.26 * al})`; g.lineWidth = Math.max(1, p.r * 0.7); g.lineCap = 'round'
         g.beginPath(); g.moveTo(p.tx, p.ty); g.lineTo(p.x, p.y); g.stroke()
       }
       const ry = p.r * (1 + Math.min(1.5, mv / Math.max(2, p.r * 6)))
       // lentille : bord sombre (l'objectif voit le fond retourné et assombri), reflet clair en haut, cœur transparent
       const gr = g.createRadialGradient(p.x - p.r * 0.25, p.y - ry * 0.35, p.r * 0.08, p.x, p.y, Math.max(p.r, ry))
-      gr.addColorStop(0, `rgba(255,255,255,${0.6 * al})`); gr.addColorStop(0.25, `rgba(220,230,238,${0.14 * al})`)
-      gr.addColorStop(0.75, `rgba(120,130,140,${0.10 * al})`); gr.addColorStop(1, `rgba(15,18,22,${0.42 * al})`)
+      gr.addColorStop(0, `rgba(255,255,255,${0.85 * al})`); gr.addColorStop(0.2, `rgba(225,233,240,${0.3 * al})`)
+      gr.addColorStop(0.7, `rgba(150,160,170,${0.22 * al})`); gr.addColorStop(1, `rgba(10,12,16,${0.62 * al})`)
       g.fillStyle = gr; g.beginPath(); g.ellipse(p.x, p.y, p.r, ry, 0, 0, Math.PI * 2); g.fill()
     }
     this.d = this.d.filter(p => p.life > 0 && p.y > -20 && p.x > -20 && p.x < W + 20)

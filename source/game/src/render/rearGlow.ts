@@ -10,8 +10,8 @@ const FS = /* glsl */`
 uniform float uI; varying vec2 vUv;
 void main(){
   float x = abs(vUv.x - 0.5) * 2.0, y = vUv.y;
-  float a = exp(-x * x * 3.5) * exp(-y * 2.6) * (1.0 - y) * smoothstep(0.0, 0.05, y);
-  gl_FragColor = vec4(vec3(1.0, 0.06, 0.03) * a * uI * 2.2, 1.0);
+  float a = exp(-x * x * 7.0) * exp(-y * 3.2) * (1.0 - y) * smoothstep(0.0, 0.05, y);   // trait étroit (reflet d'une source ponctuelle sur l'eau)
+  gl_FragColor = vec4(vec3(1.0, 0.06, 0.03) * a * uI * 1.1, 1.0);
 }`
 
 export class RearGlow {
