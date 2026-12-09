@@ -80,16 +80,55 @@ function patch(mt: THREE.MeshStandardMaterial, lm: NightLM, L: NightClassLook, k
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vNLW; uniform sampler2D uNL; uniform vec4 uNLB; uniform vec2 uNLG;${kerb ? '\nvarying float vKS; uniform float uKW;' : ''}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       {
-        float nl = texture2D(uNL, (vNLW.xz - uNLB.xy) * uNLB.zw).r;
+        // carte RVB par zones (tools/night_zones.py) : intensité × couleur de la lumière (piste 5 700 K neutre, ponts/tunnels/ville plus chauds,
+        // dessous de l'hôtel W bleuté) ; une ancienne carte en niveaux de gris donne r = g = b : même rendu qu'avant
+        vec3 nl = texture2D(uNL, (vNLW.xz - uNLB.xy) * uNLB.zw).rgb;
         ${kerb ? `float kb = mod(floor(vKS / uKW), 2.0);
         float el = dot(totalEmissiveRadiance, vec3(0.3, 0.55, 0.15));
         totalEmissiveRadiance = mix(totalEmissiveRadiance, vec3(el * 1.9), kb);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.62, 0.6), kb);` : ''}
-        totalEmissiveRadiance *= mix(uNLG.x, uNLG.y, nl);
+        totalEmissiveRadiance *= mix(vec3(uNLG.x), vec3(uNLG.y), nl);
       }`)
   }
-  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + (kerb ? '|nlk' : '|nl')
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + (kerb ? '|nlk3' : '|nl3')
   mt.needsUpdate = true
+}
+
+/** Résille LED de l'hôtel W (Yas) : ~5 000 luminaires RGBW qui jouent des vagues lentes (Asymptote / Arup : « ambiant, éthéré »,
+ *  pas un écran de Las Vegas). Ici : émission = texture du modèle × palette bleu nuit → violet → magenta → blanc qui défile en vagues
+ *  le long du bâtiment (position monde + temps). Une seule uniforme mise à jour par image (onBeforeRender), aucun coût de lumière. */
+const LED_T = { value: 0 }
+function patchLedShow(m: THREE.Mesh, mt: THREE.MeshStandardMaterial) {
+  if (mt.userData.ledShow) return
+  mt.userData.ledShow = true
+  if (!mt.emissiveMap && mt.map) mt.emissiveMap = mt.map
+  mt.emissive.setRGB(1, 1, 1); mt.emissiveIntensity = num('led', 1.3)
+  const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
+  mt.onBeforeCompile = (sh, r) => {
+    prev.call(mt, sh, r)
+    sh.uniforms.uLedT = LED_T
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLedW;')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+      { vec4 lw = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          lw = instanceMatrix * lw;
+        #endif
+        vLedW = (modelMatrix * lw).xyz; }`)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vLedW; uniform float uLedT;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      {
+        // palette des soirs de course : bleu profond dominant, violet, passages blancs ; magenta rare (vague lente, ~1 cycle / 40 s)
+        float ph = fract(vLedW.z * 0.004 + vLedW.y * 0.008 - uLedT * 0.025);
+        vec3 a = vec3(0.06, 0.20, 1.0), b = vec3(0.42, 0.20, 1.0), c = vec3(0.95, 0.30, 0.85), d = vec3(0.90, 0.95, 1.0);
+        vec3 pal = ph < 0.45 ? mix(a, b, smoothstep(0.0, 0.45, ph)) : ph < 0.7 ? mix(b, d, smoothstep(0.45, 0.7, ph)) : ph < 0.85 ? mix(d, c, smoothstep(0.7, 0.85, ph)) : mix(c, a, smoothstep(0.85, 1.0, ph));
+        float wave = 0.6 + 0.4 * sin(vLedW.z * 0.045 + vLedW.y * 0.2 - uLedT * 0.5);
+        float lum = dot(totalEmissiveRadiance, vec3(0.33));
+        totalEmissiveRadiance = pow(lum, 1.6) * pal * wave * 1.6;   // garde les traits de la résille (contraste), sans délaver
+      }`)
+  }
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|led'
+  mt.needsUpdate = true
+  m.onBeforeRender = () => { LED_T.value = performance.now() / 1000 }
 }
 
 /** distance le long de la piste (s, m) par sommet pour les meshes de classe « kerb » : les bandes d'un vibreur sont perpendiculaires à la piste */
@@ -122,6 +161,7 @@ export function applyNightTile(root: THREE.Object3D, lm: NightLM, surf: TrackSur
         mt.userData.nlWater = true; mt.metalness = 0.15; mt.roughness = 0.2; mt.color.setHex(0x0b2a3a)
         mt.emissiveMap = null; mt.emissive.setHex(0x07202e); mt.emissiveIntensity = 1; mt.needsUpdate = true
       }
+      if (yas && cls === 'ledshow' && mt.isMeshStandardMaterial && m.getWorldPosition(new THREE.Vector3()).y > 8 && P().get('led') !== '0') { patchLedShow(m, mt); n++; continue }   // résille de l'hôtel seulement (pas les marquages au sol de même classe)
       const L = cls ? (yas ? YAS_NIGHT_CLASS[cls] : NIGHT_CLASS[cls]) : undefined
       if (!L || !mt.isMeshStandardMaterial) continue
       const kerb = cls === 'kerb' && !yas
