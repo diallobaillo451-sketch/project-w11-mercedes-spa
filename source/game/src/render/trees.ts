@@ -6,7 +6,9 @@
  *  Tout est calculé au chargement de la tuile (union des sommets par arbre) : aucun fichier de piste modifié. */
 import * as THREE from 'three'
 export const TREE_RE = /^(trees1|trees2|bushesB|trees_new(?!2)|tree\d|pines1)/
-export const treeUniforms = { uTime: { value: 0 }, uSunV: { value: new THREE.Vector3(0, 1, 0) }, uTrans: { value: 0.7 }, uFill: { value: 0.1 } }
+/** gain d'albédo du kit (après correction : l'AO cuite ne remplace plus le shader des arbres) ; ?treek= pour régler */
+const TREE_K = (() => { try { const v = new URLSearchParams(location.search).get('treek'); return v !== null ? +v : 1.9 } catch { return 1.9 } })()
+export const treeUniforms = { uTime: { value: 0 }, uSunV: { value: new THREE.Vector3(0, 1, 0) }, uTrans: { value: 0.7 }, uFill: { value: 0.1 }, uSpec: { value: 0.1 }, uDbg: { value: 0 } }
 /** prépare la géométrie : normales sphériques + attribut aTree (fraction de hauteur, graine, amplitude du vent) */
 export function prepTreeGeometry(g: THREE.BufferGeometry, bush: boolean, boxesOnly = false) {
   if (g.userData.treePrep || (boxesOnly && g.userData.treeBoxes)) return
@@ -59,9 +61,11 @@ export function prepTreeMaterial(mt: THREE.MeshStandardMaterial, a2c: boolean) {
         transformed.x += (sin(uTime * 1.15 + ph) * 0.7 + sin(uTime * 2.7 + ph * 1.7) * 0.3) * aTree.z * h2;
         transformed.z += cos(uTime * 0.95 + ph * 1.3) * 0.6 * aTree.z * h2;
         vTree = aTree.xy; }`)
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uCut, uTrans, uFill; uniform vec3 uSunV; varying vec2 vTree;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uCut, uTrans, uFill, uSpec, uDbg; uniform vec3 uSunV; varying vec2 vTree;')
       .replace('#include <map_fragment>', `#include <map_fragment>
-      diffuseColor.rgb *= mix(vec3(0.86, 0.9, 0.84), vec3(1.16, 1.12, 1.0), vTree.y) * mix(0.85, 1.05, smoothstep(0.0, 0.5, vTree.x));`)
+      diffuseColor.rgb *= mix(vec3(0.86, 0.9, 0.84), vec3(1.16, 1.12, 1.0), vTree.y) * mix(0.85, 1.05, smoothstep(0.0, 0.5, vTree.x));
+      // feuillage naturel : l'atlas est très saturé ; on garde 74 % de la saturation (luminance conservée) → vert de photo, pas fluo
+      diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722))), diffuseColor.rgb, 0.74);`)
       .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace(/normal \*= faceDirection;/g, '')) // normales sphériques : pas d'inversion par face
       .replace('#include <alphatest_fragment>', a2c ? `
       #ifdef USE_MAP
@@ -73,11 +77,15 @@ export function prepTreeMaterial(mt: THREE.MeshStandardMaterial, a2c: boolean) {
       #endif
       diffuseColor.a = clamp((diffuseColor.a - uCut) / max(fwidth(diffuseColor.a), 0.0001) + 0.5, 0.0, 1.0);
       if (diffuseColor.a < 0.02) discard;` : '#include <alphatest_fragment>')
+      // feuillage mat : sans ça le reflet spéculaire du ciel (Fresnel sur des normales sphériques tournées vers le haut) blanchissait le dessus
+      // des couronnes, d'où des arbres « laiteux » gris-bleu (constat du 9 déc.)
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n      reflectedLight.directSpecular *= uSpec; reflectedLight.indirectSpecular *= uSpec;')
       .replace('#include <opaque_fragment>', `
       { float bl = pow(max(dot(normalize(-vViewPosition), uSunV), 0.0), 5.0);
         outgoingLight += diffuseColor.rgb * vec3(1.0, 0.95, 0.7) * bl * uTrans;
         float upN = clamp(inverseTransformDirection(normal, viewMatrix).y * 0.5 + 0.5, 0.0, 1.0);   // lumière diffuse du ciel dans la couronne : plus de masse noire à l'ombre / à contre-jour
-        outgoingLight += diffuseColor.rgb * uFill * mix(0.55, 1.25, upN); }
+        outgoingLight += diffuseColor.rgb * uFill * mix(0.55, 1.25, upN);
+        if (uDbg > 0.5) outgoingLight = uDbg < 1.5 ? diffuseColor.rgb : uDbg < 2.5 ? reflectedLight.directDiffuse : uDbg < 3.5 ? reflectedLight.indirectDiffuse : reflectedLight.indirectSpecular + reflectedLight.directSpecular; }
       #include <opaque_fragment>`)
   }
   mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|tree' + (a2c ? 'A' : 'T')
@@ -124,7 +132,7 @@ export async function loadTreeKit(url: string, a2c: boolean, load: (u: string) =
       ao[i * 3] = ao[i * 3 + 1] = ao[i * 3 + 2] = Math.min(1, a) }
     geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3)); geo.setAttribute('aTree', new THREE.BufferAttribute(at, 3)); geo.setAttribute('color', new THREE.BufferAttribute(ao, 3))
     geos.push(geo); names.push(m.name)
-    if (!mat) { mat = (m.material as THREE.MeshStandardMaterial).clone(); mat.name = 'trees3d'; mat.userData.tree = false; mat.alphaTest = 0.5; prepTreeMaterial(mat, a2c); mat.color.setRGB(1.1, 1.1, 1.05); mat.roughness = 0.9; mat.metalness = 0; mat.vertexColors = true }
+    if (!mat) { mat = (m.material as THREE.MeshStandardMaterial).clone(); mat.name = 'trees3d'; mat.userData.tree = false; mat.alphaTest = 0.5; prepTreeMaterial(mat, a2c); { const k = TREE_K; mat.color.setRGB(k, k, k * 0.96) } mat.roughness = 0.9; mat.metalness = 0; mat.vertexColors = true }
   })
   if (!mat || !geos.length) throw new Error('kit d’arbres vide')
   let impMat: THREE.MeshStandardMaterial | null = null
@@ -156,8 +164,10 @@ export const isClassTree = (mt: THREE.Material, cid: string) => {
 /** remplace les arbres-cartes d'un maillage par des arbres 3D instanciés ; retourne le nombre d'arbres plantés */
 /** albédo par essence, calé sur des photos de référence (verts un peu désaturés) : épicéa sombre et bleuté, feuillu vert moyen,
  *  pin parasol olive / gris-vert, palmier vert-jaune ; multiplié par l'atlas, identique pour le 3D et l'imposteur (aucun saut de couleur) */
-const SPECIES_TINT: Record<string, [number, number, number]> = { spruce: [0.66, 0.74, 0.68], broad: [0.84, 0.88, 0.70], pine: [0.86, 0.86, 0.70], palm: [1.0, 0.98, 0.70] }
-export const TREE3D_NEAR = 150   // m : arbres 3D en deçà, imposteurs au-delà — budget iPhone 13
+/** teintes par essence, calées sur des photos réelles (verts naturels, ni laiteux ni fluo) : épicéa vert-bleu sombre, feuillu vert moyen,
+ *  pin vert olive-gris, palmier vert-jaune. Le rouge relevé désature légèrement l'atlas (très saturé). */
+const SPECIES_TINT: Record<string, [number, number, number]> = { spruce: [0.92, 0.82, 0.84], broad: [1.04, 0.92, 0.74], pine: [1.06, 0.94, 0.82], palm: [1.14, 1.0, 0.74] }
+export const TREE3D_NEAR = (() => { try { const v = new URLSearchParams(location.search).get("treenear"); return v !== null ? +v : 150 } catch { return 150 } })()   // m : arbres 3D en deçà, imposteurs au-delà — budget iPhone 13
 /** Lot d'arbres d'une tuile : UN InstancedMesh par essence pour le 3D proche et UN pour les imposteurs (au lieu d'un par
  *  maillage × cellule × essence) ; la répartition proche / loin est refaite sur le processeur quand la caméra a bougé de 8 m.
  *  → 2 appels de rendu par essence et par tuile au plus. */
@@ -256,3 +266,6 @@ export function updateTreeBatches(cam: THREE.Vector3) {
 }
 /** tuile déchargée : retire son lot */
 export function dropTreeBatch(root: THREE.Object3D) { const i = batches.findIndex(b => b.root === root); if (i >= 0) batches.splice(i, 1) }
+// réglages de diagnostic par l'URL (?treespec, ?treetrans, ?treedbg), appliqués dès le chargement (indépendants de la boucle météo)
+try { const q = new URLSearchParams(location.search), sp = q.get('treespec'), tr = q.get('treetrans'), db = q.get('treedbg')
+  if (sp !== null) treeUniforms.uSpec.value = +sp; if (tr !== null) treeUniforms.uTrans.value = +tr; if (db !== null) treeUniforms.uDbg.value = +db } catch { /* hors navigateur */ }
