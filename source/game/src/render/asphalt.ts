@@ -20,6 +20,7 @@ import type { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
 import { newSample, type TrackSurface } from '../track/surface.ts'
 import { TRACK_GRID, type TrackEnv } from '../physics/env.ts'
 import { wetU } from './weatherfx.ts'
+import { groundRole, GROUND_KEEP } from './groundRoles.ts'
 
 export type AsphaltKind = 'track' | 'pit' | 'kerb' | 'paint'
 const KIND: [RegExp, AsphaltKind][] = [
@@ -32,6 +33,14 @@ const NURBURGRING_TRACK = new Set(['asph', 'asph_mid', 'asph_old', 'asph_ext_new
 export function asphaltKind(name: string, circuitId?: string): AsphaltKind | null {
   for (const [re, k] of KIND) if (re.test(name)) return k
   if (circuitId === 'nurburgring' && NURBURGRING_TRACK.has(name.replace(/\.\d+$/, ''))) return 'track'
+  // phase 10 · rôle lu dans la physique (groundRoles.ts) pour les circuits aux noms de matériaux génériques ;
+  // circuits de référence (Spa, Barcelone, Silverstone) inchangés
+  if (circuitId && !GROUND_KEEP.has(circuitId)) {
+    const r = groundRole(circuitId, name)
+    if (r === 'track') return 'track'
+    if (r === 'kerb') return 'kerb'
+    if (r === 'runoff' || r === 'paint') return 'pit'
+  }
   return null
 }
 /** familles qui reçoivent l'état de piste (coordonnées s, d par sommet) : tout ce qui est dans le couloir de la piste */
@@ -39,7 +48,7 @@ const USES_SD = (k: AsphaltKind) => k === 'track' || k === 'kerb' || k === 'pain
 /** force du grain (normale, albédo) par famille */
 const KS: Record<AsphaltKind, [number, number]> = { track: [1.0, 1.0], pit: [0.85, 0.85], kerb: [0.55, 0.5], paint: [0.45, 0.4] }
 /** grain de la piste du Nürburgring : même texture PBR, relief/contraste plus doux pour éviter un aspect gravillonné */
-const NURBURGRING_TRACK_GRAIN: [number, number] = [0.65, 0.72]
+const NURBURGRING_TRACK_GRAIN: [number, number] = [0.95, 1.05]   // phase 10 : grain plus net (piste « terne » auparavant)
 
 /** uniformes communs à tous les matériaux d'asphalte (modifiés en direct : pluie, temps, qualité) */
 export const asphaltU = {

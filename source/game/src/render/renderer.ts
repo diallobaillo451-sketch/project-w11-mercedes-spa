@@ -31,6 +31,7 @@ import { NightLamps, loadLamps, loadFloods } from './night.ts'
 import { loadNightLM, applyNightTile, type NightLM } from './nightlight.ts'
 import { loadKerbs, buildKerbs } from './kerbs.ts'
 import { loadDetail, applyDetail, type DetailSet } from './detail.ts'
+import { classifyGround, tintGround, GROUND_KEEP } from './groundRoles.ts'
 import { RearGlow } from './rearGlow.ts'
 import { Mirrors, type MirrorPass } from './mirrors.ts'
 import { loadAsphalt, applyAsphalt, annotateSD, TrackState, asphaltU, setAsphaltFull, type AsphaltSet } from './asphalt.ts'
@@ -75,7 +76,7 @@ const ALBEDO_FIX: Record<string, [number, number]> = {
 }
 /** matériaux propres au Nürburgring : albédo calibré sur la correction Spa du shader commun */
 const NURBURGRING_ALBEDO_FIX: Record<string, [number, number]> = {
-  asph: [0.5, 0.3], asph_mid: [0.65, 0.3], asph_old: [0.65, 0.3], asph_ext_new: [0.32, 0.3],
+  asph: [0.43, 0.3], asph_mid: [0.56, 0.3], asph_old: [0.58, 0.3], asph_ext_new: [0.3, 0.3],   // phase 10 : un peu plus sombre (asphalte GP réel ≈ 0,08–0,12 linéaire)
 }
 let rendererSerial = 0
 const CANCELLED_CACHES = new Set<string>()
@@ -538,8 +539,12 @@ export class Renderer {
       const r = applyBakedAO(root, { strength: n('aok', BAKED_AO_DEFAULT.strength), ground: n('aog', BAKED_AO_DEFAULT.ground), direct: n('aod', BAKED_AO_DEFAULT.direct), floor: n('aof', BAKED_AO_DEFAULT.floor) })
       this.bakedAO = { meshes: (this.bakedAO?.meshes ?? 0) + r.meshes, materials: (this.bakedAO?.materials ?? 0) + r.materials }
     } else stripBakedAO(root)
-    if (this.detail && !lod) { const det = this.detail; root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
-      for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) applyDetail(mt as THREE.MeshStandardMaterial, det) }) }
+    // phase 10 · rôles des sols lus dans la physique (?groles=0 pour comparer), puis teinte calibrée par circuit
+    const gRoles = this.surf && P.get('groles') !== '0'
+    if (gRoles) { if (!lod) classifyGround(root, this.surf!, this.circuit.id)
+      root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) tintGround(mt as THREE.MeshStandardMaterial, this.circuit.id) }) }
+    if (this.detail && !lod) { const det = this.detail, cidD = gRoles ? this.circuit.id : undefined; root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
+      for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) applyDetail(mt as THREE.MeshStandardMaterial, det, cidD, !!gRoles && !GROUND_KEEP.has(this.circuit.id)) }) }
     if (this.asph && this.surf) { // coordonnées de piste (s, d) par sommet de route, puis shader d'asphalte 2.0 (aussi sur les tuiles LOD : mêmes matériaux partagés)
       annotateSD(root, this.surf, this.circuit.id)
       root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyAsphalt(mt as THREE.MeshStandardMaterial, this.circuit.id) })
