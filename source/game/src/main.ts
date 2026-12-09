@@ -36,6 +36,9 @@ import type { CarSpray } from './render/carSpray.ts'
 import { wetU } from './render/weatherfx.ts'
 import { MarshalCrew } from './render/marshalCrew.ts'
 import { loadSpaPits, openGarageDoors, resetSpaPits, updateGarageAnims } from './render/pitYard.ts'
+import { loadPitDress, pitDressTile, resetPitDress } from './render/pitDress.ts'
+import { TyrePick } from './ui/tyrePick.ts'
+let tyrePick: TyrePick | null = null
 import { readPitAnchors } from './render/anchors.ts'
 import { PitScreens } from './render/pitScreens.ts'
 import { syncRaceSkipButton, wireSkipButton } from './ui/skip.ts'
@@ -157,7 +160,7 @@ function bindPit(root: THREE.Object3D) {
   if (!game.pit) return
   const a = readPitAnchors(root)
   if (game.adoptPitAnchors(a)) dlog('voie des stands : ancres du circuit (' + (game.pit.anchored ? 'chemin ' + game.pit.n + ' pts' : '') + ')')
-  fview?.adoptScene(root); openGarageDoors(root, game.garage)
+  fview?.adoptScene(root); openGarageDoors(root, game.garage); pitDressTile(root)
 }
 let appliedTyres = '', lastPunct = '00000000'
 function applySettings() {
@@ -455,6 +458,7 @@ function frame(now: number) {
   else if (ev.invalid && !game.autopilot) hud.toast('Tour invalidé · limites de piste', 2000)
   else if (ev.reset) hud.toast('Remise en piste')
   if (ev.pitEntry && !game.autopilot) { hud.toast('Voie des stands · limiteur 80 km/h', 2400); wheel?.say('PIT LIMITER'); audio.beep(1320) }
+  pitTyreTick(ev)
   if (ev.pitExit && !game.autopilot) { hud.toast('Sortie des stands', 1800); wheel?.say('PIT EXIT'); audio.beep(880) }
   if (ev.pitStop && !game.autopilot) radio.say('script_pit_stop', 30)
   if (ev.repair) { hud.toast('Réparations effectuées au stand', 2400); wheel?.say('REPARE') }
@@ -582,12 +586,18 @@ function updateRuntimeCircuitRoute(circuit: Circuit, inCareer: boolean) {
   document.title = 'PROJECT W11 — ' + circuit.name
   const sub = document.getElementById('brandSub'); if (sub) sub.textContent = 'Mercedes-AMG F1 W11 EQ Performance · ' + circuit.name
 }
+/** stands des autres circuits : perchoirs du muret, bandeaux d'équipe, emplacements peints (render/pitDress.ts) */
+function dressPits() {
+  const d = driverById(settings.profile.driver)
+  return loadPitDress(game, ren, game.field?.player.team ?? d.team, String(d.num)).catch(e => dlog('stands : ' + (e as Error).message))
+}
 async function loadCircuitAccessories() {
   marshals = activeCircuit.marshals ? await fetch(activeCircuit.marshals).then(r => r.ok ? r.json() : null).catch(() => null) : null
   if (activeCircuit.spaPits && fview) {
     try { await loadSpaPits(game, ren, fview, carOfTeam(driverById(settings.profile.driver).team)) }
     catch (e) { dlog('stands : ' + (e as Error).message) }
   }
+  else void dressPits()
   if (marshals && activeCircuit.marshals && ren.q.name !== 'low' && new URLSearchParams(location.search).get('marshals') !== '0') {
     crew = new MarshalCrew(ren.scene)
     try { await crew.load(marshals, activeCircuit.marshals, ren.ktxAny(), ren.q.name === 'medium' ? 160 : 260) }
@@ -642,7 +652,7 @@ async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promi
     const track = await loadTrack(target), targetPitData = pitData
     pitData = oldPitData
     fview?.root.removeFromParent(); fview?.resetCircuit()
-    crew?.dispose(); crew = null; resetSpaPits(); tower?.bind(null); screens?.bind(new Map()); garage = null; marshals = null
+    crew?.dispose(); crew = null; resetSpaPits(); resetPitDress(); tower?.bind(null); screens?.bind(new Map()); garage = null; marshals = null
     oldDisposed = true
     await oldRenderer.dispose()
     activeCircuit = target; pitData = targetPitData
@@ -659,7 +669,7 @@ async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promi
       if (oldDisposed) {
         resetBootScreen(oldCircuit); setBootMap(oldGame.track)
         fview?.root.removeFromParent(); fview?.resetCircuit()
-        crew?.dispose(); crew = null; resetSpaPits()
+        crew?.dispose(); crew = null; resetSpaPits(); resetPitDress()
         if (ren !== oldRenderer) await ren.dispose().catch(() => {})
         activeCircuit = oldCircuit; pitData = oldPitData; game = oldGame
         applyCarPhysics(settings.profile.car)
@@ -952,6 +962,19 @@ function runPost(dt: number) {
     if (ev.pitStop && !r.chequered && !r.ending) setTimeout(() => { if (screen === 'drive' && run === r) openGarage() }, 400)
   }
 }
+/** choix des pneus à l'arrêt : ouvert à l'entrée de la voie (sauf essais/qualif du week-end, où l'ingénieur ouvre le garage) */
+function pitTyreTick(ev: typeof game.events) {
+  if (ev.pitEntry && !game.autopilot && !(run?.kind === 'weekend' && game.session.kind !== 'race')) {
+    tyrePick ??= new TyrePick()
+    const F = game.field, c = game.car, laps = F ? F.laps : 0, left = F ? Math.max(0, F.laps - F.player.laps) : 0
+    tyrePick.show(c.setup.compound, TyrePick.advise(game.env.wetness, left, laps, c.setup.compound))
+  }
+  if (tyrePick?.open) {
+    game.pitTyre = tyrePick.choice
+    if (ev.pitStop) { const n = ({ C4: 'tendres', C3: 'mediums', C2: 'durs', I: 'intermédiaires', W: 'pluie' } as Record<string, string>)[game.car.setup.compound] ?? game.car.setup.compound; hud.toast('Pneus ' + n + ' montés', 2200); tyrePick.hide() }
+    else if (ev.pitExit || (!game.inPit && !game.pitCommit) || game.autopilot || screen !== 'drive') { tyrePick.hide(); game.pitTyre = null }
+  }
+}
 // ---------- radio de l'ingénieur : branchée sur le bus d'événements (src/core/events.ts) + télémétrie
 const radio = new Radio()
 let radioPoll = 0, lapsDone = 0
@@ -1148,6 +1171,7 @@ async function main() {
     fview = new FieldView(ren)
     if (ren.track) { bindPit(ren.track); fview.adoptScene(ren.track) }
     if (activeCircuit.spaPits) void loadSpaPits(game, ren, fview, carOfTeam(driverById(settings.profile.driver).team)).catch(e => dlog('stands : ' + (e as Error).message))
+    else void dressPits()
     screens = new PitScreens()
     engineer = new Engineer()
     career = loadCareer()
@@ -1243,7 +1267,7 @@ async function main() {
       if (params.has('careerAuto')) { if (startCareer()) clearCareerRoute() }
       else clearCareerRoute()
     }
-    ;(window as unknown as { __w11: unknown }).__w11 = { get game() { return game }, get ren() { return ren }, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, CrowdAudio, wheel, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get tower() { return tower }, skipFormation, get screen() { return screen }, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
+    ;(window as unknown as { __w11: unknown }).__w11 = { get game() { return game }, get ren() { return ren }, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, CrowdAudio, wheel, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get tower() { return tower }, skipFormation, get screen() { return screen }, tyrePick: () => (tyrePick ??= new TyrePick()), pitTyreTick, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
     ;(window as unknown as { __w11diag: unknown }).__w11diag = diag
   } catch (e) {
     console.error(e)

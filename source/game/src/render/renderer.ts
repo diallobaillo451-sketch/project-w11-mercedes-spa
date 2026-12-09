@@ -656,6 +656,8 @@ export class Renderer {
   private drvHome: { o: THREE.Object3D; parent: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }[] = []
   onCarChanged: (() => void) | null = null
   carMeta: Record<string, unknown> | null = null
+  /** nuit : applique la carte de lumière aux objets ajoutés hors tuiles (matériaux marqués userData.w11_class) */
+  async applyNight(root: THREE.Object3D) { if (!this.nlmP) return; const nlm = await this.nlmP; if (nlm) applyNightTile(root, nlm, this.surf ?? null, this.circuit.id === 'yas') }
   ktxAny() { return KTX ?? (this.drvKtx ??= new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(2).detectSupport(this.r)) }
   private moveDriver(dst: THREE.Object3D | null, seat: number[]) {
     const src = this.w11Rig!.root

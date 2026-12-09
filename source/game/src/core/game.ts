@@ -42,6 +42,8 @@ export class Game {
   bus = new EventBus()
   /** voie des stands (limiteur automatique 80 km/h, pénalité d'excès de vitesse) */
   pit: Pitlane | null = null; pitServed = false; inPit = false; pitSpeedT = 0; pitStopT = 0; pitPenalised = false; penalties = 0
+  /** train choisi pour le prochain arrêt (ui/tyrePick.ts) ; null = même composé */
+  pitTyre: import('../physics/params.ts').Compound | null = null
   /** immobilisation au stand (pénalité purgée) : freins serrés */
   holdT = 0
   private lastFlag = ''; private lastDmg = 0
@@ -318,7 +320,7 @@ export class Game {
         const hold = p.pen + (p.sgPend > 0 ? 10 : 0)
         if (hold > 0 && this.session.kind === 'race') { this.holdT = hold; C.msg(`${p.code} purge ${p.sgPend > 0 ? 'son stop-and-go' : 'sa pénalité de ' + p.pen + ' s'}`, 'pen'); p.penServed += p.pen; p.pen = 0; if (p.sgPend > 0) p.sgPend-- } }
       if (this.pitStopT > crew + this.holdT && !this.pitServed) { this.pitServed = true; this.holdT = 0; this.pitShow.lift = 0; if (this.field) { this.field.player.pitPhase = 'go'; this.field.ctrl.boxLight = 'green'; this.field.ctrl.release(this.field.player) } const dmg = c.damage.total > 0 || c.wheels.some(w => w.tyre.puncture > 0)
-        this.events.pitStop = true; c.repair(); c.fitTyres(); this.lastDmg = 0
+        this.events.pitStop = true; c.repair(); c.fitTyres(this.pitTyre ?? c.setup.compound); this.pitTyre = null; this.lastDmg = 0
         if (dmg) { this.events.repair = true; this.bus.emit({ t: 'repair', car: 0 }) } }
       if (c.speed > 2) this.pitServed = false
       if (limited) {
