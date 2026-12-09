@@ -373,6 +373,12 @@ phase 6 est de donner à chaque IA :
 - un PannerNode ;
 - le Doppler.
 
+
+### Plan IA (mis en attente, à reprendre après la phase 9)
+- Constat (banc « IA seule », `PROF=1`) : sans trafic, l'IA physique est ~4,5 % plus lente que l'ancien modèle 1D (113,7 s contre 108,8 s au tour 3 à Spa) ; le trafic ajoute le reste (tour 2 en course ≈ 121–126 s).
+- Plan : **recalculer les consignes de vitesse de l'IA à partir de ce que la voiture physique tient réellement, virage par virage** (tour de calibrage de l'autopilote enregistré par tranche de 10 m, au lieu du profil μ × marge), puis **mise à l'échelle par difficulté** sur ce profil réel ; valider à 1–2 % de l'ancien modèle en solo, puis sur 12 courses sans hausse des abandons.
+- Pistes testées sans gain net en course (réglages d'essai désactivés) : OFFT, GSK/GSF/GSR, BKG, TCM, AIGRIP, AIK, CF, PT, YLD.
+
 ## 9. À faire à la fin de toutes les phases (demandes du propriétaire du 9 décembre)
 1. **Éclairage de nuit de Yas** (Marina Bay est déjà bien éclairée) : voitures trop sombres, projecteurs, hôtel W (LED violet / rouge / bleu), marina, eau et bateaux, toits de tentes violets, dégagements turquoise avec logo (références : `w11-input/night-refs/`).
 2. **Plus de lampadaires qui « s'allument » à l'approche** (Yas et Marina) : lumières toujours allumées, sans LOD visible.
