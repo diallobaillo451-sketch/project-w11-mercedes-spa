@@ -7,7 +7,7 @@ const base = process.env.BASE || 'http://127.0.0.1:5200/', out = process.argv[2]
 fs.mkdirSync(out.replace(/[^/]+$/, ''), { recursive: true })
 const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
 const p = await (await b.newContext({ viewport: { width: 1280, height: 592 } })).newPage()
-const errs = []; p.on('pageerror', e => errs.push(String(e)))
+const errs = [], cerr = []; p.on('pageerror', e => errs.push(String(e))); p.on('console', m => { if (m.type() === 'error' || /Shader Error|WebGLProgram/.test(m.text())) cerr.push(m.text().slice(0, 400)) })
 await p.goto(base + '?q=medium&circuit=' + (process.env.CIRCUIT || 'spa') + (process.env.QS || '')); await p.waitForSelector('#bootGo:not([hidden])', { timeout: 300000 })
 await p.click('#bootGo', { timeout: 180000 }); await p.waitForTimeout(800)
 await p.evaluate(() => window.__w11.startQuick())
@@ -27,4 +27,5 @@ await p.evaluate((s) => { const w = window.__w11, g = w.game, F = g.field; w.ski
   const c = w.ren.cams, o = c.update.bind(c); c.update = (...a) => { o(...a); if (window.__pp) { const q = window.__pp; c.cam.position.set(...q.p); c.cam.up.set(0, 1, 0); c.cam.lookAt(...q.l); if (c.cam.fov !== q.fov) { c.cam.fov = q.fov; c.cam.updateProjectionMatrix() } } } }, poses[0].s)
 for (const q of poses) { await p.evaluate((q) => { window.__pp = q }, q); await p.waitForTimeout(+(process.env.W || 12000)); await p.screenshot({ path: `${out}_${q.k}.png`, timeout: 200000 }); console.log('ok', `${out}_${q.k}.png`) }
 console.log('errs', errs.length, errs.slice(0, 2).join(' | '))
+console.log('cerr', cerr.length, JSON.stringify(cerr.slice(0, 4)))
 await b.close()
