@@ -1,4 +1,4 @@
-/** Couleurs de composés et teinte de la bande Pirelli déjà présente sur les textures des voitures. */
+/** Couleurs de composés et recoloration de la bande Pirelli (peinture colorée) déjà présente sur les textures des voitures. */
 import * as THREE from 'three'
 import type { Compound } from '../physics/params.ts'
 import { COMP_COLOR, type Comp } from '../race/data.ts'
@@ -57,12 +57,15 @@ function installStripeShader(material: THREE.MeshStandardMaterial): ShaderState 
       shader.fragmentShader = shader.fragmentShader.replace(common, `${common}\nuniform vec3 uTyreCompoundColor;`)
     }
     const mapFragment = '#include <map_fragment>'
+    // Bande Pirelli : « peinture » = tout pixel coloré posé sur le caoutchouc neutre (jaune d'origine ; bleu chez AlphaTauri).
+    // On pose la couleur du composé à la place de la peinture, sans mélange avec la couleur d'origine : l'ancien mélange laissait du jaune
+    // (rouge orangé, blanc sale, vert citron, bleu gris) et ne voyait pas du tout la bande bleue d'AlphaTauri.
     const stripe = `
-// Recolor only the original saturated-yellow Pirelli sidewall stripe, not the rubber.
-float tyreYellowStripe = smoothstep(0.18, 0.58, diffuseColor.r)
-  * smoothstep(0.18, 0.58, diffuseColor.g)
-  * (1.0 - smoothstep(0.04, 0.20, diffuseColor.b));
-diffuseColor.rgb = mix(diffuseColor.rgb, uTyreCompoundColor, tyreYellowStripe);
+vec3 tyreBase = diffuseColor.rgb;
+float tyreMax = max(tyreBase.r, max(tyreBase.g, tyreBase.b)), tyreMin = min(tyreBase.r, min(tyreBase.g, tyreBase.b));
+float tyrePaint = clamp((tyreMax - tyreMin - 0.03) / 0.30, 0.0, 1.0);
+vec3 tyrePainted = mix(vec3(tyreMin), uTyreCompoundColor, tyrePaint);
+diffuseColor.rgb = mix(tyreBase, tyrePainted, smoothstep(0.0, 0.05, tyrePaint));
 `
     if (shader.fragmentShader.includes(mapFragment)) {
       shader.fragmentShader = shader.fragmentShader.replace(mapFragment, mapFragment + stripe)
@@ -71,7 +74,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, uTyreCompoundColor, tyreYellowStripe);
       state.uniform = uniform
     }
   }
-  material.customProgramCacheKey = () => `${previousKey}|tyre-compound-stripe-v1`
+  material.customProgramCacheKey = () => `${previousKey}|tyre-compound-paint-v2`
   material.needsUpdate = true
   shaderStates.set(material, state)
   return state

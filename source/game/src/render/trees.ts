@@ -6,7 +6,7 @@
  *  Tout est calculé au chargement de la tuile (union des sommets par arbre) : aucun fichier de piste modifié. */
 import * as THREE from 'three'
 export const TREE_RE = /^(trees1|trees2|bushesB)/
-export const treeUniforms = { uTime: { value: 0 }, uSunV: { value: new THREE.Vector3(0, 1, 0) }, uTrans: { value: 0.7 } }
+export const treeUniforms = { uTime: { value: 0 }, uSunV: { value: new THREE.Vector3(0, 1, 0) }, uTrans: { value: 0.7 }, uFill: { value: 0.1 } }
 /** prépare la géométrie : normales sphériques + attribut aTree (fraction de hauteur, graine, amplitude du vent) */
 export function prepTreeGeometry(g: THREE.BufferGeometry, bush: boolean) {
   if (g.userData.treePrep) return
@@ -38,6 +38,9 @@ export function prepTreeGeometry(g: THREE.BufferGeometry, bush: boolean) {
 export function prepTreeMaterial(mt: THREE.MeshStandardMaterial, a2c: boolean) {
   if (mt.userData.tree) return
   mt.userData.tree = true
+  // l'atlas photo est DÉJÀ éclairé (pins sRGB ≈ 0,17–0,25) et le glTF le divise encore par 2 (baseColorFactor 0,5) : sous le soleil le feuillage
+  // ressortait quasi noir (mesuré : 1/255). On rend la valeur d'une photo exposée à la lumière du jour, la lumière du moteur fait le reste.
+  { const k = /^bushes/.test(mt.name) ? 1.9 : 2.5; mt.color.setRGB(k, k, k) }
   mt.alphaToCoverage = a2c
   const cut = mt.alphaTest || 0.5
   if (a2c) mt.alphaTest = 0 // le test alpha est fait dans le shader (affûté) → couverture MSAA
@@ -53,7 +56,7 @@ export function prepTreeMaterial(mt: THREE.MeshStandardMaterial, a2c: boolean) {
         transformed.x += (sin(uTime * 1.15 + ph) * 0.7 + sin(uTime * 2.7 + ph * 1.7) * 0.3) * aTree.z * h2;
         transformed.z += cos(uTime * 0.95 + ph * 1.3) * 0.6 * aTree.z * h2;
         vTree = aTree.xy; }`)
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uCut, uTrans; uniform vec3 uSunV; varying vec2 vTree;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uCut, uTrans, uFill; uniform vec3 uSunV; varying vec2 vTree;')
       .replace('#include <map_fragment>', `#include <map_fragment>
       diffuseColor.rgb *= mix(vec3(0.86, 0.9, 0.84), vec3(1.16, 1.12, 1.0), vTree.y) * mix(0.85, 1.05, smoothstep(0.0, 0.5, vTree.x));`)
       .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace(/normal \*= faceDirection;/g, '')) // normales sphériques : pas d'inversion par face
@@ -61,13 +64,17 @@ export function prepTreeMaterial(mt: THREE.MeshStandardMaterial, a2c: boolean) {
       #ifdef USE_MAP
       { vec2 sz = vec2(textureSize(map, 0)); vec2 dx = dFdx(vMapUv * sz), dy = dFdy(vMapUv * sz);
         float lod = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy))));
-        diffuseColor.a *= 1.0 + lod * 0.28; }               // compense la perte de couverture des mipmaps
+        // compense la perte de couverture des mipmaps, mais seulement pour les texels déjà en grande partie couverts : un fond quasi transparent
+      // (alpha < 0,1 contaminé par le voisinage aux niveaux grossiers) ne devient plus un rectangle opaque « fantôme » autour de l'arbre
+      diffuseColor.a *= 1.0 + min(lod, 4.0) * 0.28 * smoothstep(0.1, 0.35, diffuseColor.a); }
       #endif
       diffuseColor.a = clamp((diffuseColor.a - uCut) / max(fwidth(diffuseColor.a), 0.0001) + 0.5, 0.0, 1.0);
       if (diffuseColor.a < 0.02) discard;` : '#include <alphatest_fragment>')
       .replace('#include <opaque_fragment>', `
       { float bl = pow(max(dot(normalize(-vViewPosition), uSunV), 0.0), 5.0);
-        outgoingLight += diffuseColor.rgb * vec3(1.0, 0.95, 0.7) * bl * uTrans; }
+        outgoingLight += diffuseColor.rgb * vec3(1.0, 0.95, 0.7) * bl * uTrans;
+        float upN = clamp(inverseTransformDirection(normal, viewMatrix).y * 0.5 + 0.5, 0.0, 1.0);   // lumière diffuse du ciel dans la couronne : plus de masse noire à l'ombre / à contre-jour
+        outgoingLight += diffuseColor.rgb * uFill * mix(0.55, 1.25, upN); }
       #include <opaque_fragment>`)
   }
   mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|tree' + (a2c ? 'A' : 'T')

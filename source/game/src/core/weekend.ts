@@ -16,6 +16,8 @@ export interface WeekendPlan {
   circuit: string; car: string; driver: string
   fpMin: [number, number, number]; qMin: [number, number, number]; raceLaps: number
   weather: Weather; damage: 'off' | 'visual' | 'real'
+  /** manche du championnat associée à ce week-end ; absent pour les week-ends libres */
+  careerRound?: number
   /** séances sautées (ex. un week-end « court » : EL3 + qualifs + course) */
   skip: WkSessionId[]
 }

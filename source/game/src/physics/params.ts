@@ -66,6 +66,28 @@ export const W11 = {
   steeringWheelRatio: 5.2,// E : angle volant / angle roue
   toeF: -0.0045, toeR: 0.002, // E : pincement AV ouvert (DAS tiré → 0), AR fermé (rad, par roue)
   dasTravel: 0.035,       // E : course du volant DAS (m)
+  // ---- Généralisation multi-classes (lot GT). Valeurs par défaut = F1 2020 : comportement strictement inchangé.
+  //      Une voiture GT les surcharge dans physics/gt3.ts (applyCarPhysics les remet aux valeurs F1 en quittant la classe).
+  engine: null as [number, number][] | null, // GT : courbe de couple vilebrequin [tr/min, N·m] du moteur atmosphérique ; null = modèle F1 (débit carburant)
+  gearRefRpm: 12500,      // régime auquel sont exprimées les vitesses de gearTopKmh
+  clutchRpm0: 4500, clutchRpmK: 6500, // régime de glissement d'embrayage au départ arrêté = rpm0 + K·gaz
+  downshiftBrake: 11800, downshiftLimit: 12600, manualDownLimit: 14800, // seuils de rétrogradation (tr/min) : sous frein, plafond auto, plafond manuel
+  fuelFlowCap: 100 / 3600, fuelEff: 0.5, // kg/s max ; rendement utilisé pour la consommation
+  engineBrake0: 25, engineBrakeK: 0.0075, // frein moteur : −(a + b·tr/min) N·m vilebrequin
+  brakeFadeT: 1100,       // °C : au-delà, perte d'efficacité des freins (carbone F1 ; acier GT ≈ 750)
+  rideRefF: 0.030, rideRefR: 0.075, // hauteurs de référence de la sensibilité aéro à la hauteur de caisse (m)
+  groundEffect: 1,        // 1 = fond plat F1 qui décroche sous 8 mm ; 0 = pas d'effet de sol (GT)
+  underbody: [[0, 0.012, 0.022, -1.25], [0, 0.012, 0.045, 0.2], [0, 0.012, 0.07, 1.5], [-0.6, 0.06, 0, -0.2], [0.6, 0.06, 0, -0.2]] as number[][], // points de contact du fond [x, hauteur sol, ajout, z] : y modèle = hauteur − CG + ajout (écriture conservée pour reproduire le calcul F1 à l'identique)
+  contour: [[0, -2.78, 1], [-0.95, -2.5, 5], [0.95, -2.5, 6], [-0.5, -2.6, 1], [0.5, -2.6, 1], [-1.0, -1.95, 10], [1.0, -1.95, 11], [-1.0, -1.25, 10], [1.0, -1.25, 11],
+    [-0.82, -0.3, 7], [0.82, -0.3, 8], [-0.75, 0.6, 0], [0.75, 0.6, 0], [-1.0, 1.35, 12], [1.0, 1.35, 13], [-1.0, 2.0, 12], [1.0, 2.0, 13], [-0.5, 2.62, 2], [0.5, 2.62, 2], [0, 2.7, 2]] as number[][], // contour de collision [x, z, zone]
+  debrisZ: [-2.6, 2.55],  // origine des débris : aileron AV / AR (z modèle)
+  coolRpmRef: 12000, waterHeat: 1.6, // échauffement eau/huile ∝ gaz · tr/min / coolRpmRef
+  tcSlip: 1.12,           // seuil de patinage de l'antipatinage (niveau 1)
+  airExp: 0.3,            // puissance ∝ (ρ/ρ0)^airExp : 0,3 = turbo compensé (F1) ; ≈ 0,9 = atmosphérique (GT)
+  profileMuM: 2.35, profileMuA: 1.75, // profil de vitesse de la ligne de course : g latéral mécanique / part aéro (calés sur le skidpad, tests/_skid.ts)
+  brakeRearHeat: 0.6,     // part de la puissance de freinage AR transformée en chaleur de disque (F1 : le reste part en récupération MGU-K ; GT : 1)
+  damperKnee: 1e9, damperBlow: 1, // amortisseur digressif : au-delà de la vitesse de piston damperKnee (m/s) la force ne croît plus que de damperBlow × (F1 : désactivé)
+  isGT: false,            // classe GT : pas d'ERS/DRS/DAS, interface adaptée
 }
 
 export type Surf = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7

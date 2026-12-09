@@ -9,7 +9,7 @@ import { Session, type SessionKind, type Flag } from './session.ts'
 import { EventBus } from './events.ts'
 import type { Pitlane, PitAnchors } from '../track/pitlane.ts'
 import { RaceSim } from '../race/sim.ts'
-import { CIRCUIT, CIRCUIT_GP_CODE } from './circuit.ts'
+import { CIRCUIT, CIRCUIT_GP_CODE, type Circuit } from './circuit.ts'
 import { PIT_CREW } from '../race/data.ts'
 import type { SurfaceSample } from '../track/surface.ts'
 
@@ -23,7 +23,11 @@ export interface GameEvents { lap?: { time: number; valid: boolean; best: boolea
 
 export class Game {
   track: TrackSurface; line: RacingLine; car: Vehicle; session: Session
+  readonly circuit: Circuit
   auto: Autopilot; autopilot = false
+  private lineMu = 1; private apPace = 1.06
+  /** Recalcule la trajectoire et le pilote automatique pour la classe de voiture active (F1 ↔ GT). */
+  rebuildLine() { this.line = buildRacingLine(this.track, 1600, this.lineMu, this.circuit.id === 'yas' ? 2.0 : 0.95); this.auto = new Autopilot(this.line, this.apPace) }
   prev: Pose = { pos: [0, 0, 0], q: [0, 0, 0, 1] }
   prevWheels: { c: number; angle: number; steer: number }[] = []
   acc = 0; time = 0; alpha = 0; paused = false
@@ -124,21 +128,23 @@ export class Game {
   /** météo vers laquelle le film d'eau converge (carrière, averse) ; null = figée */
   weatherTarget: Weather | null = null
   startField(o: { kind: SessionKind; laps: number; player: string; grid?: string[]; sessionLen?: number; seed?: number; posts?: unknown; exclude?: string[] }) {
-    const F = new RaceSim({ track: this.track, line: this.line, pit: this.pit, kind: o.kind, circuit: CIRCUIT_GP_CODE[CIRCUIT.id], gates: CIRCUIT.gates, physBase: this.track.length < 5000 ? 1.10 * Math.sqrt(0.9) : 1.06, laps: o.laps, player: o.player, grid: o.grid, sessionLen: o.sessionLen, seed: o.seed, exclude: o.exclude })
+    const F = new RaceSim({ track: this.track, line: this.line, pit: this.pit, kind: o.kind, circuit: CIRCUIT_GP_CODE[this.circuit.id], gates: this.circuit.gates, physBase: this.track.length < 5000 ? 1.10 * Math.sqrt(0.9) : 1.06, laps: o.laps, player: o.player, grid: o.grid, sessionLen: o.sessionLen, seed: o.seed, exclude: o.exclude })
     F.vehicle = this.car; F.wetness = () => this.env.wetness
     if (o.posts) F.ctrl.buildPosts(o.posts as Parameters<typeof F.ctrl.buildPosts>[0])
     if (o.kind === 'race') { const g = F.gridPos(F.player.slot); this.car.placeAt(g.s, g.d, 0); this.car.fuel = F.player.fuel; this.snapshot() }
     this.field = F
     return F
   }
-  constructor(track: TrackSurface, kind: SessionKind = 'timetrial') {
+  constructor(track: TrackSurface, kind: SessionKind = 'timetrial', circuit: Circuit = CIRCUIT) {
+    this.circuit = circuit
     this.track = track
     const isBarcelona = track.length < 5000
-    this.line = buildRacingLine(track, 1600, isBarcelona ? 0.9 : 1.0)
+    this.lineMu = isBarcelona ? 0.9 : 1.0; this.apPace = isBarcelona ? 1.10 : 1.06
+    this.line = buildRacingLine(track, 1600, this.lineMu, this.circuit.id === 'yas' ? 2.0 : 0.95)
     this.car = new Vehicle(track)
     this.env = new TrackEnv(track.length, s => this.lineOffset(s)); this.car.env = this.env
-    this.auto = new Autopilot(this.line, isBarcelona ? 1.10 : 1.06) // Barcelone ajusté après reset reproductible; Spa/Monza conservent 1,06.
-    this.session = new Session(track.length, kind)
+    this.auto = new Autopilot(this.line, this.apPace) // Barcelone ajusté après reset reproductible; Spa/Monza conservent 1,06.
+    this.session = new Session(track.length, kind, circuit)
     try { const b = localStorage.getItem(this.bestKey); this.storedBest = b ? Number(b) : null } catch { this.storedBest = null }
     this.start(kind)
   }
@@ -153,7 +159,7 @@ export class Game {
       this.stuckT = 0; this.weatherTarget = null; this.envAcc = 0
       this.auto.reset(); this.env.resetWind()
     }
-    this.session = new Session(this.track.length, kind)
+    this.session = new Session(this.track.length, kind, this.circuit)
     const L = this.track.length
     if (kind === 'timetrial') { const s0 = L - 200; this.car.placeAt(s0, this.lineOffset(s0), 55) }
     // course : pole position, sur la grille (E : ~25 m avant la ligne, côté gauche à Spa), à l'arrêt
@@ -181,6 +187,24 @@ export class Game {
     this.prev.q[0] = c.q[0]; this.prev.q[1] = c.q[1]; this.prev.q[2] = c.q[2]; this.prev.q[3] = c.q[3]
     this.prevWheels = c.wheels.map(w => ({ c: w.c, angle: w.angle, steer: w.steer }))
   }
+  /** En session, l'autopilote garde une marge au lieu de traverser le peloton sur la ligne idéale. */
+  private followFieldTraffic(ctl: Controls) {
+    const F = this.field
+    if (!F) return
+    const p = F.player, speed = Math.max(0, this.car.forwardSpeed())
+    let lead: { gap: number; v: number } | null = null
+    for (const r of F.cars) {
+      if (r === p || r.mode === 'garage' || r.mode === 'dnf' || r.mode === 'spun' || r.mode === 'grid' || r.mode === 'formation' || r.mode === 'redq' || r.mode === 'pit' || r.mode === 'in' || r.mode === 'out') continue
+      const gap = F.road(p.s, r.s)
+      if (gap > 0 && gap < 250 && Math.abs(r.d - p.d) < 5.5 && (!lead || gap < lead.gap)) lead = { gap, v: r.v }
+    }
+    if (!lead) return
+    const closing = Math.max(0, speed - lead.v), safe = 12 + speed * 0.85 + closing * closing / 16
+    if (lead.gap < safe) {
+      ctl.throttle = 0
+      ctl.brake = Math.max(ctl.brake, Math.min(1, 0.2 + (safe - lead.gap) * 0.08 + closing * 0.08))
+    }
+  }
   /** Avance la simulation du temps réel écoulé (s). */
   advance(realDt: number) {
     this.events = {}; this.shifts = 0; this.maxScrape = 0; this.maxImpact = 0
@@ -191,10 +215,11 @@ export class Game {
       this.snapshot()
       if (this.garageExit) { this.stepGarageExit(); this.time += DT; this.acc -= DT; n++; continue }
       const ctl = this.autopilot ? this.auto.control(this.car) : this.ctl
+      if (this.autopilot && this.field) this.followFieldTraffic(ctl)
       if (this.inPit) ctl.pitLim = true
       ctl.noReverse = false
       if (this.holdT > 0 && this.inPit && this.pitStopT > 0) { ctl.throttle = 0; ctl.brake = 1; ctl.noReverse = true }
-      if (this.field && (this.field.ctrl.phase === 'lights' || this.field.ctrl.phase === 'gridding') && !this.autopilot && this.car.speed < 3) { ctl.throttle = Math.min(ctl.throttle, 0.25); ctl.brake = Math.max(ctl.brake, this.field.ctrl.phase === 'lights' ? 1 : 0); ctl.noReverse = true }
+      if (this.field && (this.field.ctrl.phase === 'lights' || this.field.ctrl.phase === 'gridding') && this.car.speed < 3) { ctl.throttle = Math.min(ctl.throttle, 0.25); ctl.brake = Math.max(ctl.brake, this.field.ctrl.phase === 'lights' ? 1 : 0); ctl.noReverse = true }
       this.car.step(DT, ctl)
       if (this.car.shiftEvent) { this.shifts++; this.ctl.shiftUp = false; this.ctl.shiftDown = false }
       this.maxScrape = Math.max(this.maxScrape, this.car.scrape); this.maxImpact = Math.max(this.maxImpact, this.car.impact)
@@ -256,11 +281,15 @@ export class Game {
     const P = this.pit
     const entryP = P.cum[P.iEntry], exitP = P.cum[P.iExit]
     const near = q.dist < 7 && q.p >= entryP - 4 && q.p <= exitP + 6
-    const limited = this.pit.inSpeedZone(c.pos[0], c.pos[2])
+    // engagé seulement une fois sorti de l'asphalte de la piste (centre de la voiture au-delà du bord) : longer l'entrée des stands
+    // en restant sur la piste ne déclenche plus « ligne de sortie des stands » ni la limitation à 80 km/h (bug : pénalité sans entrer)
+    const T = this.track, ti = c.trackIdx
+    const offTrack = !T.wl || !(c.d >= -T.wl[ti] - 0.3 && c.d <= T.wr[ti] + 0.3)
+    const limited = this.pit.inSpeedZone(c.pos[0], c.pos[2]) && (this.pitCommit || offTrack)
     if (near) {
       if (!this.pitNear) this.pitMark = q.p
       this.pitNear = true
-      if (!this.pitCommit && q.p >= entryP && q.p < exitP - 1) {
+      if (!this.pitCommit && offTrack && q.p >= entryP && q.p < exitP - 1) {
         this.pitCommit = true; this.events.pitEntry = true; this.bus.emit({ t: 'pitEntry', car: 0 }); this.field?.ctrl.pitEvent(this.field.player, 'in')
       }
       if (this.pitCommit && this.pitMark < exitP && q.p >= exitP) {
