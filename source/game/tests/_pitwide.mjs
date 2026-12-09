@@ -14,10 +14,11 @@ await p.evaluate(() => window.__w11.startQuick())
 await p.waitForFunction(() => window.__w11.game.field && window.__w11.fview?.ready, null, { timeout: 200000 })
 const tLoad = Date.now() - T0
 if (process.env.EXTRA) await p.evaluate(() => { window.__EXTRA = 1 })
+if (process.env.HGT) await p.evaluate(v => { window.__H = v }, process.env.HGT)
 if (process.env.SIDE) await p.evaluate(v => { window.__SIDE = v }, process.env.SIDE)
 let poses = process.env.LAP ? await p.evaluate(L => L.split(',').map(Number).map(s => { const T = window.__w11.game.track, A = T.centre(s - 45), B = T.centre(s + 70), nx = -A.tz, nz = A.tx
   const sd = +(window.__SIDE || 0); if (sd) { const C = T.centre(s), mx = -C.tz, mz = C.tx; return { k: 'tour' + s, s, p: [C.x + mx * sd * 0.3 - C.tx * 6, C.y + 2.5, C.z + mz * sd * 0.3 - C.tz * 6], l: [C.x + mx * sd + C.tx * 4, C.y + 5, C.z + mz * sd + C.tz * 4], fov: 60 } }
-  return { k: 'tour' + s, s, p: [A.x + nx * 2, A.y + 6, A.z + nz * 2], l: [B.x, B.y + 2, B.z], fov: 70 } }), process.env.LAP) : process.env.POSE ? JSON.parse(process.env.POSE) : await p.evaluate(() => {
+  return { k: 'tour' + s, s, p: [A.x + nx * 2, A.y + (+window.__H || 6), A.z + nz * 2], l: [B.x, B.y + (window.__H ? 0.6 : 2), B.z], fov: 70 } }), process.env.LAP) : process.env.POSE ? JSON.parse(process.env.POSE) : await p.evaluate(() => {
   const g = window.__w11.game, T = g.track, out = []
   if (g.pit && g.pit.n > 4) { const P = g.pit, m = Math.floor(P.n / 2), px = P.x[m], pz = P.z[m], C = T.centre(P.s[m])
     let nx = px - C.x, nz = pz - C.z; const l = Math.hypot(nx, nz) || 1; nx /= l; nz /= l; const tx = C.tx, tz = C.tz

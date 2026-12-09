@@ -217,8 +217,9 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       if (bz > 0.0) {
         float st = aN(vec2(sd.x * 0.045, sd.y * 7.0)), seg = aN(vec2(sd.x * 0.11 + 3.1, sd.y * 1.3));
         float mk = smoothstep(0.62, 0.8, st) * smoothstep(0.35, 0.6, seg) * clamp(aRub * 1.6, 0.0, 1.0) * inC;
-        // déc. : 0,42 → 0,12 et fondu de loin — les stries suivaient la courbe en arcs noirs bien visibles (Barcelone, capture de Baillo)
-        col *= 1.0 - 0.12 * bz * mk * aFade;
+        // rééquilibré : 0,42 (arcs noirs, Barcelone) → 0,12 (trop effacé, remarque de Baillo) → 0,45 (les arcs noirs étaient les décalques « bushesB », masqués) ; garde de la teinte au loin
+        // (moyenne visible, sans stries scintillantes) ; la gomme de trajectoire reste à 0,22 au-dessus
+        col *= 1.0 - 0.45 * bz * mk * mix(0.55, 1.0, aFade);
       }
       // terre / herbe ramenées en piste
       col = mix(col, vec3(0.21, 0.16, 0.10), aDirt * (0.35 + 0.5 * aN(p * 1.7)));` : ''
