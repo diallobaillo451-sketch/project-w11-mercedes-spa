@@ -570,18 +570,18 @@ export class Renderer {
     const B = X.base
     const snap = X.w !== e.weather; X.w = e.weather // changement de météo (réglage) : ciel et chaussée basculent tout de suite
     X.cloud = X.cloud < 0 || snap ? e.cloud : X.cloud + (e.cloud - X.cloud) * Math.min(1, dt * 0.5)
-    const co = Math.max(0, (X.cloud - 0.3) / 0.7)
+    const co = Math.max(0, (X.cloud - 0.3) / 0.7), dl = Math.min(1, Math.max(0, e.rainRate - 9) / 16)   // dl : déluge (0 forte pluie → 1 déluge)
     if (this.dome) {
       const U = this.dome.mat.uniforms
-      U.uI.value = B.skyI * (1 - 0.55 * co); U.uHaze.value = B.haze + 0.5 * co
+      U.uI.value = B.skyI * (1 - 0.55 * co) * (1 - 0.3 * dl); U.uHaze.value = B.haze + 0.5 * co
       // ciel 2.0 : nuages procéduraux animés (seulement quand le temps se couvre), plus sombres sous la pluie ; le disque solaire disparaît derrière
       U.uCov.value = co; U.uDark.value = Math.min(1, 0.2 * co + 0.6 * Math.min(1, e.rainRate / 6)); U.uCT.value = (performance.now() / 1000) % 3600
       U.uSunI.value = B.sunI * (1 - 0.97 * co)
       this.refreshSkyEnv(co)
     }
     const fog = this.scene.fog as THREE.FogExp2 | null
-    if (fog) { fog.density = B.fog * (1 + 2 * co * co + 2.5 * Math.min(1, e.rainRate / 9) + 3.5 * Math.min(1, Math.max(0, e.rainRate - 9) / 16)); fog.color.copy(B.fogC).lerp(new THREE.Color(0.36, 0.38, 0.41), co) }   // déluge : rideau de pluie, on voit à peine le virage suivant
-    this.sun.intensity = B.sun * (1 - 0.9 * co); this.scene.environmentIntensity = B.env * (1 - 0.5 * co); this.hemi.intensity = B.hemi * (1 + 1.1 * co)
+    if (fog) { fog.density = B.fog * (1 + 2 * co * co + 2.5 * Math.min(1, e.rainRate / 9) + 8 * dl); fog.color.copy(B.fogC).lerp(new THREE.Color(0.36, 0.38, 0.41), co).multiplyScalar(1 - 0.18 * dl) }   // déluge : rideau de pluie, on voit à peine le virage suivant
+    this.sun.intensity = B.sun * (1 - 0.9 * co); this.scene.environmentIntensity = B.env * (1 - 0.5 * co); this.hemi.intensity = B.hemi * (1 + 1.1 * co) * (1 - 0.2 * dl)
     treeUniforms.uFill.value = 0.1 * this.scene.environmentIntensity
     const wetT = Math.min(1, Math.max(e.wetness / 0.35, e.rainRate > 0 ? 0.55 + e.rainRate / 20 : 0))
     wetU.uWet.value = snap ? wetT : wetU.uWet.value + (wetT - wetU.uWet.value) * Math.min(1, dt * 0.3)

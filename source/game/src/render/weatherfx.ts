@@ -132,7 +132,7 @@ export class LensDrops {
     }
     for (const p of this.d) {
       // les grosses gouttes partent en premier ; les petites perles restent collées plus longtemps
-      const grip = p.r < 2 ? 0.35 : 1
+      const grip = p.r < 2.5 ? 0.15 : 1
       const a = air * 1.1 * grip
       p.vy -= a * h * (p.r / 3); p.vx += (p.x - W / 2) / W * a * h * 1.4
       p.vy *= 0.92; p.vx *= 0.92
