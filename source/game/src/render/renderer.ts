@@ -589,7 +589,7 @@ export class Renderer {
       const wet = wetU.uWet.value, rg = this.rearGlow, on = wet > 0.25; rg.group.visible = on
       if (on) {
         const f = tmpGlow.set(0, 0, -1).applyQuaternion(this.car.quaternion), p = tmpGlow2.set(0, 0.03, 2.6).applyMatrix4(this.car.matrixWorld)
-        rg.set(0, p.x, p.y, p.z, f.x, f.z, THREE.MathUtils.smoothstep(wet, 0.25, 0.7) * (0.45 + 1.1 * Math.min(1, game.car.brakeApplied)), this.cams.cam.position)
+        rg.set(0, p.x, p.y, p.z, f.x, f.z, THREE.MathUtils.smoothstep(wet, 0.25, 0.7) * (0.3 + 0.7 * Math.min(1, game.car.brakeApplied)), this.cams.cam.position)
       }
     }
     { const AU = asphaltU.uAR.value; AU.x = Math.min(1, e.rainRate / 9); AU.y = (performance.now() / 1000) % 1000; this.trkState?.update(e, dt) } // asphalte 2.0 : pluie, rides, état de piste (4 Hz)

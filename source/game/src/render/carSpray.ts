@@ -52,7 +52,7 @@ varying float vLife; varying float vAlpha; varying float vLit; varying float vFa
 void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0; float r = dot(p, p); if (r > 1.0) discard;
   float soft = (1.0 - r) * (1.0 - r);
-  float a = soft * clamp(vLife * 1.6, 0.0, 1.0) * vLit * vFade * 0.14;   // lueur seulement dans l'embrun tout près du feu (pas de nuage rose)
+  float a = soft * clamp(vLife * 1.6, 0.0, 1.0) * vLit * vFade * 0.11;   // lueur seulement dans l'embrun tout près du feu (pas de nuage rose)
   gl_FragColor = vec4(vec3(1.0, 0.07, 0.04) * 1.6, a);
 }`
 const ledVS = /* glsl */`
