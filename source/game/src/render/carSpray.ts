@@ -12,8 +12,8 @@ export interface SprayWeather { rainRate: number; wetness: number; wind: ArrayLi
 export const SPRAY_PLAYER = 31
 const MAXC = 32
 /** arrière du diffuseur derrière l'origine de la voiture (m) : les GLB des voitures s'arrêtent à z ≈ +2,5 */
-const REAR = 2.45
-const LED_H = 0.32
+const REAR = 2.615   // LED de pluie du modèle (« EXT_Decals_Lights ») : z = +2,615 m, h = 0,442 m au-dessus du sol (mesuré)
+const LED_H = 0.442
 const AXLE = 1.8
 const DRAG = 1.5, GRAV = 0.55, GROW = 2.6
 const GLOW_REACH = 1.5 // 1/m : la brume n'est rouge que tout près du feu (≈ 1 m)

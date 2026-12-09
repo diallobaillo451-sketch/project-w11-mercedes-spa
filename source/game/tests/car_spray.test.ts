@@ -21,7 +21,7 @@ const ahead = (id: number, z: number, water = 1.5): [number, number, number, num
   const n = s.alive(); assert.ok(n > 60, `pluie : des gouttes en vie (${n})`); assert.ok(n <= s.n, 'borné par le pool')
   assert.equal(s.lightsOn, 1, 'pluie : feu allumé')
   assert.ok(inner(s).lightI[3] > 0.9, 'caméra derrière la voiture : le feu est bien visible')
-  assert.ok(inner(s).poolI[3] > 0.5, 'reflet sur piste mouillée')
+  assert.ok(inner(s).poolI[3] > 0.15, 'reflet sur piste mouillée (atténué en phase 5 : ×0,32)')
   const I = inner(s); let maxLit = 0, behind = 0, tot = 0, high = 0
   for (let i = 0; i < s.n; i++) {
     if (I.life[i] <= 0) continue

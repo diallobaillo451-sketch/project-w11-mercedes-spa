@@ -588,7 +588,7 @@ export class Renderer {
     if (this.rearGlow) { // feu arrière du joueur : actif seulement quand la piste est mouillée
       const wet = wetU.uWet.value, rg = this.rearGlow, on = wet > 0.25; rg.group.visible = on
       if (on) {
-        const f = tmpGlow.set(0, 0, -1).applyQuaternion(this.car.quaternion), p = tmpGlow2.set(0, 0.03, 2.6).applyMatrix4(this.car.matrixWorld)
+        const f = tmpGlow.set(0, 0, -1).applyQuaternion(this.car.quaternion), p = tmpGlow2.set(0, 0.03, 2.62).applyMatrix4(this.car.matrixWorld)
         rg.set(0, p.x, p.y, p.z, f.x, f.z, THREE.MathUtils.smoothstep(wet, 0.25, 0.7) * (0.3 + 0.7 * Math.min(1, game.car.brakeApplied)), this.cams.cam.position)
       }
     }
@@ -616,8 +616,9 @@ export class Renderer {
     const S = this.carSpray; if (!S) return
     const e = game.env, c = game.car
     S.begin()
-    const hl = Math.hypot(c.R[6], c.R[8]) || 1
-    S.push(SPRAY_PLAYER, c.pos[0], c.pos[1], c.pos[2], -c.R[6] / hl, -c.R[8] / hl, c.speed, e.water[e.idx(c.s, c.d)] ?? 0)
+    // pose RENDUE (interpolée) de la voiture, origine au sol : le feu de pluie est posé exactement sur la LED du modèle, sans retard
+    const M = this.car.matrixWorld.elements, hl = Math.hypot(M[8], M[10]) || 1
+    S.push(SPRAY_PLAYER, M[12], M[13], M[14], -M[8] / hl, -M[10] / hl, c.speed, e.water[e.idx(c.s, c.d)] ?? 0)
     pushAi?.(S)
     const co = Math.max(0, (this.wx.cloud - 0.3) / 0.7)
     S.update(game.paused ? 0 : dt, this.cams.cam.position, e, (this.circuit.night ? 0.3 : 1) * (1 - 0.25 * co))

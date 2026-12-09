@@ -6,6 +6,7 @@
 import fs from 'node:fs'; import path from 'node:path'
 import { TrackSurface, newSample } from '../src/track/surface.ts'
 const [sceneDir, trackDir, tileList, matRe, MARGIN = '0.3', dry] = process.argv.slice(2)
+const MAXLOW = Number(process.env.MAXLOW ?? 1.5)   // partie basse sous MAXLOW (9 = portique entier, poutre comprise)
 const MINH = Number(process.env.MINH ?? 0.25), SMIN = Number(process.env.SMIN ?? -1e9), SMAX = Number(process.env.SMAX ?? 1e9)
 const RE = new RegExp(matRe), SAFE = /^(road|kerb|paint|line|groove|overlay|carpet|grass|gravel)$/
 const meta = JSON.parse(fs.readFileSync(path.join(trackDir, 'surface.json'), 'utf8')); const raw = fs.readFileSync(path.join(trackDir, 'surface.bin'))
@@ -32,7 +33,7 @@ for (const t of tileList.split(',')) {
         const xs = v.map(i => pos[i * 3] + T[0]), ys = v.map(i => pos[i * 3 + 1] + T[1]), zs = v.map(i => pos[i * 3 + 2] + T[2])
         const cx = (xs[0] + xs[1] + xs[2]) / 3, cz = (zs[0] + zs[1] + zs[2]) / 3
         surf.sample(cx, cz, -1, smp); const edge = smp.d < 0 ? surf.wl[smp.i] : surf.wr[smp.i]
-        const on = Math.abs(smp.d) < edge - +MARGIN && Math.min(...ys) - smp.h < 1.5 && Math.max(...ys) - smp.h > MINH && smp.s >= SMIN && smp.s <= SMAX
+        const on = Math.abs(smp.d) < edge - +MARGIN && Math.min(...ys) - smp.h < MAXLOW && Math.max(...ys) - smp.h > MINH && smp.s >= SMIN && smp.s <= SMAX
         if (on) rm++; else keep.push(v[0], v[1], v[2])
       }
       if (!rm) continue

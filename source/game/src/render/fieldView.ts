@@ -239,9 +239,10 @@ export class FieldView {
     if (!this.ready || !this.root.visible) return
     for (const v of this.views) {
       const r = v.r
-      if (!v.obj.visible || r.v < 10) continue
-      const hl = Math.hypot(r.hx, r.hz); if (hl < 1e-6) continue
-      spray.push(r.i, r.wx, r.wy, r.wz, r.hx / hl, r.hz / hl, r.v, env.water[env.idx(r.s, r.d)] ?? 0)
+      if (!v.obj.visible || r.v < 0.5) continue   // le feu de pluie reste allumé à l'arrêt (règle FIA) ; les gerbes ne partent qu'au-delà de 12 m/s
+      // pose rendue du modèle (origine au sol, cap réel de la caisse, glissades comprises) : feu collé à la LED, pas au cap de la trajectoire
+      const M = v.obj.matrixWorld.elements, hl = Math.hypot(M[8], M[10]); if (hl < 1e-6) continue
+      spray.push(r.i, M[12], M[13], M[14], -M[8] / hl, -M[10] / hl, r.v, env.water[env.idx(r.s, r.d)] ?? 0)
     }
   }
   private lampState = new Map<number, string>()
@@ -530,8 +531,8 @@ export class FieldView {
     let k = 1
     for (const v of this.views) {
       const r = v.r; if (!v.obj.visible || r.v < 2) continue
-      const h = Math.hypot(r.hx, r.hz) || 1, fx = r.hx / h, fz = r.hz / h
-      rg.set(k++, r.wx - fx * 2.6, r.wy + 0.03, r.wz - fz * 2.6, fx, fz, wet * (0.45 + (v.brk ? 1.1 : 0)), cam)
+      const M = v.obj.matrixWorld.elements, h = Math.hypot(M[8], M[10]) || 1, fx = -M[8] / h, fz = -M[10] / h   // cap réel de la caisse rendue
+      rg.set(k++, M[12] - fx * 2.62, M[13] + 0.03, M[14] - fz * 2.62, fx, fz, wet * (0.45 + (v.brk ? 1.1 : 0)), cam)
     }
     rg.hideFrom(k)
   }
