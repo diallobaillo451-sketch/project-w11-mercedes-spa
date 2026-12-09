@@ -5,7 +5,7 @@
  *  - translucidité en contre-jour, variation de teinte et vent léger (balancement croissant avec la hauteur).
  *  Tout est calculé au chargement de la tuile (union des sommets par arbre) : aucun fichier de piste modifié. */
 import * as THREE from 'three'
-export const TREE_RE = /^(trees1|trees2|bushesB)/
+export const TREE_RE = /^(trees1|trees2|bushesB|trees_new(?!2)|tree\d|pines1)/
 export const treeUniforms = { uTime: { value: 0 }, uSunV: { value: new THREE.Vector3(0, 1, 0) }, uTrans: { value: 0.7 }, uFill: { value: 0.1 } }
 /** prépare la géométrie : normales sphériques + attribut aTree (fraction de hauteur, graine, amplitude du vent) */
 export function prepTreeGeometry(g: THREE.BufferGeometry, bush: boolean) {
@@ -109,7 +109,7 @@ export async function loadTreeKit(url: string, a2c: boolean, load: (u: string) =
   return { geos, names, mat }
 }
 /** part d'épicéas selon la région (Ardennes / Eifel : forêt de résineux ; ailleurs : feuillus) */
-export const SPRUCE_SHARE: Record<string, number> = { spa: 0.96, nurburgring: 0.92, redbull: 0.9 }
+export const SPRUCE_SHARE: Record<string, number> = { spa: 0.96, nurburgring: 0.92, redbull: 0.9 }  // feuillus (Monza, Silverstone…) : cartes d'origine gardées tant que le hêtre 3D n'est pas assez dense de près
 /** remplace les arbres-cartes d'un maillage par des arbres 3D instanciés ; retourne le nombre d'arbres plantés */
 export function plantTrees(m: THREE.Mesh, kit: TreeKit, spruceShare: number): number {
   const boxes = m.geometry.userData.treeBoxes as number[][] | undefined
