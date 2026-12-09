@@ -183,7 +183,8 @@ function applySettings() {
   adapt.enabled = settings.adaptive
   if (!settings.adaptive && adapt.step !== 0) { adapt.reset(); ren.setScale(1); ren.setFx(0) }
   audio.setVolume(settings.volume)
-  ren?.mirrors?.setQuality(params.get('mirrors') === '0' ? 'off' : settings.mirrors)
+  // rétroviseurs rendus en direct retirés (phase 8) : deux rendus de scène en plus par image, trop chers sur iPhone ; ?mirrors=1 pour les essais
+  ren?.mirrors?.setQuality(params.get('mirrors') === '1' ? 'low' : 'off')
   radio.enabled = settings.radio; radio.setVolume(settings.radioVol)
   menuMusic.setEnabled(settings.music)
   menuMusic.setVolume(settings.musicVol)
