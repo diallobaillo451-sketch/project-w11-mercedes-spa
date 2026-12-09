@@ -16,6 +16,48 @@ Les points marqués *(à mesurer)* sont des hypothèses. Il faut les confirmer s
 
 ---
 
+## 0. Demande du propriétaire : liste maîtresse (référence pour toutes les phases)
+
+Tout ce qui suit a été demandé et **doit être fait**. Chaque phase coche ce qu'elle livre ; rien n'est retiré de la liste.
+Cible : qualité « console AAA » (réalisme, photoréalisme, immersion, physique) sur **iPhone 13 (GPU A15)**, avec **60 i/s constants en
+basse résolution et 30 i/s constants en haute résolution**. Qualité avant quantité, pas à pas, sans gaspiller le budget.
+
+**Première demande (détaillée)**
+- [x] Audit complet + feuille de route (ce document) : inventaire noté de chaque circuit, audit des autres domaines, 15 améliorations
+  d'immersion, 10 optimisations, 10 améliorations libres, plan par phases (phase 1).
+- [x] Murs solides sur tous les circuits (phase 1 : Silverstone, Shanghai, Red Bull Ring ; phase 2 : Hungaroring). [ ] Marina Bay (§ 6).
+- [ ] Rebonds supprimés (non reproduits dans les données ; mesure sur iPhone prévue).
+- [x] Interlagos : murs noirs et obstacle du dernier secteur (phase 1). [x] Vibreurs de Marina Bay et Yas (phase 1).
+- [x] Géométrie et données : Nürburgring, Shanghai, Monza, Barcelone et les autres (phase 1, § 1).
+- [x] Vibreurs qui disparaissent la nuit, cause racine (phase 1). [x] Objets sur la piste à Yas, dont panneaux publicitaires (phase 2).
+- [x] Red Bull Ring audité et corrigé (phase 1). [x] Pénalité à l'approche de l'entrée des stands (phase 1).
+- [x] Bandeau « Qualité réduite » expliqué (§ 2). [ ] Corrigé à la source (KTX2, chargement en série).
+- [x] Bâtiments presque blancs (Silverstone et autres) : matériaux, ombres/AO, asphalte réaliste (phase 1). [ ] Arbres (phase 6).
+- [x] Nettoyage des fichiers inutiles dans un commit séparé, sans toucher aux stands/garages (phase 1).
+- [ ] Éclairage de nuit de Yas et Marina d'après une vraie recherche (**phase 2 : zones + hôtel W livrés**, § 7 ; phase 3 : le reste).
+- [ ] Menus inspirés d'Apple, vraiment soignés ; carrière réécrite ; écrans de chargement AAA.
+- [ ] Vraie vue cockpit « yeux du pilote » ; suppression des rétroviseurs lents ; HUD du bas déplacé en T-cam ; lisibilité des textes.
+- [ ] IA : vraie physique, meilleur aspect, ligne de course, stratégie ; sons IA ; voix dans le moteur Red Bull ; optimisation avec beaucoup d'IA.
+
+**Demandes suivantes**
+- [ ] Pluie extrêmement réaliste, comme les retransmissions et caméras embarquées de F1 : adhérence, aquaplaning, conduite très réaliste,
+  vrai **déluge**, vraies gerbes d'eau derrière les voitures, **gouttes sur la caméra**, piste qui sèche avec trajectoire sèche.
+- [ ] Son de chaque moteur adverse aussi soigné que celui de la Mercedes.
+- [ ] Photoréalisme « comme la vraie vie » : **15 éléments de réalisme** (§ 8.1), appliqués à tous les circuits.
+- [ ] Stands : poser sur tous les circuits les panneaux d'équipe et le muret déjà présents dans le dépôt ; **mon emplacement d'arrêt** ;
+  **choix des pneus** à l'arrêt.
+- [ ] Marina Bay et Yas Marina très bien éclairés, avec les **vraies couleurs** de ces GP de nuit (§ 7).
+- [ ] IA vraiment forte et intelligente selon la difficulté (bagarre, dépassement, défense, stratégie), avec vraie physique.
+- [ ] Dégâts / destruction plus réalistes (pièces qui cassent, ailerons, débris, effet sur la conduite), joueur et IA.
+- [ ] **Hub de replay** après la course : effets de caméra cinéma, angles TV de qualité retransmission (bord de piste, hélico, embarquée,
+  T-cam), changement d'angle par le joueur, **caméra casque** immersive (mouvements de tête, visière). Nécessite d'enregistrer la course.
+- [ ] **10 améliorations d'immersion en plus** (§ 8.2).
+- [ ] **Introduction de course** façon TV : survol cinématique, plans de grille, commentateurs (voir § 8.3 pour la voix).
+- [ ] **Animation de fin de course** : drapeau à damier, tour de décélération, célébrations / moment podium.
+- [ ] **Son du public** très réaliste : ambiance placée aux vraies tribunes, réactions au départ et aux moments forts (ex. dépassement
+  P1/P2 devant une tribune), subtil, seulement près des tribunes (**phase 2 : livré**, § 8.4).
+
+
 ## 1. Inventaire des circuits
 
 Notation sur 10 :
@@ -162,12 +204,17 @@ Phase 2 : KTX2/ASTC partout (division de la mémoire par 4 environ), chargement 
 | Phase | Contenu | Vérification |
 |---|---|---|
 | **1 (cette PR)** | Audit. Murs réels pour Silverstone, Shanghai et Red Bull Ring. Vibreurs de nuit. Métal accidentel. Albédo des bâtiments. Écran géant et grillage d'Interlagos. Asphalte de Yas. Pénalité à l'entrée des stands. Ombres des bâtiments en Haute. Nettoyage | Build, tests, captures avant/après |
-| **2** | **Mémoire et stabilité iPhone** : KTX2 partout, chargement en série, détection de plantage fiable. Arrêts aux stands et garages animés (éléments conservés). Rebonds (télémétrie). Murs de Marina et du Hungaroring (trajectoire IA d'abord) | Plus de bandeau en 3 courses ; 60 i/s en Basse |
-| **3** | **Nuit console** à Yas et Marina, plus monuments. Ciel dynamique. Damier d'Imola. Façades | Captures nuit et comparaison avec les références console |
-| **4** | **IA** : vraie ligne de course, stratégie (météo, safety car, arrêts), sons IA multi-boucles, banque Honda propre ; optimisation avec 19 IA | 60 i/s en course pleine sur iPhone 13 |
-| **5** | **Interface** : menus Apple, carrière réécrite, écrans de chargement AAA, lisibilité du HUD, HUD de la T-cam | Tests d'interface |
-| **6** | **Cockpit « yeux du pilote »** sans rétroviseurs rendus en direct. **Arbres** (imposteurs) | i/s en cockpit ≥ chase |
-| **7** | Voies des stands manquantes, commissaires et drapeaux partout, safety car 3D | Tests de course |
+| **2** (`phase2-yas-walls-memory`, empilée sur la 1) | **Livré** : objets/panneaux sur la piste de Yas retirés ; murs du Hungaroring ; **nuit par zones** à Yas et Marina d'après la recherche (§ 7) + résille LED animée de l'hôtel W ; **son du public** spatialisé (§ 8.4). **Reste** : KTX2 partout, chargement en série, détection de plantage fiable (bandeau) | Captures nuit avant/après ; test audio hors ligne ; tests physique/IA ; build |
+| **3** | **Mémoire et stabilité iPhone** (KTX2/ASTC, chargement en série, `webglcontextlost`). **Nuit console**, suite : projecteurs en lumières réelles groupées, spéculaire de l'asphalte, ciel avec pollution lumineuse, accents de couleur des mâts de Yas, Marina Bay Sands / Flyer éclairés. Ciel dynamique | Plus de bandeau en 3 courses ; 60 i/s en Basse ; captures nuit |
+| **4** | **Stands** : panneaux d'équipe et muret sur tous les circuits, mon emplacement d'arrêt, choix des pneus, arrêts et garages animés (éléments conservés) | Tests de course, captures |
+| **5** | **Pluie de retransmission** : adhérence/aquaplaning, déluge, gerbes, gouttes sur la caméra, séchage avec trajectoire | Tests physique pluie, captures |
+| **6** | **IA** : vraie ligne de course, physique, force par difficulté, bagarre, stratégie (météo, safety car, arrêts) ; **dégâts réalistes** ; **son de chaque moteur** au niveau Mercedes (multi-boucles, spatialisés), banque Honda propre ; optimisation avec 19 IA | 60 i/s en course pleine sur iPhone 13 |
+| **7** | **Présentation** : intro TV + commentateurs, fin de course animée, **hub de replay** (enregistrement, angles TV, caméra casque) | Tests d'interface, captures |
+| **8** | **Interface** : menus Apple, carrière réécrite, écrans de chargement AAA, lisibilité du HUD, HUD de la T-cam | Tests d'interface |
+| **9** | **Cockpit « yeux du pilote »** sans rétroviseurs rendus en direct. **Arbres** (imposteurs). 15 éléments de réalisme (§ 8.1) | i/s en cockpit ≥ chase |
+| **10** | Voies des stands manquantes, commissaires et drapeaux partout, safety car 3D ; 10 immersions supplémentaires (§ 8.2) | Tests de course |
+
+Chaque phase = une branche empilée sur la précédente et une PR contre `main` qui le signale.
 
 ---
 
@@ -181,3 +228,147 @@ Phase 2 : KTX2/ASTC partout (division de la mémoire par 4 environ), chargement 
 - **Rebonds** : non reproduits dans les données (§ 1), donc à mesurer sur l'iPhone en phase 2.
 - **Éclairage de nuit complet, IA, stands, safety car** : hors du périmètre de la phase 1 (demandé).
 - **Arbres** : remplacement prévu en phase 6. Le « métal accidentel » des arbres d'Albert Park et de Bahreïn est déjà corrigé.
+
+---
+
+## 7. Éclairage de nuit : recherche (Marina Bay, Yas Marina) et ce qui est appliqué
+
+### 7.1 Ce que font les vrais circuits (sources)
+**Marina Bay (Singapour)**
+- ~1 600 projecteurs (1 618 en 2023) **Philips ArenaVision LED** montés par DZ Engineering, sur un portique d'aluminium à **10 m** de haut,
+  **d'un seul côté** de la piste, un projecteur tous les **4 m**, pylônes tous les 32 m ; ~**3 000 lux** sur la piste (4× un stade de football).
+  Sources : FIA (preview GP 2012), Philips/WebWire 2008, Signify (blog « Track lighting »), dossier de presse SGP 2023 (annexe A), CNA 2022.
+- **Couleur** : 4 200 K jusqu'en 2022 (halogénures), **5 700 K ± 400 K depuis 2023** (LED), IRC 85-90 : rendu « lumière du jour ».
+- La FIA privilégie l'**uniformité** à l'intensité (pas de zones d'ombre qui faussent la vitesse perçue) ; faisceaux réglés pour éviter
+  l'éblouissement et les reflets.
+- Autour : la ville (lampadaires chauds), façades coloniales et **Fullerton** éclairées, **pont Anderson**, passage sous le **pont Benjamin
+  Sheares**, passage inférieur de l'**Esplanade**, tribune de la baie, passage sous l'ECP ; **Singapore Flyer** au bout des stands ;
+  Marina Bay Sands visible des derniers virages. Vue de la baie, la piste est « un couloir lumineux dans la ville sombre ».
+
+**Yas Marina (Abu Dhabi)**
+- **Musco** : à l'origine ~4 700 luminaires sur ~550 structures (121 grands mâts + centaines de mâts bas de 3 à 12 m « Mirtran » contre
+  les ombres dans les virages), ~**1 500 lux verticaux** sur la piste, objectif « une course de jour sans la chaleur ». Depuis 2023 :
+  **TLC for LED**, 4 329 luminaires dont **496 à couleur variable** (accents des mâts, spectacles de lumière programmés).
+  Sources : Musco (projet Yas Marina), WIRED 2011, Gulf News 2009, IV Lighting 2023.
+- **Tunnel de sortie des stands** (sous le virage 1) : réglettes de plafond type station-service (400 W).
+- **Hôtel W (ex-Yas Hotel)** au-dessus de la piste : résille de ~5 000 luminaires **LED RGBW** (Arup / Asymptote) qui jouent des vagues lentes,
+  couleurs « ambiantes, éthérées », pas un écran de Las Vegas ; reprogrammable pour la course.
+- Course qui commence au crépuscule et finit de nuit ; rendu TV très uniforme.
+
+**Jeux console (comment ils obtiennent ce rendu)**
+- *Gran Turismo 7* : HDR, éblouissement (glare/bloom) physique, exposition automatique et **balance des blancs** liées au tone mapping,
+  lumières artificielles calculées d'après des mesures spectrales (SIGGRAPH 2025, Polyphony).
+- *Forza Motorsport* : sondes de lumière dynamiques placées automatiquement + lightmaps précalculées pour l'éclairage fixe de la piste ;
+  à la tombée de la nuit, des projecteurs « régularisent » les zones sombres (Digital Foundry 2023).
+- Conséquence pour un iPhone 13 : l'éclairage fixe doit être **précalculé** (carte de lumière), avec peu de lumières dynamiques, et un bon
+  tone mapping / bloom. C'est la voie suivie.
+
+### 7.2 Appliqué en phase 2
+- `tools/night_zones.py` produit une **carte de lumière RVB par zones**. La piste est un couloir **uniforme** (bord, murs, dégagements),
+  avec un léger rythme des mâts. La balance des blancs est réglée sur 5 700 K : la piste paraît blanche neutre, comme à la TV.
+  - **Marina** : pont Benjamin Sheares, passage de l'Esplanade, tribune de la baie et ECP à 4 300-4 600 K, plus chauds et un peu moins
+    lumineux. Ville et façades coloniales en lumière parasite chaude (2 600-3 000 K) ; Fullerton doré ; pont de l'Esplanade sans
+    parasite (au-dessus de l'eau). Ligne droite des stands +10 %.
+  - **Yas** : ligne droite des stands +10-12 %. Les **142 lampadaires seuls laissaient la ligne droite des stands presque noire** :
+    corrigé. Marina en parasite chaud ; dessous de l'hôtel W bleuté.
+- **Hôtel W** : la résille (classe `ledshow`) joue des vagues bleu profond → violet → blanc → magenta, pour 1 uniforme par image.
+- Les zones sont placées le long de la piste, d'après la géométrie couverte (`tools/find_covered_sections.mjs` : ponts, tribunes,
+  hôtel). Les limites restent **estimées** à ±50 m ; elles sont à affiner avec des images de retransmission.
+- Coût : identique à avant (même texture, lue en RVB au lieu de R).
+- Captures : `/workspace/w11-shots/phase2/night_before|night_after/`, comparatifs `night_*_cmp.jpg`.
+
+### 7.3 Reste à faire (phase 3)
+- Projecteurs en vraies lumières groupées près de la voiture, avec un spéculaire de l'asphalte (reflets allongés des mâts sur le sol).
+- Accents de couleur des mâts de Yas.
+- Tunnel de sortie des stands de Yas : réglettes de plafond sur la voie des stands.
+- Marina Bay Sands et Singapore Flyer éclairés au loin.
+- Ciel avec pollution lumineuse orangée (Singapour) ou bleu-violet (Abu Dhabi).
+- Bloom et exposition à la GT7.
+
+---
+
+## 8. Nouvelles listes demandées
+
+### 8.1 Quinze éléments de réalisme (photoréalisme, tous les circuits)
+1. **Asphalte** : granulats visibles de près (détail PBR tuilé, généralisé à tous les circuits, pas seulement Spa).
+2. **Trajectoire gommée** : plus sombre et plus brillante ; « marbles » hors trajectoire.
+3. **Traces de freinage** persistantes aux points de freinage.
+4. **Vibreurs usés** : traces de pneus, peinture écaillée.
+5. **Lignes blanches** : rugosité et brillance différentes de l'asphalte (glissantes sous la pluie).
+6. **Herbe** : tonte en bandes, variation de teinte, brins 3D en bordure.
+7. **Murs et rails** sales : traces de gomme et impacts (Singapour, Monaco).
+8. **Vitres des bâtiments** avec reflets (cubemap) et AO de contact au pied des murs.
+9. **Perspective atmosphérique** selon l'heure et l'humidité (brume chaude à Bahreïn, humide à Singapour).
+10. **Brume de chaleur** au-dessus de l'asphalte chaud et derrière les échappements.
+11. **Ombres de contact** sous les voitures (AO voiture/sol).
+12. **Exposition automatique et balance des blancs** « caméra TV », bloom physique (méthode GT7).
+13. **Piste mouillée** qui reflète, et flaques.
+14. **Poussière et gravier** projetés en sortie de piste ; terre ramenée sur la piste.
+15. **Voitures qui vivent** : salissure progressive, disques de frein incandescents, pneus qui s'usent visuellement (graining).
+
+### 8.2 Dix améliorations d'immersion en plus
+1. **Tour de formation** vivant : zigzags pour chauffer les pneus, mécaniciens qui quittent la grille, fumée des couvertures chauffantes.
+2. **Feux de départ** physiques sur le portique (dans la scène, pas seulement dans le HUD).
+3. **Panneaux lumineux des commissaires** (jaune, bleu, vert, rouge) tout autour de la piste.
+4. Messages de **direction de course** (limites de piste, enquête) relayés par l'ingénieur.
+5. **Caméra casque** : tremblements aux vibreurs et à haute vitesse (buffeting), tête qui suit les G.
+6. **Écran du volant animé** : delta, ERS, messages.
+7. **Panneau des stands** tendu au-dessus du muret à chaque passage.
+8. **Ambiance par circuit** : avions à Abu Dhabi, bateaux et ville à Singapour, oiseaux et forêt à Spa, sono du circuit. Toujours subtile.
+9. **Météo vivante** : nuages qui défilent, ombres de nuages sur la piste, vent dans les drapeaux.
+10. **Retour haptique** des manettes compatibles (vibreurs, chocs). Sur iPhone, Safari ne donne pas accès au moteur Taptic.
+
+### 8.3 Introduction, commentateurs, fin de course, replay
+- **Intro** : survol du circuit, puis plans de grille (caméra au ras du sol, voitures, mécaniciens), puis plan de pole, puis feux.
+  Musique et public du circuit (§ 8.4).
+- **Voix des commentateurs**, sans « faire semblant » de qualité :
+  - la synthèse vocale du navigateur (`speechSynthesis`) sonne robotique sur iPhone, donc on ne l'utilise pas pour des commentateurs ;
+  - plan : ~60 répliques françaises **préenregistrées**, soit voix humaine, soit voix de synthèse neuronale de haute qualité générée
+    hors ligne avec une licence d'usage claire ;
+  - répliques paramétrées : circuit, poleman, météo, position du joueur ;
+  - mixées comme une retransmission, avec la réverbération du circuit.
+  - En attendant ces voix, l'intro tourne **sans** commentaire plutôt qu'avec une mauvaise voix.
+- **Fin de course** : drapeau agité, tour de décélération (les IA saluent et ralentissent), arrivée au parc fermé, podium avec public
+  et applaudissements (déjà disponibles en phase 2).
+- **Hub de replay** :
+  - enregistrement compact de l'état de course (positions/orientations de 20 voitures à 20 Hz, événements), environ 1 Mo pour 30 tours ;
+  - relecture interpolée ;
+  - caméras TV : bord de piste avec suivi et zoom, hélico, embarquées, T-cam ;
+  - **caméra casque** : visière, mouvements de tête, flou de bord ;
+  - changement d'angle au toucher, ralenti et effets cinéma (profondeur de champ, flou de mouvement léger).
+
+### 8.4 Son du public (livré en phase 2)
+- Les **tribunes réelles** de chaque circuit sont des sources sonores : `crowd_audio.json`, extrait des places de `crowd.bin` ou des
+  matériaux de tribune. Shanghai n'a pas de tribune identifiable dans le modèle : tribune principale estimée.
+- L'ambiance joue sur les 3 tribunes les plus proches, avec :
+  - HRTF, atténuation, et l'air qui étouffe les aigus avec la distance ;
+  - quasiment rien à bord (casque) ;
+  - plus d'excitation sous les feux et à l'arrivée.
+- **Réactions** :
+  - au départ ;
+  - au changement de leader et quand le joueur entre dans le top 3, **à moins de 160 m d'une tribune seulement** ;
+  - au drapeau à damier (puis applaudissements).
+- Chaque réaction arrive avec le **retard du son** (343 m/s) et se propage de tribune en tribune. Elle varie à chaque fois, et une même
+  tribune ne réagit pas deux fois en 12 s.
+- Sons réels sous licence libre, dont des **applaudissements et klaxons du GP de Grande-Bretagne 2012** (`public/audio/crowd/CREDITS.txt`).
+- `tests/crowd_audio.mjs` vérifie hors ligne :
+  - ambiance à −41 dB à 60 m ;
+  - réaction +10 dB ;
+  - retard 4,4 s pour 4,18 s attendues ;
+  - aucune saturation ;
+  - aucun public sur un circuit sans tribunes.
+- **À écouter sur iPhone** : le réglage fin du niveau se fait à l'oreille (`?crowdG=`).
+
+### 8.5 Constat sur le son des IA (pour la phase 6)
+`audio.updateNearby` :
+- 3 voix au plus ;
+- **une seule boucle** par motoriste (la première en charge au-dessus de 9 000 tr/min) ;
+- régime **inventé** à partir de la vitesse (`4200 + v × 68`) ;
+- **aucune spatialisation** : pas de PannerNode, seulement du gain, donc pas de Doppler ni de côté gauche/droite.
+
+C'est pourquoi les autres voitures sonnent moins bien que la Mercedes, qui a une banque multi-boucles et le Doppler. Le plan pour la
+phase 6 est de donner à chaque IA :
+- la banque complète de son motoriste ;
+- un régime venant de son vrai rapport ;
+- un PannerNode ;
+- le Doppler.
