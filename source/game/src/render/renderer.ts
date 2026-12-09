@@ -41,7 +41,7 @@ import { TrackProbes } from './trackProbes.ts'
 import { applyLightmap, lmUniforms, LM_TILES, LM_NEUTRAL, type LMUniforms } from './lightmap.ts'
 /** luminance moyenne d'environnement « plein jour, terrain dégagé » (sondes de piste, linéaire) : au-dessous, l'œil s'ouvre */
 const ADAPT_REF = 0.45
-import { TREE_RE, prepTreeGeometry, prepTreeMaterial, treeUniforms, loadTreeKit, plantTrees, TREE_MIX, isClassTree, finishTreeBatch, updateTreeBatches, type TreeKit } from './trees.ts'
+import { REMOVED, TREE_RE, prepTreeGeometry, prepTreeMaterial, treeUniforms, loadTreeKit, plantTrees, TREE_MIX, isClassTree, finishTreeBatch, updateTreeBatches, type TreeKit } from './trees.ts'
 import { applyWet, wetU, SkidMarks, RainStreaks, LensDrops, DebrisView } from './weatherfx.ts'
 import { CarSpray, SPRAY_PLAYER } from './carSpray.ts'
 import { W11 } from '../physics/params.ts'
@@ -573,6 +573,9 @@ vec3 w11ACES_orig( vec3 color ) {`) }
         const fix = this.circuit.id === 'nurburgring' ? (NURBURGRING_ALBEDO_FIX[matName] ?? ALBEDO_FIX[matName]) : ALBEDO_FIX[matName]
         if (fix && !s.userData.fixed) { s.userData.fixed = true; s.color.multiplyScalar(fix[0]); if ('specularIntensity' in s) s.specularIntensity = Math.min(s.specularIntensity ?? 1, fix[1]) }
         // vibreurs / lignes / gomme : priorité de profondeur (sinon ils disparaissent au loin, surtout de nuit) ; Spa (référence) inchangé
+        // Barcelone : décalque « groove » (traces de pneus noires en arcs, texture MOTOROLA_76) rendu opaque et sombre par le shader
+        // d'asphalte → traces noires sur la piste (capture de Baillo) ; la gomme simulée par asphalt.ts suffit. ?bgroove=1 pour comparer
+        if (cid === 'barcelona' && /^groove/i.test(matName) && new URLSearchParams(location.search).get('bgroove') !== '1') s.visible = false
         if (cid !== 'spa') applyDecalOffset(s)
         if (s.isMeshStandardMaterial && cid !== 'spa') fixAccidentalMetal(s)   // grillages au fond noir opaque, panneaux M82 (Interlagos)
       }
@@ -589,7 +592,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       prepTreeGeometry(m.geometry, /bush/i.test(mt.name)); prepTreeMaterial(mt, this.q.msaa)
       if (this.treeKit && !/bush/i.test(mt.name)) treesToPlant.push(m) })
     // tuiles proches : 3D < 150 m puis imposteurs ; tuiles LOD lointaines : imposteurs seuls (plus aucune ancienne carte d'arbre)
-    for (const m of treesToPlant) this.trees3d += plantTrees(m, this.treeKit!, TREE_MIX[this.circuit.id] ?? { broad: 1 }, { strict: strictT.has(m), farOnly: lod, root })
+    const allow = P0trees() && new URLSearchParams(location.search).get('tclear') !== '0' ? this.treeAllow() : undefined
+    for (const m of treesToPlant) this.trees3d += plantTrees(m, this.treeKit!, TREE_MIX[this.circuit.id] ?? { broad: 1 }, { strict: strictT.has(m), farOnly: lod, root, allow })
     if (this.treeKit && treesToPlant.length) finishTreeBatch(root, this.treeKit, lod)
     // AO précalculée Cycles (COLOR_0) → éclairage indirect ; ?bao=0 pour comparer sans
     const P = new URLSearchParams(location.search), n = (k: string, d: number) => P.has(k) ? Number(P.get(k)) : d
@@ -1019,6 +1023,26 @@ vec3 w11ACES_orig( vec3 color ) {`) }
   /** lightmaps par tuile : chargées avec la tuile pleine qualité, libérées quand elle est garée (sortie de fenêtre ou passage en LOD) */
   lmTiles = new Map<string, { U: LMUniforms; tex: THREE.Texture | null; bytes: number; ref: number; gen: number }>()
   lmPeak = 0; lmPeakRef = 0
+  get treesRemoved() { return REMOVED }
+  /** dégagement des arbres (?tclear=0 pour comparer) : jamais sur la piste, un vibreur, le gravier, un dégagement asphalté ni entre
+   *  la piste et le mur ; tronc + couronne à ≥ 7 m du bord de piste. Grille physique (types par cellule, ±45 m) + bords et murs. */
+  private treeAllow(): ((x: number, z: number, r: number) => boolean) | undefined {
+    const S = this.surf; if (!S) return undefined
+    const smp = { h: 0, nx: 0, ny: 1, nz: 0, type: 0, s: 0, d: 0, i: -1 }, BAD = new Set([1, 2, 3, 5]), lim = S.D0 + S.ND * S.DS
+    return (x, z, r) => {
+      r = Math.min(Math.max(r, 1.5), 8)
+      S.sample(x, z, -1, smp); const ad = Math.abs(smp.d), i = smp.i, left = smp.d < 0
+      const edge = left ? S.wl[i] : S.wr[i], wall = left ? S.WL[i] : S.WR[i]
+      const R = REMOVED as unknown as Record<string, number>, no = (k: string) => { R[k] = (R[k] ?? 0) + 1; return false }
+      if (ad - r < edge + 7) return no('bord')
+      if (wall < 25 && ad < wall + r + 1.5) return no('mur')
+      if (ad < lim) { if (BAD.has(smp.type)) return no('sol' + smp.type)
+        // bord de la couronne côté piste
+        const k = (ad - r) / ad, C = S.centre(smp.s), ex = C.x + (x - C.x) * k, ez = C.z + (z - C.z) * k
+        S.sample(ex, ez, i, smp); if (BAD.has(smp.type)) return no('couronne' + smp.type) }
+      return true
+    }
+  }
   get lmBytes() { let b = 0; for (const e of this.lmTiles.values()) if (e.tex) b += e.bytes; return b }
   lmLoad(id: string) {
     const S = this.lmU!; let e = this.lmTiles.get(id)

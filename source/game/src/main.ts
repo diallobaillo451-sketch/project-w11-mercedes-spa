@@ -7,7 +7,7 @@ import './ui/apple8.css'
 import './ui/visor.css'
 import * as THREE from 'three'
 import { TrackSurface } from './track/surface.ts'
-import { Barriers } from './track/barriers.ts'
+import { cleanTrackBarriers, Barriers } from './track/barriers.ts'
 import { Tunnel } from './track/tunnel.ts'
 import { Pitlane, type PitlaneData } from './track/pitlane.ts'
 import { Game } from './core/game.ts'
@@ -179,7 +179,8 @@ async function loadTrack(circuit: Circuit = activeCircuit): Promise<TrackSurface
   bootProgress('Surface de piste…', 0.02)
   const [meta, bin, bar] = await Promise.all([fetch(circuit.trackDir + 'surface.json').then(r => r.json()), fetch(circuit.trackDir + 'surface.bin').then(r => r.arrayBuffer()),
     circuit.optionalAssets.barriers ? fetch(circuit.trackDir + 'barriers.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null) : Promise.resolve(null)])
-  const t = new TrackSurface(meta, new Uint16Array(bin)); if (bar) t.barriers = new Barriers(bar)
+  const t = new TrackSurface(meta, new Uint16Array(bin)); if (bar) { t.barriers = new Barriers(bar); if (params.get('bclean') === '1' || (circuit.id === 'barcelona' && params.get('bclean') !== '0')) {   // Barcelone (signalé) ; autres circuits à vérifier (?bclean=1)
+ const nb = cleanTrackBarriers(t.barriers, t); (window as unknown as { __bclean: number }).__bclean = nb; if (nb) console.info('barrières sur la piste neutralisées : ' + nb) } }
   if (circuit.id === 'yas' && params.get('tunnel') !== '0') { const td = await fetch(circuit.trackDir + 'tunnel.json').then(r => r.ok ? r.json() : null).catch(() => null); if (td) t.tunnel = new Tunnel(td) }
   setBootMap(t)
   pitData = circuit.optionalAssets.pitlane ? await fetch(circuit.trackDir + 'pitlane.json').then(r => r.ok ? r.json() : null).catch(() => null) : null

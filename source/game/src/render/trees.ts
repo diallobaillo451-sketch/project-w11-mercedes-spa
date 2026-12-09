@@ -176,7 +176,9 @@ const batches: Batch[] = []
 type Pending = { mats: number[][]; cols: number[][] }
 const pending = new WeakMap<THREE.Object3D, Pending>()
 /** recense les arbres-cartes d'un maillage (ils seront remplacés par le lot de la tuile) ; retourne le nombre d'arbres */
-export function plantTrees(m: THREE.Mesh, kit: TreeKit, mix: Record<string, number>, opt: { strict?: boolean; farOnly?: boolean; root: THREE.Object3D }): number {
+/** arbres retirés par la règle de dégagement (diagnostic) */
+export const REMOVED = { n: 0 }
+export function plantTrees(m: THREE.Mesh, kit: TreeKit, mix: Record<string, number>, opt: { strict?: boolean; farOnly?: boolean; root: THREE.Object3D; allow?: (x: number, z: number, r: number) => boolean }): number {
   const g = m.geometry, boxes = g.userData.treeBoxes as number[][] | undefined, of = g.userData.treeOf as Int32Array | undefined
   if (!boxes?.length || !of || !m.parent) return 0
   const sp = Object.entries(mix).map(([k, w]) => ({ w, ids: kit.names.map((n, i) => n.startsWith(k) ? i : -1).filter(i => i >= 0) })).filter(e => e.ids.length && e.w > 0)
@@ -195,10 +197,14 @@ export function plantTrees(m: THREE.Mesh, kit: TreeKit, mix: Record<string, numb
     let r = seed * tot, e = sp[0]; for (const x2 of sp) { e = x2; if ((r -= x2.w) < 0) break }
     const pool = e.ids, k = pool[Math.floor(((seed * 7.31) % 1) * pool.length)], isBroad = /broad/.test(kit.names[k])
     // touffe large (plusieurs arbres collés) : un arbre par tranche de largeur ≈ hauteur, alignés sur le grand axe
+    // arbre de l'ancien GLB sur la piste, un dégagement, un vibreur, le gravier ou contre un mur : retiré (ni arbre neuf, ni carte d'origine)
+    if (opt.allow) { const W = new THREE.Vector3(x, c[1], z).applyMatrix4(m.matrixWorld), sx = new THREE.Vector3().setFromMatrixScale(m.matrixWorld).x
+      if (!opt.allow(W.x, W.z, wd * 0.5 * sx)) { kept[ti] = 1; REMOVED.n++; return } }
     const nClump = wd > 1.6 * h ? Math.min(6, Math.round(wd / h)) : 1, alongX = (c[3] - c[0]) >= (c[5] - c[2])
     for (let a = 0; a < nClump; a++) {
       const t = nClump > 1 ? (a + 0.5) / nClump - 0.5 : 0, cx = alongX ? x + t * (c[3] - c[0]) : x, cz = alongX ? z : z + t * (c[5] - c[2])
       const wide = Math.min(wd / nClump, wd) / h, sw = h * Math.max(0.85, Math.min(1.3, wide * 1.6))
+      if (opt.allow && nClump > 1) { const W = new THREE.Vector3(cx, c[1], cz).applyMatrix4(m.matrixWorld); if (!opt.allow(W.x, W.z, h * 0.5)) { REMOVED.n++; continue } }
       q.setFromAxisAngle(up, (seed + a * 0.37) * 6.2832); P.set(cx, c[1], cz); S.set(sw, h * 1.04, sw); if (isBroad) S.multiplyScalar(0.9)
       M.compose(P, q, S).premultiply(rel); pd.mats[k].push(...M.elements)
       const v = 0.86 + (((seed + a * 0.29) * 13.7) % 1) * 0.24, hu = (((seed + a * 0.17) * 29.3) % 1) - 0.5, base = SPECIES_TINT[kit.names[k].split('_')[0]] ?? SPECIES_TINT.broad

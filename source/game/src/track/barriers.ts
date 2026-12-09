@@ -30,3 +30,17 @@ export class Barriers {
     return [0, 0]
   }
 }
+/** segments de barrière extraits par erreur SUR la piste ou les vibreurs (murs invisibles : Barcelone virage 2, vibreurs…) :
+ *  un segment dont un point tombe sur une cellule asphalte / vibreur / tapis de la grille physique, à moins de bord + 2,5 m
+ *  de la ligne centrale, est neutralisé (envoyé très loin). ?bclean=0 pour comparer. Renvoie le nombre retiré. */
+export function cleanTrackBarriers(B: Barriers, S: import('./surface.ts').TrackSurface): number {
+  const smp = { h: 0, nx: 0, ny: 1, nz: 0, type: 0, s: 0, d: 0, i: -1 }, P = B.S
+  let n = 0, hint = -1
+  const onTrack = (x: number, z: number) => { S.sample(x, z, hint, smp); hint = smp.i; const e = smp.d < 0 ? S.wl[smp.i] : S.wr[smp.i], w = smp.d < 0 ? S.WL[smp.i] : S.WR[smp.i]
+    return Math.abs(smp.d) < e + 2.5 && Math.abs(smp.d) < w - 1.0 && (smp.type === 1 || smp.type === 2 || smp.type === 3) }
+  for (let k = 0; k < B.n; k++) {
+    const ax = P[k * 4], az = P[k * 4 + 1], bx = P[k * 4 + 2], bz = P[k * 4 + 3]
+    if (onTrack(ax, az) || onTrack(bx, bz) || onTrack((ax + bx) / 2, (az + bz) / 2)) { P[k * 4] = P[k * 4 + 2] = 1e7; P[k * 4 + 1] = P[k * 4 + 3] = 1e7; n++ }
+  }
+  return n
+}
