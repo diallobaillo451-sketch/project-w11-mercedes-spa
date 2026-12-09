@@ -29,6 +29,7 @@ export function wetGrip(c: Comp, w: number) {
   const wf = Math.min(1, w / 0.6), sm = wf * wf * (3 - 2 * wf)
   return c === 'I' ? 0.88 - 0.14 * wf : c === 'W' ? 0.8 - 0.12 * wf : 1 - 0.5 * sm
 }
+const XP_SIM = ((globalThis as any).process?.env ?? {}) as Record<string, string | undefined>   // réglages d'essai (Node)
 interface CBody { r: Racer; v: Vehicle | null; x: number; z: number; fx: number; fz: number; vx: number; vz: number; m: number }
 interface Contact { a: CBody; b: CBody; h: Hit; dv: number }
 
@@ -361,7 +362,12 @@ export class RaceSim {
     //   (attaque, défense, céder le passage, sortie large, tour de formation) est dynamique et limité en vitesse
     const [eL, eR] = [this.track.wlR[i] - 0.9, this.track.wrR[i] - 0.9]
     const e0 = ln.e[i]
-    let dT = r.off ?? e0
+    // écart voulu RELATIF à la trajectoire : une attaque / défense décale la voiture de la ligne, puis elle épouse la forme du
+    // virage avec ce décalage (au lieu de rester sur un « d » figé qui la sortait de la ligne, voire au bord, dans les courbes)
+    const rk = r as Racer & { _offP?: number | null; _offE?: number }
+    if (r.off !== null && r.off !== rk._offP) rk._offE = e0
+    rk._offP = r.off
+    let dT = r.off === null ? e0 : (XP_SIM.ABSOFF ? r.off : e0 + (r.off - (rk._offE ?? e0)))
     if (r.mode === 'formation' || C.weave(r)) { if (k < 0.0025 && r.v > 12 && r.off === null) dT = e0 * 0.3 + Math.sin(this.t * 3.1 + r.weave) * 2.2 }
     if (r.err?.kind === 'wide') dT = r.side > 0 ? eR + 2.6 : -(eL + 2.6)
     if (r.mode === 'spun') dT = r.d
@@ -478,7 +484,7 @@ export class RaceSim {
     // retour progressif sur la trajectoire (sans couper la route d'une voiture à côté)
     if (r.off !== null && r.attackT === 0 && !r.defMoved && r.sepT <= 0) {
       const side = this.cars.find(o => o !== r && this.onTrack(o) && Math.abs(this.road(r.s, o.s)) < CL + 1 && Math.abs(o.d - r.d) < 3.2)
-      if (!side) { const e = ln.e[i]; r.off += (e - r.off) * Math.min(1, dt * 0.8); if (Math.abs(r.off - e) < 0.15) r.off = null }
+      if (!side) { const e = XP_SIM.ABSOFF ? ln.e[i] : ((r as Racer & { _offE?: number })._offE ?? ln.e[i]); r.off += (e - r.off) * Math.min(1, dt * (XP_SIM.ABSOFF ? 0.8 : 1.4)); if (Math.abs(r.off - e) < 0.15) r.off = null; (r as Racer & { _offP?: number | null })._offP = r.off }
     }
   }
   /** erreurs RARES, aux freinages et gros virages, selon le pilote et la situation (E, voir docs/RESEARCH_RACE_2020.md) */
