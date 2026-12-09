@@ -36,9 +36,10 @@ export class AiDriver {
   private side = 0
   private hardB = 0
   private trT = -1
+  private offT = 0
   private trT2 = -1
 
-  reset() { this.event = null; this.yaw = 0; this.dev = 0; this.devInit = false; this.bScale = 1; this.gS = 1; this.spinT = 0; this.stuckT = 0; this.beachT = 0; this.idleT = 0; this.side = 0 }
+  reset() { this.event = null; this.yaw = 0; this.dev = 0; this.devInit = false; this.bScale = 1; this.gS = 1; this.spinT = 0; this.stuckT = 0; this.beachT = 0; this.idleT = 0; this.side = 0; this.offT = 0 }
 
   control(sim: RaceSim, r: Racer, car: Vehicle, cmd: DriveCmd, dt: number): Controls {
     const L = sim.line, T = sim.track, N = sim.N, ds = sim.ds
@@ -116,9 +117,9 @@ export class AiDriver {
     const latErr = Math.abs(car.d - clamp(L.e[i] + this.dev, -60, 60))
     const slipF = Math.abs(aF) / aPk, slipR = Math.abs(aR) / aPk
     const trouble = Math.max(0, slipF - 1.3) * 0.8 + Math.max(0, slipR - 1.2) * 1.2 + Math.max(0, latErr - 1.8) * 0.25
-    if (trouble > 0 && v > 15) this.gS = Math.max(0.8, this.gS - trouble * dt * 1.5)
+    if (trouble > 0 && v > 15) { const clean = leadG > 60 && alongV > 1e8; this.gS = Math.max(clean ? +(XP.GSF ?? 0.8) : 0.8, this.gS - trouble * dt * 1.5 * (clean ? +(XP.GSK ?? 1) : 1)) }
     // retour du gouverneur : lent en courbe (là où l'on a décroché), rapide en ligne droite où il n'y a rien à perdre
-    else this.gS = Math.min(1, this.gS + dt * (XP.GSLOW ? 0.05 : curveAhead < 0.0025 ? 0.5 : 0.05))
+    else this.gS = Math.min(1, this.gS + dt * (XP.GSLOW ? 0.05 : curveAhead < 0.0025 ? 0.5 : +(XP.GSR ?? 0.05)))
     let vt = vCmd * this.gS
     // hors trajectoire en courbe : rayon effectif plus court (ou ligne plus longue) → vitesse de virage réduite (≈ √(1 − k·écart))
     if (!XP.NOCURVE) { const off = Math.abs(this.dev + this.side); if (off > 0.8) vt *= Math.sqrt(Math.max(0.55, 1 - curveAhead * (off - 0.8) * 1.1)) }
@@ -146,13 +147,15 @@ export class AiDriver {
     if (XP.CF && r.laps === 0 && alongV > 1e8 && leadG < 1e8 && leadG > 7.5 && v < 22) vt = Math.max(vt, Math.min(vCmd, leadV * +(XP.CF)))
     if (car.wheelsOut >= 2 && vCmd < v - 3 && !XP.NOOUTB) vt *= 0.9   // freinage avec des roues dans l'herbe : adhérence moindre, on freine plus tôt
     // 3-4 roues hors piste : on ralentit jusqu'à ~90 km/h puis on rejoint (avant : min(45, v − 3) recalculé à chaque pas → spirale jusqu'à 50 km/h)
-    if (car.wheelsOut >= 3) vt = Math.min(vt, XP.OUTOLD ? Math.max(14, Math.min(45, v - 3)) : Math.min(45, Math.max(25, v - 3)))
+    // roues hors piste : passage bref (vibreur extérieur, dégagement en haut du Raidillon) ≠ vraie sortie → plafond seulement après OFFT s
+    this.offT = car.wheelsOut >= 3 ? this.offT + dt : 0
+    if (car.wheelsOut >= 3 && this.offT > +(XP.OFFT ?? 0)) vt = Math.min(vt, XP.OUTOLD ? Math.max(14, Math.min(45, v - 3)) : Math.min(45, Math.max(25, v - 3)))
     if (XP.TRACE && XP.TRACE.includes(r.code) && ((sim.t * 2) | 0) !== this.trT) { this.trT = (sim.t * 2) | 0; console.log('TR', r.code, sim.t.toFixed(1), 's', r.s.toFixed(0), 'v', (v * 3.6).toFixed(0), 'cmd', (vCmd * 3.6).toFixed(0), 'vt', (vt * 3.6).toFixed(0), 'gS', this.gS.toFixed(2), 'lead', leadG < 1e8 ? leadG.toFixed(1) + '/' + (leadV * 3.6).toFixed(0) : '-', 'along', alongV < 1e8 ? (alongV * 3.6).toFixed(0) : '-', 'dev', this.dev.toFixed(1), 'side', this.side.toFixed(1), 'out', car.wheelsOut, 'gear', car.gear, 'mode', r.mode, r.err?.kind ?? '') }
     const err = vt - v
     let throttle = 0, brake = 0
     if (r.mode === 'spun' || r.err?.kind === 'launch') brake = 1
     else if (err > 0.3) throttle = Math.min(1, 0.55 + err * 0.5)
-    else if (err < -1.2) brake = Math.min(1, -err * 0.16)
+    else if (err < -1.2) brake = Math.min(1, -err * +(XP.BKG ?? 0.16))
     else throttle = clamp(holdThrottle(v) + err * 0.2, 0, 1)
     if (this.hardB > 0) { throttle = 0; brake = Math.max(brake, this.hardB); this.hardB = 0 }   // freinage d'urgence derrière une voiture
     // modulation pilote : pas de blocage et budget d'adhérence combiné en courbe
@@ -165,7 +168,7 @@ export class AiDriver {
     // hors trajectoire : on ne réaccélère pas tant que l'écart n'est pas résorbé
     if (latErr > 1.2 && lat > 0.8) throttle = Math.min(throttle, Math.max(0.15, 0.6 - 0.08 * latErr))
     // dérive arrière : on dose l'accélérateur ; à très basse vitesse l'angle de dérive n'a plus de sens (épingle bouchée, voiture qui repart)
-    if (latR > 0.6 && (v > 10 || XP.LOWOLD)) throttle *= Math.max(0.3, 1 - (latR - 0.6) * 1.5)
+    { const tc0 = +(XP.TCM ?? 0.6); if (latR > tc0 && (v > 10 || XP.LOWOLD)) throttle *= Math.max(0.3, 1 - (latR - tc0) * 1.5) }
     if (r.mode === 'out' || r.mode === 'cool' || r.mode === 'in') throttle = Math.min(throttle, 0.6)
 
     if (XP.TRACE && XP.TRACE.includes(r.code) && this.trT === ((sim.t * 2) | 0) && this.trT2 !== this.trT) { this.trT2 = this.trT; console.log('TR2', r.code, 'thr', throttle.toFixed(2), 'brk', brake.toFixed(2), 'slipF', slipF.toFixed(2), 'slipR', slipR.toFixed(2), 'latErr', latErr.toFixed(1), 'steer', steer.toFixed(2)) }
