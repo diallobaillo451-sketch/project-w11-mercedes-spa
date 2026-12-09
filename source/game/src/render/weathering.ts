@@ -48,9 +48,9 @@ export function applyWeathering(mt: THREE.MeshStandardMaterial, factor = 0) {
           // traces de gomme : plaques de 2–6 m le long du mur, stries horizontales, faces verticales seulement
           float side = 1.0 - smoothstep(0.25, 0.5, abs(vWN.y));
           float along = vWW.x * vWN.z - vWW.z * vWN.x;                              // coordonnée le long du mur
-          float patch = smoothstep(0.62, 0.8, wN(vec2(along * 0.25, 3.7)));
+          float wPatch = smoothstep(0.62, 0.8, wN(vec2(along * 0.25, 3.7)));   // « patch » est un mot réservé GLSL ES 3 : le shader ne compilait pas → bâtiments et murs INVISIBLES (9 déc.)
           float str = smoothstep(0.45, 0.75, wN(vec2(along * 0.6, vWW.y * 9.0)));
-          diffuseColor.rgb *= 1.0 - 0.55 * side * patch * str;
+          diffuseColor.rgb *= 1.0 - 0.55 * side * wPatch * str;
         }
       }`)
   }
