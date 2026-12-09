@@ -283,12 +283,31 @@ export class Menu {
       }
       case 'career': {
         const cal = careerCalendar()
-        title('Championnat', 'Carrière', `Choisis une équipe et dispute les ${cal.length} circuits jouables du jeu.`)
-        el.append(group(
-          row({ title: 'Baquet', value: `${driverById(P.driver).last} · ${TEAMS[driverById(P.driver).team].name}` }),
-          row({ title: 'Difficulté', value: `${P.difficulty} %` }),
-          row({ title: 'État', value: H.careerLabel() ?? 'Pas commencée' }),
-        ))
+        title('Championnat 2020', 'Carrière', `${cal.length} Grands Prix jouables · points FIA 2020 · météo selon le climat du circuit`)
+        // carte de saison : pilote, position, points, progression, prochaine manche
+        {
+          const sv = loadCareer(), me = driverById(sv?.driver ?? P.driver), tc = teamAccent(me.team)
+          const pos = sv ? playerPos(sv) : 0, pts = sv ? (sv.points[sv.driver] ?? 0) : 0, done = sv ? Math.min(sv.round, cal.length) : 0
+          const nx = cal[done], lead = sv ? leaders(sv.points)[0] : undefined, gapLead = sv && lead ? lead[1] - pts : 0
+          const card = h('div', 'cr-card')
+          card.style.setProperty('--tc', tc)
+          card.innerHTML = `<div class="cr-top"><span class="cr-num">${me.num}</span><div class="cr-who"><b>${me.first} ${me.last}</b><small>${TEAMS[me.team]?.name ?? ''}</small></div>
+            <div class="cr-pos"><b>${sv ? 'P' + pos : '—'}</b><small>${sv ? pts + ' pt' + (pts === 1 ? '' : 's') : 'saison à lancer'}</small></div></div>
+            <div class="cr-prog"><i style="width:${(done / Math.max(1, cal.length) * 100).toFixed(1)}%"></i></div>
+            <div class="cr-meta"><span>Manche ${Math.min(done + 1, cal.length)}/${cal.length}</span><span>${sv && gapLead > 0 ? `${gapLead} pts du leader` : sv && pos === 1 ? 'Leader du championnat' : `Difficulté ${P.difficulty} %`}</span></div>
+            ${nx ? `<div class="cr-next"><small>${sv ? 'Prochaine manche' : 'Première manche'}</small><b>GP ${nx.gp}</b><span>${nx.name} · ${nx.km.toFixed(3).replace('.', ',')} km · ${nx.laps} tours</span></div>` : '<div class="cr-next"><b>Saison terminée</b></div>'}`
+          el.append(card)
+          // calendrier : pastilles des manches (résultat, prochaine, à venir), défilement horizontal
+          const strip = h('div', 'cr-cal')
+          cal.forEach((c, k) => {
+            const r = sv?.results[k], st = r ? 'done' : k === done ? 'next' : ''
+            const chip = h('div', 'cr-r ' + st)
+            chip.innerHTML = `<small>${String(k + 1).padStart(2, '0')}</small><b>${c.gp.slice(0, 3).toUpperCase()}</b><span>${r ? (r.dnf ? 'ABD' : 'P' + r.pos) : k === done ? 'Suivant' : c.laps + ' t.'}</span>`
+            strip.append(chip)
+          })
+          el.append(header('Calendrier'), strip)
+          requestAnimationFrame(() => { const n = strip.children[done] as HTMLElement | undefined; if (n) strip.scrollLeft = Math.max(0, n.offsetLeft - 40) })
+        }
         el.append(header('Météo du championnat'), group(ctlCol('Conditions', seg<CareerWeather>([
           ['dynamic', 'Dynamique'], ['dry', 'Sec'], ['damp', 'Humide'], ['wet', 'Pluie légère'], ['rain', 'Forte pluie'], ['deluge', 'Déluge'],
         ], P.careerWeather, v => { P.careerWeather = v; save() }))), footnote('Dynamique : météo tirée selon le climat du circuit, avec averses possibles. Un preset fixe s’applique à tout le week-end.'))

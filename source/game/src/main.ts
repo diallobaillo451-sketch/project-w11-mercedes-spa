@@ -1,6 +1,7 @@
 /** Point d'entrée : chargement, menus, boucle de jeu (physique 240 Hz → rendu interpolé → audio). */
 import './ui/style.css'
 import './ui/apple.css'
+import './ui/apple8.css'
 import * as THREE from 'three'
 import { TrackSurface } from './track/surface.ts'
 import { Barriers } from './track/barriers.ts'

@@ -1,0 +1,68 @@
+/* ===== Phase 8 : finition « Apple » — typographie, lisibilité, vibrance, ressorts, retour au toucher, carrière ===== */
+:root{
+  /* ressort amorti façon UIKit (réponse 0,5 s, amortissement 0,8) */
+  --spring8:linear(0,.009,.035 2.1%,.141 4.4%,.723 12.9%,.938 16.7%,1.017 20.4%,1.043 24.5%,1.035 28.4%,1.003 42%,.997 56%,1);
+  --font-text:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Helvetica Neue",sans-serif;
+  --font-disp:-apple-system,BlinkMacSystemFont,"SF Pro Display","Inter","Helvetica Neue",sans-serif;
+  --font-round:ui-rounded,"SF Pro Rounded",-apple-system,sans-serif;
+}
+.ap{font-family:var(--font-text);text-rendering:optimizeLegibility;font-feature-settings:"ss01","cv11";font-variant-numeric:tabular-nums}
+.ap-large{font-family:var(--font-disp);font-size:32px;letter-spacing:-.025em}
+.ap-subtitle{font-size:14.5px;line-height:1.35}
+.ap-eyebrow{font-size:12.5px;letter-spacing:.07em}
+/* verre plus profond + liseré lumineux (vibrance) */
+.ap-panel{-webkit-backdrop-filter:blur(40px) saturate(200%);backdrop-filter:blur(40px) saturate(200%);
+  box-shadow:var(--a-shadow),inset 0 .5px 0 rgba(255,255,255,.45),inset 0 0 0 .5px rgba(255,255,255,.08)}
+.ap-page{transition:transform .6s var(--spring8),opacity .35s ease,filter .4s}
+.ap-panel{animation:apIn .8s var(--spring8) both}
+/* lisibilité : rien sous 12 px, contrastes relevés */
+.ap-row .tx small{font-size:13px}
+.ap-h{font-size:12.5px;font-weight:600;color:var(--a-txt2)}
+.ap-f,.ap-foot .sum{font-size:12.5px}
+.ap-tile .k{font-size:12px;opacity:.92}
+.ap-tile .n{font-size:21px;text-shadow:0 1px 8px rgba(0,0,0,.25)}
+.ap-tile .d{font-size:13px;opacity:.92}
+.ap-hint{font-size:12.5px !important;opacity:.85 !important;text-shadow:0 1px 6px rgba(0,0,0,.35)}
+/* retour au toucher : chaque élément pressable s'enfonce légèrement puis rebondit (ressort) */
+.ap-row,.ap-tile,.ap-btn,.ap-nav .back,.cr-r{transition:transform .5s var(--spring8),background .2s,filter .2s,opacity .2s}
+.ap-row:active{transform:scale(.985);transition-duration:.08s}
+.ap-btn{box-shadow:0 6px 18px color-mix(in srgb,var(--a-tint) 35%,transparent)}
+.ap-btn:active{transform:scale(.96)}
+@media (prefers-reduced-motion:reduce){.ap-page,.ap-panel,.ap-row,.ap-tile,.ap-btn{transition:none!important;animation:none!important}}
+/* HUD : textes un peu plus grands et plus contrastés (lisibilité en plein soleil sur iPhone) */
+#tower{font-size:11.5px;width:136px;background:rgba(10,10,14,.86)}
+#tower .tr{height:15.5px}
+#rcmsg{font-size:12.5px}
+.toast{font-size:14px !important;font-weight:600}
+/* panneaux Réglages / Options alignés sur le verre du menu */
+#panel{font-family:var(--font-text);-webkit-backdrop-filter:blur(40px) saturate(190%);backdrop-filter:blur(40px) saturate(190%)}
+
+/* ── Carrière ── */
+.cr-card{position:relative;margin:4px 0 6px;border-radius:20px;padding:14px 16px 14px;color:#fff;overflow:hidden;
+  background:radial-gradient(120% 140% at 100% 0%,color-mix(in srgb,var(--tc) 70%,#000) 0%,color-mix(in srgb,var(--tc) 22%,#0b0c10) 55%,#0b0c10 100%);
+  box-shadow:0 14px 34px rgba(0,0,0,.35),inset 0 .5px 0 rgba(255,255,255,.35);animation:crIn .7s var(--spring8) both}
+@keyframes crIn{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}
+.cr-top{display:flex;align-items:center;gap:12px}
+.cr-num{font:800 40px/1 var(--font-disp);letter-spacing:-.04em;color:transparent;-webkit-text-stroke:1.2px rgba(255,255,255,.85)}
+.cr-who{flex:1;min-width:0;display:flex;flex-direction:column}
+.cr-who b{font:700 18px var(--font-disp);letter-spacing:-.015em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cr-who small,.cr-pos small{font-size:12.5px;color:rgba(255,255,255,.72)}
+.cr-pos{text-align:right;display:flex;flex-direction:column}
+.cr-pos b{font:800 30px/1 var(--font-disp);letter-spacing:-.03em}
+.cr-prog{height:5px;border-radius:3px;background:rgba(255,255,255,.16);margin:14px 0 6px;overflow:hidden}
+.cr-prog i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#fff,var(--tc));box-shadow:0 0 10px var(--tc);transform-origin:left;animation:crBar 1.1s .25s var(--spring8) both}
+@keyframes crBar{from{transform:scaleX(0)}to{transform:none}}
+.cr-meta{display:flex;justify-content:space-between;font-size:12.5px;color:rgba(255,255,255,.78);font-weight:500}
+.cr-next{margin-top:12px;padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.1);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);display:flex;flex-direction:column;gap:1px}
+.cr-next small{font-size:11.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:rgba(255,255,255,.7)}
+.cr-next b{font:700 19px var(--font-disp);letter-spacing:-.02em}
+.cr-next span{font-size:13px;color:rgba(255,255,255,.8)}
+.cr-cal{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 8px;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.cr-cal::-webkit-scrollbar{display:none}
+.cr-r{flex:0 0 64px;scroll-snap-align:start;border-radius:14px;padding:8px 6px;text-align:center;background:var(--a-bg2);display:flex;flex-direction:column;gap:1px;border:.5px solid var(--a-sep)}
+.cr-r small{font-size:11px;color:var(--a-txt2);font-weight:600}
+.cr-r b{font:700 16px var(--font-disp);letter-spacing:.02em}
+.cr-r span{font-size:12px;color:var(--a-txt2);font-weight:600}
+.cr-r.done span{color:var(--a-tint)}
+.cr-r.next{background:var(--a-tint);color:var(--a-on-tint);border-color:transparent;box-shadow:0 6px 16px color-mix(in srgb,var(--a-tint) 40%,transparent)}
+.cr-r.next small,.cr-r.next span{color:var(--a-on-tint)}
