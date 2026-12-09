@@ -10,6 +10,7 @@ import { CIRCUIT, CIRCUITS, CIRCUIT_GP_CODE, isCircuitEnabled, rememberCircuit, 
 import { Renderer } from './render/renderer.ts'
 import { CAM_LABEL, CAM_ORDER, type CamMode } from './render/cameras.ts'
 import { Input } from './controls/input.ts'
+import { CrowdAudio } from './audio/crowdAudio.ts'
 import { AudioEngine, type AudioFrame } from './audio/audio.ts'
 import { MenuMusic } from './audio/menuMusic.ts'
 import { AdaptiveResolution, type QualityName } from './quality/quality.ts'
@@ -58,6 +59,22 @@ const brandSub = document.getElementById('brandSub'); if (brandSub) brandSub.tex
 let game: Game, ren: Renderer
 const input = new Input(settings.input)
 const audio = new AudioEngine()
+// public des tribunes : réactions seulement pour les moments qui le méritent, et seulement près d'une tribune (crowdAudio.ts)
+const crowdSt = { phase: '', leader: '', ppos: 99, goT: -1 }
+function crowdTick(inside: boolean, dt: number) {
+  const C = audio.crowd!, F = game.field, lis = aFrame.lis!
+  const ph = F ? F.ctrl.phase : 'session'
+  C.update(lis, inside, ph, dt)
+  if (!F || !C.count) { crowdSt.phase = ph; return }
+  const ord = F.ordered(), ld = ord[0], me = F.player
+  if (ph === 'racing' && (crowdSt.phase === 'lights' || crowdSt.phase === 'resume')) { C.react('start', me.wx, me.wz, lis); crowdSt.goT = F.t }
+  if (ph === 'racing' && crowdSt.goT >= 0 && F.t - crowdSt.goT > 8) {
+    if (ld && crowdSt.leader && ld.id !== crowdSt.leader && C.nearestStand(ld.wx, ld.wz) < 160) C.react('overtake', ld.wx, ld.wz, lis, 160, 1)
+    if (me.pos < crowdSt.ppos && me.pos <= 3 && C.nearestStand(me.wx, me.wz) < 160) C.react('overtake', me.wx, me.wz, lis, 160, 0.8)
+  }
+  if (ph === 'chequered' && crowdSt.phase !== 'chequered' && ld) { C.react('finish', ld.wx, ld.wz, lis, 450); setTimeout(() => audio.crowd?.react('applause', ld.wx, ld.wz, aFrame.lis!, 450, 0.8), 2600) }
+  crowdSt.phase = ph; crowdSt.leader = ld?.id ?? ''; crowdSt.ppos = me.pos
+}
 const menuMusic = new MenuMusic()
 const adapt = new AdaptiveResolution()
 let hud: Hud
@@ -127,6 +144,7 @@ function mountCircuitButton() {
   document.body.appendChild(b)
 }
 async function loadTrack(circuit: Circuit = activeCircuit): Promise<TrackSurface> {
+  audio.setCrowdTrack(circuit.trackDir)
   bootProgress('Surface de piste…', 0.02)
   const [meta, bin, bar] = await Promise.all([fetch(circuit.trackDir + 'surface.json').then(r => r.json()), fetch(circuit.trackDir + 'surface.bin').then(r => r.arrayBuffer()),
     circuit.optionalAssets.barriers ? fetch(circuit.trackDir + 'barriers.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null) : Promise.resolve(null)])
@@ -472,6 +490,7 @@ function frame(now: number) {
   { const e = game.env, cw = game.car.wheels; aFrame.rain = e.rainRate; aFrame.wet = e.water[e.idx(game.car.s, game.car.d)]
     aFrame.lock = game.car.brakeApplied > 0.1 && game.car.speed > 6 ? Math.max(0, ...cw.map(w => w.contact && Math.abs(w.omega * w.r) < game.car.speed * 0.5 ? 1 : 0)) : 0 }
   audio.update(aFrame, dt)
+  if (audio.crowd && screen === 'drive') crowdTick(inside, dt)
   if (game.field && screen === 'drive') {
     const near = game.field.cars.filter(r => game.field!.near.has(r.i) && !r.player).slice(0, 3).map(r => ({
       pu: CARS2020[r.car]?.pu ?? 'mercedes', rpm: 4200 + r.v * 68, x: r.wx, y: r.wy + 0.4, z: r.wz, throttle: Math.min(1, r.v / 70),
@@ -1217,7 +1236,7 @@ async function main() {
       if (params.has('careerAuto')) { if (startCareer()) clearCareerRoute() }
       else clearCareerRoute()
     }
-    ;(window as unknown as { __w11: unknown }).__w11 = { get game() { return game }, get ren() { return ren }, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, wheel, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get tower() { return tower }, skipFormation, get screen() { return screen }, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
+    ;(window as unknown as { __w11: unknown }).__w11 = { get game() { return game }, get ren() { return ren }, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, CrowdAudio, wheel, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get tower() { return tower }, skipFormation, get screen() { return screen }, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
     ;(window as unknown as { __w11diag: unknown }).__w11diag = diag
   } catch (e) {
     console.error(e)

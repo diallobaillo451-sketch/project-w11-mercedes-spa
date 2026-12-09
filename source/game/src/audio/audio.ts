@@ -45,7 +45,14 @@ const PROFILE: Record<AudioCam, { lp: number; low: number; intake: number; wind:
   free:    { lp: 12000, low: 1, intake: 0.2, wind: 0.2, wet: 0.18, trans: 0.15, gain: 1.0 },
   tv:      { lp: 14000, low: 0, intake: 0.1, wind: 0.1, wet: 0.32, trans: 0.05, gain: 1.15 },
 }
+import { CrowdAudio } from './crowdAudio.ts'
+
 export class AudioEngine {
+  /** public des tribunes (crowdAudio.ts) ; null avant init() */
+  crowd: CrowdAudio | null = null
+  private crowdDir = ''
+  /** circuit courant : charge les tribunes et les sons du public (maintenant ou dès que l'audio est prêt) */
+  setCrowdTrack(dir: string) { this.crowdDir = dir; if (this.crowd) void this.crowd.load(dir) }
   radioIn: GainNode | null = null
   ctx: BaseAudioContext | null = null; ready = false; volume = 0.8; muted = false
   /** Moteur GT : synthèse Engine_Sim à la place des boucles F1. */
@@ -93,6 +100,7 @@ export class AudioEngine {
     const lim = ctx.createDynamicsCompressor(); lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.08
     const makeup = ctx.createGain(); makeup.gain.value = 1.6
     this.master.connect(comp); comp.connect(makeup); makeup.connect(lim); lim.connect(ctx.destination)
+    this.crowd = new CrowdAudio(ctx, this.master); if (this.crowdDir) void this.crowd.load(this.crowdDir)
     this.radioIn = ctx.createGain(); this.radioIn.connect(lim) // radio de l'ingénieur : hors bus moteur, même limiteur
     // bruit partagé (blanc + rose léger)
     this.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate)
