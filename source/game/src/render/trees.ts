@@ -21,6 +21,7 @@ export function prepTreeGeometry(g: THREE.BufferGeometry, bush: boolean) {
   const box = new Map<number, number[]>()
   for (let i = 0; i < N; i++) { const r = find(i); let c = box.get(r); if (!c) box.set(r, c = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9])
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i); if (x < c[0]) c[0] = x; if (y < c[1]) c[1] = y; if (z < c[2]) c[2] = z; if (x > c[3]) c[3] = x; if (y > c[4]) c[4] = y; if (z > c[5]) c[5] = z }
+  g.userData.treeBoxes = [...box.values()]   // un arbre par composante connexe : [minX, minY, minZ, maxX, maxY, maxZ] (repère du maillage)
   const nrm = new Float32Array(N * 3), at = new Float32Array(N * 3)
   for (let i = 0; i < N; i++) {
     const c = box.get(find(i))!, h = Math.max(0.3, c[4] - c[1]), cx = (c[0] + c[3]) / 2, cz = (c[2] + c[5]) / 2
@@ -79,4 +80,61 @@ export function prepTreeMaterial(mt: THREE.MeshStandardMaterial, a2c: boolean) {
   }
   mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|tree' + (a2c ? 'A' : 'T')
   mt.needsUpdate = true
+}
+
+/** Phase 9 · arbres 3D refaits dans Blender (blender/trees/build_trees.py → assets/trees/trees_w11.glb) : épicéas et hêtres en
+ *  cartes de branches (~70–210 triangles), plantés à la place de chaque arbre-carte des tuiles proches (instanciés : 1 appel de
+ *  rendu par espèce et par tuile). Les tuiles LOD lointaines gardent les cartes d'origine (imposteurs). ?trees3d=0 pour comparer. */
+export interface TreeKit { geos: THREE.BufferGeometry[]; names: string[]; mat: THREE.MeshStandardMaterial }
+export async function loadTreeKit(url: string, a2c: boolean, load: (u: string) => Promise<{ scene: THREE.Object3D }>): Promise<TreeKit> {
+  const g = await load(url), geos: THREE.BufferGeometry[] = [], names: string[] = []
+  let mat: THREE.MeshStandardMaterial | null = null
+  g.scene.updateMatrixWorld(true)
+  g.scene.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
+    const geo = m.geometry.clone(); geo.applyMatrix4(m.matrixWorld)
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute, n = pos.count, bb = new THREE.Box3().setFromBufferAttribute(pos)
+    const beech = /beech/.test(m.name), cy = bb.min.y + (bb.max.y - bb.min.y) * (beech ? 0.66 : 0.5)
+    const nrm = new Float32Array(n * 3), at = new Float32Array(n * 3)
+    for (let i = 0; i < n; i++) {
+      let nx = pos.getX(i), ny = (pos.getY(i) - cy) * 0.6, nz = pos.getZ(i); const l = Math.hypot(nx, ny, nz) || 1
+      nx /= l; ny = ny / l * 0.75 + 0.35; nz /= l; const l2 = Math.hypot(nx, ny, nz) || 1
+      nrm[i * 3] = nx / l2; nrm[i * 3 + 1] = ny / l2; nrm[i * 3 + 2] = nz / l2
+      at[i * 3] = Math.max(0, Math.min(1, pos.getY(i))); at[i * 3 + 1] = 0.5; at[i * 3 + 2] = 0.02
+    }
+    geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3)); geo.setAttribute('aTree', new THREE.BufferAttribute(at, 3))
+    geos.push(geo); names.push(m.name)
+    if (!mat) { mat = (m.material as THREE.MeshStandardMaterial).clone(); mat.name = 'trees3d'; mat.userData.tree = false; mat.alphaTest = 0.5; prepTreeMaterial(mat, a2c); mat.color.setRGB(1.1, 1.1, 1.05); mat.roughness = 0.9; mat.metalness = 0 }
+  })
+  if (!mat || !geos.length) throw new Error('kit d’arbres vide')
+  return { geos, names, mat }
+}
+/** part d'épicéas selon la région (Ardennes / Eifel : forêt de résineux ; ailleurs : feuillus) */
+export const SPRUCE_SHARE: Record<string, number> = { spa: 0.96, nurburgring: 0.92, redbull: 0.9 }
+/** remplace les arbres-cartes d'un maillage par des arbres 3D instanciés ; retourne le nombre d'arbres plantés */
+export function plantTrees(m: THREE.Mesh, kit: TreeKit, spruceShare: number): number {
+  const boxes = m.geometry.userData.treeBoxes as number[][] | undefined
+  if (!boxes?.length || !m.parent) return 0
+  const spr = kit.names.map((n, i) => /spruce/.test(n) ? i : -1).filter(i => i >= 0), bch = kit.names.map((n, i) => /beech/.test(n) ? i : -1).filter(i => i >= 0)
+  const per: THREE.Matrix4[][] = kit.geos.map(() => []), tint: number[][] = kit.geos.map(() => [])
+  const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), M = new THREE.Matrix4(), P = new THREE.Vector3(), S = new THREE.Vector3()
+  for (const c of boxes) {
+    const h = c[4] - c[1]; if (h < 0.5) continue
+    const x = (c[0] + c[3]) / 2, z = (c[2] + c[5]) / 2, hh = Math.imul((Math.imul(Math.round(x * 8), 73856093) ^ Math.imul(Math.round(z * 8), 19349663)) >>> 0, 2654435761) >>> 0, seed = (hh % 65521) / 65521
+    const pool = seed < spruceShare && spr.length ? spr : bch.length ? bch : spr
+    const k = pool[Math.floor(((seed * 7.31) % 1) * pool.length)]
+    const wide = Math.max(c[3] - c[0], c[5] - c[2]) / h
+    q.setFromAxisAngle(up, seed * 6.2832); P.set(x, c[1], z); S.set(h * Math.max(0.85, Math.min(1.3, wide * 1.6)), h * 1.04, h * Math.max(0.85, Math.min(1.3, wide * 1.6)))
+    if (pool === bch) S.multiplyScalar(0.8)
+    per[k].push(M.compose(P, q, S).clone()); tint[k].push(0.82 + ((seed * 13.7) % 1) * 0.26)
+  }
+  let n = 0
+  per.forEach((list, k) => { if (!list.length) return
+    const im = new THREE.InstancedMesh(kit.geos[k], kit.mat, list.length); im.name = 'trees3d_' + kit.names[k]
+    const isB = /beech/.test(kit.names[k]), col = new THREE.Color()
+    list.forEach((mm, i) => { im.setMatrixAt(i, mm); const v = tint[k][i]; if (isB) col.setRGB(0.66 * v, 0.72 * v, 0.55 * v); else col.setRGB(v, v * 1.02, v * 0.98); im.setColorAt(i, col) })
+    im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true
+    im.position.copy(m.position); im.quaternion.copy(m.quaternion); im.scale.copy(m.scale); im.castShadow = false; im.receiveShadow = true
+    im.computeBoundingSphere(); m.parent!.add(im); n += list.length })
+  if (n) m.visible = false
+  return n
 }
