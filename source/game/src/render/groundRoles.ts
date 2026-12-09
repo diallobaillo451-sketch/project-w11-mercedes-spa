@@ -31,8 +31,8 @@ export const GROUND_TINT: Record<string, Partial<Record<'grass' | 'terrain' | 'g
   // méditerranéen / continental sec : vert jaunâtre
   hungaroring: { grass: T(0x66693c, 0.5), gravel: T(0xa39a86, 0.3) }, albertpark: { grass: T(0x646b3c, 0.5) },
   // désert : pelouse irriguée, sable beige pâle (Bahreïn), dégagements « Yas blue » Pantone 321
-  bahrain: { grass: T(0x5f7038, 0.45), terrain: T(0xcdb894, 0.85), gravel: T(0xc8b38c, 0.6) },
-  yas: { grass: T(0x5e7238, 0.45), gravel: T(0xc9b48e, 0.5) },
+  bahrain: { grass: T(0x587236, 0.25), terrain: T(0xcdb894, 0.85), gravel: T(0xc8b38c, 0.6) },
+  yas: { grass: T(0x587236, 0.25), gravel: T(0xc9b48e, 0.5) },
 }
 /** dégagements peints : couleur cible (Yas : Pantone 321 C ≈ #008C95, mesuré sur le site du peintre Roadgrip) */
 // valeur d'albédo compensée : de nuit, l'éclairage bleuté des projecteurs et de la lune décale le rendu vers le bleu ;
@@ -115,14 +115,16 @@ export function tintGround(mt: THREE.MeshStandardMaterial, cid: string) {
     const hsl = { h: 0, s: 0, l: 0 }; M.clone().convertLinearToSRGB().getHSL(hsl)
     if (hsl.s > 0.18 && hsl.h > 0.42 && hsl.h < 0.72) { tgt = new THREE.Color(PAINT_TARGET[cid]); s = 1.0; keepLum = 0.15 }
   } else if (role === 'grass' || role === 'terrain' || role === 'gravel') {
-    const t = GROUND_TINT[cid]?.[role]; if (t) { tgt = new THREE.Color(t.c); s = t.s }
+    // herbe : luminance d'origine entièrement conservée (seules teinte et saturation bougent → pas d'herbe jaunie ni fluo) ;
+    // terrain et gravier : la clarté suit en partie la cible (sable pâle de Bahreïn)
+    const t = GROUND_TINT[cid]?.[role]; if (t) { tgt = new THREE.Color(t.c); s = t.s; keepLum = role === 'grass' ? 1 : 0.5 }
   }
   if (!tgt || s <= 0) return
   mt.userData.gtint = role
   // multiplicateur = cible / moyenne actuelle (linéaire), luminance d'origine en partie conservée → pas de sursaturation
   const tl = lin(tgt), ml = lin(M), adj = Math.pow(ml / Math.max(tl, 1e-4), keepLum)
   const k = new THREE.Color(tgt.r * adj / Math.max(M.r, 1e-3), tgt.g * adj / Math.max(M.g, 1e-3), tgt.b * adj / Math.max(M.b, 1e-3))
-  const f = (x: number) => Math.min(3, Math.max(0.25, 1 + (x - 1) * s))
+  const f = (x: number) => Math.min(2.2, Math.max(0.4, 1 + (x - 1) * s))
   mt.color.setRGB(mt.color.r * f(k.r), mt.color.g * f(k.g), mt.color.b * f(k.b))
 }
 /** journal (debug) : rôles décidés pour le circuit */
