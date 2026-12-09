@@ -37,6 +37,9 @@ import { Mirrors, type MirrorPass } from './mirrors.ts'
 import { loadAsphalt, applyAsphalt, annotateSD, TrackState, asphaltU, setAsphaltFull, type AsphaltSet } from './asphalt.ts'
 import { applyBakedAO, stripBakedAO, BAKED_AO_DEFAULT } from './bakedAO.ts'
 import { ReflectionProbe } from './probe.ts'
+import { TrackProbes } from './trackProbes.ts'
+/** luminance moyenne d'environnement « plein jour, terrain dégagé » (sondes de piste, linéaire) : au-dessous, l'œil s'ouvre */
+const ADAPT_REF = 0.45
 import { TREE_RE, prepTreeGeometry, prepTreeMaterial, treeUniforms, loadTreeKit, plantTrees, TREE_MIX, isClassTree, finishTreeBatch, updateTreeBatches, type TreeKit } from './trees.ts'
 import { applyWet, wetU, SkidMarks, RainStreaks, LensDrops, DebrisView } from './weatherfx.ts'
 import { CarSpray, SPRAY_PLAYER } from './carSpray.ts'
@@ -243,6 +246,9 @@ export class Renderer {
   lastTile = '—'
   private parked = new Map<string, THREE.Object3D>()
   probe: ReflectionProbe | null = null
+  tprobes: TrackProbes | null = null
+  patchProbes(root: THREE.Object3D) { const tp = this.tprobes; if (!tp) return; root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
+    for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) if (mt.isMeshStandardMaterial) tp.patch(mt) }) }
   bakedAO: { meshes: number; materials: number } | null = null
   look: { tm: string; exp: number; sun: number; env: number; hemi: number; sat: number; con: number }
   camFollow: THREE.Object3D | null = null
@@ -459,6 +465,9 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     const webkit = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Firefox|Edg\//.test(navigator.userAgent)
     const ps = P.has('probe') ? Number(P.get('probe')) : webkit ? 0 : q.probe
     this.probeSize = ps
+    // Safari / iPhone (sonde dynamique coupée) : sondes fixes le long de la piste (trackProbes.ts)
+    const tp = P.get('tprobe')
+    if (this.surf && (tp === '1' || (ps === 0 && tp !== '0'))) { this.tprobes = new TrackProbes(this.surf, 0.9 / Math.max(0.05, this.scene.environmentIntensity || 1)); this.patchProbes(this.rig.root) }
 
     this.cgOff.set(game.car.cg[0], game.car.cg[1], game.car.cg[2])
     this.r.setPixelRatio(this.basePR())
@@ -794,6 +803,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     if (old !== this.w11Rig && old !== rig!) { if (prevId !== 'w11' && prevId !== id) this.stash(prevId, old, prevSeat) }
     rig!.adoptDriver(old); rig!.onPartLost = old.onPartLost
     this.car.remove(old.root); this.car.add(rig!.root); this.rig = rig!
+    this.patchProbes(rig!.root)
     if (this.probe) { const t = this.probe.texture, ei = this.look.env * this.q.envIntensity; rig!.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) if ('envMap' in mt) { mt.envMap = t; mt.envMapIntensity = ei; mt.needsUpdate = true } }) }
     if (this.show.active) { rig!.setCockpit(false); this.show.refit(this.car) }
@@ -979,14 +989,26 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     { const cq = P.get('clouds'); updateClouds(dt, night || cq === '0' ? 0 : cq ? +cq : 0.3) }
     if (heat > 0) { const hp = tmpGlow.copy(cam.position).addScaledVector(tmpGlow2.set(fw.x, 0, fw.z).normalize(), 800).project(cam)
       this.hazeU.set(0.0011 * heat * (1 - Math.min(1, Math.abs(fw.y) * 4)), hp.y * 0.5 + 0.5, performance.now() / 1000, 0) } else this.hazeU.x = 0
-    if (night || P.get('tvexp') === '0') { this.r.toneMappingExposure = this.look.exp; return }
+    // photoréalisme 4 · adaptation de l'œil (GT7) : tunnel (Yas : la voiture sous la piste) et sous-bois (luminance moyenne de
+    // l'environnement relevée par les sondes de piste) ; l'œil s'ouvre lentement dans le noir (≈ 2,5 s), se referme vite (≈ 0,7 s).
+    // ?adapt=0 pour comparer.
+    let adapt = 0
+    if (P.get('adapt') !== '0') {
+      const T = this.surf?.tunnel, cp = this.car.position
+      if (T) { const h = T.project(cp.x, cp.z, this.tunH); if (h && h.k >= T.cov[0] && h.k < T.cov[1] && h.l > -h.wl - 1 && h.l < h.wr + 1 && cp.y - h.y < 2.5) adapt = night ? 0.6 : 1.0 }
+      const el = this.tprobes?.envLum ?? -1
+      if (!night && el > 0) adapt = Math.max(adapt, THREE.MathUtils.clamp(0.5 * Math.log2(ADAPT_REF / el), -0.25, 0.7))
+    }
+    this.adaptEV += (adapt - this.adaptEV) * Math.min(1, dt / (adapt > this.adaptEV ? 2.5 : 0.7))
+    if (night || P.get('tvexp') === '0') { this.r.toneMappingExposure = this.look.exp * Math.pow(2, this.adaptEV); return }
     const tv = ['tv', 'trackside', 'heli', 'cine'].includes(this.cams.mode) ? 1 : 0.5
     const sky = THREE.MathUtils.clamp(0.35 + fw.y * 2.2, 0, 1), sun = Math.max(0, fw.dot(this.sunDir) - 0.6) / 0.4
     const target = (-0.3 * sky - 0.35 * sun * sun + 0.08 * (1 - sky)) * tv
     this.tvEV += (target - this.tvEV) * Math.min(1, dt / 1.2)
-    this.r.toneMappingExposure = this.look.exp * Math.pow(2, this.tvEV)
+    this.r.toneMappingExposure = this.look.exp * Math.pow(2, this.tvEV + this.adaptEV)
   }
   private lookP: URLSearchParams | null = null
+  adaptEV = 0; private tunH = { k: 0, t: 0, u: 0, l: 0, y: 0, slope: 0, tx: 0, tz: 1, wl: 0, wr: 0 }
   /** liste libre § 3.3 n° 10 · écran « Performance » (?perf=1) : i/s, appels de rendu, triangles, mémoire GPU, arbres 3D — en direct */
   private perfEl: HTMLDivElement | null = null; private perfT = 0; private perfN = 0
   private perfFrame(dt: number) {
@@ -1066,6 +1088,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     this.sun.target.updateMatrixWorld()
     treeUniforms.uSunV.value.copy(this.sunDir).transformDirection(this.cams.cam.matrixWorldInverse)
     this.probe?.update(this.r, this.scene, this.car.position, [this.car, this.fx.group, this.mirrors.group])
+    this.tprobes?.update(this.r, this.scene, this.car.position, [this.car, this.fx.group, this.mirrors.group])
     this.mirrors.update(this.scene, follow, this.cams.cam, this.cams.mode === 'cockpit' && !this.show.active, this.cams.rear, this.mirrorHide(), this.mirrorPass)
     if (DBG_OVR === 'nomap' && !this.dbgDone) { this.dbgDone = true; this.rig.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) { for (const k of Object.keys(mt)) if ((mt[k] as THREE.Texture)?.isTexture) mt[k] = null; (mt as unknown as THREE.Material).needsUpdate = true } }) }
     if ((DBG_OVR === 'an1' || DBG_OVR === 'nomip') && !this.dbgDone) { this.dbgDone = true; this.rig.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) { for (const k of Object.keys(mt)) { const t = mt[k] as THREE.Texture; if (t?.isTexture) { t.anisotropy = 1; if (DBG_OVR === 'nomip') t.minFilter = THREE.LinearFilter; t.needsUpdate = true } } } }) }
@@ -1087,6 +1110,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     for (const root of this.parked.values()) disposeTree(root)
     this.parked.clear(); this.lodIn.clear()
     this.probe?.dispose(); this.probe = null
+    this.tprobes?.dispose(); this.tprobes = null
     this.scene.environment?.dispose(); this.scene.environment = null
     this.scene.overrideMaterial?.dispose(); this.scene.overrideMaterial = null
     if (this.composer) {
