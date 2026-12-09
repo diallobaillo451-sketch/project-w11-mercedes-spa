@@ -573,9 +573,6 @@ vec3 w11ACES_orig( vec3 color ) {`) }
         const fix = this.circuit.id === 'nurburgring' ? (NURBURGRING_ALBEDO_FIX[matName] ?? ALBEDO_FIX[matName]) : ALBEDO_FIX[matName]
         if (fix && !s.userData.fixed) { s.userData.fixed = true; s.color.multiplyScalar(fix[0]); if ('specularIntensity' in s) s.specularIntensity = Math.min(s.specularIntensity ?? 1, fix[1]) }
         // vibreurs / lignes / gomme : priorité de profondeur (sinon ils disparaissent au loin, surtout de nuit) ; Spa (référence) inchangé
-        // Barcelone : décalque « groove » (traces de pneus noires en arcs, texture MOTOROLA_76) rendu opaque et sombre par le shader
-        // d'asphalte → traces noires sur la piste (capture de Baillo) ; la gomme simulée par asphalt.ts suffit. ?bgroove=1 pour comparer
-        if (cid === 'barcelona' && /^groove/i.test(matName) && new URLSearchParams(location.search).get('bgroove') !== '1') s.visible = false
         if (cid !== 'spa') applyDecalOffset(s)
         if (s.isMeshStandardMaterial && cid !== 'spa') fixAccidentalMetal(s)   // grillages au fond noir opaque, panneaux M82 (Interlagos)
       }
