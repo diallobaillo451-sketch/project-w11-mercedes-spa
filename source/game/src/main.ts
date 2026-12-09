@@ -8,7 +8,9 @@ import { Pitlane, type PitlaneData } from './track/pitlane.ts'
 import { Game } from './core/game.ts'
 import { CIRCUIT, CIRCUITS, CIRCUIT_GP_CODE, isCircuitEnabled, rememberCircuit, switchCircuit, trackForGrandPrix, type Circuit, type CircuitId } from './core/circuit.ts'
 import { Renderer } from './render/renderer.ts'
-import { CAM_LABEL, CAM_ORDER, type CamMode } from './render/cameras.ts'
+import { CAM_LABEL, CAM_ORDER, REPLAY_CAMS, type CamMode } from './render/cameras.ts'
+import { ReplayRec } from './replay/recorder.ts'
+import { titleCard, finishClassification, replayBar, type ReplayUi } from './ui/broadcast.ts'
 import { Input } from './controls/input.ts'
 import { CrowdAudio } from './audio/crowdAudio.ts'
 import { AudioEngine, type AudioFrame } from './audio/audio.ts'
@@ -27,7 +29,7 @@ import { diagPanel } from './ui/diagPanel.ts'
 import type { SessionKind } from './core/session.ts'
 import { Menu } from './ui/menu.ts'
 import { Garage, showResults } from './ui/garage.ts'
-import { driverById, carOfTeam, TEAMS } from './data/drivers.ts'
+import { driverById, carOfTeam, TEAMS, teamAccent } from './data/drivers.ts'
 import { applyCarPhysics, CARS2020, isGT } from './physics/cars2020.ts'
 import { aiEngineState } from './race/aiEngineState.ts'
 import { Weekend, WK_LABEL, WK_SHORT, WK_ORDER, newTelemetry, sampleTelemetry, sessionKind, sessionMinutes, type SessionResult, type Telemetry, type WkSessionId, type WeekendPlan } from './core/weekend.ts'
@@ -187,7 +189,7 @@ function applySettings() {
   menuMusic.setVolume(settings.musicVol)
   saveSettings(settings)
 }
-const CAM_SHORT: Record<CamMode, string> = { chase: 'Poursuite', close: 'Proche', tcam: 'T-cam', cockpit: 'Cockpit', nose: 'Aileron', wheel: 'Roue', rear: 'Arrière', tv: 'TV', free: 'Libre', garage: 'Garage', cine: 'Cinéma' }
+const CAM_SHORT: Record<CamMode, string> = { chase: 'Poursuite', close: 'Proche', tcam: 'T-cam', cockpit: 'Cockpit', nose: 'Aileron', wheel: 'Roue', rear: 'Arrière', tv: 'TV', free: 'Libre', garage: 'Garage', cine: 'Cinéma', helmet: 'Casque', heli: 'Hélico', trackside: 'Bord de piste' }
 const BACK_MODES: CamMode[] = ['cockpit', 'tcam', 'close', 'chase']
 let backLatched = false, backDown = 0
 function setBack(on: boolean) { if (ren) ren.cams.lookBack = on; $('bBack').classList.toggle('on', on) }
@@ -262,7 +264,7 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   radio.clearPrompt(); radioRedFlagActive = false; radioSectorBest = [...game.session.timing.bestSectors]
   lapsDone = 0; if (k === 'timetrial') radio.say('script_timetrial_start', 0)
   else if (k === 'practice') radio.say('script_practice_start', 0)
-  if (k === 'race') { radio.say('script_race_start', 0); hud.toast('Course · tour de formation terminé, place aux feux', 2600); setCam('cine'); ren.cams.startCine('intro', 7, settings.camera) } // survol de la grille puis retour à la caméra choisie
+  if (k === 'race') { radio.say('script_race_start', 0); hud.toast('Course · tour de formation terminé, place aux feux', 2600); setCam('cine'); ren.cams.startCine('tv', 12, settings.camera); tvIntro() } // survol de la grille puis retour à la caméra choisie
   else if (k === 'qualifying') { radio.say('script_qualifying_start', 0); hud.toast((run?.id ? WK_LABEL[run.id] : 'Qualifications') + ' · départ des stands') }
   else hud.toast(k === 'timetrial' ? 'Contre-la-montre · tour lancé' : k === 'practice' ? (run?.id ? WK_LABEL[run.id] : 'Essais libres') + ' · départ des stands' : 'Démo : pilote automatique')
 }
@@ -435,6 +437,7 @@ function frame(now: number) {
   const fixed = (window as unknown as { __w11?: { fixedDt?: number } }).__w11?.fixedDt
   const dt = fixed ?? Math.min(0.1, dtMs / 1000)
   menuMusic.update(dt)
+  if (rp) { replayFrame(dt); return }
   if (ren.show.active && (screen === 'menu' || screen === 'garage' || screen === 'results')) { ren.showroomFrame(Math.min(dt, 0.05)); garageTick(); if (screen === 'garage' && game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt); return }
   updateGarageAnims(dt)
   if (screen === 'garage') { garageTick(); if (game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt) }
@@ -470,10 +473,12 @@ function frame(now: number) {
   const spd = c.speed
   const shake = Math.min(1, kerb * Math.min(1, spd / 30) * 0.8 + gravel * Math.min(1, spd / 20) + game.maxImpact * 0.3)
   ren.frame(game, dt, shake)
+  tvChrome()
   { const ce = ren.cams.cineEnded; if (ce) { ren.cams.cineEnded = null; setCam(ce) } } // fin de cinématique : le bouton caméra retrouve son libellé
   if (crew) crew.update(game.field?.ctrl.posts ?? [], dt, ren.cams.cam.position, ren.surf?.length ?? 6998.256)
   if (fview && game.field) { fview.update(game.field, dt, ren.cams.cam); if (ren.rearGlow && ren.rearGlow.group.visible) fview.glows(ren.rearGlow, ren.cams.cam.position, THREE.MathUtils.smoothstep(wetU.uWet.value, 0.25, 0.7)) }
   ren.sprayFrame(game, dt, fview && game.field ? pushAiSpray : null)
+  if (game.field && game.field.kind === 'race' && screen === 'drive' && run && !run.ended) rec.record(game.field, ren.car, dt, game.car.wheels[0]?.steer ?? 0)
   tower?.update(dt)
   // audio : position de la voiture relative à la caméra
   const cam = ren.cams.cam
@@ -488,7 +493,7 @@ function frame(now: number) {
   camF.set(0, 0, -1).applyQuaternion(cam.quaternion); camU.set(0, 1, 0).applyQuaternion(cam.quaternion); carF.set(0, 0, -1).applyQuaternion(ren.car.quaternion)
   aFrame.rpm = c.rpmVis; aFrame.throttle = c.throttleApplied ?? st.throttle; aFrame.speed = spd; aFrame.slip = slip; aFrame.kerb = kerb; aFrame.gravel = gravelA; aFrame.grass = grassA
   aFrame.scrape = game.maxScrape; aFrame.impact = game.maxImpact; if (c.hitKind) aFrame.hitKind = c.hitKind; aFrame.shift = game.shifts; aFrame.gear = c.gear; aFrame.limiter = c.limiter; aFrame.brake = c.brakeApplied; aFrame.wheelW = (c.wheels[2].omega + c.wheels[3].omega) / 2; aFrame.ers = (c.ers.kPower ?? 0) / 120_000
-  aFrame.inside = inside; aFrame.pan = inside ? 0 : THREE.MathUtils.clamp(tmp.dot(right), -1, 1); aFrame.dist = inside ? 1 : dist; aFrame.radialV = inside ? 0 : radialV; aFrame.cam = ren.cams.mode === 'garage' ? 'chase' : ren.cams.mode
+  aFrame.inside = inside; aFrame.pan = inside ? 0 : THREE.MathUtils.clamp(tmp.dot(right), -1, 1); aFrame.dist = inside ? 1 : dist; aFrame.radialV = inside ? 0 : radialV; aFrame.cam = ren.cams.mode === 'garage' ? 'chase' : ren.cams.mode === 'helmet' ? 'cockpit' : ren.cams.mode === 'heli' || ren.cams.mode === 'trackside' ? 'tv' : ren.cams.mode
   aFrame.src![0] = carW.x; aFrame.src![1] = carW.y + 0.5; aFrame.src![2] = carW.z; aFrame.fwd![0] = carF.x; aFrame.fwd![1] = carF.y; aFrame.fwd![2] = carF.z
   aFrame.lis![0] = cam.position.x; aFrame.lis![1] = cam.position.y; aFrame.lis![2] = cam.position.z
   aFrame.lisF![0] = camF.x; aFrame.lisF![1] = camF.y; aFrame.lisF![2] = camF.z; aFrame.lisU![0] = camU.x; aFrame.lisU![1] = camU.y; aFrame.lisU![2] = camU.z
@@ -825,6 +830,87 @@ function garageTick() { if (screen === 'garage' && garage && Math.random() < 0.1
   // travail des mécaniciens : le reste du plateau continue de rouler pendant ce temps (avance rapide par tranches de 10 s)
   if (ffPending > 0 && game.field) { const k = Math.min(10, ffPending); ffPending -= k; game.field.advance(k) } }
 /** fin de séance : résultat enregistré, écran de résultats */
+// ── Phase 7 : habillage TV, classement d'arrivée, replay ─────────────────────────────────────────────
+const rec = new ReplayRec()
+let introCard: HTMLElement | null = null, tvMode = false
+/** habillage TV : HUD et commandes masqués pendant les cinématiques ; le carton titre suit la durée de l'intro */
+function tvChrome() {
+  const on = ren.cams.mode === 'cine'
+  if (on !== tvMode) { tvMode = on; document.body.classList.toggle('bc-tv', on) }
+  if (introCard && !on) { const c = introCard; introCard = null; c.classList.remove('on'); setTimeout(() => c.remove(), 700) }
+}
+/** carton d'ouverture façon retransmission pendant le plan hélico / travelling de grille */
+function tvIntro() {
+  if (game.field) rec.reset(game.field)
+  const laps = run?.laps ?? 0, e = game.env
+  const wx = e.rainRate > 0.2 ? 'Pluie' : e.wetness > 0.25 ? 'Piste humide' : 'Sec'
+  introCard?.remove()
+  introCard = titleCard('Grand Prix', activeCircuit.name, `${laps} tour${laps > 1 ? 's' : ''} · ${wx} · ${game.field?.cars.length ?? 20} voitures`, 60000)
+}
+function gapTxt(x: { finished: boolean; finishT: number; laps: number; out: string | null }, ld: { finishT: number; laps: number }, i: number) {
+  if (x.out) return x.out === 'Éliminé' ? '—' : 'ABANDON'
+  if (i === 0) return fmt(x.finishT)
+  if (x.laps < ld.laps) { const n = ld.laps - x.laps; return `+${n} tour${n > 1 ? 's' : ''}` }
+  return x.finished && isFinite(x.finishT) && isFinite(ld.finishT) ? `+${(x.finishT - ld.finishT).toFixed(3)}` : ''
+}
+/** classement d'arrivée animé pendant l'orbite du damier */
+function finishOverlay() {
+  const F = game.field; if (!F) return
+  const ord = F.ordered(), ld = ord[0]
+  finishClassification(ord.map((x, i) => ({ pos: x.out ? 'NC' : i + 1, code: x.code, time: gapTxt(x, ld, i), me: x.player, color: teamAccent(x.team) })), 'Arrivée · classement', 7000)
+}
+const RP_SPEEDS = [1, 0.5, 0.25, 2, 4]
+const rpP = new THREE.Vector3(), rpQ = new THREE.Quaternion(), rpFocus = new THREE.Vector3()
+let rp: { t: number; playing: boolean; sp: number; cam: number; car: number; ui: ReplayUi; scrubbing?: boolean } | null = null
+function replayAction() { return rec.length > 20 && game.field ? [{ label: 'Replay de la course', on: () => openReplay() }] : [] }
+function rpCarName(k: number) { const F = game.field!; const r = F.cars[k]; if (!r) return ''; const d = driverById(r.id); return `${r.code} · ${d?.last ?? ''}`.trim() }
+function rpSetCam() {
+  if (!rp) return
+  const m = REPLAY_CAMS[rp.cam]; ren.cams.setMode(m); rp.ui.camL.textContent = CAM_LABEL[m] ?? m
+}
+function openReplay() {
+  const F = game.field; if (!F || rec.length < 2) return
+  const me = F.cars.findIndex(r => r.player)
+  const ui = replayBar({
+    toggle: () => { if (!rp) return; rp.playing = !rp.playing; rp.ui.play.textContent = rp.playing ? '❚❚' : '▶︎' },
+    seek: d => { if (rp) rp.t = THREE.MathUtils.clamp(rp.t + d, rec.t0, rec.t1) },
+    scrub: u => { if (rp) rp.t = rec.t0 + (rec.t1 - rec.t0) * u },
+    speed: () => { if (!rp) return; rp.sp = (rp.sp + 1) % RP_SPEEDS.length; rp.ui.spd.textContent = '×' + RP_SPEEDS[rp.sp] },
+    cam: () => { if (!rp) return; rp.cam = (rp.cam + 1) % REPLAY_CAMS.length; rpSetCam() },
+    car: d => { if (!rp) return; const F2 = game.field!; const ord = F2.ordered().map(r => F2.cars.indexOf(r)); const i = ord.indexOf(rp.car); rp.car = ord[(i + d + ord.length) % ord.length]; rp.ui.name.textContent = rpCarName(rp.car); ren.cams.setMode(REPLAY_CAMS[rp.cam]) },
+    exit: () => closeReplay(),
+  })
+  // la course commence au départ (feux) : on démarre 3 s avant l'extinction si elle est encore dans l'anneau
+  rp = { t: Math.max(rec.t0, (run?.goT != null ? rec.t0 : rec.t0)), playing: true, sp: 0, cam: 0, car: me < 0 ? 0 : me, ui }
+  ui.name.textContent = rpCarName(rp.car)
+  show('results', false); if (ren.show.active) ren.exitShowroom()
+  ren.poseHook = car => { if (!rp || !game.field) return; rec.pose(rp.t, game.field.cars.length, car.position, car.quaternion) }
+  // roues du joueur : rotation intégrée depuis la vitesse enregistrée (rayon ≈ 0,33 m), braquage enregistré
+  const wAng = [0, 0, 0, 0]
+  ren.wheelHook = (w, dt) => { if (!rp || !game.field) return
+    const st = rec.pose(rp.t, game.field.cars.length, rpP, rpQ), sp = rp.playing ? RP_SPEEDS[rp.sp] : 0
+    for (let i = 0; i < w.length; i++) { wAng[i] = (wAng[i] + st.v * dt * sp / 0.33) % (Math.PI * 2); w[i].angle = wAng[i]; w[i].steer = i < 2 ? st.steer : 0 } }
+  ren.car.visible = true
+  rpSetCam()
+}
+function closeReplay() {
+  if (!rp) return
+  rp.ui.dispose(); rp = null; ren.poseHook = null; ren.wheelHook = null; ren.camFollow = null; ren.streamFocus = null
+  ren.enterShowroom(); ren.show.setShot('hero'); show('results', true)
+}
+function replayFrame(dt: number) {
+  const F = game.field; if (!rp || !F) { closeReplay(); return }
+  if (rp.playing) { rp.t += dt * RP_SPEEDS[rp.sp]; if (rp.t >= rec.t1) { rp.t = rec.t1; rp.playing = false; rp.ui.play.textContent = '▶︎' } }
+  rec.apply(F, specTarget, rp.t) // positions du plateau (l'objet joueur est réécrit par poseHook)
+  const k = rp.car, R = F.cars[k]
+  if (R && !R.player) { rec.pose(rp.t, k, specTarget.position, specTarget.quaternion); specTarget.updateMatrixWorld(); ren.camFollow = specTarget }
+  else ren.camFollow = null
+  rpFocus.copy(R && !R.player ? specTarget.position : ren.car.position); ren.streamFocus = rpFocus
+  const u = (rp.t - rec.t0) / Math.max(1e-3, rec.t1 - rec.t0); rp.ui.scrub.value = String(Math.round(u * 1000))
+  game.advance(0)
+  ren.frame(game, dt, 0)
+  if (fview) fview.update(F, dt, ren.cams.cam)
+}
 function endSession() {
   if (!run || run.ended) return
   run.ended = true
@@ -856,7 +942,7 @@ function endSession() {
   game.paused = true; audio.setMuted(true)
   if (run.kind === 'quick') {
     showResults($('results'), { title: 'Course rapide', eyebrow: `Spa-Francorchamps · ${run.laps} tour${run.laps > 1 ? 's' : ''}`, r, driver: settings.profile.driver, race: true, table,
-      actions: [{ label: 'Rejouer', on: () => startQuick() }, { label: 'Menu', sec: true, on: () => { run = null; menu.reset(); setScreen('menu') } }] })
+      actions: [...replayAction(), { label: 'Rejouer', on: () => startQuick() }, { label: 'Menu', sec: true, on: () => { run = null; menu.reset(); setScreen('menu') } }] })
   } else if (run.kind === 'weekend' && wk) {
     const id = run.id!; wk.finish(r); wk.st.rem = undefined; wk.save()
     const nx = wk.done ? null : wk.cur
@@ -894,8 +980,8 @@ function endSession() {
     ] : null
     showResults($('results'), { title: WK_LABEL[id], eyebrow: careerFinished ? `Championnat · ${careerCalendar().find(c => c.id === wk!.st.plan.circuit)?.gp ?? wk.st.plan.circuit}` : `Résultats · Grand Prix de Belgique`, r, driver: wk.st.plan.driver, race: id === 'RACE', note: resultNote, table,
       summary: nx ? undefined : wk.st.results,
-      actions: careerActions ?? (nx ? [{ label: `Continuer · ${WK_LABEL[nx]}`, on: () => { newSessionRun(); openGarage() } }, { label: 'Menu', sec: true, on: () => menuFromSession() }]
-        : [{ label: 'Terminer le week-end', on: () => { Weekend.clear(); wk = null; run = null; menu.reset(); setScreen('menu') } }]) })
+      actions: [...(id === 'RACE' ? replayAction() : []), ...(careerActions ?? (nx ? [{ label: `Continuer · ${WK_LABEL[nx]}`, on: () => { newSessionRun(); openGarage() } }, { label: 'Menu', sec: true, on: () => menuFromSession() }]
+        : [{ label: 'Terminer le week-end', on: () => { Weekend.clear(); wk = null; run = null; menu.reset(); setScreen('menu') } }]))] })
     if (careerFinished) {
       radio.say(`script_career_points_${careerPoints}`, 0)
       if (nextCareer) radio.say(`script_next_round_${nextCareer.id}`, 0)
@@ -914,7 +1000,7 @@ function runPre(dt: number) {
     if (C.placePlayerRequest) { C.placePlayerRequest = false; const g = F.gridPos(F.player.slot); game.car.placeAt(g.s, g.d, 0); game.snapshot(); F.syncPlayer(game.car); C.jumpRef = { s: game.car.s, ok: C.phase === 'lights' } }
     syncRaceSkipButton(F, show)
     $('lights').hidden = C.phase !== 'lights'
-    if (C.phase === 'lights' && C.lightsN !== r.lightsN) { r.lightsN = C.lightsN; document.querySelectorAll('#lights i').forEach((e, i) => e.classList.toggle('on', i < C.lightsN)); if (C.lightsN > 0) audio.beep(660) }
+    if (C.phase === 'lights' && C.lightsN !== r.lightsN) { r.lightsN = C.lightsN; document.querySelectorAll('#lights i').forEach((e, i) => e.classList.toggle('on', i < C.lightsN)); if (C.lightsN > 0) audio.beep(660); if (C.lightsN === 1 && ren.cams.mode === 'cine') setCam(settings.camera) }
     if (C.phase === 'racing') {
       r.lightsDone = true; document.querySelectorAll('#lights i').forEach(e => e.classList.remove('on')); $('lights').hidden = true; show('bSkipF', false); hud.toast('Extinction des feux !', 1600)
       r.raceT = 0; r.goT = game.time
@@ -946,7 +1032,7 @@ function runPost(dt: number) {
     if (r.lightsDone) r.raceT += dt
     const txt = !r.lightsDone ? 'Tour de formation' : `P${p.pos} · Tour ${Math.min(p.laps + 1, r.laps)}/${r.laps}`; if (sc.textContent !== txt) sc.textContent = txt; sc.hidden = false
     if (p.laps !== r.lapsSeen) { r.lapsSeen = p.laps; if (p.laps === r.laps - 1 && r.laps > 1 && !F.chequered) hud.toast('Dernier tour !', 2000) }
-    if (F.chequered && !r.chequered && (p.finished || p.laps >= r.laps)) { r.chequered = true; game.session.setFlag('chequered', 999); hud.toast(`Drapeau à damier · P${p.pos}`, 3000); setCam('cine'); ren.cams.startCine('finish', 7, settings.camera); setTimeout(endSession, 7000) }
+    if (F.chequered && !r.chequered && (p.finished || p.laps >= r.laps)) { r.chequered = true; game.session.setFlag('chequered', 999); hud.toast(`Drapeau à damier · P${p.pos}`, 3000); setCam('cine'); ren.cams.startCine('finish', 7, settings.camera); finishOverlay(); setTimeout(endSession, 7000) }
   } else if (k === 'race') {
     if (r.lightsDone) r.raceT += dt
     const done = game.session.timing.laps.length
@@ -1270,7 +1356,7 @@ async function main() {
       if (params.has('careerAuto')) { if (startCareer()) clearCareerRoute() }
       else clearCareerRoute()
     }
-    ;(window as unknown as { __w11: unknown }).__w11 = { get game() { return game }, get ren() { return ren }, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, CrowdAudio, wheel, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get tower() { return tower }, skipFormation, get screen() { return screen }, tyrePick: () => (tyrePick ??= new TyrePick()), pitTyreTick, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
+    ;(window as unknown as { __w11: unknown }).__w11 = { get game() { return game }, get ren() { return ren }, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, CrowdAudio, wheel, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get tower() { return tower }, skipFormation, get screen() { return screen }, get rec() { return rec }, openReplay, closeReplay, finishOverlay, tvIntro, get rp() { return rp }, tyrePick: () => (tyrePick ??= new TyrePick()), pitTyreTick, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
     ;(window as unknown as { __w11diag: unknown }).__w11diag = diag
   } catch (e) {
     console.error(e)

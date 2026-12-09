@@ -223,6 +223,8 @@ export class Renderer {
   tiles: { man: TileManifest; loaded: Set<string>; total: number; bytes: number } | null = null
   fxLevel = 0
   tilesAtStart = 0
+  /** point de streaming imposé (replay) ; null = voiture du joueur */
+  streamFocus: THREE.Vector3 | null = null
   private an = 1; private streaming = false
   scale = 1
   mobile = false
@@ -234,6 +236,10 @@ export class Renderer {
   bakedAO: { meshes: number; materials: number } | null = null
   look: { tm: string; exp: number; sun: number; env: number; hemi: number; sat: number; con: number }
   camFollow: THREE.Object3D | null = null
+  /** replay : réécrit la pose du joueur après syncCar (la physique est figée) */
+  poseHook: ((car: THREE.Object3D) => void) | null = null
+  /** replay : réécrit rotation / braquage des roues du joueur (la physique est figée) */
+  wheelHook: ((w: { c: number; angle: number; steer: number }[], dt: number) => void) | null = null
   private pose: Pose = { pos: [0, 0, 0], q: [0, 0, 0, 1] }
   private cgOff = new THREE.Vector3(); private v3 = new THREE.Vector3()
   private ckPrev = false
@@ -785,7 +791,7 @@ export class Renderer {
       await wait(250)
       if (!this.streaming || token !== this.streamToken || this.disposed) return
       if (!this.track) continue
-      const p = game.pose(this.pose).pos
+      const sf = this.streamFocus, p = sf ? [sf.x, sf.y, sf.z] : game.pose(this.pose).pos // replay : tuiles autour de la voiture suivie, pas de la voiture garée à l'arrivée
       if (prev) { const dx = p[0] - prev[0], dz = p[2] - prev[2], l = Math.hypot(dx, dz); if (l > 2) { fx = dx / l; fz = dz / l; prev = [p[0], p[1], p[2]] } } else prev = [p[0], p[1], p[2]]
       const d = (t: TileInfo) => Math.max(0, Math.hypot(t.cx - p[0], t.cz - p[2]) - t.r)
       const lim = (t: TileInfo) => ((t.cx - p[0]) * fx + (t.cz - p[2]) * fz >= 0 ? AHEAD : BEHIND)
@@ -886,6 +892,7 @@ export class Renderer {
     this.car.quaternion.set(p.q[0], p.q[1], p.q[2], p.q[3])
     this.v3.copy(this.cgOff).applyQuaternion(this.car.quaternion)
     this.car.position.set(p.pos[0] - this.v3.x, p.pos[1] - this.v3.y + (game.pitShow?.lift ?? 0), p.pos[2] - this.v3.z)
+    if (this.poseHook) this.poseHook(this.car)
     this.car.updateMatrixWorld(true)
   }
   private mirrorHide() { const h = this.mHide; h.length = 0; h.push(this.rain.mesh); if (this.crowd) h.push(this.crowd.group); if (this.grass) h.push(this.grass.mesh); return h }
@@ -897,6 +904,7 @@ export class Renderer {
     const wheels = this.wheelsBuf // pas d'allocation par image
     for (let i = 0; i < c.wheels.length; i++) { const w = c.wheels[i], p = game.prevWheels[i] ?? w, o = wheels[i] ?? (wheels[i] = { c: 0, angle: 0, steer: 0 })
       o.c = p.c + (w.c - p.c) * a; o.angle = p.angle + (w.angle - p.angle) * a; o.steer = p.steer + (w.steer - p.steer) * a }
+    if (this.wheelHook) this.wheelHook(wheels, dt)
     this.rig.update(c, wheels, dt)
     // particules : plancher qui frotte → étincelles ; blocage / patinage → fumée
     if (game.maxScrape > 0.05) this.fx.spark(c.scrapePos, c.vel, game.maxScrape)
