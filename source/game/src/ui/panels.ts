@@ -28,7 +28,9 @@ function render(body: HTMLElement, fields: Field[], onChange: () => void) {
     } else if (f.kind === 'range') {
       const val = document.createElement('b'); val.textContent = f.fmt(f.get()); lab.appendChild(val)
       const r = document.createElement('input'); r.type = 'range'; r.min = String(f.min); r.max = String(f.max); r.step = String(f.step); r.value = String(f.get())
-      r.addEventListener('input', () => { f.set(Number(r.value)); val.textContent = f.fmt(Number(r.value)); onChange() })
+      const fill = () => r.style.setProperty('--p', ((Number(r.value) - f.min) / (f.max - f.min) * 100).toFixed(1) + '%')
+      fill()
+      r.addEventListener('input', () => { f.set(Number(r.value)); val.textContent = f.fmt(Number(r.value)); fill(); onChange() })
       el.appendChild(r)
     } else if (f.kind === 'button') {
       const b = document.createElement('button'); b.className = 'btn small'; b.textContent = f.text
@@ -75,7 +77,6 @@ export function optionsPanel(body: HTMLElement, s: Settings, onChange: () => voi
     { kind: 'seg', label: 'Qualité graphique (rechargement)', opts: (Object.keys(QUALITY) as QualityName[]).map(k => [k, QUALITY[k].label] as [string, string]), get: () => s.quality, set: v => { s.quality = v as QualityName } },
     { kind: 'seg', label: 'Résolution adaptative', opts: yesNo, get: () => s.adaptive ? '1' : '0', set: v => { s.adaptive = v === '1' } },
     { kind: 'seg', label: 'Dégâts', hint: 'Une voiture cassée le reste : réparée seulement à l’arrêt aux stands ou en relançant la session', opts: [['off', 'Désactivés'], ['visual', 'Visuels'], ['real', 'Réalistes']], get: () => s.damage, set: v => { s.damage = v as typeof s.damage } },
-    { kind: 'seg', label: 'Rétroviseurs (cockpit)', hint: 'Vue arrière en direct dans deux rétroviseurs en bas de l’écran. « Standard » demande peu, « Haute » est plus net mais plus gourmand : coupe-les si le jeu ralentit', opts: [['off', 'Off'], ['low', 'Standard'], ['high', 'Haute']], get: () => s.mirrors, set: v => { s.mirrors = v as typeof s.mirrors } },
     { kind: 'seg', label: 'Radio de l’ingénieur', opts: yesNo, get: () => s.radio ? '1' : '0', set: v => { s.radio = v === '1' } },
     { kind: 'range', label: 'Volume radio', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => s.radioVol, set: v => { s.radioVol = v } },
     { kind: 'range', label: 'Volume moteur', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => s.volume, set: v => { s.volume = v } },

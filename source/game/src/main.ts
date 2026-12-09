@@ -1,6 +1,7 @@
 /** Point d'entrée : chargement, menus, boucle de jeu (physique 240 Hz → rendu interpolé → audio). */
 import './ui/style.css'
 import './ui/apple.css'
+import './ui/apple8.css'
 import * as THREE from 'three'
 import { TrackSurface } from './track/surface.ts'
 import { Barriers } from './track/barriers.ts'
@@ -113,7 +114,25 @@ function setBootMap(track: TrackSurface | null) {
   const canvas = document.getElementById('bootMap') as HTMLCanvasElement | null
   if (!canvas) return
   if (track) drawTrackLoadingMap(canvas, track)
+  if (track) bootStats(activeCircuit, track)
   else clearTrackLoadingMap(canvas)
+}
+const BOOT_TIPS = [
+  'Astuce · en T-cam, le tableau de bord passe en haut à droite pour laisser voir la voiture',
+  'Astuce · sous la pluie, les inters ou les pneus pluie se choisissent à l’entrée des stands',
+  'Astuce · après la course, « Replay de la course » ouvre six caméras dont la caméra casque',
+  'Astuce · le DRS s’ouvre seul en ligne droite si l’option « DRS auto » est active',
+  'Astuce · freine droit, relâche en entrant dans le virage : l’arrière reste en place',
+]
+let bootTipT = 0
+function bootTipCycle() { const e = document.getElementById('bootTip'); if (!e) return; const i = Math.floor(performance.now() / 4500) % BOOT_TIPS.length; if (e.dataset.i !== String(i)) { e.dataset.i = String(i); e.classList.remove('on'); void e.offsetWidth; e.textContent = BOOT_TIPS[i]; e.classList.add('on') } }
+function bootStats(circuit: Circuit, track: TrackSurface | null) {
+  const r = careerCalendar().find(c => c.trackId === circuit.id)
+  const km = track ? track.length / 1000 : r?.km
+  $('bsLen').textContent = km ? km.toFixed(3).replace('.', ',') + ' km' : '—'
+  $('bsLaps').textContent = r ? String(r.laps) : '—'
+  $('bsGp').textContent = r ? r.gp : '—'
+  $('bootStats').hidden = !km && !r
 }
 function resetBootScreen(circuit: Circuit) {
   bootProgressValue = 0; lastLabel = ''
@@ -126,6 +145,9 @@ function resetBootScreen(circuit: Circuit) {
   $('bootPercent').textContent = '0%'
   setBootMessage('Préparation du circuit…')
   setBootMap(null)
+  bootStats(circuit, null)
+  if (!bootTipT) bootTipT = window.setInterval(() => { if ($('boot').hidden) { clearInterval(bootTipT); bootTipT = 0 } else bootTipCycle() }, 500)
+  bootTipCycle()
 }
 window.addEventListener('resize', () => { if (bootMapTrack) drawTrackLoadingMap($('bootMap') as HTMLCanvasElement, bootMapTrack) }, { passive: true })
 function bootProgress(label: string, f: number) {
@@ -183,7 +205,8 @@ function applySettings() {
   adapt.enabled = settings.adaptive
   if (!settings.adaptive && adapt.step !== 0) { adapt.reset(); ren.setScale(1); ren.setFx(0) }
   audio.setVolume(settings.volume)
-  ren?.mirrors?.setQuality(params.get('mirrors') === '0' ? 'off' : settings.mirrors)
+  // rétroviseurs rendus en direct retirés (phase 8) : deux rendus de scène en plus par image, trop chers sur iPhone ; ?mirrors=1 pour les essais
+  ren?.mirrors?.setQuality(params.get('mirrors') === '1' ? 'low' : 'off')
   radio.enabled = settings.radio; radio.setVolume(settings.radioVol)
   menuMusic.setEnabled(settings.music)
   menuMusic.setVolume(settings.musicVol)
@@ -308,6 +331,7 @@ function openPanel(which: 'setup' | 'options' | 'about' | 'diag') {
   else if (which === 'diag') diagPanel(body, () => ren, () => adapt, reloadSafe)
   else aboutPanel(body)
   show('menu', false); show('pause', false); show('panel', true)
+  const bcp = document.getElementById('bCircuit'); if (bcp) bcp.hidden = true // la puce « Circuit » chevauchait le bouton OK
   if (game) game.paused = true
 }
 function closePanel() {
@@ -556,6 +580,8 @@ function frame(now: number) {
   hud.update(game)
   const ckMode = ren.cams.mode === 'cockpit'
   if (ckMode !== document.body.classList.contains('ck')) document.body.classList.toggle('ck', ckMode)
+  const tcMode = ren.cams.mode === 'tcam'
+  if (tcMode !== document.body.classList.contains('tc')) document.body.classList.toggle('tc', tcMode)
   wheel?.update(game, dt, ckMode || ren.cams.mode === 'free')
   const fl = game.session.flag, fe = $('hFlag')
   if (fe.dataset.f !== fl) { fe.dataset.f = fl; fe.hidden = fl === 'none' || fl === 'green' && game.autopilot; fe.className = 'flagban ' + fl; fe.textContent = FLAG_LABEL[fl] }
