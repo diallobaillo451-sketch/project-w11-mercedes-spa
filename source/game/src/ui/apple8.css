@@ -66,3 +66,17 @@
 .cr-r.done span{color:var(--a-tint)}
 .cr-r.next{background:var(--a-tint);color:var(--a-on-tint);border-color:transparent;box-shadow:0 6px 16px color-mix(in srgb,var(--a-tint) 40%,transparent)}
 .cr-r.next small,.cr-r.next span{color:var(--a-on-tint)}
+
+/* ── Écran de chargement : fiche du circuit + astuces qui défilent, balayage lumineux sur la barre ── */
+.boot-stats{display:flex;gap:22px;margin:14px 0 0;padding:0}
+.boot-stats div{display:flex;flex-direction:column;gap:2px}
+.boot-stats dt{font:600 10.5px var(--font-text);letter-spacing:.14em;text-transform:uppercase;color:rgba(170,255,245,.62)}
+.boot-stats dd{margin:0;font:700 19px var(--font-disp);letter-spacing:-.02em;color:#fff;font-variant-numeric:tabular-nums}
+.boot-tip{margin:16px 0 0;max-width:46ch;font:500 13px/1.4 var(--font-text);color:rgba(235,245,250,.78);opacity:0;transform:translateY(6px)}
+.boot-tip.on{animation:bootTip 4.5s var(--spring8) both}
+@keyframes bootTip{0%{opacity:0;transform:translateY(6px)}10%{opacity:1;transform:none}88%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-4px)}}
+.boot-progress{position:relative;overflow:hidden}
+#boot .boot-footer{position:relative}
+#boot .boot-footer::after{content:"";position:absolute;left:0;right:0;top:22px;height:6px;pointer-events:none;background:linear-gradient(90deg,transparent 0,rgba(255,255,255,.55) 50%,transparent 100%);background-size:30% 100%;background-repeat:no-repeat;animation:bootSweep 1.8s linear infinite;mix-blend-mode:overlay;opacity:.7}
+@keyframes bootSweep{from{background-position:-40% 0}to{background-position:140% 0}}
+#boot h1#bootCircuitName{font-family:var(--font-disp);letter-spacing:-.03em}

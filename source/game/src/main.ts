@@ -114,7 +114,25 @@ function setBootMap(track: TrackSurface | null) {
   const canvas = document.getElementById('bootMap') as HTMLCanvasElement | null
   if (!canvas) return
   if (track) drawTrackLoadingMap(canvas, track)
+  if (track) bootStats(activeCircuit, track)
   else clearTrackLoadingMap(canvas)
+}
+const BOOT_TIPS = [
+  'Astuce · en T-cam, le tableau de bord passe en haut à droite pour laisser voir la voiture',
+  'Astuce · sous la pluie, les inters ou les pneus pluie se choisissent à l’entrée des stands',
+  'Astuce · après la course, « Replay de la course » ouvre six caméras dont la caméra casque',
+  'Astuce · le DRS s’ouvre seul en ligne droite si l’option « DRS auto » est active',
+  'Astuce · freine droit, relâche en entrant dans le virage : l’arrière reste en place',
+]
+let bootTipT = 0
+function bootTipCycle() { const e = document.getElementById('bootTip'); if (!e) return; const i = Math.floor(performance.now() / 4500) % BOOT_TIPS.length; if (e.dataset.i !== String(i)) { e.dataset.i = String(i); e.classList.remove('on'); void e.offsetWidth; e.textContent = BOOT_TIPS[i]; e.classList.add('on') } }
+function bootStats(circuit: Circuit, track: TrackSurface | null) {
+  const r = careerCalendar().find(c => c.trackId === circuit.id)
+  const km = track ? track.length / 1000 : r?.km
+  $('bsLen').textContent = km ? km.toFixed(3).replace('.', ',') + ' km' : '—'
+  $('bsLaps').textContent = r ? String(r.laps) : '—'
+  $('bsGp').textContent = r ? r.gp : '—'
+  $('bootStats').hidden = !km && !r
 }
 function resetBootScreen(circuit: Circuit) {
   bootProgressValue = 0; lastLabel = ''
@@ -127,6 +145,9 @@ function resetBootScreen(circuit: Circuit) {
   $('bootPercent').textContent = '0%'
   setBootMessage('Préparation du circuit…')
   setBootMap(null)
+  bootStats(circuit, null)
+  if (!bootTipT) bootTipT = window.setInterval(() => { if ($('boot').hidden) { clearInterval(bootTipT); bootTipT = 0 } else bootTipCycle() }, 500)
+  bootTipCycle()
 }
 window.addEventListener('resize', () => { if (bootMapTrack) drawTrackLoadingMap($('bootMap') as HTMLCanvasElement, bootMapTrack) }, { passive: true })
 function bootProgress(label: string, f: number) {
