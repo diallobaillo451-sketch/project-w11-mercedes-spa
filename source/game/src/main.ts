@@ -498,6 +498,7 @@ function frame(now: number) {
   for (const w of c.wheels) { if (!w.contact) continue; if (w.type === 2) kerb += 0.25; if (w.type >= 4) gravel += 0.25; slip = Math.max(slip, Math.abs(w.slipVel ?? 0)) }
   const spd = c.speed
   const shake = Math.min(1, kerb * Math.min(1, spd / 30) * 0.8 + gravel * Math.min(1, spd / 20) + game.maxImpact * 0.3)
+  ren.cams.tcamFx = params.get('tcamfx') !== null ? +params.get('tcamfx')! : settings.tcamFx ?? 0.6
   ren.frame(game, dt, shake)
   tvChrome()
   { const ce = ren.cams.cineEnded; if (ce) { ren.cams.cineEnded = null; setCam(ce) } } // fin de cinématique : le bouton caméra retrouve son libellé
@@ -1385,7 +1386,7 @@ async function main() {
       if (params.has('careerAuto')) { if (startCareer()) clearCareerRoute() }
       else clearCareerRoute()
     }
-    ;(window as unknown as { __w11: unknown }).__w11 = { get game() { return game }, get ren() { return ren }, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, CrowdAudio, wheel, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get tower() { return tower }, skipFormation, get screen() { return screen }, get rec() { return rec }, openReplay, closeReplay, finishOverlay, tvIntro, get rp() { return rp }, tyrePick: () => (tyrePick ??= new TyrePick()), pitTyreTick, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
+    ;(window as unknown as { __w11: unknown }).__w11 = { get game() { return game }, get ren() { return ren }, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, CrowdAudio, wheel, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get pitBoard() { return pitBoard }, get tower() { return tower }, skipFormation, get screen() { return screen }, get rec() { return rec }, openReplay, closeReplay, finishOverlay, tvIntro, get rp() { return rp }, tyrePick: () => (tyrePick ??= new TyrePick()), pitTyreTick, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
     ;(window as unknown as { __w11diag: unknown }).__w11diag = diag
   } catch (e) {
     console.error(e)
