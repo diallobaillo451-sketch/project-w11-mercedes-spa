@@ -886,7 +886,7 @@ function finishOverlay() {
   finishClassification(ord.map((x, i) => ({ pos: x.out ? 'NC' : i + 1, code: x.code, time: gapTxt(x, ld, i), me: x.player, color: teamAccent(x.team) })), 'Arrivée · classement', 7000)
 }
 const RP_SPEEDS = [1, 0.5, 0.25, 2, 4]
-const rpP = new THREE.Vector3(), rpQ = new THREE.Quaternion()
+const rpP = new THREE.Vector3(), rpQ = new THREE.Quaternion(), rpFocus = new THREE.Vector3()
 let rp: { t: number; playing: boolean; sp: number; cam: number; car: number; ui: ReplayUi; scrubbing?: boolean } | null = null
 function replayAction() { return rec.length > 20 && game.field ? [{ label: 'Replay de la course', on: () => openReplay() }] : [] }
 function rpCarName(k: number) { const F = game.field!; const r = F.cars[k]; if (!r) return ''; const d = driverById(r.id); return `${r.code} · ${d?.last ?? ''}`.trim() }
@@ -921,7 +921,7 @@ function openReplay() {
 }
 function closeReplay() {
   if (!rp) return
-  rp.ui.dispose(); rp = null; ren.poseHook = null; ren.wheelHook = null; ren.camFollow = null
+  rp.ui.dispose(); rp = null; ren.poseHook = null; ren.wheelHook = null; ren.camFollow = null; ren.streamFocus = null
   ren.enterShowroom(); ren.show.setShot('hero'); show('results', true)
 }
 function replayFrame(dt: number) {
@@ -931,6 +931,7 @@ function replayFrame(dt: number) {
   const k = rp.car, R = F.cars[k]
   if (R && !R.player) { rec.pose(rp.t, k, specTarget.position, specTarget.quaternion); specTarget.updateMatrixWorld(); ren.camFollow = specTarget }
   else ren.camFollow = null
+  rpFocus.copy(R && !R.player ? specTarget.position : ren.car.position); ren.streamFocus = rpFocus
   const u = (rp.t - rec.t0) / Math.max(1e-3, rec.t1 - rec.t0); rp.ui.scrub.value = String(Math.round(u * 1000))
   game.advance(0)
   ren.frame(game, dt, 0)
