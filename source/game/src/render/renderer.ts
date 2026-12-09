@@ -6,7 +6,9 @@ import { applyLedShow } from './ledshow.ts'
 import * as THREE from 'three'
 import { hookTimeTower } from './timeTower.ts'
 /** éclaircissement des revêtements hors piste (matériaux « road » sans shader d'asphalte), par circuit */
-const OFFPAVE: Record<string, number> = { redbull: 1.38 }
+// (le profil w11-look du RBR assombrit toute la classe « road » ×0,48 pour calibrer la piste : les allées, plus sombres à l'origine, tombaient presque au noir)
+const OFFPAVE: Record<string, number> = { redbull: 1.7 }
+const WALLK: Record<string, [RegExp, number][]> = { redbull: [[/_44$/, 1.35]] }
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { diag, dlog } from '../diag.ts'
@@ -624,7 +626,12 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     { const k = OFFPAVE[this.circuit.id]; if (k && P.get('offpave') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) {
         if (!mt.isMeshStandardMaterial || mt.userData.offpave || mt.userData.w11_class !== 'road' || (mt.customProgramCacheKey?.() ?? '').includes('asph')) continue
-        mt.userData.offpave = true; mt.color.multiplyScalar(k) } }) }
+        mt.userData.offpave = true; mt.color.multiplyScalar(k); const o = mt.userData.w11o; if (o) { o.r *= k; o.g *= k; o.b *= k } } }) }
+    // béton gris clair rendu trop sombre (muret sous la tribune de la ligne droite, RBR) : même mécanisme, par nom de matériau
+    { const W = WALLK[this.circuit.id]; if (W && P.get('offpave') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
+      for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) {
+        if (!mt.isMeshStandardMaterial || mt.userData.wallk) continue; const hit = W.find(([re]) => re.test(mt.name || '')); if (!hit) continue
+        mt.userData.wallk = true; mt.color.multiplyScalar(hit[1]); const o = mt.userData.w11o; if (o) { o.r *= hit[1]; o.g *= hit[1]; o.b *= hit[1] } } }) }
     root.updateMatrixWorld(true)
     // grillages au fond opaque, panneaux M82, écran M68 (Interlagos) : APRÈS l'AO cuite, qui remplace onBeforeCompile au lieu de l'enchaîner
     root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; const mt = m.material as THREE.MeshStandardMaterial

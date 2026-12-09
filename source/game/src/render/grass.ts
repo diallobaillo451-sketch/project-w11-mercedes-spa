@@ -73,8 +73,9 @@ export class Grass {
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aTuft; uniform float uTime; varying float vGT; varying float vGF; varying vec3 vTint; varying vec2 vGW;')
         .replace('#include <begin_vertex>', `
           float cl = floor(aTuft.w / 1000.0), rot = floor(aTuft.w - cl * 1000.0) * 0.01, sc = fract(aTuft.w);
-          vTint = cl < 1.5 ? vec3(0.36, 0.40, 0.21) : cl < 2.5 ? vec3(0.34, 0.32, 0.20) : vec3(0.40, 0.38, 0.25);
-          vTint *= 0.8 + 0.18 * fract(sin(dot(aTuft.xz, vec2(12.9898, 78.233))) * 43758.5453);
+          // teintes rapprochées du gazon (les touffes « sèches » jaune pâle se lisaient blanchâtres en plein soleil, capture 1 de Baillo)
+          vTint = cl < 1.5 ? vec3(0.31, 0.38, 0.18) : cl < 2.5 ? vec3(0.32, 0.36, 0.19) : vec3(0.35, 0.37, 0.21);
+          vTint *= 0.74 + 0.16 * fract(sin(dot(aTuft.xz, vec2(12.9898, 78.233))) * 43758.5453);
           float ca = cos(rot), sa = sin(rot);
           vec3 transformed = vec3(ca * position.x - sa * position.z, position.y * (0.07 + 0.11 * sc), sa * position.x + ca * position.z) * (0.8 + 0.4 * sc);
           float dc = distance(aTuft.xz, cameraPosition.xz); vGF = (1.0 - smoothstep(${(R * 0.6).toFixed(1)}, ${R.toFixed(1)}, dc)) * smoothstep(1.2, 3.0, distance(aTuft.xyz, cameraPosition));

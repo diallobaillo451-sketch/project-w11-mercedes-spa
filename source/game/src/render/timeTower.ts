@@ -5,13 +5,15 @@ import * as THREE from 'three'
 import type { RaceSim } from '../race/sim.ts'
 type Box = [number, number, number, number]   // x0, y0, x1, y1 (pixels de la texture d'origine)
 interface Panel { lap: Box; rows: Box[]; digits: number; color: string; bg: string }
-interface Spec { mat: RegExp; img: string; size: number; panels: Panel[] }
+interface Spec { mat: RegExp; img: string; size: number; panels: Panel[]; base?: number; emi?: number; extra?: (c: CanvasRenderingContext2D, k: number, sim: RaceSim | null) => void }
 const rowsL: Box[] = [[163, 189], [195, 222], [229, 256], [262, 290], [295, 323], [328, 357], [361, 390], [395, 422], [429, 456], [462, 490]].map(([a, b]) => [77, a, 181, b])
 const rowsR: Box[] = [[107, 133], [139, 165], [173, 199], [205, 231], [238, 264], [267, 296], [304, 330], [335, 361], [369, 396], [401, 427]].map(([a, b]) => [276, a, 326, b])
 export const TOWERS: Record<string, Spec> = {
   nurburgring: { mat: /^timetower/i, img: 'tex/fefd2e65f22688a1.webp', size: 512, panels: [
     { lap: [77, 115, 181, 141], rows: rowsL, digits: 3, color: '#ffd23a', bg: '#141414' },
     { lap: [276, 59, 326, 85], rows: rowsR, digits: 3, color: '#ffd23a', bg: '#0c0f12' }] },
+  // Imola : vérifié en jeu, le « Main_board » n'est que le portique de départ (cadre noir + boîtiers des feux) ; les cases TIME/LAP et le logo
+  // d'Austin de son atlas ne sont pas visibles sur le modèle → pas de tableau à animer
 }
 class Live {
   cv = document.createElement('canvas'); cx: CanvasRenderingContext2D; tex: THREE.CanvasTexture; base: HTMLImageElement | null = null; key = ''; acc = 1
@@ -26,8 +28,9 @@ class Live {
   draw(sim: RaceSim | null) {
     if (!this.base) return
     const A = sim ? sim.ordered().slice(0, 10) : [], lap = sim ? Math.min(sim.laps, sim.leader().laps + 1) : 0
-    const key = A.map(r => r.num).join(',') + '|' + lap; if (key === this.key) return; this.key = key
+    const key = A.map(r => r.num).join(',') + '|' + lap + '|' + (sim ? sim.leader().last : 0); if (key === this.key) return; this.key = key
     const c = this.cx, S = this.spec.size; c.drawImage(this.base, 0, 0, S, S)
+    if (this.spec.extra) this.spec.extra(c, S / (this.spec.base ?? S), sim)
     for (const P of this.spec.panels) {
       const put = ([x0, y0, x1, y1]: Box, txt: string) => {
         c.fillStyle = P.bg; c.fillRect(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
@@ -49,7 +52,7 @@ export function hookTimeTower(root: THREE.Object3D, cid: string, sceneDir: strin
     for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) {
       if (!spec.mat.test(mt.name || '') || mt.userData.ttower) continue
       let L = live.get(cid); if (!L) { L = new Live(spec, sceneDir); live.set(cid, L) }
-      mt.userData.ttower = true; mt.map = L.tex; mt.emissive = new THREE.Color(1, 1, 1); mt.emissiveMap = L.tex; mt.emissiveIntensity = 0.18; mt.needsUpdate = true } })
+      mt.userData.ttower = true; mt.map = L.tex; mt.emissive = new THREE.Color(1, 1, 1); mt.emissiveMap = L.tex; mt.emissiveIntensity = spec.emi ?? 0.18; mt.needsUpdate = true } })
 }
 /** classement en direct (4 Hz) */
 export function updateTimeTowers(sim: RaceSim | null, dt: number) { for (const L of live.values()) { L.acc += dt; if (L.acc < 0.25) continue; L.acc = 0; L.draw(sim) } }
