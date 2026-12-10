@@ -182,7 +182,8 @@ async function loadTrack(circuit: Circuit = activeCircuit): Promise<TrackSurface
   const t = new TrackSurface(meta, new Uint16Array(bin)); if (bar) t.barriers = new Barriers(bar)
   if (circuit.id === 'yas' && params.get('tunnel') !== '0') { const td = await fetch(circuit.trackDir + 'tunnel.json').then(r => r.ok ? r.json() : null).catch(() => null); if (td) t.tunnel = new Tunnel(td) }
   setBootMap(t)
-  pitData = circuit.optionalAssets.pitlane ? await fetch(circuit.trackDir + 'pitlane.json').then(r => r.ok ? r.json() : null).catch(() => null) : null
+  pitData = circuit.optionalAssets.pitlane ? await fetch(circuit.trackDir + (circuit.id === 'yas' && params.get('pittun') === '1' ? 'pitlane_tunnel.json' : 'pitlane.json'))  // ?pittun=1 : sortie des stands par le tunnel (expérimental, phase 14)
+    .then(r => r.ok ? r.json() : null).catch(() => null) : null
   // murs invisibles : Barcelone garde son nettoyage signalé (par défaut). EN TEST (?bclean=1) : segments coupés par une trajectoire
   // sur la piste ou les vibreurs, tous circuits (muret des stands et murs réels gardés, voir drivableBlockers) — pas encore validé en conduite
   const bdrive = params.get('bclean') === '1' || params.get('bclean') === 'all'

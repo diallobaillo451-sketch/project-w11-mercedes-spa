@@ -236,6 +236,8 @@ export class RaceSim {
       const a = Math.atan2(r.lat, Math.max(3, r.v)), ca = Math.cos(a), sa = Math.sin(a); r.hx = c.tx * ca + rx * sa; r.hz = c.tz * ca + rz * sa
       if (r.mode === 'spun') { const sp = r.spin; r.hx = c.tx * Math.cos(sp) + rx * Math.sin(sp); r.hz = c.tz * Math.cos(sp) + rz * Math.sin(sp) } }
     const g = this.track.sample(r.wx, r.wz, r.idx, smp); r.wy = g.h; r.nx = g.nx; r.ny = g.ny; r.nz = g.nz
+    // Yas : voiture des stands dans le tunnel de sortie (sous le virage 1) → hauteur du fond du tunnel, pas celle de la piste au-dessus
+    if (r.mode === 'pit' && this.track.tunnel) { const h = this.track.tunnel.project(r.wx, r.wz, tunHit); if (h && h.l > -h.wl - 1 && h.l < h.wr + 1 && Math.abs(r.wy - h.y) > 0.3) { r.wy = h.y; r.nx = 0; r.ny = 1; r.nz = 0 } }
     if (Math.abs(g.d) < 60 && r.mode !== 'pit') r.idx = g.i
   }
   pitIdx(p: number) { const c = this.pitCum!; let lo = 0, hi = c.length - 1; while (lo < hi - 1) { const m = (lo + hi) >> 1; if (c[m] <= p) lo = m; else hi = m } return lo }
@@ -1141,3 +1143,4 @@ export class RaceSim {
   leader() { return this.ordered()[0] }
 }
 const smp = { h: 0, nx: 0, ny: 1, nz: 0, type: 1, s: 0, d: 0, i: -1 }
+const tunHit = { k: 0, t: 0, u: 0, l: 0, y: 0, slope: 0, tx: 0, tz: 0, wl: 0, wr: 0 }
