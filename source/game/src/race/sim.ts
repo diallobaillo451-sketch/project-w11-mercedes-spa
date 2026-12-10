@@ -362,7 +362,7 @@ export class RaceSim {
     if (this.kind !== 'race' && ahead && (r.mode === 'out' || r.mode === 'cool') && (ahead.mode === 'out' || ahead.mode === 'cool' || ahead.mode === 'push' || ahead.player) && gA < Math.max(45, r.v * 3.2)) vt = Math.min(vt, Math.max(6, ahead.v * 0.94))
     this.tk = 1
     this.tactics(r, ahead, gA, behind, gB, dt)
-    if (phys) vt *= this.tk
+    vt *= this.tk
     // ─ intégration longitudinale
     const pa = P[i], pb = P[(i + nx) % this.N], aProf = Math.max(0, (pb * pb - pa * pa) / (2 * nx * this.ds))
     const aAcc = Math.max(aProf * 1.03, Math.min(r.v < 25 ? 11 : 14, r.prof.aMax * 0.8 / Math.max(8, r.v) - 0.0009 * r.v * r.v)) * (r.err?.kind === 'mech' ? 0.4 : 1)
@@ -383,7 +383,12 @@ export class RaceSim {
     if (r.mode === 'formation' || C.weave(r)) { if (k < 0.0025 && r.v > 12 && r.off === null) dT = e0 * 0.3 + Math.sin(this.t * 3.1 + r.weave) * 2.2 }
     if (r.err?.kind === 'wide') dT = r.side > 0 ? eR + 2.6 : -(eL + 2.6)
     if (r.mode === 'spun') dT = r.d
-    if (!(r.err?.kind === 'wide') && r.mode !== 'spun') dT = Math.max(-eL, Math.min(eR, dT))
+    if (!(r.err?.kind === 'wide') && r.mode !== 'spun') {
+      // bords vus 1,1 s plus loin : quand la piste se rétrécit vite (entrée des stands, chicane), la voiture se rabat à temps au lieu de se retrouver dehors
+      let eLm = eL, eRm = eR
+      if (r.mode === 'race' && r.v > 12) { const nn = Math.min(60, Math.ceil(r.v * 1.1 / this.ds)); for (let j = 3; j <= nn; j += 3) { const q = (i + j) % this.N, l = this.track.wlR[q] - 0.9, rr = this.track.wrR[q] - 0.9; if (l < eLm) eLm = Math.max(0.6, l); if (rr < eRm) eRm = Math.max(0.6, rr) } }
+      dT = Math.max(-eLm, Math.min(eRm, dT))
+    }
     // évitement : ne pas se rabattre sur une voiture qui est à côté
     // marge latérale 2,45 m (2,15 avant) et fenêtre longitudinale élargie par la vitesse relative (≥ 0,25 s de rapprochement) : plus de
     // « changement de trajectoire » sur une voiture à côté ; la voiture qui était déjà à côté garde sa ligne, l'autre cède
@@ -458,12 +463,25 @@ export class RaceSim {
       }
       if (hot && hot !== behind) { behind = hot; gB = gH }
     }
-    const mustYield = behind && gB < Math.max(35, Math.min(420, (behind.v - r.v) * 6)) && (C.isBlue(r, behind) || (this.kind !== 'race' && behind.mode === 'push' && r.mode !== 'push') || (this.kind !== 'race' && behind.player && this.playerOnHot && r.mode !== 'push'))
+    const mustYield = behind && gB < Math.max(this.kind === 'race' ? 110 : 35, Math.min(420, (behind.v - r.v) * 6)) && (C.isBlue(r, behind) || (this.kind !== 'race' && behind.mode === 'push' && r.mode !== 'push') || (this.kind !== 'race' && behind.player && this.playerOnHot && r.mode !== 'push'))
+    if (!mustYield) { const rr = r as Racer & { _yf?: number }; if (rr._yf !== undefined && rr._yf < 1) { rr._yf = Math.min(1, rr._yf + 0.1 * dt); this.tk = rr._yf } }
     if (mustYield) {
       // une fois sur ~25 (pilote distrait), l'IA ne voit pas la voiture arriver → gêne (enquête)
-      const rk = r as Racer & { _yr?: number }, key = behind!.i * 1e6 + Math.floor(behind!.dist / this.L)
+      const rk = r as Racer & { _yr?: number; _ys?: number; _yt?: number; _yf?: number }, key = behind!.i * 1e6 + Math.floor(behind!.dist / this.L)
       if (rk._yr !== key) { rk._yr = key; if (this.rng.next() < 0.008 * (1.15 - r.sk.cons) / 0.25) { r.yieldT = 4; if (behind!.mode === 'push' || behind!.player) C.impeding(r, behind!) } }
-      if (r.yieldT === 0) { const side = ln.e[i] > 0 ? -1 : 1; r.off = side < 0 ? -edgeL + 0.3 : edgeR - 0.3; if (gB < 160) { r.v *= 1 - 0.02 * dt * 10; this.tk = 0.82 } }
+      if (r.yieldT === 0) {
+        // côté choisi UNE fois (et gardé tant que la voiture rapide est là) : à l'opposé de la voiture qui arrive, du côté qui a de la place ;
+        // décalage modéré (3,6 m) par rapport à la trajectoire, sans freiner franchement
+        const e0 = ln.e[i]
+        if (rk._ys === undefined || this.t - (rk._yt ?? -9) > 1.5) {
+          const away = behind!.d > r.d ? -1 : 1, room = (sd: number) => sd > 0 ? edgeR - e0 : e0 + edgeL
+          rk._ys = room(away) >= 2.8 ? away : (room(-away) >= 2.8 ? -away : (room(away) >= room(-away) ? away : -away))
+        }
+        rk._yt = this.t
+        r.off = Math.max(-edgeL, Math.min(edgeR, e0 + rk._ys * 3.6))
+        // le retardataire lève le pied progressivement (−14 % en ~2,5 s, ≈ 5 m/s²) pour que la voiture rapide passe, sans coup de frein
+        rk._yf = Math.max(0.84, (rk._yf ?? 1) - 0.09 * dt); this.tk = rk._yf
+      }
       return
     }
     // voiture physique à l'approche d'un gros freinage : l'attaquant qui n'est pas encore à hauteur renonce et reprend la
