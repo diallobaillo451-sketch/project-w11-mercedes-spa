@@ -32,7 +32,8 @@ export const climateOf = (id: string) => CLIMATE[id] ?? RARE
 interface Key { t: number; cloud: number; rain: number }
 export interface WxPhase { t: number; name: string }
 
-class Rng { s: number; constructor(s: number) { this.s = (s >>> 0) || 1 } next() { this.s = (this.s * 16807) % 2147483647; return this.s / 2147483647 } }
+/** mulberry32 : bien réparti dès le premier tirage, même pour une petite graine */
+class Rng { s: number; constructor(s: number) { this.s = (s * 2654435761) >>> 0 } next() { let t = (this.s = (this.s + 0x6d2b79f5) >>> 0); t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 } }
 const sm = (x: number) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x)
 
 export class WeatherDirector {

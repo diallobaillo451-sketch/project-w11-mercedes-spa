@@ -144,7 +144,7 @@ export class Game {
   }
   startField(o: { kind: SessionKind; laps: number; player: string; grid?: string[]; sessionLen?: number; seed?: number; posts?: unknown; exclude?: string[] }) {
     const F = new RaceSim({ track: this.track, line: this.line, pit: this.pit, kind: o.kind, circuit: CIRCUIT_GP_CODE[this.circuit.id], gates: this.circuit.gates, physBase: this.track.length < 5000 ? 1.10 * Math.sqrt(0.9) : 1.06, laps: o.laps, player: o.player, grid: o.grid, sessionLen: o.sessionLen, seed: o.seed, exclude: o.exclude })
-    F.vehicle = this.car; F.wetness = () => this.env.wetness
+    F.vehicle = this.car; F.wetness = () => this.env.wetness; F.forecast = h => this.wx ? this.wx.forecastRain(h * this.wx.speed) : 0
     if (o.posts) F.ctrl.buildPosts(o.posts as Parameters<typeof F.ctrl.buildPosts>[0])
     if (o.kind === 'race') { const g = F.gridPos(F.player.slot); this.car.placeAt(g.s, g.d, 0); this.car.fuel = F.player.fuel; this.snapshot() }
     this.field = F
