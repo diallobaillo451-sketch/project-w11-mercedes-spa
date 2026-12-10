@@ -17,5 +17,7 @@ if (process.env.ORBIT) await p.evaluate(o => { const w = window.__w11; w.setCam(
 await p.waitForTimeout(+(process.env.W || 9000))
 console.log('stats', JSON.stringify(await p.evaluate(() => { const r = window.__w11.ren; const i = r?.renderer?.info?.render ?? r?.r?.info?.render; const sp = {}; r?.scene?.traverse(o => { if (!o.visible) return; const k = o.isInstancedMesh ? 'I:' + o.name.replace(/_[ab]$/, '') : o.isMesh && /_rest$/.test(o.name) ? 'rest' : o.isMesh && /^trees|^tree/.test(o.name) ? 'card:' + o.name : null; if (k) sp[k] = (sp[k] || 0) + 1 }); return { sp, trees3d: r?.trees3d, tris: i?.triangles, calls: i?.calls } })))
 if (process.env.DBG) console.log('dbg', JSON.stringify(await p.evaluate(new Function('return (' + process.env.DBG + ')()'))))
+// HIDEUI=1 : masque l'interface (planches météo : le ciel et la piste doivent être lisibles)
+if (process.env.HIDEUI === '1') await p.evaluate(() => { for (const id of ['hud', 'controls', 'toast', 'lights', 'dash', 'wheelPad', 'visor', 'perf']) { const e = document.getElementById(id); if (e) e.style.visibility = 'hidden' } document.querySelectorAll('.toast,.banner').forEach(e => e.style.visibility = 'hidden') })
 await p.screenshot({ path: out, timeout: 200000 }); console.log('ok', out)
 await b.close()

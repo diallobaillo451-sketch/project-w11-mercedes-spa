@@ -718,6 +718,9 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     const B = X.base
     const snap = X.w !== e.weather; X.w = e.weather // changement de météo (réglage) : ciel et chaussée basculent tout de suite
     X.cloud = X.cloud < 0 || snap ? e.cloud : X.cloud + (e.cloud - X.cloud) * Math.min(1, dt * 0.5)
+    // météo dynamique : le directeur est déjà lissé ; quand les images sont lentes (dt plafonné à 0,1 s, rendu logiciel) ce lissage-ci
+    // prenait du retard sur env.cloud (nuages 0,88 côté physique, 0,34 côté ciel) → on borne l'écart
+    if (game.wx && Math.abs(e.cloud - X.cloud) > 0.04) X.cloud = e.cloud + Math.sign(X.cloud - e.cloud) * 0.04
     const co = Math.max(0, (X.cloud - 0.3) / 0.7), dl = Math.min(1, Math.max(0, e.rainRate - 9) / 16)   // dl : déluge (0 forte pluie → 1 déluge)
     if (this.dome) {
       const U = this.dome.mat.uniforms
