@@ -56,9 +56,14 @@ export class WheelDisplay {
     if (this.cv.parentElement !== parent) parent.appendChild(this.cv)
     this.cv.onpointerdown = e => { e.stopPropagation(); onTap() }
   }
-  setMirror(on: boolean) { this.mirrorOn = on; this.cv.classList.toggle('on', on) }
+  setMirror(on: boolean) { this.mirrorOn = on; this.cv.classList.toggle('on', on); document.body.classList.toggle('swm', on) }
   say(m: string, sec = 2.5) { this.msg = m; this.msgT = sec }
   private font(w: number, px: number, mono = false) { this.g.font = `${w} ${px}px ${mono ? MONO : SANS}` }
+  /** police réduite jusqu'à ce que le texte tienne dans maxW (jamais sous 60 % de la taille demandée) */
+  private fit(text: string, w: number, px: number, maxW: number, mono = false) {
+    let p = px; this.font(w, p, mono)
+    while (p > px * 0.6 && this.g.measureText(text).width > maxW) { p -= 2; this.font(w, p, mono) }
+  }
   private box(x: number, y: number, w: number, h: number, lbl: string, val: string, col = '#fff', size = 58, lblCol = '#9fb3c2') {
     const g = this.g
     g.fillStyle = '#0c1217'; g.fillRect(x, y, w, h)
@@ -89,7 +94,7 @@ export class WheelDisplay {
     if (flag !== 'none' && flag !== 'green') {
       if (flag === 'chequered') { for (let i = 0; i < 32; i++) for (let j = 0; j < 3; j++) { g.fillStyle = (i + j) % 2 ? '#fff' : '#000'; g.fillRect(i * 32, j * 22, 32, 22) } g.fillStyle = '#000'; g.fillRect(300, 6, 424, 54) }
       else { g.fillStyle = fc; g.fillRect(0, 0, W, 66) }
-      g.fillStyle = flag === 'chequered' ? '#fff' : '#000'; this.font(900, 46); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(FLAG_LABEL[flag].toUpperCase(), W / 2, 34)
+      g.fillStyle = flag === 'chequered' ? '#fff' : '#000'; this.fit(FLAG_LABEL[flag].toUpperCase(), 900, 46, flag === 'chequered' ? 400 : W - 40); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(FLAG_LABEL[flag].toUpperCase(), W / 2, 34)
       top = 76
     }
     const kmh = Math.max(0, Math.round(c.forwardSpeed() * 3.6)), gear = c.gear === -1 ? 'R' : c.gear === 0 ? 'N' : String(c.gear)
@@ -149,8 +154,9 @@ export class WheelDisplay {
       const ltc = life ? life.lapsToCliff(c) : NaN, worst = life?.worstWear ?? 0
       const cliffS = worst >= CLIFF ? 'FALAISE ATTEINTE' : isNaN(ltc) ? 'FALAISE : MESURE AU 1er TOUR' : 'FALAISE ≈ ' + Math.max(0, ltc).toFixed(ltc < 3 ? 1 : 0) + ' T'
       const dl = life ? Math.max(...life.lastDelta) * 100 : 0
-      g.fillStyle = worst >= CLIFF ? '#ff3b30' : ltc < 3 ? '#ff9f0a' : '#d7f3ff'; this.font(800, 34); g.textAlign = 'center'; g.textBaseline = 'middle'
-      g.fillText(`${life ? life.laps : 0} T SUR LE TRAIN · −${dl.toFixed(1)}%/T · ${cliffS}`, W / 2, by + 26)
+      const line = `${life ? life.laps : 0} T SUR LE TRAIN · ${life && life.laps ? '−' + dl.toFixed(1) + '%/T · ' : ''}${cliffS}`
+      g.fillStyle = worst >= CLIFF ? '#ff3b30' : ltc < 3 ? '#ff9f0a' : '#d7f3ff'; this.fit(line, 800, 34, W - 32); g.textAlign = 'center'; g.textBaseline = 'middle'
+      g.fillText(line, W / 2, by + 26)
     } else {
       // ÉNERGIE / RÉGLAGES
       const bw = W / 2 - 12, bh = Math.floor((H - top - 80) / 3) - 8
@@ -161,7 +167,7 @@ export class WheelDisplay {
       g.fillText(dm.total > 0.05 ? `DÉGÂTS AV ${Math.round(dm.frontWing * 100)}% · AR ${Math.round(dm.rearWing * 100)}% · FOND ${Math.round(dm.floor * 100)}%` : `TC ${c.setup.tc} · PATIN ${c.plankWear.toFixed(1)} MM · EAU ${Math.round(c.waterT)}°`, W / 2, H - 34)
     }
     if (this.msgT > 0) { g.fillStyle = 'rgba(0,0,0,.88)'; g.fillRect(60, H / 2 - 70, W - 120, 140); g.strokeStyle = '#00d2be'; g.lineWidth = 6; g.strokeRect(60, H / 2 - 70, W - 120, 140)
-      g.fillStyle = '#00f0d8'; this.font(900, 64); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(this.msg, W / 2, H / 2 + 4) }
+      g.fillStyle = '#00f0d8'; this.fit(this.msg, 900, 64, W - 160); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(this.msg, W / 2, H / 2 + 4) }
     this.tex.needsUpdate = true
   }
 }
