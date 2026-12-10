@@ -236,6 +236,9 @@ export class RaceSim {
   syncPlayer(c: Vehicle) {
     const r = this.player
     r.s = c.s; r.d = c.d; r.v = Math.max(0, c.forwardSpeed()); r.idx = c.trackIdx; r.wx = c.pos[0]; r.wy = c.pos[1]; r.wz = c.pos[2]
+    // joueur dans la voie des stands (hors de la piste) : même abscisse de course que les IA dans la voie (cf. pitS)
+    if (this.pit && this.pitCum) { const hw = c.d >= 0 ? this.track.wrR[c.trackIdx] : this.track.wlR[c.trackIdx]
+      if (Math.abs(c.d) > hw + 1) { const q = this.pit.probe(c.pos[0], c.pos[2]); if (q.dist < 7 && q.p > 5 && q.p < this.pitLen - 5) r.s = this.pitS(q.p) } }
     const prevS = r.lastS
     r.dist += this.road(r.lastS, r.s); r.lastS = r.s
     // DRS du joueur : écart à la voiture devant mesuré au point de détection (course), libre en essais / qualif
@@ -623,7 +626,11 @@ export class RaceSim {
     this.posePit(r)
     if (r.boxP < 0 && r.pitT < 0) r.pitT = 0
   }
-  private posePit(r: Racer) { const P = this.pit!, k = this.pitIdx(r.pitP); const s = P.s[k]; r.dist += this.road(r.s, s); r.s = this.wrapS(s); r.lastS = r.s }
+  /** abscisse de course d'une voiture dans la voie des stands : interpolation LINÉAIRE et monotone entre l'entrée et la
+   *  sortie (et non la projection du chemin sur la piste, qui saute de >120 m à Spa là où la voie s'écarte de la chicane).
+   *  L'ordre de course reste ainsi celui que l'on voit dans la voie : personne ne « gagne » des places en entrant aux stands. */
+  pitS(pitP: number) { const P = this.pit!, a = P.s[0], span = this.road(a, P.s[P.n - 1]); return this.wrapS(a + Math.max(0, Math.min(1, pitP / Math.max(1, this.pitLen))) * (span > 0 ? span : span + this.L)) }
+  private posePit(r: Racer) { const s = this.pitS(r.pitP); const d = this.road(r.s, s); r.dist += Math.max(0, d); r.s = this.wrapS(s); r.lastS = r.s }
   /** service au box : pénalité (immobile, personne ne touche la voiture), stop-and-go 10 s, puis pneus / aileron */
   private serviceTick(r: Racer, dt: number) {
     if (r.pitT === 0) {
