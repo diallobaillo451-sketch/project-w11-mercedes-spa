@@ -10,7 +10,8 @@ import { CIRCUIT, switchCircuit } from './core/circuit.ts'
 import { Renderer } from './render/renderer.ts'
 import { CAM_LABEL, CAM_ORDER, type CamMode } from './render/cameras.ts'
 import { Input } from './controls/input.ts'
-import { AudioEngine, type AudioFrame } from './audio/audio.ts'
+import { AudioEngine, AI_VOICES, type AudioFrame, type AiCarAudio } from './audio/audio.ts'
+import type { Racer } from './race/sim.ts'
 import { MenuMusic } from './audio/menuMusic.ts'
 import { AdaptiveResolution, detectDevice } from './quality/quality.ts'
 import { FramePacer } from './quality/pacer.ts'
@@ -346,7 +347,21 @@ const aFrame: AudioFrame = { rpm: 0, throttle: 0, speed: 0, slip: 0, kerb: 0, gr
   grass: 0, cam: 'chase', src: [0, 0, 0], fwd: [0, 0, -1], lis: [0, 0, 0], lisF: [0, 0, -1], lisU: [0, 1, 0] }
 const rightV = new THREE.Vector3(), camPrev = new THREE.Vector3(), carW = new THREE.Vector3(), tmp = new THREE.Vector3()
 let last = performance.now(), fpsAcc = 0, fpsN = 0, prevDist = 0
-const nearPool = [0, 1, 2].map(() => ({ pu: 'mercedes', rpm: 0, x: 0, y: 0, z: 0, throttle: 0 })), nearList: typeof nearPool = []
+const nearPool: AiCarAudio[] = Array.from({ length: AI_VOICES }, () => ({ id: -1, pu: 'mercedes', rpm: 0, x: 0, y: 0, z: 0, throttle: 0, vx: 0, vz: 0 })), nearList: AiCarAudio[] = []
+const camVel: [number, number, number] = [0, 0, 0], aCamPrev = [0, 0, 0]
+const nearD = new Float64Array(AI_VOICES), nearR: (Racer | null)[] = new Array(AI_VOICES).fill(null)
+/** régime d'une IA « 1D » : boîte 8 rapports (vitesses de fin de rapport typiques 2020, km/h), passage à ≈ 11 800 tr/min */
+const GEAR_TOP = [85, 120, 150, 180, 215, 250, 290, 345].map(k => k / 3.6)
+const aiPrevV = new Float64Array(64), aiThr = new Float64Array(64), aiRpm = new Float64Array(64)
+function aiEngine(r: Racer, dt: number): void {
+  const i = r.i & 63, v = r.v, acc = (v - aiPrevV[i]) / Math.max(1e-3, dt); aiPrevV[i] = v
+  let g = 0; while (g < 7 && v > GEAR_TOP[g] * 0.985) g++
+  const lo = g ? GEAR_TOP[g - 1] : 0, top = GEAR_TOP[g]
+  const target = 11800 * Math.max(v, lo * 0.9, 6) / top
+  aiRpm[i] += (Math.min(12300, Math.max(4800, target)) - aiRpm[i]) * Math.min(1, dt * 14)
+  const thr = acc > 0.6 ? 1 : acc > -1.5 ? 0.55 : 0
+  aiThr[i] += (thr - aiThr[i]) * Math.min(1, dt * 8)
+}
 const camArr: [number, number, number] = [0, 0, 0]
 /** cadence 60 / 50 / 40 / 30 i/s du préréglage (cf. quality/pacer.ts) ; menu et garage plafonnés à 30 i/s, pause à 20 i/s
  *  (batterie et chauffe : un iPhone qui chauffe baisse sa fréquence GPU, mieux vaut ne pas brûler le budget dans les menus) */
@@ -423,16 +438,28 @@ function frame(now: number) {
   audio.update(aFrame, dt)
   if (game.field && screen === 'drive') {
     // voitures proches pour l'audio : tampons réutilisés (aucune allocation par image → pas de pics du ramasse-miettes)
-    nearList.length = 0
+    // les AI_VOICES voitures les plus proches de la caméra (tri par insertion, tampons réutilisés : aucune allocation)
+    nearList.length = 0; let nn = 0
+    const cx = cam.position.x, cy = cam.position.y, cz = cam.position.z, adt = Math.min(0.1, dt)
     for (const r of game.field.cars) {
-      if (nearList.length >= 3) break
-      if (r.player || !game.field.near.has(r.i)) continue
-      const o = nearPool[nearList.length]
-      o.pu = CARS2020[r.car]?.pu ?? 'mercedes'; o.rpm = 4200 + r.v * 68; o.x = r.wx; o.y = r.wy + 0.4; o.z = r.wz; o.throttle = Math.min(1, r.v / 70)
+      if (r.player || r.out) continue
+      aiEngine(r, adt)
+      const d2 = (r.wx - cx) ** 2 + (r.wy - cy) ** 2 + (r.wz - cz) ** 2
+      if (d2 > 320 * 320 || (nn === AI_VOICES && d2 >= nearD[nn - 1])) continue
+      let k = Math.min(nn, AI_VOICES - 1); while (k > 0 && nearD[k - 1] > d2) { nearD[k] = nearD[k - 1]; nearR[k] = nearR[k - 1]; k-- }
+      nearD[k] = d2; nearR[k] = r; if (nn < AI_VOICES) nn++
+    }
+    for (let k = 0; k < nn; k++) {
+      const r = nearR[k]!, o = nearPool[k], veh = game.field.vehicleOf(r), i = r.i & 63
+      o.id = r.i; o.pu = CARS2020[r.car]?.pu ?? 'mercedes'; o.x = r.wx; o.y = r.wy + 0.4; o.z = r.wz
+      // voitures en physique complète : vrai régime / vraie charge ; sinon modèle de boîte
+      o.rpm = veh ? veh.rpmVis : aiRpm[i]; o.throttle = veh ? veh.throttleApplied : aiThr[i]
+      o.vx = veh ? veh.vel[0] : r.hx * r.v; o.vz = veh ? veh.vel[2] : r.hz * r.v
       nearList.push(o)
     }
-    camArr[0] = cam.position.x; camArr[1] = cam.position.y; camArr[2] = cam.position.z
-    void audio.updateNearby(nearList, camArr)
+    camArr[0] = cx; camArr[1] = cy; camArr[2] = cz
+    camVel[0] = (cx - aCamPrev[0]) / Math.max(1e-3, dt); camVel[2] = (cz - aCamPrev[2]) / Math.max(1e-3, dt); aCamPrev[0] = cx; aCamPrev[2] = cz; if (Math.hypot(camVel[0], camVel[2]) > 120) camVel[0] = camVel[2] = 0 // coupure de caméra
+    audio.updateNearby(nearList, camArr, camVel, dt)
     const note = engineer?.tick(game.field, dt, game.autopilot ? null : { life: tyreLife, car: c })
     if (note?.say) radio.say(note.say, note.critical ? 4 : 12)
     if (note?.text) { hud.toast(note.text, note.critical ? 4200 : 2800); if (!note.say) audio.radio() }

@@ -55,8 +55,9 @@ function dropTopMip(t: THREE.Texture) {
 function collectWheels(root: THREE.Object3D): WheelRef[] {
   const wheels: WheelRef[] = []
   for (const w of ['FL', 'FR', 'RL', 'RR']) {
-    const st = root.getObjectByName('W_' + w) ?? root.getObjectByName('W_' + w + '.L1')
-    const sp = root.getObjectByName('W_' + w + '_spin') ?? root.getObjectByName('W_' + w + '_spin.L1')
+    // GLTFLoader retire les « . » des noms (PropertyBinding.sanitizeNodeName) : « W_FL.L1 » devient « W_FLL1 »
+    const st = root.getObjectByName('W_' + w) ?? root.getObjectByName('W_' + w + '.L1') ?? root.getObjectByName('W_' + w + 'L1')
+    const sp = root.getObjectByName('W_' + w + '_spin') ?? root.getObjectByName('W_' + w + '_spin.L1') ?? root.getObjectByName('W_' + w + '_spinL1')
     const hub = st ?? sp?.parent ?? null
     if (sp) wheels.push({ spin: sp, steer: w[0] === 'F' ? st ?? null : null, hub, hubY0: hub?.position.y ?? 0, front: w[0] === 'F', spin0: sp.rotation.x, steer0: st?.rotation.y ?? 0, k: wheels.length })
   }
