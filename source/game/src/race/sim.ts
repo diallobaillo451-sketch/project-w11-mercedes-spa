@@ -115,6 +115,10 @@ export class RaceSim {
   cmd = new Map<number, DriveCmd>()
   private hybridBank: HybridBank | null = null
   wetness = () => 0
+  /** météo dynamique (phase 16) : pluie moyenne attendue (mm/h) sur les h prochaines secondes ; 0 = pas de prévision (météo fixe) */
+  forecast = (_h: number) => 0
+  /** pari météo d'un pilote : un bon pilote sous la pluie ose garder les slicks / repasser en slicks plus tôt (−1 prudent … +1 audacieux) */
+  private wxGamble(r: Racer) { return (r.sk.wet - 0.85) * 4 + (((r.id.charCodeAt(0) * 7 + r.id.length * 13) % 11) / 10 - 0.5) * 0.6 }
   sessionLen = 0; chequered = false; wearScale = 1
   /** scénarios de course rares (voir scenarios.ts) */
   scn: Scenarios; scnPlan: ScnPlan | null = null; private scnRng: Rng | null = null; scnLog: string[] = []
@@ -322,7 +326,7 @@ export class RaceSim {
       if ((wet > 0.42 - 0.12 * lv && left > 1) || (wet > 0.7 && left > 0)) r.wantPit = 'pluie'
     }
     // ─ décision de rentrer
-    if (r.wantPit && this.pit && this.road(r.s, this.pitEntryS) > 0 && this.road(r.s, this.pitEntryS) < r.v * dt + 0.5 && C.pitOpenFor(r)) { this.enterPit(r); return }
+    if (r.wantPit && r.mode !== 'formation' && this.pit && this.road(r.s, this.pitEntryS) > 0 && this.road(r.s, this.pitEntryS) < r.v * dt + 0.5 && C.pitOpenFor(r)) { this.enterPit(r); return }
     // ─ vitesse cible
     const phys = this.drives(r)
     const late = !phys && r.attackT > 0 ? Math.round((3 + r.sk.craft * 7) / this.ds) : 0
@@ -723,7 +727,8 @@ export class RaceSim {
   private fitNext(r: Racer) {
     const lapsLeft = this.laps - r.laps, wet = this.wetness()
     let c: Comp = r.plan.find(p => p.lap >= r.laps && p.lap - r.laps <= 1)?.c ?? this.bestCompound(r, lapsLeft)
-    if (wet > 0.75) c = 'W'; else if (wet > 0.3) c = 'I'
+    const fc = this.forecast((this.targetQ(r.id) || 100) * 1.2)
+    if (wet > 0.75 || fc > 16 && wet > 0.45) c = 'W'; else if (wet > 0.3 || wet > 0.14 && fc > 3) c = 'I'
     else if (!r.tyre.used.some(u => u !== c && u !== 'I' && u !== 'W') && r.tyre.used.length && r.tyre.used[0] === c) c = c === 'H' ? 'M' : 'H' // 2 gommes obligatoires (sec)
     r.tyre = { c, age: 0, temp: 0.75, flat: 0, punct: 0, used: [...r.tyre.used, c] }
     r.dmg.fw = 0; r.err = r.err?.kind === 'mech' ? r.err : null
@@ -772,6 +777,8 @@ export class RaceSim {
   }
   /** fin de tour IA : enchaînement des relais en essais/qualif, arrêts prévus en course */
   private lapPlan(r: Racer) {
+    // tour de formation : pas de décision d'arrêt (à Marina Bay la ligne est avant les places de grille → la moitié du plateau rentrait aux stands)
+    if (this.kind === 'race' && (r.mode === 'formation' || r.mode === 'grid')) return
     if (this.kind !== 'race') {
       const rp = r as Racer & { _prep?: boolean }
       if (rp._prep) { rp._prep = false; if (!this.chequered) return }
@@ -791,8 +798,17 @@ export class RaceSim {
     const mate = this.cars.some(o => o !== r && o.team === r.team && !o.out && (o.mode === 'pit' || o.wantPit !== null))
     if (strat?.pit && (!mate || age > ty.cliff)) { r.plan = [{ lap: r.laps + 1, c: strat.c }]; r.wantPit = 'stratégie' }
     if (age > ty.cliff + 4 && left * this.wearScale > 4) r.wantPit = r.wantPit ?? 'pneus usés'
-    if (wet > 0.35 && slick && left > 1) r.wantPit = 'pluie'
-    if (wet < 0.18 && !slick && left > 2) r.wantPit = 'piste sèche'
+    // météo : décision avec la prévision (≈ 1 tour d'avance) — on anticipe une vraie averse, on ne rentre pas pour une bruine qui passe,
+    // on ne repasse pas en slicks si la pluie revient ; seuils propres à chaque pilote (pari)
+    const lapT = this.targetQ(r.id) || 100, fc = this.forecast(lapT * 1.2), fcLong = this.forecast(lapT * 2.5), g = this.wxGamble(r)
+    if (slick && left > 1) {
+      if (wet > 0.35 + 0.06 * g && !(fcLong < 0.3 && wet < 0.5 && left < 4)) r.wantPit = 'pluie'
+      else if (wet > 0.16 && fc > 3.5 + 1.5 * g) r.wantPit = 'pluie (anticipée)'
+    }
+    if (!slick && left > 2 && wet < 0.18 + 0.04 * g && fcLong < 1.2) r.wantPit = 'piste sèche'
+    // pluie → déluge : des intermédiaires aux pneus pluie (et l'inverse quand la pluie faiblit)
+    if (r.tyre.c === 'I' && left > 2 && (wet > 0.85 || fc > 16 && wet > 0.6)) r.wantPit = r.wantPit ?? 'déluge'
+    if (r.tyre.c === 'W' && left > 3 && wet < 0.45 && fc < 6) r.wantPit = r.wantPit ?? 'intermédiaires'
     if (r.dmg.fw > 0.3 || r.tyre.punct) r.wantPit = 'dégâts'
     if (r.dtPend > 0) r.wantPit = 'drive'
     if (r.sgPend > 0) r.wantPit = 'stop-go'

@@ -10,6 +10,7 @@ import { EventBus } from './events.ts'
 import type { Pitlane, PitAnchors } from '../track/pitlane.ts'
 import { RaceSim } from '../race/sim.ts'
 import { CIRCUIT, CIRCUIT_GP_CODE, type Circuit } from './circuit.ts'
+import { WeatherDirector, type WxScenario } from '../physics/weatherDyn.ts'
 import { PIT_CREW } from '../race/data.ts'
 import type { SurfaceSample } from '../track/surface.ts'
 
@@ -129,9 +130,23 @@ export class Game {
   }
   /** météo vers laquelle le film d'eau converge (carrière, averse) ; null = figée */
   weatherTarget: Weather | null = null
+  /** météo dynamique (phase 16, physics/weatherDyn.ts) ; null = météo fixe */
+  wx: WeatherDirector | null = null
+  /** active / coupe la météo dynamique pour la séance en cours (durée estimée en s) */
+  setDynamicWeather(on: boolean, duration: number, o: { scenario?: WxScenario | null; seed?: number; speed?: number; dbg?: boolean; t0?: number } = {}) {
+    this.wx = on ? new WeatherDirector(this.circuit.id, duration, { ...o, night: !!this.circuit.night }) : null
+    if (this.wx) {
+      this.weatherTarget = null
+      // scénario qui commence sous la pluie : piste déjà mouillée (sans changer le réglage affiché)
+      if (this.wx.keys[0].rain > 0 && this.env.wetness < 0.3) { const lab = this.env.weather; this.env.setWeather('rain'); this.env.weather = lab }
+      this.wx.apply(this.env, 0, !!this.circuit.night); this.env.trackT = this.env.trackTTarget
+      // ?wxt : avance la séquence (eau, gomme, température) par pas de 5 s jusqu'au point demandé
+      if (o.t0) { const T = o.t0 * this.wx.duration, sp = this.wx.speed; this.wx.speed = 1; for (let t = 0; t < T; t += 5) { this.wx.apply(this.env, 5, !!this.circuit.night); this.env.update(5, 100) } this.wx.speed = sp }
+    }
+  }
   startField(o: { kind: SessionKind; laps: number; player: string; grid?: string[]; sessionLen?: number; seed?: number; posts?: unknown; exclude?: string[] }) {
     const F = new RaceSim({ track: this.track, line: this.line, pit: this.pit, kind: o.kind, circuit: CIRCUIT_GP_CODE[this.circuit.id], gates: this.circuit.gates, physBase: this.track.length < 5000 ? 1.10 * Math.sqrt(0.9) : 1.06, laps: o.laps, player: o.player, grid: o.grid, sessionLen: o.sessionLen, seed: o.seed, exclude: o.exclude })
-    F.vehicle = this.car; F.wetness = () => this.env.wetness
+    F.vehicle = this.car; F.wetness = () => this.env.wetness; F.forecast = h => this.wx ? this.wx.forecastRain(h * this.wx.speed) : 0
     if (o.posts) F.ctrl.buildPosts(o.posts as Parameters<typeof F.ctrl.buildPosts>[0])
     if (o.kind === 'race') { const g = F.gridPos(F.player.slot); this.car.placeAt(g.s, g.d, 0); this.car.fuel = F.player.fuel; this.snapshot() }
     this.field = F
@@ -251,8 +266,13 @@ export class Game {
     this.envAcc += Math.min(realDt, 0.1)
     if (this.envAcc >= 0.1) {
       // averse : le film d'eau monte sur ~30 s (τ ≈ 12 s), pas en 3 s — les équipes ont le temps d'appeler leurs pilotes
-      if (this.weatherTarget) this.env.approach(this.weatherTarget, 0.008)
-      this.env.update(this.envAcc, this.session.timing.best?.time ?? 106); this.envAcc = 0
+      // météo dynamique (phase 16) : le directeur pilote nuages / pluie / températures ; l'eau suit la physique de TrackEnv.
+      // ?wxspeed accélère aussi l'évolution de la piste (même séquence, plus vite)
+      if (this.wx && this.weatherTarget) this.wx = null // une cible imposée en cours de séance (événement « averse ») reprend la main
+      const WX = this.wx, k = WX ? WX.speed : 1
+      if (WX) WX.apply(this.env, this.envAcc, !!this.circuit.night)
+      else if (this.weatherTarget) this.env.approach(this.weatherTarget, 0.008)
+      this.env.update(this.envAcc * k, this.session.timing.best?.time ?? 106); this.envAcc = 0
     }
     this.updateDebris(Math.min(realDt, 0.05))
     if (!this.garageExit) this.updatePit(realDt)

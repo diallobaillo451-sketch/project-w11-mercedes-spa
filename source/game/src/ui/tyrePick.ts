@@ -59,9 +59,11 @@ export class TyrePick {
     addEventListener('keydown', e => { if (!this.open) return; const k = Number(e.key); if (k >= 1 && k <= 5) this.pick(OPTS[k - 1].c) })
   }
   /** conseil : piste mouillée → Inter / Pluie ; sèche → le plus tendre qui tient jusqu'au drapeau */
-  static advise(wet: number, lapsLeft: number, lapsTotal: number, current: Compound): Compound {
-    if (wet > 0.6) return 'W'
-    if (wet > 0.22) return 'I'
+  static advise(wet: number, lapsLeft: number, lapsTotal: number, current: Compound, forecast = 0): Compound {
+    // forecast : pluie attendue (mm/h) d'ici ~1 tour (météo dynamique) ; 0 en météo fixe
+    if (wet > 0.6 || wet > 0.4 && forecast > 16) return 'W'
+    if (wet > 0.22 || wet > 0.12 && forecast > 3 || forecast > 6 && lapsLeft > 1) return 'I'
+    if ((current === 'I' || current === 'W') && wet > 0.08 && forecast > 1.5) return 'I' // la pluie revient : on garde des intermédiaires
     if (!(lapsTotal > 0)) return current === 'I' || current === 'W' ? 'C3' : current
     const f = lapsLeft / lapsTotal
     return f > 0.45 ? 'C2' : f > 0.2 ? 'C3' : 'C4'

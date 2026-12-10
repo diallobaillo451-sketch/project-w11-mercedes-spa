@@ -204,7 +204,7 @@ export class RaceControl {
       vt = Math.min(vt * 0.7, 64)
       const ah = this.carAheadAny(r); if (ah && ah.mode !== 'grid') { const g = S.road(r.s, ah.s); vt = Math.min(vt, Math.max(0, ah.v + (g - 32) * 0.5)) }
       const slot = S.gridPos(r.slot), togo = S.road(r.s, slot.s), formDone = r.dist - ((r as Racer & { _f0?: number })._f0 ?? r.dist) > S.L * 0.6
-      if (formDone && togo > -2 && togo < 260) { vt = Math.min(vt, Math.sqrt(2 * 4.5 * Math.max(0, togo - 0.2))); if (togo < 0.5 && r.v < 1) { r.mode = 'grid'; r.v = 0; r.d = slot.d; r.dist -= S.L } }
+      if (formDone && togo > -2 && togo < 260) { vt = Math.min(vt, Math.sqrt(2 * 4.5 * Math.max(0, togo - 0.2))); if (r.v < 1 && (togo < 0.5 || togo < 6 && r.v < 0.3 && ah?.mode === 'grid')) { r.mode = 'grid'; r.v = 0; r.d = slot.d; r.dist -= S.L } } // 2e cas : bloqué derrière une voiture déjà en place (grille serrée, Marina Bay)
       return vt
     }
     if (this.red) { const vp = r.prof.v[i] * 0.45; return Math.min(vt, vp) }
