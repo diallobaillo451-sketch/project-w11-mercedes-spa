@@ -9,8 +9,7 @@
 // v22 : RBR allées et muret éclaircis, touffes d'herbe plus naturelles
 // v23 : portique de départ ajouté retiré, vibreurs RBR nets (1024²)
 // v24 : arbres d'origine remis (comme la version d'origine) sur tous les circuits
-// v25 : lightmaps cuites (RBR, Barcelone, Spa, Hungaroring, Imola, Albert Park), build sans le travail IA
-const V = 'w11-v25-lightmaps-20261210'
+const V = 'w11-v24-arbres-origine-20261209'
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(['./', './index.html', './manifest.webmanifest', './assets/spa/tiles.json']).catch(() => {}))) })
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())) })
 self.addEventListener('fetch', e => {
