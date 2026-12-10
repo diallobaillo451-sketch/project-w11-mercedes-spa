@@ -137,7 +137,7 @@ export class HybridBank {
       r.wx = v.pos[0]; r.wy = v.pos[1]; r.wz = v.pos[2]
       r.hx = -v.R[6]; r.hz = -v.R[8]
       r.nx = v.R[3]; r.ny = v.R[4]; r.nz = v.R[5]
-      r.q = [v.q[0], v.q[1], v.q[2], v.q[3]]
+      if (r.q) { r.q[0] = v.q[0]; r.q[1] = v.q[1]; r.q[2] = v.q[2]; r.q[3] = v.q[3] } else r.q = [v.q[0], v.q[1], v.q[2], v.q[3]]
       r.steer = ctl.steer; r.rpm = v.rpm; r.thr = ctl.throttle; r.gear = v.gear
       r.steerRad = (v.wheels[0].steer + v.wheels[1].steer) / 2 // angle des roues avant (+ = droite), pincement inclus
       r.dmg.fw = v.damage.frontWing; r.dmg.rw = v.damage.rearWing; r.dmg.floor = v.damage.floor

@@ -49,6 +49,9 @@ export interface Damage { frontWing: number; rearWing: number; floor: number; su
 export const newDamage = (): Damage => ({ frontWing: 0, rearWing: 0, floor: 0, suspension: [0, 0, 0, 0], total: 0, endplate: [0, 0], barge: [0, 0], wheelOff: [false, false, false, false] })
 export interface Debris { part: string; pos: number[]; vel: number[] }
 
+// tampons de travail partagés par tous les véhicules (le pas physique n'est pas réentrant) : zéro allocation par pas (phase 17)
+const SF = [0, 0, 0], STq = [0, 0, 0], SUP = [0, 0, 0], SVA = [0, 0, 0], SPA = [0, 0, 0], SHW = [0, 0, 0], SFW = [0, 0, 0], SRW = [0, 0, 0], SN = [0, 0, 0]
+const STB = [0, 0, 0], SI = [0, 0, 0], SI2 = [0, 0, 0], SPA2 = [0, 0, 0], STW = { pen: 0, nx: 0, nz: 0 }
 export class Vehicle {
   surface: Surface
   setup: Setup = defaultSetup()
@@ -76,6 +79,7 @@ export class Vehicle {
   /** état de piste / météo (gomme, eau, marbles, vent, densité de l'air) ; null → piste sèche standard (tests) */
   env: TrackEnv | null = null
   /** usure du patin (mm, FIA : 1 mm max sur 10 mm) ; températures huile / eau (°C) ; derating moteur si surchauffe */
+  private plankCache: { key: number; src: unknown; ub0: number | undefined; pts: [number, number, number][] } = { key: NaN, src: null, ub0: undefined, pts: [] }
   plankWear = 0; oilT = 105; waterT = 95; heatDerate = 0
   /** voiture devant (aspiration / air sale) : distance (m) et décalage latéral (m) ; null = personne */
   lead: { gap: number; lat: number } | null = null
@@ -229,9 +233,9 @@ export class Vehicle {
     this.updateR()
     this.mass = W11.massMin + this.fuel
     const m = this.mass
-    const F = [0, 0, 0], Tq = [0, 0, 0] // force et couple (monde)
+    const F = SF, Tq = STq; F[0] = F[1] = F[2] = 0; Tq[0] = Tq[1] = Tq[2] = 0 // force et couple (monde) — tampons partagés, sans allocation (phase 17)
     const wW = this.toWorld(this.wb[0], this.wb[1], this.wb[2], [0, 0, 0]) // ω monde
-    const up = [R[3], R[4], R[5]]
+    const up = SUP; up[0] = R[3]; up[1] = R[4]; up[2] = R[5]
     const vF = this.forwardSpeed()
     const speed = Math.hypot(this.vel[0], this.vel[1], this.vel[2])
     this.speed = speed
@@ -365,7 +369,7 @@ export class Vehicle {
 
     // ---- aéro
     if (this.env) { this.wind = this.env.wind; this.airT = this.env.airT; this.trackT = this.env.trackT }
-    const vair = [this.vel[0] - this.wind[0], this.vel[1] - this.wind[1], this.vel[2] - this.wind[2]]
+    const vair = SVA; vair[0] = this.vel[0] - this.wind[0]; vair[1] = this.vel[1] - this.wind[1]; vair[2] = this.vel[2] - this.wind[2]
     const va = Math.hypot(vair[0], vair[1], vair[2])
     const rho = this.env ? this.env.rho : W11.rho
     const qd = 0.5 * rho * va * va
@@ -400,7 +404,7 @@ export class Vehicle {
       const rx = px - this.pos[0], ry = py - this.pos[1], rz = pz - this.pos[2]
       Tq[0] += ry * fz - rz * fy; Tq[1] += rz * fx - rx * fz; Tq[2] += rx * fy - ry * fx
     }
-    const pa = [0, 0, 0]
+    const pa = SPA; pa[0] = pa[1] = pa[2] = 0
     // appui AV réparti G/D : une dérive cassée déséquilibre l'avant (la voiture tire du côté intact)
     const aF = Math.max(-0.2, Math.min(0.2, 0.12 * (epR - epL)))
     this.toWorld(fl.hub[0] * 0.6, 0, fl.hub[2], pa); addForceAt(-up[0] * dF * (0.5 + aF), -up[1] * dF * (0.5 + aF), -up[2] * dF * (0.5 + aF), this.pos[0] + pa[0], this.pos[1] + pa[1], this.pos[2] + pa[2])
@@ -411,7 +415,7 @@ export class Vehicle {
     this.toWorld(0, 0, rl.hub[2], pa); addForceAt(-up[0] * dR, -up[1] * dR, -up[2] * dR, this.pos[0] + pa[0], this.pos[1] + pa[1], this.pos[2] + pa[2])
 
     // ---- suspensions
-    const hw = [0, 0, 0]
+    const hw = SHW; hw[0] = hw[1] = hw[2] = 0
     for (const w of this.wheels) {
       this.toWorld(w.hub[0], w.hub[1], w.hub[2], hw)
       const hx = this.pos[0] + hw[0], hy = this.pos[1] + hw[1], hz = this.pos[2] + hw[2]
@@ -453,7 +457,7 @@ export class Vehicle {
       w.px = hx + up[0] * w.c - smp.nx * rEff; w.py = hy + up[1] * w.c - smp.ny * rEff; w.pz = hz + up[2] * w.c - smp.nz * rEff
     }
     // barres antiroulis
-    for (const [a, b, karb] of [[fl, fr, W11.arbF], [rl, rr, W11.arbR]] as [Wheel, Wheel, number][]) {
+    for (let ai = 0; ai < 2; ai++) { const a = ai ? rl : fl, b = ai ? rr : fr, karb = ai ? W11.arbR : W11.arbF
       if (a.contact && b.contact) { const df = karb * (a.c - b.c); a.fz = Math.max(0, a.fz + df); b.fz = Math.max(0, b.fz - df) }
     }
 
@@ -470,7 +474,7 @@ export class Vehicle {
     const Ieng = this.gear !== 0 && !this.clutchSlip ? 0.5 * W11.engineInertia * ratio * ratio : 0
     rl.I = W11.wheelInertiaR + Ieng; rr.I = W11.wheelInertiaR + Ieng
     rl.driveTq = driveEach; rr.driveTq = driveEach; fl.driveTq = 0; fr.driveTq = 0
-    const fw = [0, 0, 0], rw = [0, 0, 0]
+    const fw = SFW, rw = SRW; fw[0] = fw[1] = fw[2] = 0; rw[0] = rw[1] = rw[2] = 0
     const TY = W11.tyre
     let latHold = Math.max(0, 1 - speed / 3)
     for (const w of this.wheels) {
@@ -479,7 +483,7 @@ export class Vehicle {
         w.omega += (w.driveTq - Math.sign(w.omega) * Math.min(Math.abs(w.omega) * w.I / dt, w.brakeTq * 0.5)) / w.I * dt
         w.fx = 0; w.fy = 0; w.slipVel = 0; continue
       }
-      const n = [w.sample.nx, w.sample.ny, w.sample.nz]
+      const n = SN; n[0] = w.sample.nx; n[1] = w.sample.ny; n[2] = w.sample.nz
       const sn = Math.sin(w.steer), csn = Math.cos(w.steer)
       this.toWorld(sn, 0, -csn, fw)
       const fdn = fw[0] * n[0] + fw[1] * n[1] + fw[2] * n[2]
@@ -591,9 +595,11 @@ export class Vehicle {
 
     // ---- contact plancher / patin (étincelles)
     this.scrape = 0
-    const plank: [number, number, number][] = W11.underbody.map(u => [u[0], u[1] - this.cg[1] + u[2], u[3] - this.cg[2]] as [number, number, number])
-    for (let i = 0; i < 4; i++) if (Dq.wheelOff[i]) { const w = this.wheels[i]; plank.push([w.hub[0] * 0.85, 0.03 - this.cg[1], w.hub[2]]) }
-    for (const p of plank) {
+    // points du fond plat : recalculés seulement si le CG bouge ou qu'une roue est arrachée (avant : nouveau tableau à chaque pas)
+    const pk = this.plankCache, cgK = this.cg[1] * 1e3 + this.cg[2] + (Dq.wheelOff[0] ? 1e7 : 0) + (Dq.wheelOff[1] ? 2e7 : 0) + (Dq.wheelOff[2] ? 4e7 : 0) + (Dq.wheelOff[3] ? 8e7 : 0)
+    if (pk.key !== cgK || pk.src !== W11.underbody || pk.ub0 !== W11.underbody[0]?.[1]) { pk.src = W11.underbody; pk.ub0 = W11.underbody[0]?.[1]; pk.key = cgK; pk.pts = W11.underbody.map(u => [u[0], u[1] - this.cg[1] + u[2], u[3] - this.cg[2]] as [number, number, number])
+      for (let i = 0; i < 4; i++) if (Dq.wheelOff[i]) { const w = this.wheels[i]; pk.pts.push([w.hub[0] * 0.85, 0.03 - this.cg[1], w.hub[2]]) } }
+    for (const p of pk.pts) {
       this.toWorld(p[0], p[1], p[2], pa)
       const px = this.pos[0] + pa[0], py = this.pos[1] + pa[1], pz = this.pos[2] + pa[2]
       const smp = this.surface.sample(px, pz, this.hint, tmp)
@@ -618,8 +624,8 @@ export class Vehicle {
     const ax = F[0] / m, ay = F[1] / m - G, az = F[2] / m
     this.vel[0] += ax * dt; this.vel[1] += ay * dt; this.vel[2] += az * dt
     // aide stabilité (amortissement lacet virtuel, aide de jeu, réglable/désactivable)
-    const tb = [R[0] * Tq[0] + R[1] * Tq[1] + R[2] * Tq[2], R[3] * Tq[0] + R[4] * Tq[1] + R[5] * Tq[2], R[6] * Tq[0] + R[7] * Tq[1] + R[8] * Tq[2]]
-    const I = [W11.inertia.pitch, W11.inertia.yaw, W11.inertia.roll]
+    const tb = STB; tb[0] = R[0] * Tq[0] + R[1] * Tq[1] + R[2] * Tq[2]; tb[1] = R[3] * Tq[0] + R[4] * Tq[1] + R[5] * Tq[2]; tb[2] = R[6] * Tq[0] + R[7] * Tq[1] + R[8] * Tq[2]
+    const I = SI; I[0] = W11.inertia.pitch; I[1] = W11.inertia.yaw; I[2] = W11.inertia.roll
     if (S.stability > 0 && vF > 8) {
       const yawRef = -vF * Math.tan(steerAng) / W11.wheelbase
       // n'agit qu'en survirage (lacet supérieur au lacet cinématique ou opposé au braquage)
@@ -649,7 +655,7 @@ export class Vehicle {
     const dvx = (this.vel[0] - this.prevVel[0]) / dt, dvz = (this.vel[2] - this.prevVel[2]) / dt, dvy = (this.vel[1] - this.prevVel[1]) / dt
     const gl = -(dvx * this.R[6] + dvy * this.R[7] + dvz * this.R[8]) / G, gt = (dvx * this.R[0] + dvy * this.R[1] + dvz * this.R[2]) / G
     this.gLong += (gl - this.gLong) * Math.min(1, dt * 12); this.gLat += (gt - this.gLat) * Math.min(1, dt * 12)
-    this.prevVel = [this.vel[0], this.vel[1], this.vel[2]]
+    this.prevVel[0] = this.vel[0]; this.prevVel[1] = this.vel[1]; this.prevVel[2] = this.vel[2]
     let out = 0
     for (const w of this.wheels) {
       const [eL, eR] = this.surface.edges(w.sample.i, w.sample.s)
@@ -670,10 +676,10 @@ export class Vehicle {
   private collideBarriers(dt: number) {
     const B = this.barriers!
     this.impact = Math.max(0, this.impact - dt * 4); this.hitKind = 0; this.damageEvent = 0
-    const I = [W11.inertia.pitch, W11.inertia.yaw, W11.inertia.roll], R = this.R
-    const cg = this.cg, pa = [0, 0, 0], rc = 0.05
+    const I = SI2, R = this.R; I[0] = W11.inertia.pitch; I[1] = W11.inertia.yaw; I[2] = W11.inertia.roll
+    const cg = this.cg, pa = SPA2, rc = 0.05; pa[0] = pa[1] = pa[2] = 0
     const P = W11.contour as [number, number, number][]
-    const tun = this.surface instanceof TunnelSurface ? this.surface : null, twOut = { pen: 0, nx: 0, nz: 0 }
+    const tun = this.surface instanceof TunnelSurface ? this.surface : null, twOut = STW; STW.pen = 0; STW.nx = 0; STW.nz = 0
     for (let k = 0; k < P.length; k++) {
       const p = P[k]
       this.toWorld(p[0] - cg[0], 0.3 - cg[1], p[1] - cg[2], pa)

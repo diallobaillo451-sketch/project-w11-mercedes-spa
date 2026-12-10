@@ -89,20 +89,19 @@ export class TrackSurface implements Surface {
       for (let i = 0; i < N; i += 3) { const dx = x - this.cx[i], dz = z - this.cz[i], d = dx * dx + dz * dz; if (d < gd) { gd = d; g = i } }
       if (gd < bd - 4) return this.project(x, z, g)
     }
-    // projection sur les segments voisins
-    const i0 = best, im = (i0 - 1 + N) % N, ip = (i0 + 1) % N
-    const proj = (a: number, b: number) => {
-      const ex = this.cx[b] - this.cx[a], ez = this.cz[b] - this.cz[a]
-      const L2 = ex * ex + ez * ez || 1
-      let t = ((x - this.cx[a]) * ex + (z - this.cz[a]) * ez) / L2
-      t = Math.max(0, Math.min(1, t))
-      const px = this.cx[a] + ex * t - x, pz = this.cz[a] + ez * t - z
-      return { t, d2: px * px + pz * pz }
-    }
-    const A = proj(i0, ip), B = proj(im, i0)
-    if (A.d2 <= B.d2) return { i: i0, f: A.t }
-    return { i: im, f: B.t }
+    // projection sur les segments voisins (sans allocation : appelée des milliers de fois par image par la physique)
+    const i0 = best, im = (i0 - 1 + N) % N, ip = (i0 + 1) % N, cx = this.cx, cz = this.cz
+    let ex = cx[ip] - cx[i0], ez = cz[ip] - cz[i0], L2 = ex * ex + ez * ez || 1
+    let tA = ((x - cx[i0]) * ex + (z - cz[i0]) * ez) / L2; tA = tA < 0 ? 0 : tA > 1 ? 1 : tA
+    let px = cx[i0] + ex * tA - x, pz = cz[i0] + ez * tA - z; const dA = px * px + pz * pz
+    ex = cx[i0] - cx[im]; ez = cz[i0] - cz[im]; L2 = ex * ex + ez * ez || 1
+    let tB = ((x - cx[im]) * ex + (z - cz[im]) * ez) / L2; tB = tB < 0 ? 0 : tB > 1 ? 1 : tB
+    px = cx[im] + ex * tB - x; pz = cz[im] + ez * tB - z; const dB = px * px + pz * pz
+    const o = this.pj // objet réutilisé : à lire tout de suite (ne pas le conserver d'un appel à l'autre)
+    if (dA <= dB) { o.i = i0; o.f = tA } else { o.i = im; o.f = tB }
+    return o
   }
+  private pj = { i: 0, f: 0 }
   cell(i: number, j: number): number { return this.grid[i * this.ND + j] }
   sample(x: number, z: number, hint: number, out: SurfaceSample): SurfaceSample {
     const { i, f } = this.project(x, z, hint)
