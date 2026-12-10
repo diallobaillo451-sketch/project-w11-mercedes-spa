@@ -185,7 +185,7 @@ export function applyNightTile(root: THREE.Object3D, lm: NightLM, surf: TrackSur
       if (!L || !mt.isMeshStandardMaterial) continue
       const kerb = cls === 'kerb' && !yas
       if (kerb) { if (!surf) continue; annotateKerbS(m, surf) }
-      if (!mt.userData.nlU) { if (yas) prepareYasEmission(mt); patch(mt, lm, L, kerb, cls === 'building' && P().get('win') !== '0'); n++ }
+      if (!mt.userData.nlU) { if (yas) prepareYasEmission(mt); patch(mt, lm, L, kerb, (cls === 'building' || (yas && cls === 'glass')) && P().get('win') !== '0'); n++ }   // Yas : les verrières de l'hôtel W (classe glass) reçoivent aussi les chambres éclairées
     }
   })
   return n
