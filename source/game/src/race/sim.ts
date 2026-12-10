@@ -80,7 +80,9 @@ const CALIB_POW = true
 /** marge « physique » : ce que le pilote physique tient sans sortir de piste (l'autopilote de calibrage, W11, fait le tour de référence à 1,06 × profil μ = 1 ; avec le bonus d'adhérence des IA : × √AI_GRIP, voir tuning.ts) */
 const PHYS_BASE = 1.06 // marge de l'autopilote de calibrage (Spa, Monza) ; RaceSim.physK = base × √AI_GRIP
 /** temps de tour cible des IA : temps réels 2020 → écarts resserrés (AI_SPREAD) et plateau plus rapide (AI_BOOST_T), voir tuning.ts */
-const aiTime = (t: number, pole: number) => (pole + (t - pole) * AI_SPREAD) / AI_BOOST_T
+/** multiplicateur d'écart par circuit : sur certains tracés la même cible de temps se traduit par des écarts plus serrés en course (Barcelone : ≈ 0,6 s entre Mercedes et le dernier contre 2,4 s à Spa) ; calé par tests/_ai_pace.ts */
+const SPREAD_C: Record<string, number> = { esp: Number((globalThis as any).process?.env?.SPREADC_ESP ?? 3) }
+const aiTime = (t: number, pole: number, circuit = '') => (pole + (t - pole) * AI_SPREAD * (SPREAD_C[circuit] ?? 1)) / AI_BOOST_T
 
 export class RaceSim {
   track: TrackSurface; line: RacingLine; L: number; N: number; ds: number
@@ -160,7 +162,7 @@ export class RaceSim {
       wx: 0, wy: 0, wz: 0, hx: 0, hz: -1, nx: 0, ny: 1, nz: 0, steer: 0, spin: 0, q: null, pitPhase: '', sepT: 0, pitLat: 0, inPit: false }
   }
   /** temps de qualif visé (s) : réel Spa 2020 rapporté à la pole 2020 du circuit */
-  targetQ(id: string) { const pole = POLE_2020[this.circuit] ?? 101.252; return aiTime(pole * (SPA_Q[id] ?? 104) / SPA_Q.ham, pole) }
+  targetQ(id: string) { const pole = POLE_2020[this.circuit] ?? 101.252; return aiTime(pole * (SPA_Q[id] ?? 104) / SPA_Q.ham, pole, this.circuit) }
   /** profils de vitesse par équipe : physique 2020 de l'équipe (moteur, ClA, CdA), adhérence calée par dichotomie
    *  pour retrouver le meilleur temps réel de l'équipe (C). DRS : traînée × 0,84 dans les zones. */
   static profCache = new Map<string, Map<string, TeamProf>>()
@@ -178,7 +180,7 @@ export class RaceSim {
       // vitesse de pointe visée (fin de Kemmel, DRS) = celle que la physique du JOUEUR atteint (≈ 328 km/h avec la W11, 326–327 pour les autres voitures)
       const mw = CARS2020.w11, i1 = mw.spaI1 - 1.8 + (cp.spaI1 - mw.spaI1) * 0.05
       const P = { m: W11.massMin + 12, ClA: W11.ClA, CdA: W11.CdA, power: (v: number) => pk * (icePower(Math.min(12000, 9000 + v * 40), 1, 'quali') + W11.mgukPower * 0.9) }
-      const pole = POLE_2020[this.circuit] ?? 101.252, tgt = aiTime(pole * cp.spaQ / CARS2020.w11.spaQ, pole)
+      const pole = POLE_2020[this.circuit] ?? 101.252, tgt = aiTime(pole * cp.spaQ / CARS2020.w11.spaQ, pole, this.circuit)
       // puissance « effective » calée (Spa) sur la vitesse réelle en fin de Kemmel (I1, DRS ouvert, qualif 2020)
       if (this.circuit === 'bel' && CALIB_POW) { const a = Math.floor(1380 / this.ds), b = Math.floor(2230 / this.ds); let lo = 0.5, hi = 1.2
         for (let k = 0; k < 14; k++) { pk = (lo + hi) / 2; const v = speedProfile(this.track, this.line, P, 1, drs); let m = 0; for (let i = a; i < b; i++) m = Math.max(m, v[i]); if (m * 3.6 > i1) hi = pk; else lo = pk }

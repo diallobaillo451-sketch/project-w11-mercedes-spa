@@ -21,6 +21,7 @@ const vmaxT: Record<string, number> = {}
 const t0 = Date.now(), lapGain: number[] = []
 for (let seed = 1; seed <= seeds; seed++) {
   const sim = new RaceSim({ track, line, pit, kind: 'race', laps, player: 'ham', seed, sessionLen: 720, playerAi: true, circuit: cid } as never)
+  if (seed === 1 && process.env.PROF) console.log('profils mu/T :', [...sim.profs].map(([k, v]) => k + ' mu ' + v.mu.toFixed(2) + ' T ' + v.T.toFixed(1)).join(' | '), 'physK', sim.physK.toFixed(3))
   const msgs: string[] = []; sim.onMsg = m => msgs.push(m.text)
   sim.planRace(); sim.ctrl.startFormation()
   let T = 0, prev = new Map<string, number>(), sw = 0
@@ -43,6 +44,9 @@ console.log(C, laps, 'tours ×', seeds, 'courses,', ((Date.now() - t0) / 1000).t
 const tm: Record<string, { s: number; n: number }> = {}
 for (const id of ids) { const t = TEAM_OF[id] ?? '?'; const a = agg[id]; (tm[t] ??= { s: 0, n: 0 }); tm[t].s += a.sum / a.n; tm[t].n++ }
 const tl = Object.entries(tm).map(([k, v]) => [k, v.s / v.n] as [string, number]).sort((a, b) => a[1] - b[1])
+const tb: Record<string, number[]> = {}; for (const id of ids) (tb[TEAM_OF[id] ?? '?'] ??= []).push(agg[id].best)
+const tbl = Object.entries(tb).map(([k, v]) => [k, v.reduce((a, b) => a + b, 0) / v.length] as [string, number]).sort((a, b) => a[1] - b[1])
+console.log('MEILLEUR TOUR PAR ÉCURIE (air libre) :', tbl.map(([k, v]) => k + ' +' + (v - tbl[0][1]).toFixed(2)).join(' | '))
 console.log('RYTHME PAR ÉCURIE (moyenne des 2 pilotes, écart au meilleur) :', tl.map(([k, v]) => k + ' +' + (v - tl[0][1]).toFixed(2)).join(' | '))
 const ref = agg[ids[0]].sum / agg[ids[0]].n
 for (const id of ids) { const a = agg[id]; console.log(id.padEnd(4), 'rythme', (a.sum / a.n).toFixed(2), '+' + (a.sum / a.n - ref).toFixed(2), 'meilleur', a.best.toFixed(2), 'pos moy', (a.pos / seeds).toFixed(1), 'vict', a.wins, 'podiums', a.pod, 'abandons', a.dnf) }
