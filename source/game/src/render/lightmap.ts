@@ -18,6 +18,10 @@ export const LM_TILES: Record<string, string[]> = {
   imola: ['t00', 't01', 't02', 't03', 't04', 't05', 't06', 't07', 't08', 't09', 't10', 't11', 't12', 't13', 't14', 't15', 't16', 't17'],
   albertpark: ['t00', 't01', 't02', 't03', 't04', 't05', 't06', 't07', 't08', 't09', 't10', 't11', 't12', 't13']
 }
+/** anti « effet cuit noir » (retour de Baillo) : planchers de la lumière cuite, jamais de noir — ?lmfloor= (ciel/AO) ?lmshf= (ombre directe) ?lmao= (force de l'AO) pour comparer */
+const LMP = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams()
+const lmn = (k: string, d: number) => LMP.has(k) ? Number(LMP.get(k)) : d
+export const LM_SKY_FLOOR = lmn('lmfloor', 0.55), LM_SHADOW_FLOOR = lmn('lmshf', 0.4), LM_AO_K = lmn('lmao', 0.7)
 /** texel neutre (ciel 1, rebond 0, soleil 1) : tuile garée, lightmap pas encore là */
 export const LM_NEUTRAL = (() => { const t = new THREE.DataTexture(new Uint8Array([255, 0, 255, 255]), 1, 1); t.needsUpdate = true; return t })()
 
@@ -57,8 +61,11 @@ export function applyLightmap(root: THREE.Object3D, U: LMUniforms): { meshes: nu
         sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vLmUv;\nuniform sampler2D uLM;\nuniform vec3 uLMSun, uLMk;\nvec3 lmS;')
           .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
   lmS = dot( vLmUv, vLmUv ) < 1e-12 ? vec3( 1.0, 0.0, 1.0 ) : texture2D( uLM, vLmUv ).rgb;   // sans UV2 (maillage d'une autre tuile) : neutre
+  // texel non couvert (0,0,0 : vide de l'atlas, couture) : repli neutre au lieu de noir
+  if ( lmS.r + lmS.g + lmS.b < 0.006 ) lmS = vec3( 1.0, 0.0, 1.0 );
   {
-    float skyV = mix( 1.0, lmS.r, uLMk.x );
+    // AO adouci + plancher : le ciel cuit ne descend jamais sous ${LM_SKY_FLOOR.toFixed(2)} (pas de noir sous les murs / bâtiments / asphalte)
+    float skyV = mix( 1.0, max( ${LM_SKY_FLOOR.toFixed(3)}, 1.0 - ${LM_AO_K.toFixed(3)} * ( 1.0 - lmS.r ) ), uLMk.x );
     irradiance *= skyV;
     iblIrradiance *= skyV;
     irradiance += uLMSun * ( lmS.g * 0.0625 * PI * uLMk.y );
@@ -72,11 +79,12 @@ export function applyLightmap(root: THREE.Object3D, U: LMUniforms): { meshes: nu
     #endif
     float lmVis = lmNL < 0.12 ? 1.0 : clamp( lmS.b / lmNL, 0.0, 1.0 );
     lmVis = mix( 1.0, lmVis, smoothstep( 0.12, 0.25, lmNL ) );
+    lmVis = mix( ${LM_SHADOW_FLOOR.toFixed(3)}, 1.0, lmVis );   // ombre douce naturelle, plancher (jamais de noir cuit)
     float lmSh = mix( 1.0, lmVis, uLMk.z );
     reflectedLight.directDiffuse *= lmSh; reflectedLight.directSpecular *= lmSh;
   }`)
       }
-      s.customProgramCacheKey = () => (prevKey ? prevKey.call(s) : '') + '|lm'
+      s.customProgramCacheKey = () => (prevKey ? prevKey.call(s) : '') + '|lm2'
       s.needsUpdate = true
       done.set(mt0, s); return s
     }
