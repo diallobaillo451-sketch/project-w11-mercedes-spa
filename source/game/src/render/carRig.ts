@@ -2,6 +2,8 @@
  *  bras du pilote (clip « steer » échantillonné), tête (forces G, regard vers la corde), DAS (volant tiré), volet DRS,
  *  disques incandescents (température de frein), matériaux (vernis carrosserie, carbone anisotrope). */
 import * as THREE from 'three'
+import { RearLights, rearLightOn, W11_REAR, type RearLightPos } from './aiFx.ts'
+const IDENT = new THREE.Matrix4()
 import type { Vehicle } from '../physics/vehicle.ts'
 import { W11, type Compound } from '../physics/params.ts'
 import { glossPaint } from './livery.ts'
@@ -15,6 +17,8 @@ export class CarRig {
   private tyreCompound: Compound | null = null
   /** feu arrière FIA (LED rouge) : allumé sous la pluie, clignote en récupération d'énergie */
   rainLight: THREE.MeshStandardMaterial[] = []; private rlInit = false
+  /** halos des 3 feux arrière (centrale + dérives), enfants de la voiture : suivent exactement sa pose */
+  private rl = new RearLights(1); private rlPos: RearLightPos = { ...W11_REAR }
   hubs: THREE.Object3D[] = []; spins: THREE.Object3D[] = []; base: THREE.Vector3[] = []
   sw: THREE.Object3D | null = null; swQ0 = new THREE.Quaternion(); swP0 = new THREE.Vector3()
   head: THREE.Object3D | null = null
@@ -292,11 +296,23 @@ export class CarRig {
       hp.getWorldQuaternion(this.hq3).invert(); this.head.quaternion.copy(this.hq3.multiply(this.hq2))
     }
     this.applyDamage(car.damage)
-    if (!this.rlInit) { this.rlInit = true; this.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; const mat = m.material as THREE.MeshStandardMaterial
-      if (mat?.name === '2020_light') { const c = mat.clone(); c.emissive = new THREE.Color(1, 0.04, 0.02); c.emissiveIntensity = 0; m.material = c; this.rainLight.push(c) } }) }
-    { const wet = (car.env?.cloud ?? 0) > 0.75 && ((car.env?.rainRate ?? 0) > 0 || (car.env?.wetness ?? 0) > 0.15)
-      const harvest = car.speed > 15 && (car.brakeApplied > 0.02 || car.throttleApplied < 0.02), blink = performance.now() % 250 < 125
-      const on = harvest ? (blink ? 1 : 0) : wet ? 1 : 0
-      for (const mt of this.rainLight) mt.emissiveIntensity = on * 14 }
+    if (!this.rlInit) { this.rlInit = true
+      // positions relevées sur les sommets réellement indexés (pas sur la boîte englobante des attributs, que le découpage
+      // des pièces endommageables partage et que la quantification int16 fausse) → repère de la racine du modèle
+      const P = { ...W11_REAR }; this.root.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(this.root.matrixWorld).invert(), v = new THREE.Vector3()
+      const mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9]; let hit = 0
+      this.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; const mat = m.material as THREE.MeshStandardMaterial
+        if (mat?.name !== '2020_light') return
+        if (!this.rainLight.length) { const c = mat.clone(); c.emissive = new THREE.Color(1, 0.04, 0.02); c.emissiveIntensity = 0; this.rainLight.push(c) }
+        m.material = this.rainLight[0]
+        const pos = m.geometry.getAttribute('position'), ix = m.geometry.index, n = ix ? ix.count : pos.count
+        for (let k = 0; k < n; k++) { v.fromBufferAttribute(pos, ix ? ix.getX(k) : k).applyMatrix4(m.matrixWorld).applyMatrix4(inv); const a = [v.x, v.y, v.z]; for (let j = 0; j < 3; j++) { mn[j] = Math.min(mn[j], a[j]); mx[j] = Math.max(mx[j], a[j]) } hit++ } })
+      if (hit && mx[0] - mn[0] > 0.3) { P.ex = (mx[0] - mn[0]) / 2 - 0.02; P.ey = (mn[1] + mx[1]) / 2; P.ez = mx[2] - 0.015; P.cz = P.ez - 0.03 }
+      this.rlPos = P; this.root.add(this.rl.mesh) }
+    { const wet = (car.env?.rainRate ?? 0) > 0.4 || (car.env?.wetness ?? 0) > 0.15
+      const harvest = car.speed > 15 && (car.brakeApplied > 0.02 || car.throttleApplied < 0.02)
+      const on = rearLightOn(wet ? 1 : 0, harvest, !!(car as unknown as { pitLimiter?: boolean }).pitLimiter, performance.now() / 1000)
+      for (const mt of this.rainLight) mt.emissiveIntensity = on * 40
+      this.rl.set(0, IDENT, this.rlPos, on); this.rl.commit() }
   }
 }

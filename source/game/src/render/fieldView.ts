@@ -12,7 +12,7 @@ import { collectAnchors, type Anchor } from './anchors.ts'
 import { cloneTyreMaterials, setTyreCompoundColor } from './tyreColor.ts'
 import { installTyreWear, newWearUniforms, tyreDims, type TyreWearUniforms } from './tyreWear.ts'
 import { bakeFarGeometry, FarCars } from './farCars.ts'
-import { AiBrakeGlow, AiRearLight } from './aiFx.ts'
+import { AiBrakeGlow, RearLights, rearLightOn, type RearLightPos } from './aiFx.ts'
 import { W11 } from '../physics/params.ts'
 import { SURFACE } from '../physics/params.ts'
 
@@ -24,7 +24,9 @@ interface CarView { r: Racer; obj: THREE.LOD; wheels: WheelRef[]; tyreMaterials:
   /** 1 si la voiture a un LOD0 (modèle HD) : décale les indices de niveaux */
   l0: number
   /** casques (LOD0/LOD1) : le pilote regarde vers la corde et hoche la tête au freinage */
-  helm: THREE.Object3D[] }
+  helm: THREE.Object3D[]
+  /** positions des 3 feux arrière (repère voiture) */
+  rl: RearLightPos }
 const TEAMS = ['mercedes', 'ferrari', 'redbull', 'mclaren', 'renault', 'alphatauri', 'racingpoint', 'alfaromeo', 'haas', 'williams']
 /** au-delà de FAR_M (× zoom) : LOD3 décimé Blender dans le BatchedMesh commun ; au-delà de FAR_MAX : rien (brouillard) */
 const FAR_M = 170, FAR_MAX = 2600
@@ -233,7 +235,7 @@ export class FieldView {
   /** halos des disques de frein IA (un seul appel de rendu) */
   private glow: AiBrakeGlow | null = null
   /** feux arrière FIA des IA (pluie / récupération / limiteur) */
-  private rearL: AiRearLight | null = null
+  private rearL: RearLights | null = null
   private wHelmet: number[] = []
   private playerBlob: THREE.Mesh | null = null
   /** ombres de contact du plateau : une InstancedMesh (1 appel) au lieu d'un plan par voiture */
@@ -346,15 +348,19 @@ export class FieldView {
       let hubY = 0, nw = 0
       for (const w of collectWheels(a)) { const q = w.spin.getWorldPosition(new THREE.Vector3()); wheelXZ.push(q.x, q.z); hubY += q.y; nw++ }
       hubY = nw ? hubY / nw : 0.33
+      // feux arrière : structure anti-crash et dérives d'aileron, relevées sur la boîte englobante du LOD1 (repère voiture)
+      const bb = new THREE.Box3().setFromObject(a), rAx = nw === 4 ? (wheelXZ[5] + wheelXZ[7]) / 2 : 1.8
+      const rz = Math.min(bb.max.z, rAx + 0.95) + 0.01
+      const rl: RearLightPos = { cz: rz, cy: 0.44, ex: Math.min(0.5, (bb.max.x - bb.min.x) * 0.25), ey: Math.min(0.86, bb.max.y - 0.1), ez: rz }
       const helm: THREE.Object3D[] = []; for (const o of h ? [h, a] : [a]) o.traverse(x => { if (x.name === 'helmet') helm.push(x) })
       const tyreMaterials = this.wearTyres(h ? [h, a, b] : [a, b], r)
-      this.root.add(lod); this.views.push({ r, obj: lod, wheels, tyreMaterials, tyreCompound: r.tyre.c, wear: (tyreMaterials as unknown as { _wear: TyreWearUniforms })._wear, pitch: 0, roll: 0, spin: 0, wheelXZ, susp: [0, 0, 0, 0], far: false, hubY, slope: 0, l0: h ? 1 : 0, helm })
+      this.root.add(lod); this.views.push({ r, obj: lod, wheels, tyreMaterials, tyreCompound: r.tyre.c, wear: (tyreMaterials as unknown as { _wear: TyreWearUniforms })._wear, pitch: 0, roll: 0, spin: 0, wheelXZ, susp: [0, 0, 0, 0], far: false, hubY, slope: 0, l0: h ? 1 : 0, helm, rl })
     }
     const geos = new Map<string, THREE.BufferGeometry>(); for (const [t, p] of this.protos) if (p.far) geos.set(t, p.far)
     this.glow?.mesh.removeFromParent(); this.glow?.mesh.geometry.dispose()
     this.glow = new AiBrakeGlow(Math.max(1, this.views.length)); this.root.add(this.glow.mesh)
     this.rearL?.mesh.removeFromParent(); this.rearL?.mesh.geometry.dispose()
-    this.rearL = new AiRearLight(Math.max(1, this.views.length)); this.root.add(this.rearL.mesh)
+    this.rearL = new RearLights(Math.max(1, this.views.length)); this.root.add(this.rearL.mesh)
     const bm = this.far.build(geos, this.views.map(v => ({ i: v.r.i, team: v.r.team })))
     if (bm) this.root.add(bm)
   }
@@ -446,7 +452,7 @@ export class FieldView {
       const gone = !!(r as Racer & { _gone?: boolean })._gone || (goneAt !== undefined && sim.t > goneAt)
       const hide = r.mode === 'garage' || (!!r.out && r.mode === 'dnf' && r.v < 0.5 && gone)
       v.obj.visible = !hide
-      if (hide) { this.far.set(r.i, null); this.blobs?.setMatrixAt(k, ZERO); this.glow?.set(k, null, v.wheelXZ, v.hubY, 0); this.rearL?.set(k, null, 0, 0, dt, 0, false, t); continue }
+      if (hide) { this.far.set(r.i, null); this.blobs?.setMatrixAt(k, ZERO); this.glow?.set(k, null, v.wheelXZ, v.hubY, 0); this.rearL?.set(k, null, v.rl, 0); continue }
       const dist = Math.hypot(r.wx - cp.x, r.wy - cp.y, r.wz - cp.z)
       hT[0] = hT[1] = hT[2] = hT[3] = 1
       const phase = (r as Racer & { pitPhase?: string }).pitPhase ?? ''
@@ -509,7 +515,7 @@ export class FieldView {
       // disques de frein : température simulée pour toutes les voitures, halo affiché jusqu'au LOD2
       if (this.glow) { const T = this.glow.step(k, r.v, dt); this.glow.set(k, dist < d2 ? m4 : null, v.wheelXZ, v.hubY, T) }
       // feu arrière FIA : pluie, récupération d'énergie, limiteur dans la voie des stands
-      if (this.rearL) this.rearL.set(k, dist < d2 && v.wheelXZ.length === 8 ? m4 : null, (v.wheelXZ[5] + v.wheelXZ[7]) / 2 + 0.78, r.v, dt, rain, r.mode === 'pit' || !!(r as Racer & { inPit?: boolean }).inPit, t)
+      if (this.rearL) { const hv = this.rearL.harvest(k, r.v, dt); this.rearL.set(k, dist < d2 ? m4 : null, v.rl, rearLightOn(rain, hv, r.mode === 'pit', t, k * 0.37)) }
       // gerbes d'eau des IA sous la pluie (roues arrière), et terre / gravier quand une roue sort de la piste
       if (dist < d1 * 1.4 && v.wheelXZ.length === 8 && r.v > 8) {
         const wat = env ? env.water[env.idx(r.s, r.d)] : 0
