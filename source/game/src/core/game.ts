@@ -268,6 +268,7 @@ export class Game {
       // averse : le film d'eau monte sur ~30 s (τ ≈ 12 s), pas en 3 s — les équipes ont le temps d'appeler leurs pilotes
       // météo dynamique (phase 16) : le directeur pilote nuages / pluie / températures ; l'eau suit la physique de TrackEnv.
       // ?wxspeed accélère aussi l'évolution de la piste (même séquence, plus vite)
+      if (this.wx && this.weatherTarget) this.wx = null // une cible imposée en cours de séance (événement « averse ») reprend la main
       const WX = this.wx, k = WX ? WX.speed : 1
       if (WX) WX.apply(this.env, this.envAcc, !!this.circuit.night)
       else if (this.weatherTarget) this.env.approach(this.weatherTarget, 0.008)

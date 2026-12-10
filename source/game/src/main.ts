@@ -292,10 +292,11 @@ function fieldTable(race: boolean) {
 /** météo dynamique (phase 16) : réglage « Évolution météo » (dynamique par défaut, fixe possible) ; l'URL a le dernier mot (?wx= ?wxspeed= ?wxseed=) */
 function setupWeather(k: SessionKind | 'demo') {
   const W = wxParams(new URLSearchParams(location.search))
+  // événement de carrière « averse » (weatherTarget posé au départ du week-end) → scénario averse
   const mode = W.mode ?? (k === 'demo' ? 'fixed' : settings.weatherMode ?? 'dynamic')
   const F = game.field, lapRef = Math.max(70, game.track.length / 52)
   const dur = F ? (F.kind === 'race' ? Math.max(1, F.laps) * lapRef : F.sessionLen || 1800) : 1800
-  game.setDynamicWeather(mode === 'dynamic', dur, { scenario: W.scenario ?? (settings.weather !== 'dry' ? 'drying' : null), seed: W.seed, speed: W.speed, dbg: W.dbg, t0: W.t0 })
+  game.setDynamicWeather(mode === 'dynamic', dur, { scenario: W.scenario ?? (game.weatherTarget ? 'shower' : settings.weather !== 'dry' ? 'drying' : null), seed: W.seed, speed: W.speed, dbg: W.dbg, t0: W.t0 })
   if (game.wx) dlog(`météo dynamique : ${game.wx.scenario} (${game.wx.phases.map(p => p.name).join(' → ')}), ${Math.round(dur)} s, ×${game.wx.speed}`)
 }
 function startSession(k: SessionKind | 'demo', keepRun = false) {
