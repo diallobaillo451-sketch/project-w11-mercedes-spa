@@ -58,26 +58,26 @@ function prepareYasEmission(mt: THREE.MeshStandardMaterial) {
   mt.needsUpdate = true
 }
 
-function patch(mt: THREE.MeshStandardMaterial, lm: NightLM, L: NightClassLook, kerb: boolean) {
+function patch(mt: THREE.MeshStandardMaterial, lm: NightLM, L: NightClassLook, kerb: boolean, win = false) {
   const gk = num('nlk', 1), lo = num('nllo', L.lo), hi = num('nlhi', L.hi)
   mt.emissiveIntensity = L.k * gk
   if (L.d && !mt.userData.nld) { mt.userData.nld = true; mt.color.multiplyScalar(num('nld', 1) * L.d) }   // asphalte plus sombre : les lignes blanches et les vibreurs ressortent
   // 11001Mtl_93 = lignes / marquages du modèle (alpha ≤ 0,3 dans la texture : quasi invisibles) → opacité ×3 : traits blancs nets
   if ((mt.userData as { w11_src?: string }).w11_src === '11001Mtl_93') mt.opacity = num('lop', 3.2)
   const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
-  const U = { uNL: { value: lm.tex }, uNLB: { value: lm.box }, uNLG: { value: new THREE.Vector2(lo, hi) }, uKW: { value: num('kw', 0.8) } }
+  const U = { uNL: { value: lm.tex }, uNLB: { value: lm.box }, uNLG: { value: new THREE.Vector2(lo, hi) }, uKW: { value: num('kw', 0.8) }, uWin: { value: num('win', 1) } }
   mt.userData.nlU = U
   mt.onBeforeCompile = (sh, r) => {
     prev.call(mt, sh, r)
     Object.assign(sh.uniforms, U)
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vNLW;${kerb ? '\nattribute float aKS; varying float vKS;' : ''}`)
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vNLW;${win ? ' varying vec3 vNLN;' : ''}${kerb ? '\nattribute float aKS; varying float vKS;' : ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>
       { vec4 nw = vec4(transformed, 1.0);
         #ifdef USE_INSTANCING
           nw = instanceMatrix * nw;
         #endif
-        vNLW = (modelMatrix * nw).xyz; ${kerb ? 'vKS = aKS;' : ''} }`)
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vNLW; uniform sampler2D uNL; uniform vec4 uNLB; uniform vec2 uNLG;${kerb ? '\nvarying float vKS; uniform float uKW;' : ''}`)
+        vNLW = (modelMatrix * nw).xyz; ${kerb ? 'vKS = aKS;' : ''}${win ? ' vNLN = normalize(mat3(modelMatrix) * objectNormal);' : ''} }`)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vNLW; uniform sampler2D uNL; uniform vec4 uNLB; uniform vec2 uNLG;${kerb ? '\nvarying float vKS; uniform float uKW;' : ''}${win ? '\nvarying vec3 vNLN; uniform float uWin;' : ''}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       {
         // carte RVB par zones (tools/night_zones.py) : intensité × couleur de la lumière (piste 5 700 K neutre, ponts/tunnels/ville plus chauds,
@@ -88,9 +88,28 @@ function patch(mt: THREE.MeshStandardMaterial, lm: NightLM, L: NightClassLook, k
         totalEmissiveRadiance = mix(totalEmissiveRadiance, vec3(el * 1.9), kb);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.62, 0.6), kb);` : ''}
         totalEmissiveRadiance *= mix(vec3(uNLG.x), vec3(uNLG.y), nl);
+        ${win ? `{
+          // phase 14 : fenêtres éclairées des façades (bureaux, hôtels, tours) : grille d'étages 3,4 m × baies 2,6 m sur les faces verticales
+          // au-dessus de 6 m, ~55 % allumées au hasard (graine = case), teintes 2 700 K / 4 000 K / 6 000 K, quelques étages entiers éteints ;
+          // loin (case < ~2 px) la grille est remplacée par sa moyenne (pas de scintillement). Désactivable : ?win=0, intensité ?win=1.5
+          float vert = 1.0 - abs(vNLN.y);
+          if (vert > 0.75 && vNLW.y > 6.0) {
+            vec2 hz = normalize(vec2(-vNLN.z, vNLN.x) + 1e-5);
+            vec2 tc = vec2(dot(vNLW.xz, hz), vNLW.y) / vec2(2.6, 3.4);
+            vec2 cl = floor(tc), fr = fract(tc);
+            float h = fract(sin(dot(cl, vec2(12.9898, 78.233))) * 43758.5453), hf = fract(sin(cl.y * 91.7 + floor(cl.x / 9.0) * 17.3) * 3758.5);
+            float lit = step(0.45, h) * step(0.12, hf);
+            float pane = step(0.16, fr.x) * step(fr.x, 0.84) * step(0.22, fr.y) * step(fr.y, 0.82);
+            float h2 = fract(h * 13.7);
+            vec3 wc = h2 < 0.55 ? vec3(1.0, 0.72, 0.42) : h2 < 0.88 ? vec3(1.0, 0.88, 0.7) : vec3(0.78, 0.88, 1.0);
+            float aa = clamp(1.6 - 1.2 * max(fwidth(tc.x), fwidth(tc.y)), 0.0, 1.0);
+            vec3 w = mix(vec3(1.0, 0.8, 0.55) * 0.2, wc * lit * pane * (0.55 + 0.45 * h2), aa);
+            totalEmissiveRadiance += w * uWin * smoothstep(0.75, 0.95, vert) * (0.35 + 0.65 * (1.0 - diffuseColor.g));
+          }
+        }` : ''}
       }`)
   }
-  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + (kerb ? '|nlk3' : '|nl3')
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + (kerb ? '|nlk3' : '|nl3') + (win ? 'w' : '')
   mt.needsUpdate = true
 }
 
@@ -166,7 +185,7 @@ export function applyNightTile(root: THREE.Object3D, lm: NightLM, surf: TrackSur
       if (!L || !mt.isMeshStandardMaterial) continue
       const kerb = cls === 'kerb' && !yas
       if (kerb) { if (!surf) continue; annotateKerbS(m, surf) }
-      if (!mt.userData.nlU) { if (yas) prepareYasEmission(mt); patch(mt, lm, L, kerb); n++ }
+      if (!mt.userData.nlU) { if (yas) prepareYasEmission(mt); patch(mt, lm, L, kerb, cls === 'building' && P().get('win') !== '0'); n++ }
     }
   })
   return n
