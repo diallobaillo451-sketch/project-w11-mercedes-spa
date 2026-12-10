@@ -14,7 +14,13 @@ const MIN_DIFFICULTY = 40
 const MAX_DIFFICULTY = 100
 
 /** Convert the menu's 40–100 difficulty into consistent driving traits. */
+// mémo : appelée plusieurs fois par voiture et par pas physique ; le résultat ne dépend que de la difficulté (objet figé, lecture seule)
+let memoRaw = NaN, memoVal: AIDifficultyTuning | null = null
 export function aiDifficultyTuning(rawDifficulty: number): AIDifficultyTuning {
+  if (rawDifficulty === memoRaw && memoVal) return memoVal
+  memoRaw = rawDifficulty; return (memoVal = Object.freeze(aiDifficultyTuningRaw(rawDifficulty)))
+}
+function aiDifficultyTuningRaw(rawDifficulty: number): AIDifficultyTuning {
   const value = Math.max(MIN_DIFFICULTY, Math.min(MAX_DIFFICULTY,
     Number.isFinite(rawDifficulty) ? rawDifficulty : 85))
   const level = (value - MIN_DIFFICULTY) / (MAX_DIFFICULTY - MIN_DIFFICULTY)
