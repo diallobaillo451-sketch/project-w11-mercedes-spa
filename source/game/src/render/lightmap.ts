@@ -14,7 +14,8 @@ export const LM_TILES: Record<string, string[]> = {
   barcelona: ['t00', 't01', 't02', 't04', 't05', 't06', 't07', 't08', 't09', 't10', 't11'],
   spa: ['t00', 't01', 't02', 't03', 't04', 't05', 't06', 't07', 't08', 't09', 't10', 't11'],
   silverstone: [],
-  hungaroring: ['t00', 't01', 't02', 't03', 't04', 't05', 't06', 't07', 't08', 't09', 't10', 't11', 't12', 't13']
+  hungaroring: ['t00', 't01', 't02', 't03', 't04', 't05', 't06', 't07', 't08', 't09', 't10', 't11', 't12', 't13'],
+  imola: ['t00', 't01', 't02', 't03', 't04', 't05', 't06', 't07', 't08', 't09', 't10', 't11', 't12', 't13', 't14', 't15', 't16', 't17']
 }
 /** texel neutre (ciel 1, rebond 0, soleil 1) : tuile garée, lightmap pas encore là */
 export const LM_NEUTRAL = (() => { const t = new THREE.DataTexture(new Uint8Array([255, 0, 255, 255]), 1, 1); t.needsUpdate = true; return t })()
