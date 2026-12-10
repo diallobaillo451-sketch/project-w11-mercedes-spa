@@ -85,7 +85,7 @@ export function tyreThermal(ty: TyreState, slipPower: number, speed: number, air
   // abrasion super-linéaire en puissance de glissement : (P · (1 + √(P/p0))) — une glissade appuyée, un blocage ou un patinage
   // usent bien plus qu'une conduite propre au même rythme. Surface trop chaude (gomme ramollie) ou trop froide (déchirement),
   // vibreurs (arêtes) et hors-piste (gravier abrasif) l'accélèrent ; le multiplicateur de séance compresse la course (cf. RaceSim.wearScale).
-  const sp = Math.max(0, slipPower), abr = sp * (1 + Math.sqrt(sp / WEAR.p0))
+  const sp = Math.max(0, slipPower), abr = sp * (1 + Math.min(1.2, Math.sqrt(sp / WEAR.p0)))
   const thermal = 1 + 0.6 * Math.max(0, ty.temp - hi) / 15 + (ty.temp < lo - 10 ? WEAR.cold - 1 : 0)
   const surf = (wc.kerb ? WEAR.kerb : 1) * (wc.off ? WEAR.off : 1)
   ty.wear += abr * dt * WEAR.k * T.wearC[c] * (front ? 1.15 : 1) * (1 + ty.blister) * thermal * surf * wc.mul
