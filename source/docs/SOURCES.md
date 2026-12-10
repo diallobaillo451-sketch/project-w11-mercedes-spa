@@ -8,6 +8,8 @@
 | Circuit de Spa-Francorchamps (tracé 2022) | `spa_part1..8.glb` | Dave Love (Sketchfab Tyler_Dave) | CC BY 4.0 | https://sketchfab.com/3d-models/circuit-de-spa-francorchamps-2022-layout-ac681fbf548144498c130c3aa0adeb54 |
 | Circuit de Silverstone (tracé 2024) | `silverstone_circuit_2024_layout.glb` | Dave Love (Sketchfab Tyler_Dave) | CC BY 4.0 | https://sketchfab.com/3d-models/silverstone-circuit-2024-layout-bbaf4b12d5244c76998fd44f771fc0b3 |
 | Circuit de Marina Bay (Singapour, de nuit) | `marina_bay_street_circuit_6.glb` (déposé en 3 morceaux `.glb.001` à `.003` dans `source/marina/`) | Dave Bored SketchFab (Sketchfab Tyler_Dave) | CC BY 4.0 | https://sketchfab.com/3d-models/marina-bay-street-circuit-e665d831c57546609d4c15287a6107b7 |
+| Circuit de Nevers Magny-Cours (Grand Prix, 2019 layout) | `circuit_de_nevers_magny-cours_2019_layout.glb` (64 Mo, non versionné : à placer à côté de `source/magnycours/build_magnycours.py`) | Dave Love (Sketchfab Tyler_Dave) | CC BY 4.0 | https://sketchfab.com/3d-models/circuit-de-nevers-magny-cours-2019-layout-d3328a7386494aeebf503e9781ed56f8 |
+| Circuit Gilles-Villeneuve (Montréal, 2019 layout) | `circuit_gilles_villeneuve_montreal_2019_layout.glb` (89 Mo, non versionné : à placer à côté de `source/montreal/build_montreal.py`) | Dave Love (Sketchfab Tyler_Dave) | CC BY 4.0 | https://sketchfab.com/3d-models/circuit-gilles-villeneuve-montreal-2019-layout-5875d33d5ddb44f4a6c1188ed6776fa8 |
 
 Conséquence : à cause du pilote (NC-SA), le jeu doit rester **gratuit et non commercial**, et les dérivés du pilote (casque/combinaison retexturés) sont distribués sous **CC BY-NC-SA 4.0**.
 

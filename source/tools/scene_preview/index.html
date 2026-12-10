@@ -1,0 +1,61 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#789"><canvas id="c"></canvas>
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+const q = new URLSearchParams(location.search)
+const dir = q.get('dir'), track = q.get('track'), view = q.get('view') || 'top'
+const W = +(q.get('w') || 1280), H = +(q.get('h') || 720)
+const canvas = document.getElementById('c'); canvas.width = W; canvas.height = H
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true })
+renderer.setSize(W, H, false)
+renderer.outputColorSpace = THREE.SRGBColorSpace
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x9bb7d4)
+scene.add(new THREE.HemisphereLight(0xffffff, 0x556655, 1.6))
+const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(300, 500, 200); scene.add(sun)
+const rawGlb = q.get('glb')
+const tiles = rawGlb ? { tiles: [] } : await (await fetch(dir + 'tiles.json')).json()
+const surf = rawGlb ? { cx: [0], cy: [0], cz: [0], N: 1 } : await (await fetch(track + 'surface.json')).json()
+const loader = new GLTFLoader()
+const only = q.get('tiles') ? q.get('tiles').split(',') : null
+let tris = 0, loaded = 0
+for (const t of tiles.tiles) {
+  if (only && !only.includes(t.id)) continue
+  const g = await loader.loadAsync(dir + t.file)
+  g.scene.traverse(o => { if (o.isMesh) { o.frustumCulled = false; const m = o.material; if (m && m.transparent && m.alphaTest === 0) { m.depthWrite = false } } })
+  scene.add(g.scene); tris += t.tris; loaded++
+}
+if (rawGlb) {
+  const g = await loader.loadAsync(rawGlb)
+  g.scene.traverse(o => { if (o.isMesh) { o.frustumCulled = false; const m = o.material; if (m && m.transparent && m.alphaTest === 0) m.depthWrite = false } })
+  scene.add(g.scene); loaded = 1; tris = 0
+}
+const T = (i) => new THREE.Vector3(surf.cx[i], surf.cy[i], surf.cz[i])
+let cam
+if (view === 'top') {
+  const xs = surf.cx, zs = surf.cz
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs)
+  const sx = (x1 - x0) + 160, sz = (z1 - z0) + 160, asp = W / H
+  let hw = Math.max(sx, sz * asp) / 2, hh = hw / asp
+  cam = new THREE.OrthographicCamera(-hw, hw, hh, -hh, 1, 5000)
+  cam.position.set((x0 + x1) / 2, 2000, (z0 + z1) / 2); cam.up.set(0, 0, -1); cam.lookAt((x0 + x1) / 2, 0, (z0 + z1) / 2)
+} else if (view === 'xz') {      // vue de dessus d'un point du modèle (x, z) brut, demi-hauteur r
+  const r = +q.get('r') || 100, asp = W / H, x = +q.get('x'), z = +q.get('z')
+  cam = new THREE.OrthographicCamera(-r * asp, r * asp, r, -r, 1, 5000)
+  cam.position.set(x, 2000, z); cam.up.set(0, 0, -1); cam.lookAt(x, 0, z)
+} else if (view === 'persp') {   // caméra libre : position (x,y,z) et cible (tx,ty,tz) du modèle brut
+  cam = new THREE.PerspectiveCamera(+q.get('fov') || 60, W / H, 0.3, 6000)
+  cam.position.set(+q.get('x'), +q.get('y'), +q.get('z')); cam.lookAt(+q.get('tx'), +q.get('ty'), +q.get('tz'))
+} else if (view === 'ortho') {   // zone autour d'une section s=..., demi-largeur r (m)
+  const s = +q.get('s'), r = +q.get('r') || 200, p = T(s), asp = W / H
+  cam = new THREE.OrthographicCamera(-r * asp, r * asp, r, -r, 1, 5000)
+  cam.position.set(p.x, 2000, p.z); cam.up.set(0, 0, -1); cam.lookAt(p.x, 0, p.z)
+} else {                          // vue pilote : à la section s, hauteur h, regard vers l'avant
+  const s = +q.get('s') || 0, h = +q.get('h2') || 2.2, back = +q.get('back') || 0, look = +q.get('look') || 60
+  const a = T((s - back + surf.N) % surf.N), b = T((s + look) % surf.N)
+  cam = new THREE.PerspectiveCamera(+q.get('fov') || 60, W / H, 0.3, 6000)
+  cam.position.set(a.x, a.y + h, a.z); cam.lookAt(b.x, b.y + (+q.get('lookh') || 1.0), b.z)
+}
+renderer.render(scene, cam)
+window.__done = { loaded, tris, calls: renderer.info.render.calls, textures: renderer.info.memory.textures }
+</script>

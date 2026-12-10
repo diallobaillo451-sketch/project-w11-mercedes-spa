@@ -261,3 +261,10 @@ marshals placeholders) · D stands (assets New Bot `spa_pits` apparus dans w11-s
 
 ## 2026-12-03 — Intégration locale des pneus
 - Bande Pirelli : la couleur du composé remplace maintenant la peinture pigmentée jaune ou bleue d’origine, sans recolorer le caoutchouc. Test `source/game/tests/tyre_colors.test.ts` réussi en local ; cette modification n’est pas publiée.
+
+## 2026-12-06 — Magny-Cours et Montréal jouables (circuits 15 et 16), stands praticables
+- Branche de travail : `work/magnycours-montreal`, à partir de `cue/nurbur-shanghai-20261130` (la source réelle du site gh-pages : `main` a 26 commits de retard — Ferrari 296 GT3, radio, rétroviseurs, Nürburgring, Shanghai…).
+- Nouveau : `source/circuitlib/` (convertisseur GLB → circuit commun), `source/montreal/`, `source/magnycours/` (tables + `build_*.py` + README), `source/game/public/track_montreal/` et `track_magnycours/` (physique, barrières, stands), entrées `montreal` (GP `can`) et `magnycours` (GP `mgc`) dans `core/circuit.ts`, `POLE_2020` (`can` : pole 2019 réelle ; `mgc` : estimation), drapeaux `VITE_MONTREAL` / `VITE_MAGNYCOURS` (+ `VITE_NURBURGRING` / `VITE_SHANGHAI`, déjà publiés mais absents de `.env.production`).
+- Tests ajoutés : `tests/new_circuits.test.ts` (registre ↔ données ↔ stands), `tests/pitlane_circuit.test.ts` (conduite dans la voie des stands, circuit quelconque, limites lues dans le registre).
+- La scène 3D (`assets/montreal/`, `assets/magnycours/`) n'est pas versionnée (35 et 50 Mo) : elle est régénérée par `build_*.py` à partir des GLB d'origine (non versionnés non plus) et se publie avec le site.
+- Non fait / à vérifier en jeu : démarrage complet du jeu dans un navigateur (non faisable ici : rendu logiciel trop lent) ; public de Montréal (aucun matériau de gradin identifiable) ; zones DRS et secteurs estimés sur la ligne centrale.
