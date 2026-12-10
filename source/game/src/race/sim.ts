@@ -84,6 +84,8 @@ export class RaceSim {
   /** les 3–4 IA autour du joueur passent sur Vehicle (activé par le jeu, pas par les tests) */
   hybridOn = false
   near = new Set<number>()
+  /** safety car en physique complète (créée au premier déploiement) */
+  scPhys: import('./safetyCarPhys.ts').SafetyCarPhys | null = null
   cmd = new Map<number, DriveCmd>()
   private hybridBank: HybridBank | null = null
   /** corps rigide d'une IA en physique complète (rendu : débattement réel des roues), null en 1D */

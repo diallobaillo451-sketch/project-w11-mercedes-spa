@@ -13,6 +13,7 @@ import { cloneTyreMaterials, setTyreCompoundColor } from './tyreColor.ts'
 import { installTyreWear, newWearUniforms, tyreDims, type TyreWearUniforms } from './tyreWear.ts'
 import { bakeFarGeometry, FarCars } from './farCars.ts'
 import { AiBrakeGlow } from './aiFx.ts'
+import { W11 } from '../physics/params.ts'
 import { SURFACE } from '../physics/params.ts'
 
 type Mat = THREE.MeshStandardMaterial
@@ -146,6 +147,8 @@ export class FieldView {
   root = new THREE.Group()
   views: CarView[] = []
   sc: THREE.Object3D | null = null
+  private scWheels: WheelRef[] = []
+  private scSpin = 0
   private scLights: THREE.Object3D[] = []
   private scBar: THREE.Mesh[] = []
   scLodUrl = SAFETY_CAR_LOD
@@ -364,6 +367,7 @@ export class FieldView {
         const lm = [0xff8a00, 0xffb000].map(c => new THREE.MeshBasicMaterial({ color: c })), lg = new THREE.BoxGeometry(0.42, 0.07, 0.16)
         for (let k = 0; k < 2; k++) { const m = new THREE.Mesh(lg, lm[k]); m.position.set(k ? 0.24 : -0.24, 1.35, -0.4); sc.add(m); this.scBar.push(m) }
       }
+      this.scWheels = collectWheels(g.scene)
       sc.visible = false; this.root.add(sc); this.sc = sc
     } catch (e) { dlog('safety car : ' + (e as Error).message) }
   }
@@ -420,8 +424,13 @@ export class FieldView {
       const jacked = phase === 'jack' || phase === 'guns' || phase === 'off' || phase === 'on' || phase === 'drop'
       const veh = r.q ? sim.vehicleOf(r) : null
       let wy = r.wy
+      let px = r.wx, pz = r.wz
       if (r.q) {
         qT.set(r.q[0], r.q[1], r.q[2], r.q[3]); m4.makeRotationFromQuaternion(qT)
+        // le corps rigide est positionné à son centre de gravité ; le modèle a son origine au sol (milieu d'empattement) :
+        // on recule le long de l'axe vertical de la caisse, sinon la voiture flotte à ≈ 0,3 m et les roues ne touchent pas la piste
+        const e = m4.elements, cgH = veh?.cg[1] ?? W11.cgHeight
+        px -= e[4] * cgH; wy -= e[5] * cgH; pz -= e[6] * cgH
       } else {
         const prev = (r as Racer & { _pv?: number })._pv
         const ax = prev != null ? (r.v - prev) / Math.max(0.016, dt) : 0
@@ -459,7 +468,7 @@ export class FieldView {
       }
       // IA en physique complète : débattement réel de chaque roue (compression du ressort, bosses, vibreurs)
       if (veh) for (let w = 0; w < 4; w++) v.susp[w] += (Math.max(-0.06, Math.min(0.06, veh.wheels[w]?.c ?? 0)) - v.susp[w]) * Math.min(1, dt * 30)
-      m4.setPosition(r.wx, wy + (jacked ? 0.09 : 0), r.wz)
+      m4.setPosition(px, wy + (jacked ? 0.09 : 0), pz)
       v.obj.matrix.copy(m4); v.obj.matrixWorldNeedsUpdate = true
       // ombre de contact : posée sur le sol (pas soulevée par le cric), invisible à l'arrêt complet dans le garage
       if (this.blobs) { mBlob.copy(m4); mBlob.elements[13] = wy + 0.025; this.blobs.setMatrixAt(k, dist < dMax ? mBlob : ZERO) }
@@ -493,8 +502,13 @@ export class FieldView {
     if (this.sc) {
       const S = sim.ctrl.sc, on = S.active && S.mode !== 'park'; this.sc.visible = on
       if (on) {
-        vy.set(0, 1, 0); vz.set(-S.hx, 0, -S.hz).normalize(); vx.crossVectors(vy, vz)
-        m4.makeBasis(vx, vy, vz).setPosition(S.wx, S.wy, S.wz); this.sc.matrix.copy(m4); this.sc.matrixWorldNeedsUpdate = true
+        // physique complète (control.ts → SafetyCarPhys) : quaternion du corps rigide, sinon repli sur la normale du sol
+        if (S.q) { qT.set(S.q[0], S.q[1], S.q[2], S.q[3]); m4.makeRotationFromQuaternion(qT); const e = m4.elements, h = W11.cgHeight; m4.setPosition(S.wx - e[4] * h, S.wy - e[5] * h, S.wz - e[6] * h) }
+        else { smpG.i = -1; sim.track.sample(S.wx, S.wz, sim.idxOf(S.s), smpG); vy.set(smpG.nx, smpG.ny, smpG.nz); vz.set(-S.hx, 0, -S.hz); vz.addScaledVector(vy, -vz.dot(vy)).normalize(); vx.crossVectors(vy, vz)
+          m4.makeBasis(vx, vy, vz).setPosition(S.wx, smpG.h, S.wz) }
+        this.sc.matrix.copy(m4); this.sc.matrixWorldNeedsUpdate = true
+        const spin = S.q ? S.spin : (this.scSpin -= S.v / 0.34 * dt)
+        for (const w of this.scWheels) { w.spin.rotation.x = w.spin0 + spin; if (w.steer) w.steer.rotation.y = w.steer0 + (S.q ? S.steer : 0); if (w.hub) w.hub.position.y = w.hubY0 + (S.q ? S.susp[w.k] : 0) }
         const ph = Math.floor(t * 4) % 2
         if (this.scBar.length) { this.scBar[0].visible = S.lights && ph === 0; this.scBar[1].visible = S.lights && ph === 1 }
         for (let i = 0; i < this.scLights.length; i++) this.scLights[i].visible = !!S.lights && (i % 2 === ph)
