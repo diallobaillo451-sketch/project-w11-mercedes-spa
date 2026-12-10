@@ -78,6 +78,9 @@ ZONES = {
     ],
 }
 FADE = 30.0     # m : fondu entre zones
+PIT_W = 14.0    # m : voie rapide + voie de travail + avant des garages
+GRID = {'yas': (5050, 60), 'marina': (4800, 40)}   # m : ligne droite de la grille (ligne de départ comprise)
+GRID_GAIN = 1.18
 
 
 def main():
@@ -131,6 +134,26 @@ def main():
     tint = ct[st] * (1 - spill[..., None]) + cs[st] * spill[..., None]
     gain = g[st] * (1 - spill) + (g[st] * gs[st] / 0.5) * spill * 0.5
     lm = np.clip(corridor * rhythm * gain * 0.82, 0, 1)[..., None] * tint
+    # stands (phase 14) : la voie des stands, les murets et l'avant des garages sont derrière le premier mur → l'ancien couloir les laissait
+    # sombres. Réglettes LED blanches 5 700 K sous l'auvent des garages + projecteurs de la voie : plancher fort sur ±PIT_W m autour du chemin
+    # (pitlane.json), dégradé jusqu'à 30 m (façade des garages, paddock). Grille de départ : +GRID_GAIN entre GRID[0] et GRID[1].
+    try:
+        P = json.loads((tdir / 'pitlane.json').read_text())
+        plab = np.zeros((H, W), bool)
+        px, pz = np.array(P['x'], np.float32), np.array(P['z'], np.float32)
+        for i in range(len(px) - 1):
+            for t in np.linspace(0, 1, 6, endpoint=False):
+                u, v = int((px[i] + (px[i + 1] - px[i]) * t - x0) / res), int((pz[i] + (pz[i + 1] - pz[i]) * t - z0) / res)
+                if 0 <= u < W and 0 <= v < H: plab[v, u] = True
+        pd = ndimage.distance_transform_edt(~plab) * res
+        pit = np.where(pd < PIT_W, 1.0, np.where(pd < 30.0, 1.0 - 0.75 * (pd - PIT_W) / (30.0 - PIT_W), 0.25 * np.exp(-(pd - 30.0) / 15.0)))
+        lm = np.maximum(lm, (pit * 0.86)[..., None] * cct(5700)[None, None, :])
+    except FileNotFoundError:
+        pass
+    if circuit in GRID:
+        g0, g1 = GRID[circuit]; ss = st * ds
+        ing = ((ss >= g0) | (ss <= g1)) if g0 > g1 else ((ss >= g0) & (ss <= g1))
+        lm = lm * np.where(ing & (dist < 30.0), GRID_GAIN, 1.0)[..., None]
     lm = ndimage.gaussian_filter(lm, sigma=(2.0 / res * 1.5, 2.0 / res * 1.5, 0))     # ~3 m : transitions douces (cellules de Voronoï, virages serrés)
     img = Image.fromarray(np.rint(np.clip(lm, 0, 1) * 255).astype(np.uint8), 'RGB')
     img.save(tdir / 'lightmap.png', optimize=True)
