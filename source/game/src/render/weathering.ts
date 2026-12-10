@@ -10,13 +10,20 @@ const BUILD: [RegExp, number][] = [
 ]
 export function weatherKind(name: string): number { const n = name.replace(/\.\d+$/, ''); for (const [re, f] of BUILD) if (re.test(n)) return f; return 0 }
 
-export function applyWeathering(mt: THREE.MeshStandardMaterial) {
-  const f = weatherKind(mt.name); if (!f || mt.userData.weather) return false
+/** phase 9 · murs et rails : traces de gomme laissées par les roues (bandes horizontales sombres, par plaques) */
+const WSKIP = (() => { try { const v = new URLSearchParams(location.search).get('wskip'); return v ? new RegExp(v) : null } catch { return null } })()
+const BARRIER_RE = /concrete-barrie|barrier|guard_?rail|armco|tecpro|wall_?(con|bar)/i
+
+/** factor : facteur d'albédo propre au circuit (trackFixes.ts BRIGHT_ALBEDO) quand le nom n'est pas dans BUILD */
+export function applyWeathering(mt: THREE.MeshStandardMaterial, factor = 0) {
+  const barrier = BARRIER_RE.test(mt.name)
+  const f = weatherKind(mt.name) || factor || (barrier ? 1 : 0); if (!f || mt.userData.weather) return false
+  if (WSKIP && WSKIP.test(mt.name)) return false   // diagnostic : ?wskip=<regex> exclut des matériaux de la salissure
   mt.userData.weather = true
   const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
   mt.onBeforeCompile = (sh, r) => {
     prev.call(mt, sh, r)
-    sh.uniforms.wF = { value: f }
+    sh.uniforms.wF = { value: f }; sh.uniforms.wB = { value: barrier ? 1 : 0 }
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWW; varying vec3 vWN;')
       .replace('#include <project_vertex>', `#include <project_vertex>
       { vec4 ww = vec4(transformed, 1.0);
@@ -25,7 +32,7 @@ export function applyWeathering(mt: THREE.MeshStandardMaterial) {
         #endif
         vWW = (modelMatrix * ww).xyz; vWN = normalize(mat3(modelMatrix) * objectNormal); }`)
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vWW; varying vec3 vWN; uniform float wF;
+      varying vec3 vWW; varying vec3 vWN; uniform float wF; uniform float wB;
       float wH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float wN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         return mix(mix(wH(i), wH(i + vec2(1, 0)), f.x), mix(wH(i + vec2(0, 1)), wH(i + vec2(1, 1)), f.x), f.y); }`)
@@ -37,9 +44,38 @@ export function applyWeathering(mt: THREE.MeshStandardMaterial) {
         float up = smoothstep(0.6, 0.95, vWN.y);                              // dessus horizontaux : dépôts
         float g = wF * (0.90 + 0.16 * big) * (1.0 - 0.22 * streak * (1.0 - up)) * (1.0 - 0.15 * up * wN(hp * 0.8));
         diffuseColor.rgb *= g * mix(vec3(1.0), vec3(1.0, 0.97, 0.92), 0.6 * big);  // léger jaunissement
+        if (wB > 0.5) {
+          // traces de gomme : plaques de 2–6 m le long du mur, stries horizontales, faces verticales seulement
+          float side = 1.0 - smoothstep(0.25, 0.5, abs(vWN.y));
+          float along = vWW.x * vWN.z - vWW.z * vWN.x;                              // coordonnée le long du mur
+          float wPatch = smoothstep(0.62, 0.8, wN(vec2(along * 0.25, 3.7)));   // « patch » est un mot réservé GLSL ES 3 : le shader ne compilait pas → bâtiments et murs INVISIBLES (9 déc.)
+          float str = smoothstep(0.45, 0.75, wN(vec2(along * 0.6, vWW.y * 9.0)));
+          diffuseColor.rgb *= 1.0 - 0.55 * side * wPatch * str;
+        }
       }`)
   }
   mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|wth'
+  mt.needsUpdate = true
+  return true
+}
+
+/** phase 9 · vitres réfléchissantes : rugosité quasi nulle, reflet du ciel renforcé et opacité de Fresnel (une vitre vue de
+ *  biais devient un miroir, de face elle reste transparente). Matériaux nommés glass / window(s) ou de classe « glass ». ?glass=0 pour comparer. */
+const GLASS_RE = /glass|window/i
+export function applyGlass(mt: THREE.MeshStandardMaterial, cid: string) {
+  const cls = (mt.userData as { w11_class?: string }).w11_class
+  if (cid === 'yas' || mt.userData.glass || !(GLASS_RE.test(mt.name) || cls === 'glass')) return false   // Yas : éclairage traité en fin de projet
+  mt.userData.glass = true
+  mt.roughness = Math.min(mt.roughness, mt.transparent ? 0.03 : 0.12); mt.metalness = 0; mt.envMapIntensity = Math.max(mt.envMapIntensity ?? 1, 1.6)
+  const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
+  mt.onBeforeCompile = (sh, r) => { prev.call(mt, sh, r)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `{
+        float gFr = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 5.0);
+        diffuseColor.a = mix(diffuseColor.a, 1.0, clamp(0.08 + gFr * 0.85, 0.0, 1.0));
+      }
+      #include <opaque_fragment>`)
+  }
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|glass'
   mt.needsUpdate = true
   return true
 }

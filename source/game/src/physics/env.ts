@@ -11,7 +11,7 @@
  *  - Températures air / piste (soleil, nuages, pluie) ; densité de l'air (pression à 400 m, humidité) ; vent + rafales.
  * P = publié, E = estimation.
  */
-export type Weather = 'dry' | 'damp' | 'wet' | 'rain'
+export type Weather = 'dry' | 'damp' | 'wet' | 'rain' | 'deluge'
 export type TyreKind = 'slick' | 'inter' | 'wet'
 export const WEATHER: Record<Weather, { rain: number; water: number; air: number; track: number; cloud: number; label: string }> = {
   //        pluie mm/h   film initial mm   air °C   piste °C   couverture
@@ -19,11 +19,15 @@ export const WEATHER: Record<Weather, { rain: number; water: number; air: number
   damp: { rain: 0, water: 0.25, air: 15, track: 17, cloud: 0.8, label: 'Humide' },
   wet:  { rain: 3, water: 0.5, air: 13, track: 15, cloud: 0.95, label: 'Pluie légère' },
   rain: { rain: 9, water: 1.5, air: 12, track: 14, cloud: 1, label: 'Forte pluie' },
+  // déluge (E) : orage tropical / Spa 2021, 25 mm/h ; rivières aux points bas, aquaplaning même en pneus pluie au-delà de ~280 km/h
+  deluge: { rain: 25, water: 3.0, air: 11, track: 12, cloud: 1, label: 'Déluge' },
 }
 /** capacité d'évacuation d'eau par pneu à 300 km/h (L/s) : P pour pluie/inter (Pirelli 2017→2020), E pour le slick (pas de rainures) */
 export const EVAC: Record<TyreKind, number> = { slick: 4, inter: 30, wet: 85 }
 const NB = 26, D0 = -9.75, DD = 0.75 // cases latérales de 0,75 m de −9,75 à +9,75 m
 const SS = 8                           // cases longitudinales de 8 m
+/** dimensions de la grille de piste (s, d), lues par le rendu (src/render/asphalt.ts) pour afficher gomme, eau et gravillons au bon endroit */
+export const TRACK_GRID = { NB, D0, DD, SS } as const
 const DRAIN = 0.0017                    // s⁻¹ : drainage du film par le dévers (E : équilibre ≈ 0,5 mm sous 3 mm/h, ≈ 1,5 mm sous 9 mm/h)
 const TRAFFIC = 19                      // autres voitures (trafic virtuel du plateau)
 
@@ -72,7 +76,14 @@ export class TrackEnv {
     const W = WEATHER[w]; this.weather = w; this.rainRate = W.rain; this.cloud = W.cloud; this.airT = W.air; this.trackT = this.trackTTarget = W.track
     for (let k = 0; k < this.water.length; k++) this.water[k] = W.water * (W.water > 0 ? this.puddle[k] : 0)
     // la pluie lave la gomme et disperse les marbles
-    if (w === 'wet' || w === 'rain') for (let k = 0; k < this.rubber.length; k++) { this.rubber[k] *= 0.6; this.marbles[k] *= 0.3 }
+    if (w === 'wet' || w === 'rain' || w === 'deluge') for (let k = 0; k < this.rubber.length; k++) { this.rubber[k] *= 0.6; this.marbles[k] *= 0.3 }
+    this.wetness = this.lineWater()   // lu tout de suite (choix des gommes au départ), sans attendre la première mise à jour
+  }
+  /** film d'eau moyen sur la trajectoire */
+  lineWater() {
+    let ws = 0, n = 0
+    for (let i = 0; i < this.NS; i++) { const ld = this.lineD(i * SS + SS / 2), j = Math.max(0, Math.min(NB - 1, Math.floor((ld - D0) / DD))); ws += this.water[i * NB + j]; n++ }
+    return n ? ws / n : 0
   }
   /** Repart d'un vent et d'un bruit reproductibles pour une nouvelle démo. */
   resetWind() {
@@ -92,7 +103,7 @@ export class TrackEnv {
       const dest = W.water > 0 ? W.water * this.puddle[i] : 0
       this.water[i] += (dest - this.water[i]) * k
     }
-    if ((target === 'wet' || target === 'rain') && k > 0.2) for (let i = 0; i < this.rubber.length; i++) { this.rubber[i] *= 1 - 0.02 * k; this.marbles[i] *= 1 - 0.04 * k }
+    if ((target === 'wet' || target === 'rain' || target === 'deluge') && k > 0.2) for (let i = 0; i < this.rubber.length; i++) { this.rubber[i] *= 1 - 0.02 * k; this.marbles[i] *= 1 - 0.04 * k }
   }
   /** film d'eau moyen à la trajectoire (pour l'affichage, l'audio, les gerbes) */
   wetness = 0
@@ -108,7 +119,8 @@ export class TrackEnv {
     let mu = (1 + 0.03 * r) * (1 - 0.22 * m) * (1 - 0.3 * Math.min(1, dirt))
     // mouillé : adhérence du composé selon le film d'eau (E, calé sur les écarts de temps au tour pluie/sec ≈ 12–20 %)
     const wf = Math.min(1, w / 0.6)
-    if (kind === 'slick') mu *= 1 - 0.5 * smooth(wf)
+    // slicks : fenêtre de température de piste (≈ 25–48 °C) ; piste froide ou brûlante = un peu moins de grip (phase 16)
+    if (kind === 'slick') mu *= (1 - 0.5 * smooth(wf)) * Math.max(0.94, 1 - 0.0025 * Math.max(0, 25 - this.trackT) - 0.0015 * Math.max(0, this.trackT - 48))
     else if (kind === 'inter') mu *= 0.88 - 0.14 * wf     // inter : −12 % sur le sec (gomme tendre, rainures), −26 % mouillé
     else mu *= 0.8 - 0.12 * wf                            // pluie : −20 % sur le sec, −32 % dans l'eau (E : tours sous pluie ≈ +15–20 %)
     // trajectoire gommée mouillée : plus glissante (la gomme lisse ne draine pas)

@@ -2,7 +2,13 @@
  *  IBL ciel physique (Sky → PMREM), soleil directionnel à ombres douces qui suivent la voiture (texels stabilisés),
  *  sonde de réflexion cube dynamique pour la voiture (src/render/probe.ts), AO précalculée Cycles sur la piste
  *  (src/render/bakedAO.ts), tone mapping ACES, GTAO (occlusion ambiante écran), bloom léger, niveaux de qualité. */
+import { applyLedShow } from './ledshow.ts'
 import * as THREE from 'three'
+import { hookTimeTower } from './timeTower.ts'
+/** éclaircissement des revêtements hors piste (matériaux « road » sans shader d'asphalte), par circuit */
+// (le profil w11-look du RBR assombrit toute la classe « road » ×0,48 pour calibrer la piste : les allées, plus sombres à l'origine, tombaient presque au noir)
+const OFFPAVE: Record<string, number> = { redbull: 1.7 }
+const WALLK: Record<string, [RegExp, number][]> = { redbull: [[/_44$/, 1.35]] }
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { diag, dlog } from '../diag.ts'
@@ -22,18 +28,32 @@ import { CameraRig } from './cameras.ts'
 import { Effects } from './effects.ts'
 import { Grass } from './grass.ts'
 import { Crowd } from './crowd.ts'
-import { applyWeathering } from './weathering.ts'
+import { applyWeathering, applyGlass } from './weathering.ts'
+import { applyCloudShadow, updateClouds } from './cloudShadow.ts'
+import { brightAlbedo, applyDecalOffset, applyLumaCutout, applyCatchFence, wantsCastShadow, fixAccidentalMetal, clipTall, clipWaterInTunnel } from './trackFixes.ts'
 import { SkyDome, loadSky } from './skydome.ts'
-import { NightLamps, loadLamps } from './night.ts'
+import { NightLamps, loadLamps, loadFloods } from './night.ts'
+import { loadNightLM, applyNightTile, type NightLM } from './nightlight.ts'
+import { loadKerbs, buildKerbs } from './kerbs.ts'
 import { loadDetail, applyDetail, type DetailSet } from './detail.ts'
+import { classifyGround, tintGround, GROUND_KEEP, setTexMeans } from './groundRoles.ts'
+import { RearGlow } from './rearGlow.ts'
+import { Mirrors, type MirrorPass } from './mirrors.ts'
+import { loadAsphalt, applyAsphalt, annotateSD, TrackState, asphaltU, setAsphaltFull, type AsphaltSet } from './asphalt.ts'
 import { applyBakedAO, stripBakedAO, BAKED_AO_DEFAULT } from './bakedAO.ts'
 import { ReflectionProbe } from './probe.ts'
-import { TREE_RE, prepTreeGeometry, prepTreeMaterial, treeUniforms } from './trees.ts'
+import { TrackProbes } from './trackProbes.ts'
+import { applyLightmap, lmUniforms, LM_TILES, LM_NEUTRAL, type LMUniforms } from './lightmap.ts'
+/** luminance moyenne d'environnement « plein jour, terrain dégagé » (sondes de piste, linéaire) : au-dessous, l'œil s'ouvre */
+const ADAPT_REF = 0.45
+import * as TreesOrig from './treesOrig.ts'
+import { REMOVED, TREE_RE, prepTreeGeometry, prepTreeMaterial, treeUniforms, loadTreeKit, plantTrees, TREE_MIX, isClassTree, finishTreeBatch, updateTreeBatches, type TreeKit } from './trees.ts'
 import { applyWet, wetU, SkidMarks, RainStreaks, LensDrops, DebrisView } from './weatherfx.ts'
+import { CarSpray, SPRAY_PLAYER } from './carSpray.ts'
 import { W11 } from '../physics/params.ts'
 import type { Game, Pose } from '../core/game.ts'
 import type { TrackSurface } from '../track/surface.ts'
-import { CIRCUIT } from '../core/circuit.ts'
+import { CIRCUIT, type Circuit } from '../core/circuit.ts'
 
 export type Progress = (label: string, frac: number) => void
 /** Téléchargement avec progression (fetch + flux), puis analyse glTF (meshopt). */
@@ -64,25 +84,43 @@ const ALBEDO_FIX: Record<string, [number, number]> = {
   'asph_new': [0.95, 0.3], 'groove1': [0.85, 0.35], 'groove2': [0.85, 0.35], 'groove3': [0.85, 0.35], 'groove_custom': [0.85, 0.35],
   'Parking': [0.8, 0.3], 'sand': [0.7, 0.2], 'misc': [0.8, 0.5], 'walls': [0.85, 0.4], 'new_AO': [0.85, 0.5],
 }
-const TRACK_DIR = CIRCUIT.sceneDir
+/** matériaux propres au Nürburgring : albédo calibré sur la correction Spa du shader commun */
+const NURBURGRING_ALBEDO_FIX: Record<string, [number, number]> = {
+  asph: [0.43, 0.3], asph_mid: [0.56, 0.3], asph_old: [0.58, 0.3], asph_ext_new: [0.3, 0.3],   // phase 10 : un peu plus sombre (asphalte GP réel ≈ 0,08–0,12 linéaire)
+}
+let rendererSerial = 0
+const CANCELLED_CACHES = new Set<string>()
 /** tuiles chargées avant le départ : décor global + celles dont la sphère englobante passe à moins de NEAR_M m de la voiture (au moins 3) ; E */
 const NEAR_M = 150
 export interface TileInfo { id: string; file: string; nodes: number; tris: number; cx: number; cz: number; r: number; geoBytes: number; tex: string[] }
 export interface TileManifest { version: number; tiles: TileInfo[]; texSizes: Record<string, number> }
 /** matériaux partagés entre tuiles (extras.mid) → chaque texture n'est décodée et envoyée au GPU qu'une fois */
-const SHARED_MATS = new Map<number, Promise<THREE.Material>>()
+const SHARED_MATS = new Map<string, Promise<THREE.Material>>()
 const SHARED_TEX = new Map<string, Promise<THREE.Texture>>()
+function clearSharedAssets(namespace: string) {
+  CANCELLED_CACHES.add(namespace)
+  for (const [k, p] of SHARED_MATS) if (k.startsWith(namespace + '|')) { SHARED_MATS.delete(k); void p.then(m => m.dispose()).catch(() => {}) }
+  for (const [k, p] of SHARED_TEX) if (k.startsWith(namespace + '|')) { SHARED_TEX.delete(k); void p.then(t => t.dispose()).catch(() => {}) }
+  for (const [k, t] of PH_READY) if (k.startsWith(namespace + '|')) { PH_READY.delete(k); t.dispose() }
+  for (const k of PH_WAIT) if (k.startsWith(namespace + '|')) PH_WAIT.delete(k)
+}
 /** KTX2 UASTC (tools/make_ktx2.py) : transcodé en ASTC (iPhone) / BC7 / ETC2 → ~4× moins de mémoire GPU que le WebP
  *  décodé en RGBA, et pas de copie décodée côté CPU. Repli automatique sur le WebP si le transcodage échoue. */
 let KTX: KTX2Loader | null = null, KTX_LIST: Record<string, [number, number]> = {}
 const GL_FILTER: Record<number, THREE.TextureFilter> = { 9728: THREE.NearestFilter, 9729: THREE.LinearFilter, 9984: THREE.NearestMipmapNearestFilter, 9985: THREE.LinearMipmapNearestFilter, 9986: THREE.NearestMipmapLinearFilter, 9987: THREE.LinearMipmapLinearFilter }
 const GL_WRAP: Record<number, THREE.Wrapping> = { 33071: THREE.ClampToEdgeWrapping, 33648: THREE.MirroredRepeatWrapping, 10497: THREE.RepeatWrapping }
 function texBytes(t: THREE.Texture) {
+  if (t.userData.gpuBytes) return t.userData.gpuBytes as number
   const c = t as THREE.CompressedTexture
   if (c.isCompressedTexture) return c.mipmaps.reduce((a, m) => a + ((m as { data: ArrayBufferView }).data?.byteLength ?? 0), 0)
   const im = t.image as { width?: number; height?: number } | undefined
   return im?.width && im.height ? im.width * im.height * 4 * 1.33 : 0
 }
+/** iPhone : une fois la texture envoyée au GPU, la copie CPU (mips ASTC ou image décodée) ne sert plus → libérée
+ *  (Renderer.freeUploaded). Safari compte les deux dans la limite de l'onglet (~1,5 Go) : ~200 Mo en double à Yas.
+ *  La perte du contexte WebGL recharge la page : aucun renvoi n'est nécessaire. ?keepcpu=1 pour comparer. */
+const KEEP_CPU = (() => { try { return new URLSearchParams(location.search).get('keepcpu') === '1' } catch { return false } })()
+export const cpuFreed = { bytes: 0, n: 0 }
 async function loadKtx(url: string, sampler: { magFilter?: number; minFilter?: number; wrapS?: number; wrapT?: number }): Promise<THREE.Texture> {
   const t = await KTX!.loadAsync(url)
   t.flipY = false
@@ -100,11 +138,19 @@ let lazyGo: () => void = () => {}
 let LAZY_CHAIN: Promise<unknown> = new Promise<void>(r => { lazyGo = r })
 const PH_READY = new Map<string, THREE.Texture>(), PH_WAIT = new Set<string>()
 let onLazyReady: ((key: string) => void) | null = null
+function delay(ms: number, signal?: AbortSignal) {
+  return new Promise<void>(resolve => {
+    if (signal?.aborted) { resolve(); return }
+    const done = () => { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve() }
+    const timer = setTimeout(done, ms)
+    signal?.addEventListener('abort', done, { once: true })
+  })
+}
 function placeholder(key: string) {
   const t = new THREE.DataTexture(new Uint8Array(64).fill(150), 4, 4); t.flipY = false; t.needsUpdate = true
   t.userData.ph = key; return t
 }
-function tileLoader(): GLTFLoader {
+function tileLoader(sceneDir: string, namespace: string): GLTFLoader {
   const l = new GLTFLoader(); l.setMeshoptDecoder(MeshoptDecoder)
   l.register(parser => {
     // textures partagées entre tuiles, clé = fichier + échantillonneur (sinon une copie GPU par tuile)
@@ -112,23 +158,24 @@ function tileLoader(): GLTFLoader {
     parser.loadTextureImage = (ti: number, si: number, ld: THREE.Loader) => {
       const sd = parser.json.images[si], td = parser.json.textures[ti]
       if (typeof sd.uri !== 'string') return orig(ti, si, ld)
-      const key = sd.uri + '|' + JSON.stringify(parser.json.samplers?.[td.sampler] ?? {})
+      const key = namespace + '|' + sd.uri + '|' + JSON.stringify(parser.json.samplers?.[td.sampler] ?? {})
       let p = SHARED_TEX.get(key)
       if (!p) {
         const m = /tex\/([0-9a-f]+)\.webp$/.exec(sd.uri)
         if (m && KTX && KTX_LIST[m[1]] && LAZY) {
-          const url = TRACK_DIR + 'tex/' + m[1] + '.ktx2', smp = parser.json.samplers?.[td.sampler] ?? {}
+          const url = sceneDir + 'tex/' + m[1] + '.ktx2', smp = parser.json.samplers?.[td.sampler] ?? {}
           PH_WAIT.add(key)
           const job = LAZY_CHAIN.then(() => loadKtx(url, smp)); LAZY_CHAIN = job.catch(() => {})
           void job.catch(e => { dlog('KTX2 → repli WebP ' + m[1] + ' : ' + (e as Error).message); return orig(ti, si, ld) })
-            .then(t => { diag.texBytes += texBytes(t); PH_READY.set(key, t); PH_WAIT.delete(key); SHARED_TEX.set(key, Promise.resolve(t)); onLazyReady?.(key) })
+            .then(t => { PH_WAIT.delete(key); if (CANCELLED_CACHES.has(namespace)) { t.dispose(); return }
+              t.userData.texHash = m[1]; diag.texBytes += texBytes(t); PH_READY.set(key, t); SHARED_TEX.set(key, Promise.resolve(t)); onLazyReady?.(key) })
             .catch(e => { PH_WAIT.delete(key); dlog('texture ' + m[1] + ' : ' + (e as Error).message) })
           p = Promise.resolve(placeholder(key) as THREE.Texture)
           SHARED_TEX.set(key, p)
           return p
         }
-        p = (m && KTX && KTX_LIST[m[1]]) ? loadKtx(TRACK_DIR + 'tex/' + m[1] + '.ktx2', parser.json.samplers?.[td.sampler] ?? {}).catch(e => { dlog('KTX2 → repli WebP ' + m[1] + ' : ' + (e as Error).message); return orig(ti, si, ld) }) : orig(ti, si, ld)
-        p = p.then(t => { diag.texBytes += texBytes(t); return t })
+        p = (m && KTX && KTX_LIST[m[1]]) ? loadKtx(sceneDir + 'tex/' + m[1] + '.ktx2', parser.json.samplers?.[td.sampler] ?? {}).catch(e => { dlog('KTX2 → repli WebP ' + m[1] + ' : ' + (e as Error).message); return orig(ti, si, ld) }) : orig(ti, si, ld)
+        p = p.then(t => { if (CANCELLED_CACHES.has(namespace)) { t.dispose(); return t } if (m) t.userData.texHash = m[1]; diag.texBytes += texBytes(t); return t })
         SHARED_TEX.set(key, p)
       }
       return p
@@ -136,7 +183,8 @@ function tileLoader(): GLTFLoader {
     return { name: 'w11_shared_materials', loadMaterial(i: number) {
     const mid = (parser.json.materials?.[i]?.extras as { mid?: number } | undefined)?.mid
     if (mid == null) return null
-    let p = SHARED_MATS.get(mid); if (!p) { p = parser.loadMaterial(i); SHARED_MATS.set(mid, p) }
+    const key = namespace + '|mat:' + mid
+    let p = SHARED_MATS.get(key); if (!p) { p = parser.loadMaterial(i); SHARED_MATS.set(key, p) }
     return p
   },
   // alias d'exécution : le fichier garde ses noms de matériaux d'origine (la physique en dépend, on ne les renomme jamais) ;
@@ -144,7 +192,10 @@ function tileLoader(): GLTFLoader {
   afterRoot(g: { scene: THREE.Object3D }) {
     g.scene.traverse(o => {
       const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined
-      for (const mt of Array.isArray(m) ? m : m ? [m] : []) { const a = (mt.userData as { w11_alias?: string } | undefined)?.w11_alias; if (a) mt.name = a }
+      for (const mt of Array.isArray(m) ? m : m ? [m] : []) {
+        const a = (mt.userData as { w11_alias?: string } | undefined)?.w11_alias; if (a) mt.name = a
+        if ((mt.userData as { w11_led?: boolean } | undefined)?.w11_led) applyLedShow(mt as THREE.MeshStandardMaterial)
+      }
     })
   } } as never })
   return l
@@ -166,20 +217,39 @@ function tileLoader(): GLTFLoader {
 /** netteté adaptative AMD CAS (0 = aucune, 0,125…0,2 = douce) ; ?cas=0 pour comparer */
 const CAS = (() => { const v = new URLSearchParams(location.search).get('cas'); return v !== null ? Number(v) : 0.16 })()
 const DBG_OVR = new URLSearchParams(location.search).get('ovr')
-const P0trees = () => new URLSearchParams(location.search).get('trees') !== '0'
+// arbres D'ORIGINE par défaut (demande de Baillo : « remets les arbres comme avant ») : cartes du GLB à leur place, avec le shader
+// d'arbres de la version publiée d'origine (treesOrig.ts = trees.ts de fbaad5e, déploiement 6d7936d), sans retrait ni arbres 3D.
+// Les retouches restent testables : ?trees=new (nouveau shader), ?trees3d=1 (arbres 3D Blender, avec trees=new), ?tclear=1 (retrait) ; ?trees=0 : aucun shader
+const P0trees = () => new URLSearchParams(location.search).get('trees') === 'new'
+const ORIGtrees = () => { const v = new URLSearchParams(location.search).get('trees'); return v !== '0' && v !== 'new' }
+const tmpGlow = new THREE.Vector3(), tmpGlow2 = new THREE.Vector3()
 export class Renderer {
   canvas: HTMLCanvasElement; r: THREE.WebGLRenderer; scene = new THREE.Scene()
+  readonly circuit: Circuit
+  private cacheNamespace: string
+  private disposed = false
+  private streamToken = 0
+  private streamTask: Promise<void> | null = null
+  private streamAbort = new AbortController()
+  private prefetchTask: Promise<void> | null = null
+  private prefetchAbort = new AbortController()
+  private contextLostHandler: ((e: Event) => void) | null = null
   q: QualityPreset; sun = new THREE.DirectionalLight(0xfff1e0, 3.1); hemi = new THREE.HemisphereLight(0xbfd6ff, 0x4a4632, 0.25)
   sunDir = new THREE.Vector3()
   composer: EffectComposer | null = null; gtao: GTAOPass | null = null; bloom: UnrealBloomPass | null = null
-  car = new THREE.Group(); rig: CarRig | null = null; cams!: CameraRig; fx!: Effects
+  car = new THREE.Group(); rig: CarRig | null = null; cams!: CameraRig; fx!: Effects; carSpray: CarSpray | null = null
+  mirrors!: Mirrors; private mirrorPass: MirrorPass | null = null; private fxH = 600; private mHide: THREE.Object3D[] = []
   track: THREE.Group | null = null
   /** tuile ajoutée : le jeu y cherche les ancres de la voie des stands */
   onTile: ((root: THREE.Object3D) => void) | null = null
   tiles: { man: TileManifest; loaded: Set<string>; total: number; bytes: number } | null = null
   fxLevel = 0
   tilesAtStart = 0
+  /** point de streaming imposé (replay) ; null = voiture du joueur */
+  streamFocus: THREE.Vector3 | null = null
   private an = 1; private streaming = false
+  /** cran d'économie MÉMOIRE après un plantage (0-3) : fenêtre de tuiles plus courte, ombre ≤ 1024 ; jamais la résolution ni les textures */
+  memTier = 0
   scale = 1
   mobile = false
   private ctex = new Set<THREE.CompressedTexture>()
@@ -187,15 +257,24 @@ export class Renderer {
   lastTile = '—'
   private parked = new Map<string, THREE.Object3D>()
   probe: ReflectionProbe | null = null
+  tprobes: TrackProbes | null = null
+  patchProbes(root: THREE.Object3D) { const tp = this.tprobes; if (!tp) return; root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
+    for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) if (mt.isMeshStandardMaterial) tp.patch(mt) }) }
   bakedAO: { meshes: number; materials: number } | null = null
   look: { tm: string; exp: number; sun: number; env: number; hemi: number; sat: number; con: number }
   camFollow: THREE.Object3D | null = null
+  /** replay : réécrit la pose du joueur après syncCar (la physique est figée) */
+  poseHook: ((car: THREE.Object3D) => void) | null = null
+  /** replay : réécrit rotation / braquage des roues du joueur (la physique est figée) */
+  wheelHook: ((w: { c: number; angle: number; steer: number }[], dt: number) => void) | null = null
   private pose: Pose = { pos: [0, 0, 0], q: [0, 0, 0, 1] }
   private cgOff = new THREE.Vector3(); private v3 = new THREE.Vector3()
   private ckPrev = false
   private wheelsBuf: { c: number; angle: number; steer: number }[] = []
-  constructor(canvas: HTMLCanvasElement, quality: QualityName, opt: { safe?: boolean; mobile?: boolean; ktx?: boolean; onLost?: () => void } = {}) {
+  constructor(canvas: HTMLCanvasElement, quality: QualityName, opt: { safe?: boolean; mobile?: boolean; ktx?: boolean; onLost?: () => void; memTier?: number } = {}, circuit: Circuit = CIRCUIT) {
     this.canvas = canvas
+    this.circuit = circuit
+    this.cacheNamespace = `${circuit.id}:${++rendererSerial}`
     // mode sans échec : préréglage le plus léger. Mobile : densité de pixels plafonnée à 1,5 (écran 3× → 2,25× moins de pixels)
     this.q = opt.safe ? { ...QUALITY.low, dprMax: 1 } : { ...QUALITY[quality] }
     // mobile : le GTAO écran (coûteux en pixels) n'est gardé qu'en 2K/30 i/s ; l'AO Cycles précalculée reste partout
@@ -204,24 +283,58 @@ export class Renderer {
     const post = this.q.bloom || this.q.gtao
     this.r = new THREE.WebGLRenderer({ canvas, antialias: this.q.msaa && !post, depth: !post, powerPreference: 'high-performance', alpha: false, stencil: false })
     this.mobile = !!opt.mobile
+    this.memTier = Math.max(0, Math.min(3, opt.memTier ?? 0))
     LAZY = false // plus de textures grises provisoires : une tuile n'entre dans la scène qu'avec ses vraies textures
     onLazyReady = () => { if (this.track) this.swapPlaceholders(this.track) }
-    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); dlog('contexte WebGL perdu'); opt.onLost?.() })
+    this.contextLostHandler = e => { e.preventDefault(); dlog('contexte WebGL perdu'); opt.onLost?.() }
+    canvas.addEventListener('webglcontextlost', this.contextLostHandler)
     if (opt.ktx) {
-      try { KTX = new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(opt.mobile ? 3 : 4); KTX.detectSupport(this.r) } catch (e) { KTX = null; dlog('KTX2 indisponible : ' + (e as Error).message) }
+      try { KTX = new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(opt.mobile ? 1 : 4); KTX.detectSupport(this.r) } catch (e) { KTX = null; dlog('KTX2 indisponible : ' + (e as Error).message) }
     }
     this.r.outputColorSpace = THREE.SRGBColorSpace
     this.r.info.autoReset = false // compteurs sur l'image complète (toutes les passes), remis à zéro dans frame()
     // réglages d'éclairage surchargeables par l'URL (?tm=aces|agx&exp=&sun=&env=&hemi=) pour les comparaisons
     const P = new URLSearchParams(location.search), num = (k: string, d: number) => P.has(k) ? Number(P.get(k)) : d
-    const NT = CIRCUIT.night // nuit (Marina Bay) : lune, exposition et hémisphère de nuit par défaut (toujours surchargeables par l'URL)
-    this.look = { tm: P.get('tm') ?? 'aces', exp: num('exp', NT?.exp ?? 0.85), sun: num('sun', NT?.moon ?? 3.3), env: num('env', 0.3), hemi: num('hemi', NT?.hemi ?? 0.1), sat: num('sat', 1.0), con: num('con', 1.06) } // E : réglage visuel (comparatifs out/look/cmp_light.png)
-    this.r.toneMapping = this.look.tm === 'agx' ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping
+    const NT = this.circuit.night // nuit (Marina Bay) : lune, exposition et hémisphère de nuit par défaut (toujours surchargeables par l'URL)
+    this.look = { tm: P.get('tm') ?? 'gt7', exp: num('exp', NT?.exp ?? 0.85), sun: num('sun', NT?.moon ?? 3.3), env: num('env', 0.3), hemi: num('hemi', NT?.hemi ?? 0.1), sat: num('sat', NT?.sat ?? 1.0), con: num('con', NT?.con ?? 1.06) } // E : réglage visuel (comparatifs out/look/cmp_light.png)
+    this.r.toneMapping = this.look.tm === 'agx' ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping   // « gt7 » : remplace le corps d'ACES (ci-dessous)
     this.r.toneMappingExposure = this.look.exp
     // rendu direct (iPhone : sans composeur) → même étalonnage que la passe HDR (saturation, contraste) dans le shader, avant ACES
     { const C = THREE.ShaderChunk as unknown as Record<string, string>, f = (v: number) => v.toFixed(4)
       if (!C.tonemapping_fragment.includes('w11grade')) C.tonemapping_fragment = C.tonemapping_fragment.replace('gl_FragColor.rgb = toneMapping( gl_FragColor.rgb );',
         `/*w11grade*/ { vec3 gc = max(gl_FragColor.rgb, 0.0); float gl = dot(gc, vec3(0.2126, 0.7152, 0.0722)); gc = max(mix(vec3(gl), gc, ${f(this.look.sat)}), 0.0); gl_FragColor.rgb = 0.22 * pow(gc / 0.22, vec3(${f(this.look.con)})); }\n\tgl_FragColor.rgb = toneMapping( gl_FragColor.rgb );`) }
+    // photoréalisme 1 · courbe de tons « GT » (Uchimura, Gran Turismo Sport / GT7) à la place d'ACES : section linéaire autour du gris moyen,
+    // pied et épaule doux ; appliquée à la luminance (la teinte est gardée : plus de rouges qui virent à l'orange ni de bleus cyan) puis
+    // mélangée à 40 % avec la version par canal (les très hautes lumières blanchissent naturellement). Gris moyen calé sur ACES (× 1,15).
+    // ?tm=aces pour comparer. Même fonction dans le rendu direct (iPhone) et dans la passe de sortie du composeur. Coût : ~30 instructions/pixel.
+    if (this.look.tm === 'gt7') { const C = THREE.ShaderChunk as unknown as Record<string, string>
+      if (!C.tonemapping_pars_fragment.includes('w11GT')) C.tonemapping_pars_fragment = C.tonemapping_pars_fragment.replace('vec3 ACESFilmicToneMapping( vec3 color ) {', `
+float w11GTc( float x ) {
+  const float P = 1.0, a = 1.0, m = 0.22, l = 0.2, c = 1.33;
+  const float l0 = ( ( P - m ) * l ) / a, S0 = m + l0, S1 = m + a * l0, C2 = ( a * P ) / ( P - S1 ), CP = -C2 / P;
+  float w0 = 1.0 - smoothstep( 0.0, m, x ), w2 = step( m + l0, x ), w1 = 1.0 - w0 - w2;
+  float T = m * pow( max( x, 0.0 ) / m, c ), S = P - ( P - S1 ) * exp( CP * ( x - S0 ) ), L = m + a * ( x - m );
+  return T * w0 + L * w1 + S * w2;
+}
+vec3 w11GT( vec3 color ) {
+  color = max( color * toneMappingExposure * 1.15, 0.0 );
+  vec3 pc = vec3( w11GTc( color.r ), w11GTc( color.g ), w11GTc( color.b ) );
+  float Y = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) ), Yt = w11GTc( Y );
+  vec3 hc = color * ( Yt / max( Y, 1e-5 ) );
+  float over = max( max( hc.r, hc.g ), hc.b );
+  hc = over > 1.0 ? mix( hc / over, pc, 0.5 ) : hc;   // couleur saturée trop lumineuse : on garde la teinte et on blanchit
+  return saturate( mix( hc, pc, 0.4 ) );
+}
+vec3 ACESFilmicToneMapping( vec3 color ) { return w11GT( color ); }
+vec3 w11ACES_orig( vec3 color ) {`) }
+    // photoréalisme 2 · anticrénelage spéculaire (Tokuyoshi & Kaplanyan 2019) : la variation à l'écran de la normale ÉCLAIRÉE (avec la carte
+    // de normales, que three ignore : il ne mesure que la normale géométrique) élargit le lobe spéculaire → fin du scintillement des reflets
+    // sur l'asphalte grenu, les vibreurs, les grillages et la carrosserie au loin. 2 dérivées + 6 opérations par pixel. ?saa=0 pour comparer.
+    if (P.get('saa') !== '0') { const C = THREE.ShaderChunk as unknown as Record<string, string>
+      if (!C.lights_physical_fragment.includes('w11SAA')) C.lights_physical_fragment = C.lights_physical_fragment.replace('material.roughness = min( material.roughness, 1.0 );',
+        `material.roughness = min( material.roughness, 1.0 );
+{ /*w11SAA*/ vec3 snx = dFdx( normal ), sny = dFdy( normal ); float k2 = min( 0.5 * ( dot( snx, snx ) + dot( sny, sny ) ), 0.18 );
+  float a2 = material.roughness * material.roughness; material.roughness = min( sqrt( sqrt( a2 * a2 + k2 ) ), 1.0 ); }`) }
     this.sun.intensity = this.look.sun; this.hemi.intensity = this.look.hemi
     if (NT) this.sun.color.setHex(NT.moonColor) // lumière de lune bleutée
     this.r.shadowMap.enabled = true
@@ -252,6 +365,10 @@ export class Renderer {
   dome: SkyDome | null = null
   /** nuit : halos et lumières des lampadaires (circuits de nuit seulement) */
   night: NightLamps | null = null
+  /** nuit : carte de lumière des projecteurs (chargée avant les premières tuiles), appliquée aux matériaux de chaque tuile (nightlight.ts) */
+  nlmP: Promise<NightLM | null> | null = null
+  /** Marina Bay : rubans de vibreurs générés depuis la géométrie de surface. */
+  kerbs: THREE.Mesh | null = null
   setupSun() {
     this.sun.castShadow = true
     const s = this.sun.shadow; s.mapSize.set(this.q.shadowMap, this.q.shadowMap)
@@ -264,14 +381,20 @@ export class Renderer {
     let skyOk = false
     if (P0.get('sky') !== '0') {
       try {
-        const { tex, meta } = await loadSky(CIRCUIT.skyDir ?? './assets/sky/', false, Math.min(this.r.capabilities.getMaxAnisotropy(), 4), CIRCUIT.skyDir ? null : KTX /* ciel dédié (nuit) : WebP seulement, pas de .ktx2 à essayer */)
-        const NT = CIRCUIT.night
+        const { tex, meta } = await loadSky(this.circuit.skyDir ?? './assets/sky/', false, Math.min(this.r.capabilities.getMaxAnisotropy(), 4), this.circuit.skyDir ? null : KTX /* ciel dédié (nuit) : WebP seulement, pas de .ktx2 à essayer */)
+        const NT = this.circuit.night
         this.dome = new SkyDome(tex, meta, 215, n0('skyI', NT?.skyI ?? 3.2))
         if (NT) this.dome.mat.uniforms.uSunI.value = n0('moonDisk', NT.moonDisk) // disque lunaire (même direction que la lumière directionnelle)
         this.sunDir.copy(this.dome.sunDir)
         this.scene.add(this.dome.mesh)
         this.scene.environment = this.dome.envMap(this.r, 0x2c2e26); this.scene.environmentIntensity = n0('envH', NT?.env ?? 0.65) * this.q.envIntensity
-        this.scene.fog = new THREE.FogExp2(this.dome.fogColor(), n0('fog', NT?.fog ?? 0.00032))
+        // phase 9 · perspective atmosphérique par circuit (jour) : brume chaude et poussiéreuse à Bahreïn, humide à Sepang,
+        // pollution à Shanghai, brume de forêt à Spa et au Nürburgring ; densité × et teinte mêlée à la couleur du ciel
+        const HZ: Record<string, [number, number, number, number, number]> = { bahrain: [1.9, 0.86, 0.74, 0.56, 0.35], sepang: [1.7, 0.80, 0.84, 0.82, 0.3], shanghai: [2.0, 0.74, 0.74, 0.72, 0.35],
+          spa: [1.3, 0.78, 0.82, 0.86, 0.2], nurburgring: [1.3, 0.78, 0.82, 0.86, 0.2], hungaroring: [1.25, 0.86, 0.82, 0.72, 0.2], interlagos: [1.3, 0.8, 0.8, 0.78, 0.2] }
+        const hz = !NT && P0.get('haze') !== '0' ? HZ[this.circuit.id] : undefined
+        const fogC = this.dome.fogColor(); if (hz) fogC.lerp(new THREE.Color(hz[1], hz[2], hz[3]), hz[4])
+        this.scene.fog = new THREE.FogExp2(fogC, n0('fog', (NT?.fog ?? 0.00032) * (hz ? hz[0] : 1)))
         this.setupSun(); skyOk = true; dlog('ciel HDRI actif (soleil ' + meta.sun.elev.toFixed(1) + '°)')
       } catch (e) { dlog('ciel HDRI indisponible : ' + (e as Error).message) }
     }
@@ -282,11 +405,14 @@ export class Renderer {
     // chargés avant le départ, le reste en arrière-plan, du plus proche au plus loin. Textures partagées (une seule copie GPU).
     // voiture : version KTX2 (59 textures en ASTC, ~60 Mo GPU au lieu de ~235 Mo de WebP décodé) dès que KTX2 est actif
     const cu = `./assets/w11_lh2020_${q.car}.glb`, cuK = `./assets/w11_lh2020_${q.car}_ktx2.glb`
-    const man = await (await fetch(TRACK_DIR + 'tiles.json')).json() as TileManifest
+    const sceneDir = this.circuit.sceneDir
+    const man = await (await fetch(sceneDir + 'tiles.json')).json() as TileManifest
     this.tiles = { man, loaded: new Set(), total: man.tiles.length, bytes: 0 }
+    // couleurs moyennes précalculées des textures (tools/tex_means.py) : teinte du sol sans lire les pixels (KTX2 / copie CPU libérée)
+    try { const r = await fetch(sceneDir + 'tex/means.json'); if (r.ok) setTexMeans(await r.json()) } catch { /* absent : lecture directe */ }
     if (KTX) {
       try {
-        KTX_LIST = await (await fetch(TRACK_DIR + 'tex/ktx2.json')).json()
+        KTX_LIST = await (await fetch(sceneDir + 'tex/ktx2.json')).json()
         diag.ktx = true; dlog('KTX2 actif (' + Object.keys(KTX_LIST).length + ' textures)')
       } catch {
         // Manifeste absent = textures de piste en WebP, pas absence de support KTX2.
@@ -306,17 +432,40 @@ export class Renderer {
     if (q.name !== 'low' && new URLSearchParams(location.search).get('det') !== '0') {
       try { this.detail = await loadDetail('./assets/detail/', KTX, an); dlog('détail gravier/herbe actif') } catch (e) { dlog('détail indisponible : ' + (e as Error).message) }
     }
+    // arbres 3D (Blender) : chargés avant les tuiles ; ?trees3d=0 pour garder les cartes d'origine
+    if (q.name !== 'low' && new URLSearchParams(location.search).get('trees3d') === '1' && TREE_MIX[this.circuit.id] !== undefined) {
+      try { this.treeKit = await loadTreeKit('./assets/trees/trees_w11.glb', this.q.msaa, u => loadGLB(u, () => {})); dlog('arbres 3D actifs') } catch (e) { dlog('arbres 3D indisponibles : ' + (e as Error).message) }
+    }
+    // asphalte 2.0 : grain PBR + état de piste de la physique envoyé au GPU ; chargé avant les tuiles pour être appliqué dès la première
+    this.surf = track
+    if (q.name !== 'low') { this.rearGlow = new RearGlow(20); this.scene.add(this.rearGlow.group) }
+    if (q.name !== 'low' && new URLSearchParams(location.search).get('asph') !== '0') {
+      try { this.asph = await loadAsphalt('./assets/asphalt/', KTX, an, q.name); this.trkState = new TrackState(game.env, s2 => game.track.centre(s2)); dlog(`asphalte 2.0 actif (${this.asph.format}, état de piste ${this.trkState.NS}×26)`) } catch (e) { dlog('asphalte 2.0 indisponible : ' + (e as Error).message) }
+    }
+    if (this.circuit.night && this.circuit.optionalAssets.lightmap !== false) this.nlmP = loadNightLM(this.circuit.trackDir)
     this.memLog('avant chargement')
     const [cg] = await Promise.all([(KTX ? loadGLB(cuK, f => { fc = f; upd() }, KTX).catch(e => { dlog('voiture KTX2 → repli WebP : ' + (e as Error).message); return loadGLB(cu, f => { fc = f; upd() }) }) : loadGLB(cu, f => { fc = f; upd() })),
-      ...first.map(t => this.loadTile(t).then(() => { ft += w(t); upd() }))])
+      // tuiles du départ : 2 à la fois sur mobile (pic de mémoire = décodage + envoi GPU simultanés ; c'était une cause des plantages
+      // qui affichent « Qualité réduite »), toutes en parallèle sur ordinateur
+      (async () => { const lim = diag.mobile ? 2 : first.length, queue = first.slice()
+        await Promise.all(Array.from({ length: Math.min(lim, queue.length) }, async () => { for (let t = queue.shift(); t; t = queue.shift()) { await this.loadTile(t); ft += w(t); upd() } })) })()])
     prog('Préparation des matériaux', 1)
     this.memLog('piste + voiture analysées')
     this.tilesAtStart = this.tiles.loaded.size
     this.scene.add(this.track)
+    // Marina Bay : les vibreurs générés ont une géométrie séparée, mais partagent la grille physique surface.bin.
+    if (this.circuit.id === 'marina' && this.surf) {
+      const kd = await loadKerbs(this.circuit.trackDir + 'kerbs.json')
+      if (kd) {
+        this.kerbs = buildKerbs(kd, this.surf)
+        if (this.kerbs) { this.scene.add(this.kerbs); dlog(`vibreurs générés : ${kd.seg.length} segments`) }
+        else dlog('vibreurs ignorés : kerbs.json ne correspond pas à surface.json')
+      }
+    }
     // nuit : halos des lampadaires + quelques lumières réelles réaffectées aux lampadaires voisins (nombre FIXE → pas de recompilation des shaders) ; ?lamps=0 pour comparer
-    if (CIRCUIT.night && P0.get('lamps') !== '0') {
-      const ld = await loadLamps(CIRCUIT.trackDir + 'lamps.json')
-      if (ld) { this.night = new NightLamps(ld, CIRCUIT.night, q.name === 'low' ? 0 : this.mobile ? 3 : 6); this.scene.add(this.night.group); dlog(`lampadaires : ${this.night.n} halos, ${this.night.lights.length} lumières`) }
+    if (this.circuit.night && P0.get('lamps') !== '0') {
+      const [ld, fd] = await Promise.all([loadLamps(this.circuit.trackDir + 'lamps.json'), this.circuit.optionalAssets.floods === false ? Promise.resolve(null) : loadFloods(this.circuit.trackDir + 'floods.json')])
+      if (ld) { this.night = new NightLamps(ld, this.circuit.night, q.name === 'low' ? 1 : this.mobile ? 3 : 6, fd); this.scene.add(this.night.group); dlog(`lampadaires : ${this.night.n} sources (dont ${this.night.nFloods} projecteurs), ${this.night.lights.length} lumières`) }
     }
     this.rig = new CarRig(cg, an); this.w11G = cg; this.w11Rig = this.rig
     this.car.add(this.rig.root)
@@ -327,23 +476,30 @@ export class Renderer {
     const webkit = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Firefox|Edg\//.test(navigator.userAgent)
     const ps = P.has('probe') ? Number(P.get('probe')) : webkit ? 0 : q.probe
     this.probeSize = ps
+    // Safari / iPhone (sonde dynamique coupée) : sondes fixes le long de la piste (trackProbes.ts)
+    const tp = P.get('tprobe')
+    if (this.surf && (tp === '1' || (ps === 0 && tp !== '0'))) { this.tprobes = new TrackProbes(this.surf, 1.05 / Math.max(0.05, this.scene.environmentIntensity || 1)); this.patchProbes(this.rig.root) }
 
     this.cgOff.set(game.car.cg[0], game.car.cg[1], game.car.cg[2])
     this.r.setPixelRatio(this.basePR())
     this.cams = new CameraRig(innerWidth / innerHeight, q.drawDistance, track)
     this.fx = new Effects(q.particles); this.scene.add(this.fx.group)
+    this.carSpray = new CarSpray(q.particles * 6); this.scene.add(this.carSpray.group) // embruns de pluie et feux arrière des IA / joueur
+    this.mirrors = new Mirrors(this.r); this.scene.add(this.mirrors.group)
+    this.mirrorPass = { begin: (h, fov) => { const k = h / (2 * Math.tan(fov * Math.PI / 360)) / 0.9; this.fx.setScale(k); this.carSpray?.setScale(k) }, end: () => { this.fx.setScale(this.fxH); this.carSpray?.setScale(this.fxH) } }
     this.skid = new SkidMarks(); this.rain = new RainStreaks(); this.drops = new LensDrops(); this.debrisV = new DebrisView()
     this.scene.add(this.skid.mesh, this.rain.mesh, this.debrisV.group)
     this.rig.onPartLost = (_w, p) => { for (let i = 0; i < 4; i++) this.fx.spark([p.x, p.y, p.z], game.car.vel, 2) }
     // herbe 3D en bord de piste (pas en qualité basse ; ?grass=0 pour comparer)
-    if (CIRCUIT.optionalAssets.grassmask && q.name !== 'low' && new URLSearchParams(location.search).get('grass') !== '0') {
-      const gm = await fetch(CIRCUIT.trackDir + 'grassmask.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null)
-      if (gm) this.grass = new Grass(track, gm, q.name === 'medium' ? 0.6 : 1.0, q.name === 'medium' ? 8000 : 14000, 34, this.detail?.tex.grass ?? null); if (this.grass) { this.scene.add(this.grass.mesh)
+    if (this.circuit.optionalAssets.grassmask && q.name !== 'low' && new URLSearchParams(location.search).get('grass') !== '0') {
+      const gm = await fetch(this.circuit.trackDir + 'grassmask.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null)
+      // ultra : herbe 3D plus dense (×1,6) et plus loin (42 m) : les brins masquent le sol vu en rasant
+      if (gm) this.grass = new Grass(track, gm, q.name === 'medium' ? 0.6 : q.name === 'ultra' ? 1.6 : 1.0, q.name === 'medium' ? 8000 : q.name === 'ultra' ? 28000 : 14000, q.name === 'ultra' ? 42 : 34, this.detail?.tex.grass ?? null); if (this.grass) { this.scene.add(this.grass.mesh)
       dlog(`herbe 3D : ${this.grass.n} touffes (fenêtre ≤ ${this.grass.cap})`) }
     }
     // public des tribunes (toutes qualités : ≤ 36 triangles par personne près, 4 loin)
-    if (CIRCUIT.optionalAssets.crowd && new URLSearchParams(location.search).get('crowd') !== '0') {
-      const cb = await fetch(CIRCUIT.trackDir + 'crowd.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null)
+    if (this.circuit.optionalAssets.crowd && new URLSearchParams(location.search).get('crowd') !== '0') {
+      const cb = await fetch(this.circuit.trackDir + 'crowd.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null)
       if (cb) { this.crowd = new Crowd(cb); this.scene.add(this.crowd.group); dlog(`public : ${this.crowd.chunks.length} blocs`) }
     }
     // mobile : démarrage SANS composeur (cibles HalfFloat MSAA), sans sonde cube, ombre 1024 → upgrade() après stabilité
@@ -381,7 +537,7 @@ export class Renderer {
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) if ('envMap' in mt) { mt.envMap = t; mt.envMapIntensity = i; mt.needsUpdate = true } })
     pr.onFail = () => { dlog('sonde de reflets invalide ' + JSON.stringify(pr.check) + ' → reflets du ciel'); this.probe = null; setEnv(null, 1) }
     this.probe = pr
-    pr.update(this.r, this.scene, this.car.position, [this.car, this.fx.group], true)
+    pr.update(this.r, this.scene, this.car.position, [this.car, this.fx.group, this.mirrors.group], true)
     if (this.probe) setEnv(pr.texture, ei)
   }
   /** estimation mémoire GPU des objets dans la scène (textures uniques par source, géométries, cibles, ombre). */
@@ -406,37 +562,103 @@ export class Renderer {
   }
   /** charge une tuile, applique corrections d'albédo, AO cuite et ombres, précompile ses shaders puis l'ajoute. */
   async loadTile(t: TileInfo, lod = false) {
-    const g = await tileLoader().loadAsync(TRACK_DIR + (lod ? t.file.replace('.gltf', '_lod.gltf') : t.file))
-    const root = g.scene, q = this.q, an = this.an
+    // photoréalisme 5 · tuile à éclairage précalculé (lightmap Cycles sur UV2) : géométrie dépliée t??_lm.gltf + lm/t??_lm.ktx2
+    const useLM0 = !lod && !this.circuit.night && (LM_TILES[this.circuit.id] ?? []).includes(t.id) && new URLSearchParams(location.search).get('lm') !== '0'
+    if (useLM0) { this.lmU ??= lmUniforms(); this.lmLoad(t.id) }
+    const ld = tileLoader(this.circuit.sceneDir, this.cacheNamespace), base = this.circuit.sceneDir + (lod ? t.file.replace('.gltf', '_lod.gltf') : t.file)
+    let useLM = useLM0
+    const g = useLM ? await ld.loadAsync(this.circuit.sceneDir + t.file.replace('.gltf', '_lm.gltf')).catch(() => { useLM = false; dlog('lightmap ' + t.id + ' absente : tuile d’origine'); return ld.loadAsync(base) }) : await ld.loadAsync(base)
+    const root = g.scene, q = this.q, an = this.an, cid = this.circuit.id
+    if (this.disposed) { disposeTree(root); return }
+    const tsh = new URLSearchParams(location.search).get('tsh') !== '0'
     root.traverse(o => {
       const m = o as THREE.Mesh
       if (!m.isMesh) return
-      m.receiveShadow = !lod; m.castShadow = !lod && q.name === 'ultra'
       m.matrixAutoUpdate = false; m.updateMatrix()
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) {
         const s = mt as THREE.MeshPhysicalMaterial; for (const k of ['map', 'normalMap', 'roughnessMap'] as const) if (s[k]) s[k]!.anisotropy = an
         for (const k of ['map', 'specularIntensityMap', 'specularColorMap', 'emissiveMap'] as const) { const t = s[k] as THREE.CompressedTexture | null; if (t?.isCompressedTexture) this.ctex.add(t) }
         // correction d'albédo PBR : textures d'asphalte trop claires (moy. sRGB 180 ≈ 0,46 linéaire ; asphalte réel ≈ 0,08–0,15)
-        const fix = ALBEDO_FIX[s.name.replace(/\.\d+$/, '')]
+        const matName = s.name.replace(/\.\d+$/, '')
+        const fix = this.circuit.id === 'nurburgring' ? (NURBURGRING_ALBEDO_FIX[matName] ?? ALBEDO_FIX[matName]) : ALBEDO_FIX[matName]
         if (fix && !s.userData.fixed) { s.userData.fixed = true; s.color.multiplyScalar(fix[0]); if ('specularIntensity' in s) s.specularIntensity = Math.min(s.specularIntensity ?? 1, fix[1]) }
+        // vibreurs / lignes / gomme : priorité de profondeur (sinon ils disparaissent au loin, surtout de nuit) ; Spa (référence) inchangé
+        if (cid !== 'spa') applyDecalOffset(s)
+        if (s.isMeshStandardMaterial && cid !== 'spa') fixAccidentalMetal(s)   // grillages au fond noir opaque, panneaux M82 (Interlagos)
       }
+      // ombres portées : tout sur Ultra ; sur Haute, bâtiments / murs / tribunes compacts seulement (trackFixes.ts, ?tsh=0 pour comparer)
+      m.receiveShadow = !lod; m.castShadow = !lod && (q.name === 'ultra' || (q.name === 'high' && tsh && wantsCastShadow(m)))
     })
     // arbres : normales sphériques, alpha-to-coverage affûté, vent, translucidité (src/render/trees.ts) ; ?trees=0 pour comparer
+    const treesToPlant: THREE.Mesh[] = [], strictT = new Set<THREE.Mesh>()
+    // décalques plats mal nommés « bushesB » (traces noires de Barcelone) : masqués même avec les arbres d'origine
+    if (new URLSearchParams(location.search).get('flatbush') !== '1') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
+      const mt = m.material as THREE.MeshStandardMaterial; if (!TREE_RE.test(mt.name || '')) return; const nr = m.geometry.getAttribute('normal'); if (!nr) return
+      let up = 0; const st = Math.max(1, Math.floor(nr.count / 400)); for (let i = 0; i < nr.count; i += st) if (Math.abs(nr.getY(i)) > 0.85) up++
+      if (up / Math.ceil(nr.count / st) > 0.85) m.visible = false })
+    if (ORIGtrees()) root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || !m.visible) return
+      const nm = (m.name || '') + ' ' + (o.parent?.name || ''), mt = m.material as THREE.MeshStandardMaterial
+      if (!TreesOrig.TREE_RE.test(mt.name || '') && !TreesOrig.TREE_RE.test(nm)) return
+      TreesOrig.prepTreeGeometry(m.geometry, /bush/i.test(mt.name)); TreesOrig.prepTreeMaterial(mt, this.q.msaa); mt.userData.treeOrig = true })
     if (P0trees()) root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       const nm = (m.name || '') + ' ' + (o.parent?.name || ''), mt = m.material as THREE.MeshStandardMaterial
-      if (!TREE_RE.test(mt.name || '') && !TREE_RE.test(nm)) return
-      prepTreeGeometry(m.geometry, /bush/i.test(mt.name)); prepTreeMaterial(mt, this.q.msaa) })
+      // décalque plat mal nommé « bushesB » (Barcelone : traces de pneus noires MOTOROLA_66/67, albédo 0, alpha MASK) : rendu en
+      // taches noires dures sur la piste (capture de Baillo) → masqué. ?flatbush=1 pour comparer
+      if (TREE_RE.test(mt.name || '') && new URLSearchParams(location.search).get('flatbush') !== '1') { const nr = m.geometry.getAttribute('normal')
+        // couché au sol : ≥ 85 % des normales vers le haut (une carte d'arbre est verticale) — le relief de la piste rend la boîte haute
+        if (nr) { let up = 0; const st = Math.max(1, Math.floor(nr.count / 400)); for (let i = 0; i < nr.count; i += st) if (Math.abs(nr.getY(i)) > 0.85) up++
+          if (up / Math.ceil(nr.count / st) > 0.85) { m.visible = false; return } } }
+      if (!TREE_RE.test(mt.name || '') && !TREE_RE.test(nm)) {
+        if (this.treeKit && isClassTree(mt, this.circuit.id)) { prepTreeGeometry(m.geometry, false, true); treesToPlant.push(m); strictT.add(m) }
+        return }
+      prepTreeGeometry(m.geometry, /bush/i.test(mt.name)); prepTreeMaterial(mt, this.q.msaa)
+      if (this.treeKit && !/bush/i.test(mt.name)) treesToPlant.push(m) })
+    // tuiles proches : 3D < 150 m puis imposteurs ; tuiles LOD lointaines : imposteurs seuls (plus aucune ancienne carte d'arbre)
+    const allow = P0trees() && new URLSearchParams(location.search).get('tclear') === '1' ? this.treeAllow() : undefined
+    for (const m of treesToPlant) this.trees3d += plantTrees(m, this.treeKit!, TREE_MIX[this.circuit.id] ?? { broad: 1 }, { strict: strictT.has(m), farOnly: lod, root, allow })
+    if (this.treeKit && treesToPlant.length) finishTreeBatch(root, this.treeKit, lod)
     // AO précalculée Cycles (COLOR_0) → éclairage indirect ; ?bao=0 pour comparer sans
     const P = new URLSearchParams(location.search), n = (k: string, d: number) => P.has(k) ? Number(P.get(k)) : d
     if (P.get('bao') !== '0') {
       const r = applyBakedAO(root, { strength: n('aok', BAKED_AO_DEFAULT.strength), ground: n('aog', BAKED_AO_DEFAULT.ground), direct: n('aod', BAKED_AO_DEFAULT.direct), floor: n('aof', BAKED_AO_DEFAULT.floor) })
       this.bakedAO = { meshes: (this.bakedAO?.meshes ?? 0) + r.meshes, materials: (this.bakedAO?.materials ?? 0) + r.materials }
     } else stripBakedAO(root)
-    if (this.detail && !lod) { const det = this.detail; root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
-      for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) applyDetail(mt as THREE.MeshStandardMaterial, det) }) }
+    // phase 10 · rôles des sols lus dans la physique (?groles=0 pour comparer), puis teinte calibrée par circuit
+    const gRoles = this.surf && P.get('groles') !== '0'
+    if (gRoles) { if (!lod) classifyGround(root, this.surf!, this.circuit.id)
+      root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) tintGround(mt as THREE.MeshStandardMaterial, this.circuit.id) }) }
+    if (this.detail && !lod) { const det = this.detail, cidD = gRoles ? this.circuit.id : undefined; root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
+      for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) applyDetail(mt as THREE.MeshStandardMaterial, det, cidD, !!gRoles && !GROUND_KEEP.has(this.circuit.id)) }) }
+    if (this.asph && this.surf) { // coordonnées de piste (s, d) par sommet de route, puis shader d'asphalte 2.0 (aussi sur les tuiles LOD : mêmes matériaux partagés)
+      annotateSD(root, this.surf, this.circuit.id)
+      root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyAsphalt(mt as THREE.MeshStandardMaterial, this.circuit.id) })
+    }
     root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyWet(mt as THREE.MeshStandardMaterial) })
+    hookTimeTower(root, this.circuit.id, this.circuit.sceneDir)
+    // revêtements hors piste (allées de service derrière les rails, paddock) : la texture d'origine est un gris très sombre et uniforme
+    // qui se lit comme un trou entre l'herbe et les tribunes (Red Bull Ring, capture 1 de Baillo) → même clarté que l'asphalte de la piste
+    { const k = OFFPAVE[this.circuit.id]; if (k && P.get('offpave') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
+      for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) {
+        if (!mt.isMeshStandardMaterial || mt.userData.offpave || mt.userData.w11_class !== 'road' || (mt.customProgramCacheKey?.() ?? '').includes('asph')) continue
+        mt.userData.offpave = true; mt.color.multiplyScalar(k); const o = mt.userData.w11o; if (o) { o.r *= k; o.g *= k; o.b *= k } } }) }
+    // béton gris clair rendu trop sombre (muret sous la tribune de la ligne droite, RBR) : même mécanisme, par nom de matériau
+    { const W = WALLK[this.circuit.id]; if (W && P.get('offpave') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
+      for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) {
+        if (!mt.isMeshStandardMaterial || mt.userData.wallk) continue; const hit = W.find(([re]) => re.test(mt.name || '')); if (!hit) continue
+        mt.userData.wallk = true; mt.color.multiplyScalar(hit[1]); const o = mt.userData.w11o; if (o) { o.r *= hit[1]; o.g *= hit[1]; o.b *= hit[1] } } }) }
+    root.updateMatrixWorld(true)
+    // grillages au fond opaque, panneaux M82, écran M68 (Interlagos) : APRÈS l'AO cuite, qui remplace onBeforeCompile au lieu de l'enchaîner
+    root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; const mt = m.material as THREE.MeshStandardMaterial
+      if (mt.isMeshStandardMaterial && (applyLumaCutout(mt, cid, q.msaa) || applyCatchFence(mt, cid, q.msaa))) m.castShadow = false
+      clipTall(m, cid, this.surf); if (mt.isMeshStandardMaterial) clipWaterInTunnel(mt, this.surf?.tunnel) })
     if (new URLSearchParams(location.search).get('weather') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
-      for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyWeathering(mt as THREE.MeshStandardMaterial) })
+      for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyWeathering(mt as THREE.MeshStandardMaterial, brightAlbedo(cid, mt.name)) })
+    if (!this.circuit.night && new URLSearchParams(location.search).get('clouds') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
+      for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyCloudShadow(mt as THREE.MeshStandardMaterial) })
+    if (new URLSearchParams(location.search).get('glass') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
+      for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyGlass(mt as THREE.MeshStandardMaterial, cid) })
+    if (this.nlmP) { const nlm = await this.nlmP; if (nlm) applyNightTile(root, nlm, this.surf ?? null, this.circuit.id === 'yas') }   // nuit : lightmap d'émission; vibreurs rayés Marina uniquement
+    if (useLM && this.lmU) { const e = this.lmTiles.get(t.id)!, r = applyLightmap(root, e.U); this.lmStat = { tiles: this.lmTiles.size, meshes: (this.lmStat?.meshes ?? 0) + r.meshes, materials: (this.lmStat?.materials ?? 0) + r.materials }; dlog(`lightmap ${t.id} : ${r.meshes} maillages, ${r.materials} matériaux`) }
     root.name = 'tile_' + t.id + (lod ? '_lod' : '')
     root.updateMatrixWorld(true)
     if (this.cams) { // streaming en jeu : shaders compilés et textures envoyées au GPU avant l'ajout (pas de saccade visible)
@@ -447,7 +669,9 @@ export class Renderer {
       // envoi au GPU étalé : une grosse texture d'un coup = un pic d'image ; on travaille ~4 ms puis on rend la main (les images continuent d'être dessinées)
       let tu = performance.now()
       for (const tx of texs) { this.r.initTexture(tx); if (performance.now() - tu > 4) { await new Promise<void>(res => setTimeout(res, 0)); tu = performance.now() } }
+      this.freeUploaded(root)
     }
+    if (this.disposed) { disposeTree(root); return }
     this.swapPlaceholders(root)
     this.track!.add(root)
     this.onTile?.(root)
@@ -455,26 +679,73 @@ export class Renderer {
     this.lastTile = t.id + (lod ? ' (LOD)' : '')
     if (this.cams) this.memLog('tuile ' + this.lastTile + ' ajoutée')
   }
+  /** libère la copie CPU des textures de piste/voiture déjà envoyées au GPU (version à jour), voir KEEP_CPU */
+  freeUploaded(root: THREE.Object3D = this.scene) {
+    if (KEEP_CPU) return
+    const seen = new Set<THREE.Texture>()
+    root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || !m.material) return
+      for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) for (const v of Object.values(mt)) {
+        const t = v as THREE.Texture; if (!t || !t.isTexture || seen.has(t)) continue; seen.add(t)
+        if (t.userData.cpuFreed || t.userData.keepCpu || (t as THREE.CanvasTexture).isCanvasTexture || (t as THREE.DataTexture).isDataTexture || t.userData.ph) continue
+        const pr = this.r.properties.get(t) as { __webglTexture?: unknown; __version?: number }
+        if (!pr.__webglTexture || pr.__version !== t.version) continue
+        const c = t as THREE.CompressedTexture
+        if (c.isCompressedTexture) { if (!c.mipmaps?.length) continue; let n = 0; const b = texBytes(t); for (const mm of c.mipmaps as { data?: ArrayBufferView }[]) { n += mm.data?.byteLength ?? 0; mm.data = new Uint8Array(0) }
+          t.userData.gpuBytes = b; t.userData.cpuFreed = true; cpuFreed.bytes += n; cpuFreed.n++ }
+        else if (typeof ImageBitmap !== 'undefined' && t.image instanceof ImageBitmap && t.image.width > 0) { const b = texBytes(t); t.userData.gpuBytes = b; t.image.close(); t.userData.cpuFreed = true; cpuFreed.bytes += b; cpuFreed.n++ }
+      } })
+  }
+  private freeT = 0
   lodIn = new Map<string, THREE.Object3D>(); dbgDone = false
   skK = [0, 0, 0, 0]
   skid!: SkidMarks; rain!: RainStreaks; drops!: LensDrops; debrisV!: DebrisView
-  private wx: { sid: number; base: { skyI: number; haze: number; fog: number; fogC: THREE.Color; sun: number; env: number; hemi: number } | null; cloud: number; nDeb: number; w?: string } = { sid: -1, base: null, cloud: -1, nDeb: 0 }
+  private wx: { sid: number; base: { skyI: number; sunI: number; haze: number; fog: number; fogC: THREE.Color; sun: number; env: number; hemi: number } | null; cloud: number; nDeb: number; w?: string } = { sid: -1, base: null, cloud: -1, nDeb: 0 }
   /** météo visuelle : ciel couvert, brouillard, soleil voilé, chaussée mouillée ; traces, gerbes, pluie, gouttes, débris */
+  private skyEnvCov = 0; private skyEnvT = 0
+  /** recalcule la lumière ambiante / les reflets (IBL) à partir du ciel ACTUEL quand la couverture nuageuse a changé de façon sensible
+   *  (au plus une fois toutes les 4 s ; le générateur PMREM est conservé donc sans recompilation de shaders) */
+  private refreshSkyEnv(co: number) {
+    const now = performance.now()
+    if (!this.dome || this.q.name === 'low' || Math.abs(co - this.skyEnvCov) < 0.07 || now - this.skyEnvT < 4000) return
+    this.skyEnvCov = co; this.skyEnvT = now
+    this.scene.environment = this.dome.envMap(this.r, 0x2c2e26, this.mobile ? 96 : 128) // cube réduit : le ciel est lisse, le coût d'un rafraîchissement reste de l'ordre de la milliseconde
+  }
   private weatherFrame(game: Game, dt: number) {
     const e = game.env, c = game.car, X = this.wx
-    if (X.sid !== game.sessionId) { X.sid = game.sessionId; this.skid.clear(); X.nDeb = 0 }
+    if (X.sid !== game.sessionId) { X.sid = game.sessionId; this.skid.clear(); this.carSpray?.clear(); X.nDeb = 0 }
     if (!X.base) { const fog = this.scene.fog as THREE.FogExp2 | null
-      X.base = { skyI: this.dome?.mat.uniforms.uI.value ?? 1, haze: this.dome?.mat.uniforms.uHaze.value ?? 0.35, fog: fog?.density ?? 0.0003, fogC: fog ? fog.color.clone() : new THREE.Color(0.6, 0.65, 0.7), sun: this.sun.intensity, env: this.scene.environmentIntensity, hemi: this.hemi.intensity } }
+      X.base = { skyI: this.dome?.mat.uniforms.uI.value ?? 1, sunI: this.dome?.mat.uniforms.uSunI.value ?? 1, haze: this.dome?.mat.uniforms.uHaze.value ?? 0.35, fog: fog?.density ?? 0.0003, fogC: fog ? fog.color.clone() : new THREE.Color(0.6, 0.65, 0.7), sun: this.sun.intensity, env: this.scene.environmentIntensity, hemi: this.hemi.intensity } }
     const B = X.base
     const snap = X.w !== e.weather; X.w = e.weather // changement de météo (réglage) : ciel et chaussée basculent tout de suite
     X.cloud = X.cloud < 0 || snap ? e.cloud : X.cloud + (e.cloud - X.cloud) * Math.min(1, dt * 0.5)
-    const co = Math.max(0, (X.cloud - 0.3) / 0.7)
-    if (this.dome) { this.dome.mat.uniforms.uI.value = B.skyI * (1 - 0.55 * co); this.dome.mat.uniforms.uHaze.value = B.haze + 0.5 * co }
+    // météo dynamique : le directeur est déjà lissé ; quand les images sont lentes (dt plafonné à 0,1 s, rendu logiciel) ce lissage-ci
+    // prenait du retard sur env.cloud (nuages 0,88 côté physique, 0,34 côté ciel) → on borne l'écart
+    if (game.wx && Math.abs(e.cloud - X.cloud) > 0.04) X.cloud = e.cloud + Math.sign(X.cloud - e.cloud) * 0.04
+    const co = Math.max(0, (X.cloud - 0.3) / 0.7), dl = Math.min(1, Math.max(0, e.rainRate - 9) / 16)   // dl : déluge (0 forte pluie → 1 déluge)
+    if (this.dome) {
+      const U = this.dome.mat.uniforms
+      U.uI.value = B.skyI * (1 - 0.55 * co) * (1 - 0.3 * dl); U.uHaze.value = B.haze + 0.5 * co
+      // ciel 2.0 : nuages procéduraux animés (seulement quand le temps se couvre), plus sombres sous la pluie ; le disque solaire disparaît derrière
+      U.uCov.value = co; U.uDark.value = Math.min(1, 0.2 * co + 0.6 * Math.min(1, e.rainRate / 6)); U.uCT.value = (performance.now() / 1000) % 3600
+      U.uSunI.value = B.sunI * (1 - 0.97 * co)
+      this.refreshSkyEnv(co)
+    }
     const fog = this.scene.fog as THREE.FogExp2 | null
-    if (fog) { fog.density = B.fog * (1 + 2 * co * co + 2.5 * Math.min(1, e.rainRate / 9)); fog.color.copy(B.fogC).lerp(new THREE.Color(0.36, 0.38, 0.41), co) }
-    this.sun.intensity = B.sun * (1 - 0.9 * co); this.scene.environmentIntensity = B.env * (1 - 0.5 * co); this.hemi.intensity = B.hemi * (1 + 1.1 * co)
-    const wetT = Math.min(1, Math.max(e.wetness / 0.35, e.rainRate > 0 ? 0.55 + e.rainRate / 20 : 0))
+    if (fog) { fog.density = B.fog * (1 + 2 * co * co + 2.5 * Math.min(1, e.rainRate / 9) + 8 * dl); fog.color.copy(B.fogC).lerp(new THREE.Color(0.36, 0.38, 0.41), co).multiplyScalar(1 - 0.18 * dl) }   // déluge : rideau de pluie, on voit à peine le virage suivant
+    this.sun.intensity = B.sun * (1 - 0.9 * co); this.scene.environmentIntensity = B.env * (1 - 0.5 * co); this.hemi.intensity = B.hemi * (1 + 1.1 * co) * (1 - 0.2 * dl)
+    { const q = new URLSearchParams(location.search), f = q.get('treefill'), sp = q.get('treespec')
+      TreesOrig.treeUniforms.uFill.value = 0.1 * this.scene.environmentIntensity
+      treeUniforms.uFill.value = (f !== null ? +f : 0.1) * this.scene.environmentIntensity; if (sp !== null) treeUniforms.uSpec.value = +sp; const tr = q.get('treetrans'), db = q.get('treedbg'); if (tr !== null) treeUniforms.uTrans.value = +tr; if (db !== null) treeUniforms.uDbg.value = +db }
+    const wetT = Math.min(1, Math.max(e.wetness / 0.35, 0.55 * Math.min(1, e.rainRate / 0.8) + e.rainRate / 20)) // continu : plus de marche quand la pluie commence
     wetU.uWet.value = snap ? wetT : wetU.uWet.value + (wetT - wetU.uWet.value) * Math.min(1, dt * 0.3)
+    if (this.rearGlow) { // feu arrière du joueur : actif seulement quand la piste est mouillée
+      const wet = wetU.uWet.value, rg = this.rearGlow, on = wet > 0.25; rg.group.visible = on
+      if (on) {
+        const f = tmpGlow.set(0, 0, -1).applyQuaternion(this.car.quaternion), p = tmpGlow2.set(0, 0.03, 2.62).applyMatrix4(this.car.matrixWorld)
+        rg.set(0, p.x, p.y, p.z, f.x, f.z, THREE.MathUtils.smoothstep(wet, 0.25, 0.7) * (0.3 + 0.7 * Math.min(1, game.car.brakeApplied)), this.cams.cam.position)
+      }
+    }
+    { const AU = asphaltU.uAR.value; AU.x = Math.min(1, e.rainRate / 9); AU.y = (performance.now() / 1000) % 1000; this.trkState?.update(e, dt) } // asphalte 2.0 : pluie, rides, état de piste (4 Hz)
     // traces / gerbes par roue
     const wetK = 1 - 0.8 * Math.min(1, e.wetness / 0.3)
     for (let i = 0; i < 4; i++) { const w = c.wheels[i]; if (!w.contact) { this.skid.add(i, [0, 0, 0], 0, 0, 0); continue }
@@ -485,15 +756,25 @@ export class Renderer {
       const k0 = off ? (c.speed > 3 ? 0.7 : 0) : Math.max(lockK, slideK, spinK) * wetK
       const k = this.skK[i] = c.speed < 1 ? 0 : Math.max(k0, this.skK[i] - dt * 5) // maintien ~0,15 s : la roue qui bloque/débloque laisse une trace continue
       this.skid.add(i, [w.px, w.py, w.pz], w.front ? W11.tyreWidthF : W11.tyreWidthR, k, off ? (w.type === 5 ? 1 : 2) : 0)
-      const water = e.water[e.idx(w.sample.s, w.sample.d)]
-      if (water > 0.08 && c.speed > 12 && !w.front) this.fx.sprayAt(w.px, w.py, w.pz, c.vel, Math.min(1.5, water * 1.2) * Math.min(1, c.speed / 60))
     }
     this.rain.update(this.cams.cam.position, performance.now() / 1000, e.rainRate, e.wind, c.vel)
-    this.drops.update(dt, this.cams.mode === 'cockpit' && !game.paused, e.rainRate, c.speed)
+    this.drops.update(dt, (this.cams.mode === 'cockpit' || this.cams.mode === 'tcam' || this.cams.mode === 'nose') && !game.paused, e.rainRate, c.speed, this.cams.mode === 'cockpit' ? 1 : 0.7)   // caméras embarquées : gouttes sur l'objectif
     // débris : apparition → étincelles + fumée ; roue arrachée → la coque racle
     if (game.debris.length > X.nDeb) { for (const d of game.debris.slice(X.nDeb)) { this.fx.spark(d.pos, c.vel, 2.5); this.fx.burst(d.pos, c.vel, 6) } }
     X.nDeb = game.debris.length
     this.debrisV.update(game)
+  }
+  /** embruns + feux de pluie du diffuseur (joueur et IA), après la mise à jour de la caméra */
+  sprayFrame(game: Game, dt: number, pushAi: ((s: CarSpray) => void) | null) {
+    const S = this.carSpray; if (!S) return
+    const e = game.env, c = game.car
+    S.begin()
+    // pose RENDUE (interpolée) de la voiture, origine au sol : le feu de pluie est posé exactement sur la LED du modèle, sans retard
+    const M = this.car.matrixWorld.elements, hl = Math.hypot(M[8], M[10]) || 1
+    S.push(SPRAY_PLAYER, M[12], M[13], M[14], -M[8] / hl, -M[10] / hl, c.speed, e.water[e.idx(c.s, c.d)] ?? 0)
+    pushAi?.(S)
+    const co = Math.max(0, (this.wx.cloud - 0.3) / 0.7)
+    S.update(game.paused ? 0 : dt, this.cams.cam.position, e, (this.circuit.night ? 0.3 : 1) * (1 - 0.25 * co))
   }
   show = new Showroom(); showPanel = 0.46
   private studioEnv: THREE.WebGLRenderTarget | null = null
@@ -529,6 +810,8 @@ export class Renderer {
   private drvHome: { o: THREE.Object3D; parent: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }[] = []
   onCarChanged: (() => void) | null = null
   carMeta: Record<string, unknown> | null = null
+  /** nuit : applique la carte de lumière aux objets ajoutés hors tuiles (matériaux marqués userData.w11_class) */
+  async applyNight(root: THREE.Object3D) { if (!this.nlmP) return; const nlm = await this.nlmP; if (nlm) applyNightTile(root, nlm, this.surf ?? null, this.circuit.id === 'yas') }
   ktxAny() { return KTX ?? (this.drvKtx ??= new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(2).detectSupport(this.r)) }
   private moveDriver(dst: THREE.Object3D | null, seat: number[]) {
     const src = this.w11Rig!.root
@@ -552,14 +835,16 @@ export class Renderer {
     if (id === 'w11') { this.moveDriver(null, [0, 0, 0]); rig = this.w11Rig; this.carMeta = null }
     else if (this.park.has(id)) {
       const hit = this.park.get(id)!; this.park.delete(id)
-      seat = hit.seat; this.moveDriver(hit.rig.root, seat); rig = hit.rig
+      seat = hit.seat; this.moveDriver(hit.rig.noDriver ? null : hit.rig.root, seat); rig = hit.rig
     } else {
-      const meta = await (await fetch(`./cars/${id}.json`)).json() as { seat_gltf: number[]; tcam_gltf: number[] }
+      const meta = await (await fetch(`./cars/${id}.json`)).json() as { seat_gltf: number[]; tcam_gltf: number[]; driver?: boolean; eye_gltf?: number[] }
       const g = await loadGLB(`./cars/${id}_hi.glb`, () => {}, this.ktxAny())
       seat = meta.seat_gltf
-      if (seq !== this.carSeq) { this.stash(id, new CarRig({ scene: g.scene, animations: this.w11G.animations }, this.an, { tcam: meta.tcam_gltf }), seat); return }
-      this.moveDriver(g.scene, meta.seat_gltf)
-      rig = new CarRig({ scene: g.scene, animations: this.w11G.animations }, this.an, { tcam: meta.tcam_gltf })
+      // GT : le modèle a son propre casque / volant (meta.driver === false) → pas de pilote F1 greffé, œil de la caméra cockpit sur le casque
+      const mk = () => new CarRig({ scene: g.scene, animations: this.w11G!.animations }, this.an, { tcam: meta.tcam_gltf, eye: meta.eye_gltf, noDriver: meta.driver === false })
+      if (seq !== this.carSeq) { this.stash(id, mk(), seat); return }
+      this.moveDriver(meta.driver === false ? null : g.scene, meta.seat_gltf)
+      rig = mk()
       this.carMeta = meta
     }
     if (seq !== this.carSeq) { if (id !== 'w11') this.stash(id, rig!, seat); return }
@@ -567,6 +852,7 @@ export class Renderer {
     if (old !== this.w11Rig && old !== rig!) { if (prevId !== 'w11' && prevId !== id) this.stash(prevId, old, prevSeat) }
     rig!.adoptDriver(old); rig!.onPartLost = old.onPartLost
     this.car.remove(old.root); this.car.add(rig!.root); this.rig = rig!
+    this.patchProbes(rig!.root)
     if (this.probe) { const t = this.probe.texture, ei = this.look.env * this.q.envIntensity; rig!.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) if ('envMap' in mt) { mt.envMap = t; mt.envMapIntensity = ei; mt.needsUpdate = true } }) }
     if (this.show.active) { rig!.setCockpit(false); this.show.refit(this.car) }
@@ -581,6 +867,13 @@ export class Renderer {
   /** libère les voitures en cache au départ en course (mémoire iPhone) */
   releaseCarCache() { for (const [, v] of this.park) disposeTree(v.rig.root); this.park.clear() }
   detail: DetailSet | null = null
+  /** asphalte 2.0 (grain PBR + état de piste simulé : gomme, eau, gravillons) ; ?asph=0 pour comparer */
+  speedPass: ShaderPass | null = null
+  hazeU = new THREE.Vector4(0, 0.5, 0, 0); tvEV = 0
+  /** reflets des feux arrière sur piste mouillée (joueur ici ; IA via FieldView.glows) */
+  rearGlow: RearGlow | null = null
+  treeKit: TreeKit | null = null; trees3d = 0
+  asph: AsphaltSet | null = null; trkState: TrackState | null = null; surf: TrackSurface | null = null
   grass: Grass | null = null
   crowd: Crowd | null = null
   /** remplace les textures provisoires dont la vraie version est arrivée (y compris les clones « texture transform ») */
@@ -606,36 +899,51 @@ export class Renderer {
   /** après « Prêt » : toutes les textures KTX2 de la piste téléchargées en arrière-plan (3 à la fois) dans le cache HTTP /
    *  service worker → les tuiles suivantes arrivent complètes sans attendre le réseau. Aucun envoi au GPU ici. */
   prefetched = 0
-  private async prefetchTextures() {
-    if (!KTX) return
+  private async prefetchTextures(signal: AbortSignal) {
+    if (!KTX || this.disposed) return
     const ids = Object.keys(KTX_LIST); let i = 0
-    const one = async () => { while (i < ids.length) { const id = ids[i++]; try { const r = await fetch(TRACK_DIR + 'tex/' + id + '.ktx2'); await r.arrayBuffer(); this.prefetched++ } catch { /* réessayé au chargement de la tuile */ } } }
+    const one = async () => { while (i < ids.length && !signal.aborted && !this.disposed) { const id = ids[i++]; try { const r = await fetch(this.circuit.sceneDir + 'tex/' + id + '.ktx2', { signal }); await r.arrayBuffer(); this.prefetched++ } catch { if (!signal.aborted) dlog('préchargement texture interrompu; reprise au besoin') } } }
     await Promise.all([one(), one(), one()])
-    dlog('textures piste en cache : ' + this.prefetched + '/' + ids.length)
+    if (!signal.aborted) dlog('textures piste en cache : ' + this.prefetched + '/' + ids.length)
   }
   /** tuiles restantes en arrière-plan, la plus proche de la voiture d'abord (recalculé à chaque tuile). */
   async streamTiles(game: Game) {
-    if (this.streaming || !this.tiles) return
+    if (this.streaming || !this.tiles || this.disposed) return
     this.streaming = true
+    const token = ++this.streamToken
+    this.streamAbort = new AbortController(); this.prefetchAbort = new AbortController()
     lazyGo()
-    void this.prefetchTextures()
+    const prefetch = this.prefetchTextures(this.prefetchAbort.signal).catch(e => { if (!this.prefetchAbort.signal.aborted) dlog('préchargement textures : ' + (e as Error).message) })
+    this.prefetchTask = prefetch
     // toutes les plateformes : tuiles proches en pleine qualité, le lointain en LOD (le frustum ne charge pas 1,3 M de triangles)
-    return this.streamNear(game)
+    const task = this.streamNear(game, token).finally(() => { if (token === this.streamToken) this.streaming = false; if (this.streamTask === task) this.streamTask = null })
+    this.streamTask = task
+    return task
+  }
+  /** arrête le streaming avant un changement de piste et attend toute injection déjà en cours. */
+  async stopStreaming() {
+    this.streaming = false; this.streamToken++
+    this.streamAbort.abort(); this.prefetchAbort.abort()
+    await Promise.allSettled([this.streamTask, this.prefetchTask].filter((p): p is Promise<void> => !!p))
+    this.streamTask = null; this.prefetchTask = null
   }
   /** mobile : seules les tuiles à moins de NEAR_MOB m de la voiture sont dans la scène (au GPU) ; au-delà de FAR_MOB elles
    *  sont retirées et leurs tampons GPU libérés (géométrie gardée en mémoire JS → ré-ajout sans nouveau téléchargement).
    *  Une seule opération par pas (≥ 250 ms) → envois au GPU étalés sur plusieurs images. Le décor « base » reste. */
-  private async streamNear(game: Game) {
+  private async streamNear(game: Game, token: number) {
     // pleine qualité < FULL m ; LOD (géométrie simplifiée, mêmes textures) jusqu'à AHEAD m devant / BEHIND m derrière ; au-delà retirée
-    const mobile = this.mobile, hasLods = CIRCUIT.hasLods
-    const FULL = mobile ? 600 : 850, AHEAD = mobile ? 1500 : 2000, BEHIND = mobile ? 800 : 1100, HYST = 200
-    const T = this.tiles!, wait = (ms: number) => new Promise(r => setTimeout(r, ms))
+    const mobile = this.mobile, hasLods = this.circuit.hasLods
+    // cran mémoire (plantage précédent) : fenêtre réduite (moins de tuiles résidentes), la qualité de ce qui est affiché ne change pas
+    const mk = [1, 0.85, 0.75, 0.65][this.memTier]
+    const FULL = (mobile ? 600 : 850) * mk, AHEAD = (mobile ? 1500 : 2000) * mk, BEHIND = (mobile ? 800 : 1100) * mk, HYST = 200
+    const T = this.tiles!, wait = (ms: number) => delay(ms, this.streamAbort.signal)
     let prev: number[] | null = null, fx = 0, fz = 1
-    const drop = (root: THREE.Object3D) => { this.track!.remove(root); root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose() }) }
+    const drop = (root: THREE.Object3D) => { this.track!.remove(root); this.lmRelease(root); root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose() }) }
     for (;;) {
       await wait(250)
+      if (!this.streaming || token !== this.streamToken || this.disposed) return
       if (!this.track) continue
-      const p = game.pose(this.pose).pos
+      const sf = this.streamFocus, p = sf ? [sf.x, sf.y, sf.z] : game.pose(this.pose).pos // replay : tuiles autour de la voiture suivie, pas de la voiture garée à l'arrivée
       if (prev) { const dx = p[0] - prev[0], dz = p[2] - prev[2], l = Math.hypot(dx, dz); if (l > 2) { fx = dx / l; fz = dz / l; prev = [p[0], p[1], p[2]] } } else prev = [p[0], p[1], p[2]]
       const d = (t: TileInfo) => Math.max(0, Math.hypot(t.cx - p[0], t.cz - p[2]) - t.r)
       const lim = (t: TileInfo) => ((t.cx - p[0]) * fx + (t.cz - p[2]) * fz >= 0 ? AHEAD : BEHIND)
@@ -649,17 +957,19 @@ export class Renderer {
       const near = tl.filter(t => !full(t) && d(t) < FULL).sort((a, b) => d(a) - d(b))[0]
       if (near) {
         const pk = this.parked.get(near.id)
-        if (pk) { this.parked.delete(near.id); this.swapPlaceholders(pk); this.track.add(pk); this.lastTile = near.id; this.memLog('tuile ' + near.id + ' remise') }
-        else try { await this.loadTile(near) } catch (e) { dlog('tuile ' + near.id + ' : ' + (e as Error).message); await wait(3000); continue }
+        if (pk) { this.parked.delete(near.id); if (this.lmTiles.has(near.id)) this.lmLoad(near.id); this.swapPlaceholders(pk); this.track.add(pk); this.lastTile = near.id; this.memLog('tuile ' + near.id + ' remise') }
+        else try { await this.loadTile(near) } catch (e) { if (!this.streaming || token !== this.streamToken) return; dlog('tuile ' + near.id + ' : ' + (e as Error).message); await wait(3000); continue }
+        if (!this.streaming || token !== this.streamToken || this.disposed) return
         const l = this.lodIn.get(near.id); if (l) { drop(l); this.lodIn.delete(near.id) }
         continue
       }
       // 3) LOD pour les tuiles lointaines visibles qui n'ont rien
       const lodT = hasLods ? tl.filter(t => !full(t) && !this.lodIn.has(t.id) && d(t) < lim(t)).sort((a, b) => d(a) - d(b))[0] : undefined
-      if (lodT) { try { await this.loadTile(lodT, true) } catch (e) { dlog('LOD ' + lodT.id + ' : ' + (e as Error).message); await wait(3000) } continue }
+      if (lodT) { try { await this.loadTile(lodT, true) } catch (e) { if (!this.streaming || token !== this.streamToken) return; dlog('LOD ' + lodT.id + ' : ' + (e as Error).message); await wait(3000) } if (!this.streaming || token !== this.streamToken || this.disposed) return; continue }
       // 4) pleine qualité → LOD quand la tuile s'éloigne
       const dn = tl.find(t => full(t) && d(t) > FULL + HYST && d(t) < lim(t))
-      if (hasLods && dn) { if (!this.lodIn.has(dn.id)) try { await this.loadTile(dn, true) } catch (e) { dlog('LOD ' + dn.id + ' : ' + (e as Error).message) }
+      if (hasLods && dn) { if (!this.lodIn.has(dn.id)) try { await this.loadTile(dn, true) } catch (e) { if (!this.streaming || token !== this.streamToken) return; dlog('LOD ' + dn.id + ' : ' + (e as Error).message) }
+        if (!this.streaming || token !== this.streamToken || this.disposed) return
         const r = this.track.getObjectByName('tile_' + dn.id); if (r) { drop(r); this.parked.set(dn.id, r) } this.memLog('tuile ' + dn.id + ' → LOD'); continue }
       await wait(750)
     }
@@ -673,9 +983,11 @@ export class Renderer {
     if (this.gtao) this.gtao.enabled = level < 1
     if (this.bloom) this.bloom.enabled = level < 2
     let sm = level >= 3 ? this.q.shadowMap / 2 : this.q.shadowMap; const s = this.sun.shadow
+    if (this.memTier >= 2) sm = Math.min(1024, sm)
     if (this.mobile && !this.upgraded) sm = Math.min(1024, sm) // iPhone : ombre ≤ 1024 tant que la montée en qualité n'est pas faite
     if (s.mapSize.x !== sm) { s.mapSize.set(sm, sm); s.map?.dispose(); s.map = null }
     this.probe?.setEvery(level >= 3 ? this.q.probeEvery * 2 : this.q.probeEvery)
+    setAsphaltFull(level < 3 && this.q.name !== 'medium') // asphalte : fissures, réparations et rides seulement tant que le budget le permet
   }
   setupPost() {
     const q = this.q
@@ -694,16 +1006,122 @@ export class Renderer {
       this.gtao.blendIntensity = 0.85
       this.composer.addPass(this.gtao)
     }
+    // sensation de vitesse : flou radial périphérique (6 lectures), activé seulement à grande vitesse et tant que le budget d'effets le permet
+    this.speedPass = new ShaderPass({
+      uniforms: { tDiffuse: { value: null }, uK: { value: 0 }, uAsp: { value: 1 } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'uniform sampler2D tDiffuse; uniform float uK, uAsp; varying vec2 vUv; void main(){ vec2 d = vUv - 0.5; float w = smoothstep(0.16, 0.9, length(d * vec2(uAsp, 1.0))) * uK; vec3 a = vec3(0.0); for (int i = 0; i < 6; i++) a += texture2D(tDiffuse, 0.5 + d * (1.0 - w * 0.1 * float(i) / 5.0)).rgb; gl_FragColor = vec4(a / 6.0, 1.0); }',
+    })
+    this.speedPass.enabled = false; this.composer.addPass(this.speedPass)
     // garde-fou HDR : NaN/Inf (spéculaires extrêmes, soleil) → sinon le flou du bloom contamine tout l'écran
     this.composer.addPass(new ShaderPass({
-      uniforms: { tDiffuse: { value: null }, sat: { value: this.look.sat }, con: { value: this.look.con }, cas: { value: CAS } },
+      uniforms: { tDiffuse: { value: null }, sat: { value: this.look.sat }, con: { value: this.look.con }, cas: { value: CAS }, uHz: { value: this.hazeU } },
       // NaN/Inf : remplacé par la moyenne des voisins valides (et non du noir) → aucun point noir (vu sous WebKit sur la carrosserie)
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
 // + étalonnage léger en linéaire HDR, avant ACES (même passe → coût nul) : saturation et contraste autour d'un gris moyen
-      fragmentShader: 'uniform sampler2D tDiffuse; uniform float sat, con, cas; varying vec2 vUv; bool bad3(vec3 v){ return any(isnan(v)) || any(isinf(v)); } void main(){ vec4 c = texture2D(tDiffuse, vUv); if (bad3(c.rgb)) { vec2 px = 1.0 / vec2(textureSize(tDiffuse, 0)); vec3 acc = vec3(0.0); float n = 0.0; for (int i = 0; i < 12; i++) { float a = float(i) * 0.5236; vec3 v = texture2D(tDiffuse, vUv + vec2(cos(a), sin(a)) * px * (i < 4 ? 1.0 : i < 8 ? 2.5 : 5.0)).rgb; if (!bad3(v)) { acc += min(v, vec3(48.0)); n += 1.0; } } c.rgb = n > 0.0 ? acc / n : vec3(0.0); } c.rgb = clamp(c.rgb, 0.0, 48.0); if (cas > 0.0) { vec2 px = 1.0 / vec2(textureSize(tDiffuse, 0)); vec3 n0 = texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb, n1 = texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb, n2 = texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb, n3 = texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb; if (!(bad3(n0) || bad3(n1) || bad3(n2) || bad3(n3))) { vec3 t = c.rgb / (1.0 + c.rgb), a0 = n0 / (1.0 + n0), a1 = n1 / (1.0 + n1), a2 = n2 / (1.0 + n2), a3 = n3 / (1.0 + n3); vec3 mn = min(t, min(min(a0, a1), min(a2, a3))), mx = max(t, max(max(a0, a1), max(a2, a3))); vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0)); vec3 w = -amp * cas; vec3 r = (t + (a0 + a1 + a2 + a3) * w) / (1.0 + 4.0 * w); r = clamp(r, 0.0, 0.999); c.rgb = r / (1.0 - r); } } float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)); c.rgb = max(mix(vec3(l), c.rgb, sat), 0.0); c.rgb = 0.22 * pow(c.rgb / 0.22, vec3(con)); gl_FragColor = vec4(min(c.rgb, 48.0), 1.0); }',
+      fragmentShader: 'uniform sampler2D tDiffuse; uniform float sat, con, cas; uniform vec4 uHz; varying vec2 vUv; bool bad3(vec3 v){ return any(isnan(v)) || any(isinf(v)); } void main(){ vec2 hu = vUv; if (uHz.x > 0.0) { float dy = (vUv.y - uHz.y) / 0.03; hu.x += sin(vUv.y * 700.0 + uHz.z * 9.0) * cos(vUv.x * 40.0 + uHz.z * 3.0) * uHz.x * exp(-dy * dy) * step(vUv.y, uHz.y + 0.004); } vec4 c = texture2D(tDiffuse, hu); if (bad3(c.rgb)) { vec2 px = 1.0 / vec2(textureSize(tDiffuse, 0)); vec3 acc = vec3(0.0); float n = 0.0; for (int i = 0; i < 12; i++) { float a = float(i) * 0.5236; vec3 v = texture2D(tDiffuse, vUv + vec2(cos(a), sin(a)) * px * (i < 4 ? 1.0 : i < 8 ? 2.5 : 5.0)).rgb; if (!bad3(v)) { acc += min(v, vec3(48.0)); n += 1.0; } } c.rgb = n > 0.0 ? acc / n : vec3(0.0); } c.rgb = clamp(c.rgb, 0.0, 48.0); if (cas > 0.0) { vec2 px = 1.0 / vec2(textureSize(tDiffuse, 0)); vec3 n0 = texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb, n1 = texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb, n2 = texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb, n3 = texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb; if (!(bad3(n0) || bad3(n1) || bad3(n2) || bad3(n3))) { vec3 t = c.rgb / (1.0 + c.rgb), a0 = n0 / (1.0 + n0), a1 = n1 / (1.0 + n1), a2 = n2 / (1.0 + n2), a3 = n3 / (1.0 + n3); vec3 mn = min(t, min(min(a0, a1), min(a2, a3))), mx = max(t, max(max(a0, a1), max(a2, a3))); vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0)); vec3 w = -amp * cas; vec3 r = (t + (a0 + a1 + a2 + a3) * w) / (1.0 + 4.0 * w); r = clamp(r, 0.0, 0.999); c.rgb = r / (1.0 - r); } } float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722)); c.rgb = max(mix(vec3(l), c.rgb, sat), 0.0); c.rgb = 0.22 * pow(c.rgb / 0.22, vec3(con)); gl_FragColor = vec4(min(c.rgb, 48.0), 1.0); }',
     }))
     if (q.bloom) { this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.08, 0.15, 30.0); this.composer.addPass(this.bloom) }
     this.composer.addPass(new OutputPass())
+  }
+  /** phase 9 · brume de chaleur (miroitement au ras de l'horizon, circuits chauds, de jour) et exposition « TV » : diaphragme
+   *  automatique lent comme une caméra de retransmission (ciel / soleil dans le cadre → on ferme, regard vers la piste → on ouvre).
+   *  ?heat=0 / ?tvexp=0 pour comparer. */
+  private lookFrame(dt: number, game: Game) {
+    const P = this.lookP ??= new URLSearchParams(location.search), cam = this.cams.cam, night = !!this.circuit.night
+    this.perfFrame(dt)
+    // copies CPU des textures déjà sur le GPU : balayage toutes les 8 s (tuiles du départ, voiture, plateau, arbres)
+    { const now = performance.now(); if (now - this.freeT > 8000) { this.freeT = now; this.freeUploaded() } }   // horloge réelle (dt = 0 en pause)
+    const fw = this.v3.set(0, 0, -1).applyQuaternion(cam.quaternion)
+    const HOT: Record<string, number> = { bahrain: 1, sepang: 0.8, hungaroring: 0.6, barcelona: 0.6, interlagos: 0.5, albertpark: 0.5, monza: 0.5, imola: 0.4, shanghai: 0.4 }
+    // phase 16 : brume de chaleur selon la température de piste et le soleil (nulle sous les nuages / la pluie) ; ombres des nuages selon la
+    // couverture (maximales en ciel de traîne 0,4–0,8, faibles en plein soleil, absentes en ciel couvert : plus de soleil direct)
+    const E = game.env, sunK = Math.max(0, 1 - E.cloud * 1.15) * (1 - Math.min(1, E.rainRate / 1.5))
+    const heat = night || P.get('heat') === '0' ? 0 : (HOT[this.circuit.id] ?? 0.25) * THREE.MathUtils.clamp((E.trackT - 22) / 18, 0.25, 1.5) * sunK
+    { const cq = P.get('clouds'), cs = 0.15 + 0.75 * THREE.MathUtils.smoothstep(E.cloud, 0.15, 0.55) * (1 - THREE.MathUtils.smoothstep(E.cloud, 0.8, 0.97))
+      updateClouds(dt, night || cq === '0' ? 0 : cq ? +cq : cs) }
+    if (heat > 0) { const hp = tmpGlow.copy(cam.position).addScaledVector(tmpGlow2.set(fw.x, 0, fw.z).normalize(), 800).project(cam)
+      this.hazeU.set(0.0011 * heat * (1 - Math.min(1, Math.abs(fw.y) * 4)), hp.y * 0.5 + 0.5, performance.now() / 1000, 0) } else this.hazeU.x = 0
+    // photoréalisme 4 · adaptation de l'œil (GT7) : tunnel (Yas : la voiture sous la piste) et sous-bois (luminance moyenne de
+    // l'environnement relevée par les sondes de piste) ; l'œil s'ouvre lentement dans le noir (≈ 2,5 s), se referme vite (≈ 0,7 s).
+    // ?adapt=0 pour comparer.
+    let adapt = 0
+    if (P.get('adapt') !== '0') {
+      const T = this.surf?.tunnel, cp = this.car.position
+      if (T) { const h = T.project(cp.x, cp.z, this.tunH); if (h && h.k >= T.cov[0] && h.k < T.cov[1] && h.l > -h.wl - 1 && h.l < h.wr + 1 && cp.y - h.y < 2.5) adapt = night ? -0.3 : 1.0 }   // la nuit le tunnel éclairé est plus clair que dehors : l’œil se referme un peu
+      const el = this.tprobes?.envLum ?? -1
+      if (!night && el > 0 && adapt === 0) adapt = ( THREE.MathUtils.clamp(0.5 * Math.log2(ADAPT_REF / el), -0.25, 0.7))
+    }
+    this.adaptEV += (adapt - this.adaptEV) * Math.min(1, dt / (adapt > this.adaptEV ? 2.5 : 0.7))
+    if (night || P.get('tvexp') === '0') { this.r.toneMappingExposure = this.look.exp * Math.pow(2, this.adaptEV); return }
+    const tv = ['tv', 'trackside', 'heli', 'cine'].includes(this.cams.mode) ? 1 : 0.5
+    const sky = THREE.MathUtils.clamp(0.35 + fw.y * 2.2, 0, 1), sun = Math.max(0, fw.dot(this.sunDir) - 0.6) / 0.4
+    const target = (-0.3 * sky - 0.35 * sun * sun + 0.08 * (1 - sky)) * tv
+    this.tvEV += (target - this.tvEV) * Math.min(1, dt / 1.2)
+    this.r.toneMappingExposure = this.look.exp * Math.pow(2, this.tvEV + this.adaptEV)
+  }
+  private lookP: URLSearchParams | null = null
+  lmU: LMUniforms | null = null; lmStat: { tiles: number; meshes: number; materials: number } | null = null
+  /** lightmaps par tuile : chargées avec la tuile pleine qualité, libérées quand elle est garée (sortie de fenêtre ou passage en LOD) */
+  lmTiles = new Map<string, { U: LMUniforms; tex: THREE.Texture | null; bytes: number; ref: number; gen: number }>()
+  lmPeak = 0; lmPeakRef = 0
+  get treesRemoved() { return REMOVED }
+  /** dégagement des arbres (?tclear=0 pour comparer) : jamais sur la piste, un vibreur, le gravier, un dégagement asphalté ni entre
+   *  la piste et le mur ; tronc + couronne à ≥ 7 m du bord de piste. Grille physique (types par cellule, ±45 m) + bords et murs. */
+  private treeAllow(): ((x: number, z: number, r: number) => boolean) | undefined {
+    const S = this.surf; if (!S) return undefined
+    const smp = { h: 0, nx: 0, ny: 1, nz: 0, type: 0, s: 0, d: 0, i: -1 }, BAD = new Set([1, 2, 3, 5]), lim = S.D0 + S.ND * S.DS
+    return (x, z, r) => {
+      r = Math.min(Math.max(r, 1.5), 8)
+      S.sample(x, z, -1, smp); const ad = Math.abs(smp.d), i = smp.i, left = smp.d < 0
+      const edge = left ? S.wl[i] : S.wr[i], wall = left ? S.WL[i] : S.WR[i]
+      const R = REMOVED as unknown as Record<string, number>, no = (k: string) => { R[k] = (R[k] ?? 0) + 1; return false }
+      if (ad - r < edge + 7) return no('bord')
+      if (wall < 25 && ad < wall + r + 1.5) return no('mur')
+      if (ad < lim) { if (BAD.has(smp.type)) return no('sol' + smp.type)
+        // bord de la couronne côté piste
+        const k = (ad - r) / ad, C = S.centre(smp.s), ex = C.x + (x - C.x) * k, ez = C.z + (z - C.z) * k
+        S.sample(ex, ez, i, smp); if (BAD.has(smp.type)) return no('couronne' + smp.type) }
+      return true
+    }
+  }
+  get lmBytes() { let b = 0; for (const e of this.lmTiles.values()) if (e.tex) b += e.bytes; return b }
+  lmLoad(id: string) {
+    const S = this.lmU!; let e = this.lmTiles.get(id)
+    if (!e) { e = { U: { uLM: { value: LM_NEUTRAL }, uLMSun: S.uLMSun, uLMk: S.uLMk }, tex: null, bytes: 0, ref: 0, gen: 0 }; this.lmTiles.set(id, e) }
+    if (e.tex) return
+    const E = e, gen = ++E.gen, url = this.circuit.sceneDir + 'lm/' + id + '_lm'
+    ;(KTX ? loadKtx(url + '.ktx2', { wrapS: 33071, wrapT: 33071 }).catch(() => null) : Promise.resolve(null))
+      .then(tx => tx ?? new THREE.TextureLoader().loadAsync(url + '.png').then(p => { p.flipY = false; p.wrapS = p.wrapT = THREE.ClampToEdgeWrapping; return p as THREE.Texture }).catch(() => null))
+      .then(tx => { if (!tx) return; if (gen !== E.gen || this.disposed) { tx.dispose(); return }
+        tx.colorSpace = THREE.NoColorSpace; const w = (tx.image as { width?: number })?.width ?? 1024
+        const cmp = !!(tx as THREE.CompressedTexture).isCompressedTexture; E.bytes = w * w * (cmp ? 1 : 4) * 1.33
+        tx.onUpdate = () => { if (cmp) (tx as THREE.CompressedTexture).mipmaps = []; else (tx as { image: unknown }).image = null }   // copie CPU libérée après l'envoi au GPU
+        E.tex = tx; E.U.uLM.value = tx; E.ref = w * w * 1.33
+        // plafond : ≤ LM_BUDGET d’équivalent iPhone (ASTC 1 o/texel) ; au-delà on rend la lightmap de la tuile la plus éloignée.
+        // 18 Mo (et non 13) : à Monza les trois tuiles 2048² (t01, t10, t13) bordent toutes la ligne droite des stands — avec 13 Mo l'une
+        // d'elles serait rendue sous les yeux du joueur (tuile soudain sans éclairage cuit). 3 × 5,3 + 1,3 = 17,3 Mo ≈ 0,4 % de la mémoire
+        // utilisable par une page sur iPhone 13 ; la géométrie UV2 (≈ 12 Mo) n'en dépend pas. Le plafond s'applique désormais même sans manifeste.
+        const LM_BUDGET = 18 * 1048576, pc = this.car.position, tl = this.tiles?.man.tiles ?? []
+        for (;;) { let ref = 0; for (const x of this.lmTiles.values()) if (x.tex) ref += x.ref; if (ref <= LM_BUDGET) break
+          let far: string | null = null, fd = -1
+          for (const [k, x] of this.lmTiles) if (x.tex && k !== id) { const ti = tl.find(q => q.id === k); const dd = ti ? Math.hypot(ti.cx - pc.x, ti.cz - pc.z) - ti.r : 0; if (dd > fd) { fd = dd; far = k } }
+          if (!far) break; const x = this.lmTiles.get(far)!; x.gen++; x.tex!.dispose(); x.tex = null; x.U.uLM.value = LM_NEUTRAL; dlog('lightmap ' + far + ' rendue (budget)') }
+        this.lmPeak = Math.max(this.lmPeak, this.lmBytes); { let ref = 0; for (const x of this.lmTiles.values()) if (x.tex) ref += x.ref; this.lmPeakRef = Math.max(this.lmPeakRef, ref) } dlog(`lightmap ${id} chargée · ${(this.lmBytes / 1048576).toFixed(1)} Mo résidents`) })
+  }
+  lmRelease(root: THREE.Object3D) { const id = root.name.replace(/^tile_/, ''), e = this.lmTiles.get(id); if (!e) return; e.gen++; if (e.tex) { e.tex.dispose(); e.tex = null } e.U.uLM.value = LM_NEUTRAL }
+  adaptEV = 0; private tunH = { k: 0, t: 0, u: 0, l: 0, y: 0, slope: 0, tx: 0, tz: 1, wl: 0, wr: 0 }
+  /** liste libre § 3.3 n° 10 · écran « Performance » (?perf=1) : i/s, appels de rendu, triangles, mémoire GPU, arbres 3D — en direct */
+  private perfEl: HTMLDivElement | null = null; private perfT = 0; private perfN = 0
+  private perfFrame(dt: number) {
+    if (!this.perfEl) { if (this.lookP?.get('perf') !== '1') return
+      const d = this.perfEl = document.createElement('div'); d.id = 'perfHud'
+      d.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:9999;padding:6px 9px;border-radius:10px;background:rgba(20,20,24,.72);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:#fff;font:600 11px/1.35 -apple-system,system-ui,sans-serif;pointer-events:none;white-space:pre'
+      document.body.appendChild(d); this.r.info.autoReset = false }
+    this.perfT += dt; this.perfN++
+    if (this.perfT >= 0.5) { const i = this.r.info, n = this.perfN
+      this.perfEl.textContent = `${(n / this.perfT).toFixed(0)} i/s · ${(1000 * this.perfT / n).toFixed(1)} ms\n${Math.round(i.render.calls / n)} appels · ${(i.render.triangles / n / 1e6).toFixed(2)} M tri\n${i.memory.geometries} géom. · ${i.memory.textures} tex. · ${this.trees3d} arbres 3D`
+      this.perfT = 0; this.perfN = 0; i.reset() }
   }
   resize() {
     const w = innerWidth, h = innerHeight
@@ -713,7 +1131,9 @@ export class Renderer {
     if (this.cams) { this.cams.cam.aspect = w / h; this.cams.cam.updateProjectionMatrix() }
     if (this.composer) { this.composer.setPixelRatio(pr); this.composer.setSize(w, h) }
     if (this.gtao) this.gtao.setSize(Math.round(w * pr * this.q.gtaoScale), Math.round(h * pr * this.q.gtaoScale))
-    if (this.fx) this.fx.setScale(h * pr)
+    this.fxH = h * pr
+    if (this.fx) this.fx.setScale(this.fxH)
+    this.carSpray?.setScale(this.fxH)
   }
   /** densité de pixels : natif plafonné par le budget de pixels du préréglage (1080p ou 2K) et par dprMax */
   basePR() { const n = window.devicePixelRatio || 1, px = innerWidth * innerHeight; return Math.max(1, Math.min(n, this.q.dprMax, Math.sqrt(this.q.pxBudget / Math.max(1, px)))) }
@@ -724,8 +1144,10 @@ export class Renderer {
     this.car.quaternion.set(p.q[0], p.q[1], p.q[2], p.q[3])
     this.v3.copy(this.cgOff).applyQuaternion(this.car.quaternion)
     this.car.position.set(p.pos[0] - this.v3.x, p.pos[1] - this.v3.y + (game.pitShow?.lift ?? 0), p.pos[2] - this.v3.z)
+    if (this.poseHook) this.poseHook(this.car)
     this.car.updateMatrixWorld(true)
   }
+  private mirrorHide() { const h = this.mHide; h.length = 0; h.push(this.rain.mesh); if (this.crowd) h.push(this.crowd.group); if (this.grass) h.push(this.grass.mesh); return h }
   frame(game: Game, dt: number, shake: number) {
     if (!this.rig) return
     this.r.info.reset()
@@ -734,6 +1156,7 @@ export class Renderer {
     const wheels = this.wheelsBuf // pas d'allocation par image
     for (let i = 0; i < c.wheels.length; i++) { const w = c.wheels[i], p = game.prevWheels[i] ?? w, o = wheels[i] ?? (wheels[i] = { c: 0, angle: 0, steer: 0 })
       o.c = p.c + (w.c - p.c) * a; o.angle = p.angle + (w.angle - p.angle) * a; o.steer = p.steer + (w.steer - p.steer) * a }
+    if (this.wheelHook) this.wheelHook(wheels, dt)
     this.rig.update(c, wheels, dt)
     // particules : plancher qui frotte → étincelles ; blocage / patinage → fumée
     if (game.maxScrape > 0.05) this.fx.spark(c.scrapePos, c.vel, game.maxScrape)
@@ -746,10 +1169,13 @@ export class Renderer {
     }
     this.weatherFrame(game, dt)
     this.fx.update(dt)
-    treeUniforms.uTime.value = performance.now() / 1000
+    treeUniforms.uTime.value = performance.now() / 1000; TreesOrig.treeUniforms.uTime.value = treeUniforms.uTime.value
+    updateTreeBatches(this.cams.cam.position)
     this.cams.shake = shake
     const follow = this.camFollow ?? this.car
     this.cams.update(follow, this.rig.eye, this.rig.tcam, c.speed, dt, c.gLat, c.gLong)
+    this.lookFrame(dt, game)
+    if (this.speedPass) { const k = this.cams.speedFx; this.speedPass.enabled = k > 0.03 && this.fxLevel < 2; this.speedPass.uniforms.uK.value = k; this.speedPass.uniforms.uAsp.value = this.cams.cam.aspect }
     this.night?.update(this.car.position, this.cams.cam, this.canvas.height)
     this.crowd?.update(this.cams.cam.position)
     this.grass?.update(this.cams.cam.position, Math.max(0, this.grass.lastI), performance.now() / 1000)
@@ -762,13 +1188,43 @@ export class Renderer {
     this.sun.target.position.set(lx, follow.position.y, lz)
     this.sun.position.set(lx + this.sunDir.x * 150, follow.position.y + this.sunDir.y * 150, lz + this.sunDir.z * 150)
     this.sun.target.updateMatrixWorld()
-    treeUniforms.uSunV.value.copy(this.sunDir).transformDirection(this.cams.cam.matrixWorldInverse)
-    this.probe?.update(this.r, this.scene, this.car.position, [this.car, this.fx.group])
+    treeUniforms.uSunV.value.copy(this.sunDir).transformDirection(this.cams.cam.matrixWorldInverse); TreesOrig.treeUniforms.uSunV.value.copy(treeUniforms.uSunV.value)
+    this.probe?.update(this.r, this.scene, this.car.position, [this.car, this.fx.group, this.mirrors.group])
+    this.tprobes?.update(this.r, this.scene, this.car.position, [this.car, this.fx.group, this.mirrors.group])
+    if (this.lmU) this.lmU.uLMSun.value.copy(this.sun.color).multiplyScalar(this.sun.intensity)
+    this.mirrors.update(this.scene, follow, this.cams.cam, this.cams.mode === 'cockpit' && !this.show.active, this.cams.rear, this.mirrorHide(), this.mirrorPass)
     if (DBG_OVR === 'nomap' && !this.dbgDone) { this.dbgDone = true; this.rig.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) { for (const k of Object.keys(mt)) if ((mt[k] as THREE.Texture)?.isTexture) mt[k] = null; (mt as unknown as THREE.Material).needsUpdate = true } }) }
     if ((DBG_OVR === 'an1' || DBG_OVR === 'nomip') && !this.dbgDone) { this.dbgDone = true; this.rig.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) { for (const k of Object.keys(mt)) { const t = mt[k] as THREE.Texture; if (t?.isTexture) { t.anisotropy = 1; if (DBG_OVR === 'nomip') t.minFilter = THREE.LinearFilter; t.needsUpdate = true } } } }) }
     if (DBG_OVR === 'fs' && !this.dbgDone) { this.dbgDone = true; this.rig.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) { mt.side = THREE.FrontSide; mt.needsUpdate = true } }) }
     if (DBG_OVR && DBG_OVR.length === 1 && !this.scene.overrideMaterial) this.scene.overrideMaterial = DBG_OVR === 'n' ? new THREE.MeshNormalMaterial() : DBG_OVR === 's' ? new THREE.MeshStandardMaterial({ color: 0xcccccc, roughness: 0.4, metalness: 0.5 }) : DBG_OVR === 'd' ? new THREE.MeshStandardMaterial({ color: 0xcccccc, roughness: 0.4, metalness: 0.5, side: THREE.DoubleSide }) : DBG_OVR === 'l' ? new THREE.MeshLambertMaterial({ color: 0xcccccc }) : new THREE.MeshBasicMaterial({ color: 0xffffff })
     if (this.composer) { const C = this.composer; C.readBuffer = C.renderTarget1; C.writeBuffer = C.renderTarget2; C.render(dt) }
     else this.r.render(this.scene, this.cams.cam)
+  }
+  /** libère une piste entière avant de réutiliser le même canvas et son contexte WebGL. */
+  async dispose() {
+    if (this.disposed) return
+    await this.stopStreaming()
+    this.disposed = true
+    if (this.contextLostHandler) this.canvas.removeEventListener('webglcontextlost', this.contextLostHandler)
+    if (this.show.active) this.exitShowroom()
+    else { this.studioEnv?.dispose(); this.studioEnv = null }
+    this.releaseCarCache()
+    if (this.w11Rig && this.w11Rig.root.parent !== this.car) disposeTree(this.w11Rig.root)
+    for (const root of this.parked.values()) disposeTree(root)
+    this.parked.clear(); this.lodIn.clear()
+    this.probe?.dispose(); this.probe = null
+    this.tprobes?.dispose(); this.tprobes = null
+    this.scene.environment?.dispose(); this.scene.environment = null
+    this.scene.overrideMaterial?.dispose(); this.scene.overrideMaterial = null
+    if (this.composer) {
+      for (const pass of this.composer.passes) (pass as unknown as { dispose?: () => void }).dispose?.()
+      this.composer.dispose(); this.composer = null
+    }
+    this.carSpray?.dispose(); this.carSpray = null
+    this.mirrors?.dispose()
+    disposeTree(this.scene); this.scene.clear()
+    clearSharedAssets(this.cacheNamespace); this.ctex.clear()
+    this.r.dispose()
+    this.track = null; this.tiles = null; this.kerbs = null
   }
 }

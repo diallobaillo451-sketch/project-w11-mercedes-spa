@@ -1,14 +1,16 @@
 /** Lot 8 C — données du plateau 2020 pour l'IA. P = publié · E = estimation argumentée (docs/RESEARCH_RACE_2020.md). */
 
-/** meilleur temps de qualification de chaque pilote à Spa 2020 (toutes parties Q1–Q3 confondues) — P (formula1.com) */
+/** meilleur temps de qualification de chaque pilote à Spa 2020 (toutes parties Q1–Q3 confondues) — P (formula1.com) ; ÉCHELLE DE RYTHME de l'IA :
+ *  Hamilton et Verstappen sont les deux plus forts (Verstappen recalé à -0,08 s (sa Red Bull est 0,26 s moins rapide que la Mercedes : il compense) : réel 101,778, mais il tire sa Red Bull au-delà de la voiture ; Bottas légèrement derrière) —
+ *  le milieu de grille reste à ≥ 0,8 s des deux, hors erreurs rares des meneurs */
 export const SPA_Q: Record<string, number> = {
-  ham: 101.252, bot: 101.763, ver: 101.778, ric: 102.061, alb: 102.193, oco: 102.396, sai: 102.438, str: 102.491, per: 102.532, nor: 102.657,
+  ham: 101.252, ver: 101.17, bot: 101.80, ric: 102.061, alb: 102.193, oco: 102.396, sai: 102.438, str: 102.491, per: 102.532, nor: 102.657,
   kvy: 102.730, gas: 102.745, lec: 102.996, vet: 103.261, rus: 103.468, rai: 103.743, gro: 103.838, gio: 103.950, lat: 104.138, mag: 104.314,
 }
 /** grille réelle de Spa 2020 (ordre de qualification) — P */
 export const SPA_GRID = ['ham', 'bot', 'ver', 'ric', 'alb', 'oco', 'sai', 'per', 'str', 'nor', 'kvy', 'gas', 'lec', 'vet', 'rus', 'rai', 'gro', 'gio', 'lat', 'mag']
 /** pole position réelle 2020 par circuit (référence de rythme) — P */
-export const POLE_2020: Record<string, number> = { bel: 101.252, ita: 78.887, esp: 75.584, aut: 62.939, sty: 79.273, bhr: 87.264, hun: 73.447 }
+export const POLE_2020: Record<string, number> = { bel: 101.252, ita: 78.887, esp: 75.584, aut: 62.939, sty: 79.273, bhr: 87.264, hun: 73.447, eif: 85.269, chn: 91.547 }
 /** profil pilote (E) : cons = régularité (erreurs), craft = science de la course (attaque/défense/départ),
  *  wet = aisance sous la pluie, tyre = gestion des pneus (dégradation ×). Échelle 0–1, ordres de grandeur tirés des
  *  classements 2020 (erreurs, dépassements, résultats sous la pluie), pas de données officielles. */

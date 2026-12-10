@@ -8,6 +8,7 @@ import type { Game } from '../core/game.ts'
 import { FLAG_LABEL, type Flag } from '../core/session.ts'
 import { fmt } from '../timing/timing.ts'
 import { tyreCompoundColor } from '../render/tyreColor.ts'
+import { W11 } from '../physics/params.ts'
 
 const FLAG_COL: Record<Flag, string> = { none: '#000', green: '#18d24a', yellow: '#ffd400', double: '#ffd400', red: '#ff2a1f', blue: '#2f7bff', chequered: '#ffffff', blackwhite: '#ffffff', sc: '#ffd400', vsc: '#ffd400' }
 const ERS_L: Record<string, string> = { hotlap: 'HOTLAP', overtake: 'OVERTAKE', balanced: 'BALANCED', charge: 'CHARGE' }
@@ -22,7 +23,7 @@ export class WheelDisplay {
     this.lcv.width = 512; this.lcv.height = 48; this.lg = this.lcv.getContext('2d')!
     this.tex = new THREE.CanvasTexture(this.cv); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 4
     this.ltex = new THREE.CanvasTexture(this.lcv); this.ltex.colorSpace = THREE.SRGBColorSpace
-    const sw = root.getObjectByName('STEERING_WHEEL'); if (!sw) return
+    const sw = root.getObjectByName('STEERING_WHEEL'); if (!sw || W11.isGT) return // GT : volant du modèle sans l'écran LCD de la W11
     // écran : quad 0,10 × 0,058 m face au pilote (z +0,0468 dans le repère du volant)
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.0583), new THREE.MeshBasicMaterial({ map: this.tex, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2 }))
     scr.position.set(0, 0, 0.0478); scr.name = 'SW_LIVE_LCD'; sw.add(scr)

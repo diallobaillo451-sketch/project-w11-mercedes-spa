@@ -1,5 +1,7 @@
-/** Physique hybride : au plus 4 IA (celles juste devant et derrière le joueur) tournent le même
- *  modèle Vehicle que le joueur, avec la physique de LEUR équipe. Les autres restent en 1D.
+/** Physique complète des IA : tout le plateau (19 IA) tourne le même modèle Vehicle que le joueur, avec la physique de
+ *  LEUR équipe. Niveau de détail : les FINE voitures les plus proches de la voiture suivie intègrent à 240 Hz, les autres à
+ *  120 Hz (même modèle, pas plus long). Les voitures aux stands / sur la grille / arrêtées restent en 1D.
+ *  sim.hybridMax borne le nombre actif (19 par défaut ; réduit par le pilote d'adaptation si l'iPhone sature).
  *  Hystérésis : une voiture déjà promue le reste tant qu'elle est dans les 6 plus proches.
  *  Intégration à 240 Hz (sous-pas), comme le joueur. Le W11 global est restauré après chaque voiture.
  *  Conduite et détection d'incidents : driver.ts (AiDriver). À la promotion la voiture reçoit sa gomme et sa température
@@ -9,15 +11,15 @@ import { Vehicle } from '../physics/vehicle.ts'
 import { applyCarPhysics, currentCar } from '../physics/cars2020.ts'
 import { W11, type Compound } from '../physics/params.ts'
 import { AiDriver, type DriveCmd } from './driver.ts'
-import { AI_GRIP } from './tuning.ts'
+import { AI_GRIP, AI_TEAM_SPREAD } from './tuning.ts'
 export type { DriveCmd } from './driver.ts'
 
-const MAX = 6 // emplacements alloués ; sim.hybridMax (4 en jeu, 6 en mode TV) borne le nombre réellement actif
-const SUB = 1 / 240
+const MAX = 19 // emplacements alloués : tout le plateau ; sim.hybridMax borne le nombre réellement actif
+const SUB = 1 / 240, SUB_FAR = 1 / 120, FINE = 4
 /** gomme du modèle 1D → composé Pirelli du modèle physique */
 const COMP: Record<string, Compound> = { S: 'C4', M: 'C3', H: 'C2', I: 'I', W: 'W' }
 
-interface Slot { v: Vehicle; r: Racer | null; d: AiDriver }
+interface Slot { v: Vehicle; r: Racer | null; d: AiDriver; acc: number; far: boolean }
 
 export class HybridBank {
   private slots: Slot[] = []
@@ -27,7 +29,7 @@ export class HybridBank {
       v.damageMode = 'real'
       v.env = sim.vehicle?.env ?? null
       v.setup.stability = 0.5 // aide au lacet (n'agit qu'en survirage) : les IA ne sont pas censées finir dans le décor
-      this.slots.push({ v, r: null, d: new AiDriver() })
+      this.slots.push({ v, r: null, d: new AiDriver(), acc: 0, far: false })
     }
   }
   active(r: Racer) { return this.slots.some(s => s.r === r) }
@@ -59,12 +61,19 @@ export class HybridBank {
     near.clear()
     for (const r of next) near.add(r.i)
     const want = new Set(next)
-    for (const s of this.slots) if (s.r && !want.has(s.r)) { s.r.q = null; s.r = null }
+    for (const s of this.slots) if (s.r && !want.has(s.r)) { this.release(sim, s) }
     for (const r of next) {
       if (this.slots.some(x => x.r === r)) continue
       const s = this.slots.find(x => !x.r)
       if (s) this.assign(sim, s, r)
     }
+  }
+  /** retour au modèle 1D : la dérive latérale reprend le cap réel de la voiture (la voiture 1D se dessine « tangente + dérive ») → pas de saut de cap visible */
+  private release(sim: RaceSim, s: Slot) {
+    const r = s.r; if (!r) return
+    const c = sim.track.centre(r.s), R = s.v.R, hx = -R[6], hz = -R[8], n = Math.hypot(hx, hz)
+    if (n > 1e-6 && r.v > 3) { const a = Math.atan2((hx * -c.tz + hz * c.tx) / n, (hx * c.tx + hz * c.tz) / n); if (Number.isFinite(a) && Math.abs(a) < 0.5) r.lat = r.v * Math.tan(a) }
+    r.q = null; s.r = null
   }
   /** une IA passe en physique : gomme + température du modèle 1D, pièces neuves puis dégâts du modèle 1D, cap de la ligne de course, batterie pleine */
   private assign(sim: RaceSim, s: Slot, r: Racer) {
@@ -80,20 +89,24 @@ export class HybridBank {
     // cap : direction de la ligne de course (pas de coup de volant à l'apparition)
     const L = sim.line, T = sim.track, N = L.N, i = r.idx, a = (i + 4) % N, b = (i - 4 + N) % N
     const lx = L.x[a] - L.x[b], lz = L.z[a] - L.z[b]
-    const yaw = r.v > 5 ? Math.atan2(T.tx[i] * lz - T.tz[i] * lx, T.tx[i] * lx + T.tz[i] * lz) : 0
+    // cap affiché en 1D (tangente + dérive) : promotion sans saut visible ; dérive extrême → direction de la ligne.
+    const yaw1D = Math.atan2(r.lat, Math.max(3, r.v)), yaw = r.v > 5 ? (Math.abs(r.lat) < r.v * 0.4 ? yaw1D : Math.atan2(T.tx[i] * lz - T.tz[i] * lx, T.tx[i] * lx + T.tz[i] * lz)) : 0
     v.placeAt(r.s, r.d, Math.max(0, r.v), yaw)
     v.fuel = W11.fuelQuali
     v.ers.soc = 3.4e6; v.ers.newLap()
-    s.d.reset()
+    s.d.reset(); s.acc = 0
   }
   step(sim: RaceSim, dt: number) {
-    const n = Math.max(1, Math.min(8, Math.round(dt / SUB)))
-    const h = dt / n
     const prev = currentCar(), mu0 = W11.tyre.mu0
+    // niveau de détail : rang de distance à la voiture suivie (joueur, ou voiture regardée en TV)
+    const foc = sim.focus && sim.focus !== sim.player ? sim.focus : sim.player
+    const act = this.slots.filter(x => x.r).sort((a, b) => Math.abs(sim.road(foc.s, a.r!.s)) - Math.abs(sim.road(foc.s, b.r!.s)))
+    const fine = Number(((globalThis as any).process?.env ?? {}).FINE ?? FINE)   // FINE=19 (Node) : tout à 240 Hz pour comparer
+    act.forEach((x, k) => { x.far = k >= fine && Math.abs(sim.road(foc.s, x.r!.s)) > 60 })
     for (const s of this.slots) {
       const r = s.r
       if (!r) continue
-      if (!sim.near.has(r.i) || !sim.onTrack(r)) { r.q = null; s.r = null; continue }
+      if (!sim.near.has(r.i) || !sim.onTrack(r)) { this.release(sim, s); continue }
       const v = s.v
       v.fuel = W11.fuelQuali // IA : masse d'essence du profil de vitesse, en course comme en qualif (même rythme) ; qualif / essais : la masse du profil de vitesse (essence de qualif), pas les 30 kg du modèle 1D
       v.damage.frontWing = Math.max(v.damage.frontWing, r.dmg.fw)
@@ -109,10 +122,12 @@ export class HybridBank {
       }
       v.lead = lead
       const cmd = sim.cmd.get(r.i) ?? { vt: r.v, dT: r.d }
-      applyCarPhysics(r.car)
+      applyCarPhysics(r.car, AI_TEAM_SPREAD)
       const ctl = s.d.control(sim, r, v, cmd, dt)
       W11.tyre.mu0 = mu0 * AI_GRIP // bonus d'adhérence des IA (tuning.ts), rendu juste après le pas physique
-      for (let k = 0; k < n; k++) v.step(h, ctl)
+      const hs = s.far ? SUB_FAR : SUB
+      s.acc = Math.min(s.acc + dt, 8 * hs)
+      while (s.acc >= hs * 0.999) { v.step(hs, ctl); s.acc -= hs }
       W11.tyre.mu0 = mu0
       // physique en vrac (NaN) : voiture détruite plutôt que de contaminer la simulation
       if (!Number.isFinite(v.s) || !Number.isFinite(v.d) || !Number.isFinite(v.pos[0]) || !Number.isFinite(v.pos[2]) || !Number.isFinite(v.vel[0])) { sim.physIncident(r, 'wreck', 0); r.q = null; s.r = null; continue }
@@ -123,8 +138,10 @@ export class HybridBank {
       r.hx = -v.R[6]; r.hz = -v.R[8]
       r.nx = v.R[3]; r.ny = v.R[4]; r.nz = v.R[5]
       r.q = [v.q[0], v.q[1], v.q[2], v.q[3]]
-      r.steer = ctl.steer
+      r.steer = ctl.steer; r.rpm = v.rpm; r.thr = ctl.throttle; r.gear = v.gear
+      r.steerRad = (v.wheels[0].steer + v.wheels[1].steer) / 2 // angle des roues avant (+ = droite), pincement inclus
       r.dmg.fw = v.damage.frontWing; r.dmg.rw = v.damage.rearWing; r.dmg.floor = v.damage.floor
+      if (v.debris.length) { sim.debrisOut.push(...v.debris.splice(0)); if (sim.debrisOut.length > 24) sim.debrisOut.splice(0, sim.debrisOut.length - 24) }
       // l'ERS du modèle physique se recharge à la ligne (sinon plus de déploiement après le 1er tour : ≈ −10 % de puissance)
       if (r.s < prevS - sim.L * 0.5) { v.ers.newLap(); v.ers.soc = Math.max(v.ers.soc, 3.4e6) }
       // tête-à-queue, immobilisée, épave : retour au modèle 1D avec incident (drapeaux jaunes, SC, abandon)

@@ -11,9 +11,11 @@
  *  - Sol : asphalte (roulement), vibreurs (battement selon l'espacement des bandes), herbe (frottement sourd),
  *    gravier (crépitement granulaire + cailloux sur la coque), frottement du plancher, chocs (sourd + métal + débris),
  *    passage de rapport, vent. Déverrouillage iOS au premier geste, reprise auto après interruption (appel, Siri). */
+import { GtEngine } from './gtEngine.ts'
+import { AiEngines, type AiEngineCar } from './aiEngines.ts'
 interface Sample { id: string; load: 'on' | 'off'; rpm_measured: number; file: string }
 interface Loop { rpm: number; src: AudioBufferSourceNode; g: GainNode }
-export type AudioCam = 'cockpit' | 'tcam' | 'close' | 'chase' | 'tv' | 'free'
+export type AudioCam = 'cockpit' | 'tcam' | 'nose' | 'wheel' | 'rear' | 'close' | 'chase' | 'tv' | 'free' | 'cine'
 export interface AudioFrame {
   rpm: number; throttle: number; speed: number; slip: number; kerb: number; gravel: number; scrape: number; impact: number
   /** type de barrière touchée (1 pneus, 2 rail, 3 béton, 4 objet) */
@@ -22,8 +24,12 @@ export interface AudioFrame {
   shift: number; gear: number; limiter: boolean; ers: number; inside: boolean; pan: number; dist: number; radialV: number
   /** v2 (facultatifs) : herbe séparée du gravier, caméra, positions monde (spatialisation HRTF) */
   grass?: number; cam?: AudioCam
+  /** GT : frein et vitesse angulaire moyenne des roues arrière (rad/s) */
+  brake?: number; wheelW?: number
   /** pluie (mm/h), film d'eau sous les roues (mm), blocage de roue 0..1 */
   rain?: number; wet?: number; lock?: number
+  /** aquaplaning des roues avant (0–1) : sifflement d'eau plus fort, plus aigu */
+  aqua?: number
   src?: [number, number, number]; fwd?: [number, number, number]
   lis?: [number, number, number]; lisF?: [number, number, number]; lisU?: [number, number, number]
 }
@@ -33,14 +39,34 @@ const live = (c: BaseAudioContext): c is AudioContext => typeof OfflineAudioCont
 const PROFILE: Record<AudioCam, { lp: number; low: number; intake: number; wind: number; wet: number; trans: number; gain: number }> = {
   cockpit: { lp: 4200, low: 6, intake: 0.55, wind: 1.0, wet: 0.04, trans: 0.9, gain: 0.95 },
   tcam:    { lp: 9000, low: 3, intake: 1.0, wind: 0.6, wet: 0.05, trans: 0.5, gain: 1.0 },
+  nose:    { lp: 8000, low: 2, intake: 0.9, wind: 0.85, wet: 0.05, trans: 0.4, gain: 1.0 },
+  wheel:   { lp: 7000, low: 2.5, intake: 0.5, wind: 0.5, wet: 0.06, trans: 0.7, gain: 1.0 },
+  rear:    { lp: 9000, low: 3, intake: 0.4, wind: 0.5, wet: 0.08, trans: 0.3, gain: 1.0 },
+  cine:    { lp: 12000, low: 1, intake: 0.15, wind: 0.2, wet: 0.16, trans: 0.1, gain: 1.0 }, // cinématiques : mixage « extérieur », comme la poursuite
   close:   { lp: 12000, low: 2, intake: 0.25, wind: 0.35, wet: 0.1, trans: 0.2, gain: 1.0 },
   chase:   { lp: 12000, low: 1, intake: 0.15, wind: 0.25, wet: 0.14, trans: 0.12, gain: 1.0 },
   free:    { lp: 12000, low: 1, intake: 0.2, wind: 0.2, wet: 0.18, trans: 0.15, gain: 1.0 },
   tv:      { lp: 14000, low: 0, intake: 0.1, wind: 0.1, wet: 0.32, trans: 0.05, gain: 1.15 },
 }
+import { CrowdAudio } from './crowdAudio.ts'
+
 export class AudioEngine {
+  /** public des tribunes (crowdAudio.ts) ; null avant init() */
+  crowd: CrowdAudio | null = null
+  private crowdDir = ''
+  /** circuit courant : charge les tribunes et les sons du public (maintenant ou dès que l'audio est prêt) */
+  setCrowdTrack(dir: string) { this.crowdDir = dir; if (this.crowd) void this.crowd.load(dir) }
   radioIn: GainNode | null = null
   ctx: BaseAudioContext | null = null; ready = false; volume = 0.8; muted = false
+  /** Moteur GT : synthèse Engine_Sim à la place des boucles F1. */
+  private gtEng: GtEngine | null = null; private wantSim = false; private simLoading = false
+  wantGT(on: boolean) { this.wantSim = on }
+  private async loadSim() {
+    this.simLoading = true
+    try { const g = new GtEngine(); await g.start(this.ctx!, this.engBus); if (this.wantSim) this.gtEng = g; else g.dispose() }
+    catch (e) { console.warn('moteur GT : ' + (e as Error).message); this.wantSim = false }
+    finally { this.simLoading = false }
+  }
   private master!: GainNode; private engBus!: GainNode; private engLP!: BiquadFilterNode; private engLow!: BiquadFilterNode
   private engP!: PannerNode | StereoPannerNode; private wheelP!: PannerNode | StereoPannerNode; private air!: BiquadFilterNode
   private wet!: GainNode; private spatial = false
@@ -77,6 +103,7 @@ export class AudioEngine {
     const lim = ctx.createDynamicsCompressor(); lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.08
     const makeup = ctx.createGain(); makeup.gain.value = 1.6
     this.master.connect(comp); comp.connect(makeup); makeup.connect(lim); lim.connect(ctx.destination)
+    this.crowd = new CrowdAudio(ctx, this.master); if (this.crowdDir) void this.crowd.load(this.crowdDir)
     this.radioIn = ctx.createGain(); this.radioIn.connect(lim) // radio de l'ingénieur : hors bus moteur, même limiteur
     // bruit partagé (blanc + rose léger)
     this.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate)
@@ -96,6 +123,7 @@ export class AudioEngine {
     }
     this.air = ctx.createBiquadFilter(); this.air.type = 'lowpass'; this.air.frequency.value = 16000; this.air.Q.value = 0.4
     const bus = ctx.createGain(); this.air.connect(bus); bus.connect(this.master); bus.connect(conv)
+    { const send = ctx.createGain(); send.gain.value = 0.6; send.connect(conv); this.aiEng = new AiEngines(ctx, bus, send) }   // moteurs des IA : leur propre spatialisation, même réverbération
     this.engP = mkPanner(); this.engP.connect(this.air)
     this.wheelP = mkPanner(); this.wheelP.connect(this.air)
     this.engLP = ctx.createBiquadFilter(); this.engLP.type = 'lowpass'; this.engLP.frequency.value = 9000; this.engLP.Q.value = 0.5
@@ -177,41 +205,14 @@ export class AudioEngine {
     if (!this.ctx || !this.ready) return
     await this.loadBank(base)
   }
-  private aiNodes: { src: AudioBufferSourceNode; g: GainNode; buf: AudioBuffer }[] = []
-  private aiBuf = new Map<string, AudioBuffer>()
-  /** 3–4 moteurs proches : une couche, le bank de LEUR unité, Doppler par le taux de lecture. */
-  async updateNearby(cars: { pu: string; rpm: number; x: number; y: number; z: number; throttle: number }[], cam: [number, number, number]) {
-    if (!this.ready || !this.ctx) return
-    const ctx = this.ctx
-    while (this.aiNodes.length < 3) {
-      const src = ctx.createBufferSource(); const g = ctx.createGain(); g.gain.value = 0
-      src.connect(g); g.connect(this.air); src.loop = true; src.start()
-      this.aiNodes.push({ src, g, buf: ctx.createBuffer(1, 1, ctx.sampleRate) })
-    }
-    const used = cars.slice(0, 3)
-    for (let i = 0; i < this.aiNodes.length; i++) {
-      const n = this.aiNodes[i], c = used[i]
-      if (!c) { n.g.gain.setTargetAtTime(0, ctx.currentTime, 0.05); continue }
-      let buf = c.pu === this.pu ? this.ref : this.aiBuf.get(c.pu)
-      if (!buf && c.pu !== this.pu && !this.aiBuf.has(c.pu)) {
-        this.aiBuf.set(c.pu, n.buf)
-        const base = `./audio/engine/${c.pu}/`
-        void fetch(base + 'engine-map.json').then(r => r.ok ? r.json() : null).then(async (map: { samples: Sample[] } | null) => {
-          const s = map?.samples?.find(x => x.load === 'on' && x.rpm_measured > 9000) ?? map?.samples?.find(x => x.load === 'on')
-          if (!s) return
-          const ab = await (await fetch(base + s.file)).arrayBuffer()
-          const b = await ctx.decodeAudioData(ab.slice(0))
-          this.aiBuf.set(c.pu, b)
-        }).catch(() => {})
-      }
-      buf = c.pu === this.pu ? this.ref : this.aiBuf.get(c.pu)
-      if (!buf || buf.length < 10) { n.g.gain.setTargetAtTime(0, ctx.currentTime, 0.05); continue }
-      if (n.buf !== buf) { try { n.src.stop() } catch { /* */ } n.src.disconnect(); const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(n.g); src.start(); n.src = src; n.buf = buf }
-      const dx = c.x - cam[0], dy = c.y - cam[1], dz = c.z - cam[2]
-      const dist = Math.hypot(dx, dy, dz)
-      n.g.gain.setTargetAtTime(Math.min(0.35, 8 / Math.max(6, dist)) * (0.35 + 0.65 * c.throttle), ctx.currentTime, 0.08)
-      n.src.playbackRate.setTargetAtTime(Math.max(0.5, Math.min(1.6, c.rpm / (n.buf === this.ref ? 10500 : 10000))), ctx.currentTime, 0.05)
-    }
+  /** moteurs des IA (aiEngines.ts) : banques multi-régimes de LEUR unité de puissance, régime réel, stéréo, Doppler */
+  aiEng: AiEngines | null = null
+  private aiT = -1
+  /** cars : voitures triées de la plus proche à la plus lointaine de la caméra (au plus VOICES jouées) */
+  async updateNearby(cars: AiEngineCar[], cam: [number, number, number]) {
+    if (!this.ready || !this.ctx || !this.aiEng) return
+    const t = this.ctx.currentTime, dt = this.aiT < 0 ? 1 / 60 : Math.max(1 / 240, Math.min(0.1, t - this.aiT)); this.aiT = t
+    this.aiEng.update(this.wantSim ? [] : cars, cam, dt)
   }
   setVolume(v: number) { this.volume = v; if (this.master && this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : v, this.ctx.currentTime, 0.05) }
   setMuted(m: boolean) { this.muted = m; this.setVolume(this.volume) }
@@ -243,6 +244,7 @@ export class AudioEngine {
   update(a: AudioFrame, dt: number) {
     if (!this.ready || !this.ctx) return
     const t = this.ctx.currentTime
+    const e = this.wantSim ? 0 : 1 // F1 uniquement : boucles et synthèses F1 coupées pour la GT
     const cam: AudioCam = a.cam ?? (a.inside ? 'cockpit' : 'chase'), P = PROFILE[cam]
     if (a.shift) this.cut = 0.045
     this.cut = Math.max(0, this.cut - dt)
@@ -251,6 +253,9 @@ export class AudioEngine {
     const dTarget = a.inside ? 1 : clamp(343 / (343 - clamp(a.radialV, -120, 120)), 0.7, 1.4)
     this.dop += (dTarget - this.dop) * Math.min(1, dt * 6)
     const rpm = Math.max(3800, a.rpm)
+    if (this.wantSim && !this.gtEng && !this.simLoading) void this.loadSim()
+    else if (!this.wantSim && this.gtEng) { this.gtEng.dispose(); this.gtEng = null }
+    if (this.gtEng) this.gtEng.update({ throttle: clamp(a.throttle, 0, 1) * (this.cut > 0 ? 0.15 : 1), brake: clamp(a.brake ?? 0, 0, 1), gear: a.gear, wheelW: a.wheelW ?? 0 }, dt)
     // spatialisation : moteur ~1,2 m derrière le CdG, roues/sol au CdG ; sinon distance/pan simplifiés (tests hors ligne)
     const spatial = this.spatial && !!a.src && !!a.lis
     let dist = a.inside ? 1 : clamp(18 / Math.max(6, a.dist), 0.04, 1)
@@ -267,29 +272,29 @@ export class AudioEngine {
     this.wet.gain.setTargetAtTime(P.wet * (1 + clamp(far / 150, 0, 1)), t, 0.2)
     // boucles : à bas régime la décharge (dont la plus basse est 7 500) est remplacée progressivement par la charge
     const lowOff = clamp((7600 - rpm) / 1500, 0, 1)
-    this.xfade(this.on, rpm, (0.25 + 0.75 * load + (1 - load) * 0.4 * lowOff) * P.gain, t, this.dop)
-    this.xfade(this.off, rpm, (1 - load) * 0.55 * (1 - lowOff) * P.gain, t, this.dop)
+    this.xfade(this.on, rpm, (0.25 + 0.75 * load + (1 - load) * 0.4 * lowOff) * P.gain * e, t, this.dop)
+    this.xfade(this.off, rpm, (1 - load) * 0.55 * (1 - lowOff) * P.gain * e, t, this.dop)
     const fire = rpm / 60 * 3 * this.dop // fréquence d'allumage V6
     this.idle.frequency.setTargetAtTime(fire, t, 0.02); this.idle2.frequency.setTargetAtTime(fire * 0.5, t, 0.02)
     const lowR = clamp((8500 - rpm) / 3500, 0, 1)
-    this.idleG.gain.setTargetAtTime(lowR * (0.05 + 0.05 * load), t, 0.04)
+    this.idleG.gain.setTargetAtTime(lowR * (0.05 + 0.05 * load) * e, t, 0.04)
     this.idleLP.frequency.setTargetAtTime(500 + rpm * 0.08, t, 0.05)
     this.engBus.gain.setTargetAtTime(0.9 * dist, t, 0.05)
     this.engLP.frequency.setTargetAtTime(spatial ? P.lp : (a.inside ? 5200 : 2500 + 9000 * dist), t, 0.08)
     this.engLow.gain.setTargetAtTime(P.low, t, 0.1)
     this.intakeF.frequency.setTargetAtTime(clamp(fire * 2, 300, 4000), t, 0.03)
-    this.intakeG.gain.setTargetAtTime(P.intake * 0.05 * (0.3 + load) * clamp(rpm / 12000, 0.3, 1), t, 0.05)
+    this.intakeG.gain.setTargetAtTime(P.intake * 0.05 * (0.3 + load) * clamp(rpm / 12000, 0.3, 1) * e, t, 0.05)
     this.transO.frequency.setTargetAtTime(40 + a.speed * 21, t, 0.05)
-    this.transG.gain.setTargetAtTime(P.trans * 0.008 * clamp(a.speed / 40, 0, 1) * (1.2 - load * 0.6), t, 0.08)
+    this.transG.gain.setTargetAtTime(P.trans * 0.008 * clamp(a.speed / 40, 0, 1) * (1.2 - load * 0.6) * e, t, 0.08)
     // turbo : inertie de l'arbre (montée ≈ 0,25 s, descente ≈ 0,8 s) ; au lever de pied le MGU-H garde le turbo lancé (anti-lag 2020)
     const spT = clamp(load * rpm / 11500, 0, 1.1) * 0.85 + (load < 0.2 && rpm > 8000 ? 0.35 : 0)
     this.spool += (spT - this.spool) * Math.min(1, dt / (spT > this.spool ? 0.25 : 0.8))
     this.turbo.frequency.setTargetAtTime(2600 + this.spool * 6200, t, 0.03)
-    this.turboG.gain.setTargetAtTime(0.014 * this.spool * this.spool * dist * (cam === 'cockpit' || cam === 'tcam' ? 1.4 : 0.8), t, 0.05)
+    this.turboG.gain.setTargetAtTime(0.014 * this.spool * this.spool * dist * (cam === 'cockpit' || cam === 'tcam' ? 1.4 : 0.8) * e, t, 0.05)
     this.mguh.frequency.setTargetAtTime(700 + this.spool * 2400, t, 0.03); this.mguhF.frequency.setTargetAtTime(1400 + this.spool * 4800, t, 0.03)
-    this.mguhG.gain.setTargetAtTime(0.006 * this.spool * (load < 0.2 ? 1.4 : 0.7) * dist, t, 0.08)
+    this.mguhG.gain.setTargetAtTime(0.006 * this.spool * (load < 0.2 ? 1.4 : 0.7) * dist * e, t, 0.08)
     this.mguk.frequency.setTargetAtTime(260 + a.speed * 9, t, 0.05)
-    this.mgukG.gain.setTargetAtTime(clamp(Math.abs(a.ers), 0, 1) * 0.012 * dist, t, 0.1)
+    this.mgukG.gain.setTargetAtTime(clamp(Math.abs(a.ers), 0, 1) * 0.012 * dist * e, t, 0.1)
     const v = a.speed
     this.windG.gain.setTargetAtTime(clamp((v / 90) ** 2, 0, 1.3) * 0.1 * P.wind, t, 0.1)
     this.windF.frequency.setTargetAtTime(400 + v * 9, t, 0.1)
@@ -300,8 +305,8 @@ export class AudioEngine {
     this.squealG.gain.setTargetAtTime(clamp((a.slip - 0.45) * 2, 0, 1) * 0.16 * dist * (1 - 0.8 * wetK), t, 0.04)
     this.lockG.gain.setTargetAtTime(clamp(a.lock ?? 0, 0, 1) * 0.14 * clamp(v / 15, 0, 1) * dist * (1 - 0.8 * wetK), t, 0.03)
     // eau : chuintement des pneus ∝ vitesse × film ; pluie : plus forte à bord (gouttes sur le casque)
-    this.hissG.gain.setTargetAtTime(wetK * clamp(v / 50, 0, 1.4) * 0.12 * dist, t, 0.1)
-    const rr = clamp((a.rain ?? 0) / 9, 0, 1)
+    this.hissG.gain.setTargetAtTime(wetK * clamp(v / 50, 0, 1.4) * 0.12 * dist * (1 + 1.6 * clamp(a.aqua ?? 0, 0, 1)), t, 0.1)
+    const rr = clamp((a.rain ?? 0) / 9, 0, 1) + 0.5 * clamp(((a.rain ?? 0) - 9) / 16, 0, 1)   // déluge : tambour sur la coque
     this.rainG.gain.setTargetAtTime(rr * (cam === 'cockpit' ? 0.09 : 0.05), t, 0.3); this.rainLowG.gain.setTargetAtTime(rr * (cam === 'cockpit' ? 0.12 : 0.03), t, 0.3)
     // vibreurs de Spa : bandes ≈ 1 m → battement = vitesse / 1 m
     this.kerbO.frequency.setTargetAtTime(clamp(v / 1.0, 8, 110), t, 0.02)
@@ -318,10 +323,10 @@ export class AudioEngine {
     if (gv > 0.1 && this.pebT <= 0) { this.pebT = 0.03 + Math.random() * 0.12 / gv; this.burst(0.02, 3500 + Math.random() * 3000, 'bandpass', 0.06 * gv * (a.inside ? 1.5 : 0.6) * dist, this.wheelP) }
     // retour de flamme léger au lever de pied à haut régime (rare sur les V6 hybrides 2020)
     this.popT -= dt
-    if (this.lastThr > 0.7 && a.throttle < 0.2 && rpm > 10000 && this.popT <= 0) { this.popT = 0.4; for (let k = 0; k < 3; k++) setTimeout(() => this.burst(0.03, 700, 'lowpass', 0.12 * dist, this.engP), k * 55 + Math.random() * 30) }
+    if (e && this.lastThr > 0.7 && a.throttle < 0.2 && rpm > 10000 && this.popT <= 0) { this.popT = 0.4; for (let k = 0; k < 3; k++) setTimeout(() => this.burst(0.03, 700, 'lowpass', 0.12 * dist, this.engP), k * 55 + Math.random() * 30) }
     // décélération : crépitements d'échappement en frein moteur à haut régime (irréguliers)
     this.crackT -= dt
-    if (a.throttle < 0.08 && rpm > 8500 && a.speed > 25 && this.crackT <= 0) { this.crackT = 0.08 + Math.random() * 0.35; this.burst(0.018 + Math.random() * 0.02, 500 + Math.random() * 900, 'bandpass', (0.04 + Math.random() * 0.05) * dist * (cam === 'cockpit' ? 0.6 : 1), this.engP) }
+    if (e && a.throttle < 0.08 && rpm > 8500 && a.speed > 25 && this.crackT <= 0) { this.crackT = 0.08 + Math.random() * 0.35; this.burst(0.018 + Math.random() * 0.02, 500 + Math.random() * 900, 'bandpass', (0.04 + Math.random() * 0.05) * dist * (cam === 'cockpit' ? 0.6 : 1), this.engP) }
     this.lastThr = a.throttle
     // un seul son par choc (le pic d'impact décroît sur ~0,2 s) ; timbre selon la barrière (pneus sourds, rail métallique, béton sec)
     this.crashT -= dt

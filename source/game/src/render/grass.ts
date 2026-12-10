@@ -73,8 +73,9 @@ export class Grass {
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aTuft; uniform float uTime; varying float vGT; varying float vGF; varying vec3 vTint; varying vec2 vGW;')
         .replace('#include <begin_vertex>', `
           float cl = floor(aTuft.w / 1000.0), rot = floor(aTuft.w - cl * 1000.0) * 0.01, sc = fract(aTuft.w);
-          vTint = cl < 1.5 ? vec3(0.36, 0.40, 0.21) : cl < 2.5 ? vec3(0.34, 0.32, 0.20) : vec3(0.40, 0.38, 0.25);
-          vTint *= 0.8 + 0.18 * fract(sin(dot(aTuft.xz, vec2(12.9898, 78.233))) * 43758.5453);
+          // teintes rapprochées du gazon (les touffes « sèches » jaune pâle se lisaient blanchâtres en plein soleil, capture 1 de Baillo)
+          vTint = cl < 1.5 ? vec3(0.31, 0.38, 0.18) : cl < 2.5 ? vec3(0.32, 0.36, 0.19) : vec3(0.35, 0.37, 0.21);
+          vTint *= 0.74 + 0.16 * fract(sin(dot(aTuft.xz, vec2(12.9898, 78.233))) * 43758.5453);
           float ca = cos(rot), sa = sin(rot);
           vec3 transformed = vec3(ca * position.x - sa * position.z, position.y * (0.07 + 0.11 * sc), sa * position.x + ca * position.z) * (0.8 + 0.4 * sc);
           float dc = distance(aTuft.xz, cameraPosition.xz); vGF = (1.0 - smoothstep(${(R * 0.6).toFixed(1)}, ${R.toFixed(1)}, dc)) * smoothstep(1.2, 3.0, distance(aTuft.xyz, cameraPosition));
@@ -86,7 +87,7 @@ export class Grass {
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vGT; varying float vGF; varying vec3 vTint; varying vec2 vGW;' + (det ? '\nuniform sampler2D gCol; uniform vec3 gMean;\n#define GDET' : ''))
         .replace('#include <alphamap_fragment>', 'float gA = texture2D(alphaMap, vAlphaMapUv).g; diffuseColor.a *= clamp((gA - 0.5) / max(fwidth(gA), 1e-4) + 0.5, 0.0, 1.0);')
         .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = pow(vTint, vec3(2.2)) * mix(0.7, 1.08, vGT);\n#ifdef GDET\ndiffuseColor.rgb *= mix(vec3(1.0), clamp(texture2D(gCol, vGW / 1.8).rgb / gMean, 0.0, 2.5), 0.85);\n#endif')
-        .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(mat3(viewMatrix) * vec3(0.0, 1.0, 0.0));')
+        .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(mat3(viewMatrix) * vec3(0.0, 1.0, 0.0)); nonPerturbedNormal = normal; /* sans cela le garde-fou anti-NaN (renderer.ts) restaure la normale d origine, inversée sur les faces arrière : touffes éclairées par en dessous = taches noires */')
     }
     mt.customProgramCacheKey = () => 'w11grass'
     this.mesh = new THREE.InstancedMesh(g, mt, cap); this.mesh.count = 0; this.mesh.frustumCulled = false

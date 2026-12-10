@@ -44,4 +44,9 @@ export class ReflectionProbe {
     this.face = force ? 0 : (this.face + 1) % 6
     if ((force || this.face === 0)) this.filter(r)
   }
+  dispose() {
+    this.pm?.dispose(); this.pm = null
+    this.pmrt?.dispose(); this.pmrt = null
+    this.rt.dispose()
+  }
 }

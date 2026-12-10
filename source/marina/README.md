@@ -18,7 +18,7 @@ Dans le jeu : `?circuit=marina` (le bouton de bascule de circuit le propose dès
 
 | Sortie | Contenu |
 |---|---|
-| `track_marina/surface.json`, `surface.bin` | physique : 5 023 stations d'1 m × 361 cellules de 0,25 m (asphalte, vibreur, peinture, herbe, gravier, mur), mêmes conventions que les autres circuits |
+| `track_marina/surface.json`, `surface.bin`, `kerbs.json` | physique : 5 023 stations d'1 m × 361 cellules de 0,25 m (asphalte, vibreur, peinture, herbe, gravier, mur), rubans visuels générés pour les virages |
 | `track_marina/grassmask.bin` | herbe 3D en bord de piste |
 | `track_marina/lamps.json` | 588 têtes de lampadaires extraites du modèle (halos et lumières de nuit) |
 | `assets/marina/tiles.json`, `base.gltf`, `t00…t12` | scène 3D découpée en tuiles (≈ 810 000 triangles) + `tex/*.webp` partagées |
@@ -50,8 +50,30 @@ Pour que l'herbe, le gravier et les arbres aient le rendu de Monza (détail de p
   cartes à découpe en `alphaMode MASK`, émission de nuit, suppression du fond de ville photographié de jour et de la géométrie de collision invisible.
 - Ciel : « Moonless Golf » — Greg Zaal, Poly Haven, CC0 (https://polyhaven.com/a/moonless_golf), téléchargé par la CI (empreinte SHA-256 vérifiée).
 
+## Nuit : projecteurs LED, carte de lumière, vibreurs
+
+Le vrai circuit est éclairé par ~1 500 projecteurs LED montés vers 10 m, pour ~3 000 lux sur la piste (≈ 4× un stade), faisceaux inclinés vers la piste.
+Le modèle ne contient que les lampadaires de la ville ; la chaîne ajoute donc :
+
+- `marina_night.py` → `floods.json` (≈ 180 mâts de projecteurs posés derrière les murs, un tous les ~28 m, côtés alternés, seulement sur sol libre) et
+  `lightmap.png` + `lightmap.json` (éclairement vu de dessus, 1,5 m par pixel, repère du jeu ; chaque projecteur éclaire une flaque large devant lui,
+  chaque lampadaire une petite flaque).
+- Jeu : `render/nightlight.ts` multiplie l'émission des matériaux par `mix(lo, hi, carte(x, z))` (réglages par classe dans `NIGHT_CLASS`) : piste, murs, herbe
+  et façades sont éclairés **sans lumière dynamique**, donc à tous les niveaux de qualité. `render/night.ts` dessine les mâts (instances + panneaux LED + halos
+  blancs) et les utilise comme sources des lumières réelles (qualité medium et plus). Réglages en direct : `?nl=0` `?nlk=` `?nllo=` `?nlhi=` `?kw=` `?lop=` `?nld=`.
+- **Vibreurs** : les bandes orange du modèle (m17 = `11001Mtl_16`) sont les éléments de vibreur orange du vrai circuit. Une bande de ≤ 2,6 m en travers de la piste
+  passe en type 2 (vibration, son, secousse) dans `surface.bin` (`marina_physics.narrow_paint_to_kerb`), les plages plus larges restent du tapis (type 3).
+  À l'écran, classe « kerb » : bandes alternées orange / blanc (0,8 m, `aKS` = distance le long de la piste par sommet).
+- `marina_kerbgen.py` complète les vibreurs absents à partir de la géométrie et des zones roulables : apex à l’intérieur, sorties à l’extérieur quand il y a de la place;
+  il écrit les cellules physiques dans `surface.bin` et les rubans visuels dans `kerbs.json`. L’archive fournie contient 25 segments (environ 726 m).
+  Le jeu les dessine avec `render/kerbs.ts`; `?kerbs=0` les masque, `?kc=c2121c` règle la couleur et `?kw=0.8` l’espacement des rayures.
+- `marina_kerbs.py` applique la même règle à un `surface.bin` déjà construit/déployé : `python3 marina_kerbs.py surface.bin [--corners-only]`.
+- `tests/marina_look.mjs` : captures de nuit en rendu logiciel (voiture placée à une abscisse donnée, caméra orbitale) pour régler l'éclairage.
+
 ## Limites connues
 
+- Le modèle ne contient **aucun bateau** (seulement l'eau et une plateforme d'environ 80 m) : pas de bateaux sur la baie. L'eau est recolorée par le jeu
+  (bleu sombre brillant) car le modèle l'exporte en miroir parfait (métal 1, rugosité 0 = noir).
 - Pas de voie des stands (`pitlane.json`), pas de barrières précises (`barriers.bin` : les murs viennent de la grille de surface), pas de public 3D
   (`crowd.bin`), pas de commissaires, pas d'occlusion ambiante précalculée, pas de LOD.
 - Ligne de départ, fins de secteurs (1 600 m et 3 350 m) et zones DRS (3 plus longues lignes droites) **estimées** sur la ligne centrale de 5 022,6 m

@@ -20,14 +20,15 @@
   {
    "id": "on_09000",
    "load": "on",
-   "source": "honda_pu.mp3",
+   "source": "honda_pu.mp3 @ 86,2 s",
    "rpm_target": 9000,
    "rpm_measured": 9000,
    "file": "on_09000.m4a",
    "duration_s": 1.6,
    "seam": 0.0477,
    "frames": 7,
-   "codec": "aac-64k"
+   "codec": "aac-64k",
+   "note": "phase 6 : reprise hors de la voix (108–114,5 s)"
   },
   {
    "id": "on_09500",
@@ -116,14 +117,15 @@
   {
    "id": "off_09500",
    "load": "off",
-   "source": "honda_pu.mp3",
+   "source": "honda_pu.mp3 (on_09500 propre, filtré en lever de pied + pétarades)",
    "rpm_target": 9500,
    "rpm_measured": 9500,
    "file": "off_09500.m4a",
    "duration_s": 1.6,
    "seam": 0.0634,
    "frames": 8,
-   "codec": "aac-64k"
+   "codec": "aac-64k",
+   "note": "phase 6 : l'ancienne boucle venait de 109,5 s, où une voix parle (108–114,5 s)"
   }
  ],
  "rejected": [
@@ -139,5 +141,6 @@
    "id": "off_10500",
    "reason": "pas assez de matière stable à ce régime"
   }
- ]
+ ],
+ "voice_excluded": "108–114,5 s de honda_pu.mp3 (voix) : aucune boucle n’en provient"
 }

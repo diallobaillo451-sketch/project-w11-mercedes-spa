@@ -28,11 +28,12 @@ check('pressions : +2 psi → pression à chaud plus haute et pneus un peu plus 
   const fz = (c: Vehicle) => c.wheels.reduce((s, w) => s + w.fz, 0)
   check('hauteur de caisse +6 mm : moins d’appui à haute vitesse', fz(b) < fz(a) && fz(b) > fz(a) * 0.8, `charge ${Math.round(fz(a))} → ${Math.round(fz(b))} N`) }
 // week-end : programme, saut des EL1/EL2 (week-end court), sauvegarde
-{ const p = defaultPlan('ver'); p.skip = ['FP1', 'FP2']; const w = Weekend.create(p)
+{ const p = defaultPlan('ver'); p.skip = ['FP1', 'FP2']; p.careerRound = 6; const w = Weekend.create(p)
   check('week-end court : commence en EL3', w.cur === 'FP3', w.cur)
   for (const id of ['FP3', 'Q1', 'Q2', 'Q3']) w.finish({ id: id as 'FP3', best: 104 - WK_ORDER.indexOf(id as 'FP3'), sectors: null, bestSectors: [30, 40, 30], laps: 3, valid: 2, vmax: 90, lapTimes: [], penalties: 0, pos: 1 })
   const l = Weekend.load()!
-  check('sauvegarde / reprise : on est à la course, meilleur temps de qualif = Q3', l.cur === 'RACE' && l.qualiBest() === 104 - 5, `${l.cur} ${l.qualiBest()}`) }
+  check('sauvegarde / reprise : on est à la course, meilleur temps de qualif = Q3', l.cur === 'RACE' && l.qualiBest() === 104 - 5, `${l.cur} ${l.qualiBest()}`)
+  check('sauvegarde / reprise : le repère de manche championnat persiste', l.st.plan.careerRound === 6, String(l.st.plan.careerRound)) }
 // ingénieur : survireur + fond qui frotte + pneus chauds + blocages
 { const T = newTelemetry(), n = 5000; Object.assign(T, { n, tF: 112 * n, tR: 121 * n, vmax: 88, lockups: 4, scrapeT: 5, snapRear: 14, pushFront: 2 })
   const v = new Vehicle(new FlatSurface()), S = v.setup

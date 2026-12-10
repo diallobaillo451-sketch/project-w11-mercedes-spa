@@ -11,6 +11,7 @@ import { TrackEnv, type GripSample } from './env.ts'
 import { ERS, GEAR_RATIOS, REVERSE_RATIO, icePower, engineBrakeTorque, type EngineMode } from './powertrain.ts'
 import { newSample, type Surface, type SurfaceSample } from '../track/surface.ts'
 import { BARRIER_KIND, type Barriers } from '../track/barriers.ts'
+import { TunnelSurface, type Tunnel } from '../track/tunnel.ts'
 
 export interface Controls {
   throttle: number; brake: number; steer: number        // 0..1, 0..1, -1 (gauche) .. 1 (droite)
@@ -29,7 +30,7 @@ export interface Setup {
   wingF: number; wingR: number; rideF: number; rideR: number; pressF: number; pressR: number
 }
 export const defaultSetup = (): Setup => ({ brakeBias: W11.brakeBias, diffOn: 0.45, diffOff: 0.25, engineMode: 'quali', compound: 'C4', // P : pole Spa 2020 en tendre C4
-  autoGear: true, tc: 1, abs: true, steerAssist: 1, stability: 0.3, drsAllowed: true, dasEnabled: true, wingF: 5, wingR: 5, rideF: 0, rideR: 0, pressF: 0, pressR: 0 })
+  autoGear: true, tc: 1, abs: true, steerAssist: 1, stability: 0.3, drsAllowed: !W11.isGT, dasEnabled: !W11.isGT, wingF: 5, wingR: 5, rideF: 0, rideR: 0, pressF: 0, pressR: 0 })
 
 export interface Wheel {
   front: boolean; left: boolean; hub: [number, number, number]; r: number; I: number
@@ -89,10 +90,16 @@ export class Vehicle {
   private prevVel = [0, 0, 0]
 
   constructor(surface: Surface) {
-    this.surface = surface
+    // tunnel sous la piste (Yas Marina) : surface propre à la voiture (dans la tranchée ou sur la piste au-dessus)
+    const tun = (surface as { tunnel?: Tunnel | null }).tunnel
+    this.surface = tun ? new TunnelSurface(surface, tun) : surface
     this.barriers = (surface as { barriers?: Barriers | null }).barriers ?? null
+    this.buildGeometry()
+  }
+  /** CG et 4 roues (positions, rayons, inerties, pneus neufs) depuis W11 : appelé à la construction et par reconfigure(). */
+  private buildGeometry() {
     const b = W11.wheelbase, a = b * (1 - W11.frontMassMin) // distance CG → essieu AV
-    this.cg[2] = -b / 2 + a
+    this.cg = [0, W11.cgHeight, -b / 2 + a]
     const mk = (front: boolean, left: boolean): Wheel => {
       const r = front ? W11.wheelRadiusF : W11.wheelRadiusR
       const x = (left ? -1 : 1) * (front ? W11.halfTrackF : W11.halfTrackR)
@@ -103,6 +110,18 @@ export class Vehicle {
     }
     this.wheels = [mk(true, true), mk(true, false), mk(false, true), mk(false, false)]
   }
+  /** Reconstruit la voiture d'après W11 après un changement de classe (applyCarPhysics F1 ↔ GT) : géométrie, masse, pneus neufs,
+   *  boîte et aides propres à la classe. À appeler à l'arrêt (menu / garage), jamais en pleine course. */
+  reconfigure() {
+    this.buildGeometry()
+    this.fuel = W11.fuelQuali; this.mass = W11.massMin + this.fuel
+    const d = defaultSetup()
+    this.setup = { ...this.setup, brakeBias: d.brakeBias, drsAllowed: d.drsAllowed, dasEnabled: d.dasEnabled, engineMode: d.engineMode, tc: d.tc, abs: d.abs, diffOn: d.diffOn, diffOff: d.diffOff }
+    this.damage = newDamage(); this.lost.clear(); this.plankWear = 0; this.debris = []
+    this.gear = 1; this.rpm = W11.rpmIdle; this.rpmVis = this.rpm
+    this.fitTyres(this.setup.compound)
+    this.resetSessionState()
+  }
 
   /** Monte un train de pneus neufs du composé choisi (couvertures chauffantes réglables, E/P). */
   fitTyres(c = this.setup.compound, blanketF?: number, blanketR?: number) {
@@ -112,6 +131,7 @@ export class Vehicle {
   }
   /** Place la voiture sur la ligne centrale à l'abscisse s (m), décalage latéral d, cap = tangente. */
   placeAt(s: number, d = 0, speed = 0, yaw = 0) {
+    if (this.surface instanceof TunnelSurface) this.surface.inT = this.surface.inTrench = false
     const c = this.surface.centre(s)
     const rx = -c.tz, rz = c.tx
     const x = c.x + rx * d, z = c.z + rz * d
@@ -141,10 +161,11 @@ export class Vehicle {
     }
     this.vel = [f[0] * speed, f[1] * speed, f[2] * speed]; this.wb = [0, 0, 0]
     this.resetPlacementDynamics()
-    this.gear = speed > 1 ? Math.max(1, GEAR_RATIOS.findIndex(gr => speed / W11.wheelRadiusR * gr * 60 / (2 * Math.PI) < 11500) + 1) : 1
+    this.gear = speed > 1 ? Math.max(1, GEAR_RATIOS.findIndex(gr => speed / W11.wheelRadiusR * gr * 60 / (2 * Math.PI) < W11.upshiftRpm - 650) + 1) : 1
   }
   /** Place la voiture en (x, z) avec le cap (hx, hz) : garage, voie des stands. Même pose que placeAt (repère aligné sur le sol). */
   placeAtXZ(x: number, z: number, hx: number, hz: number, speed = 0) {
+    if (this.surface instanceof TunnelSurface) this.surface.inT = this.surface.inTrench = false
     const smp = this.surface.sample(x, z, -1, tmp)
     this.hint = smp.i; this.s = smp.s; this.d = smp.d; this.trackIdx = smp.i
     const n = [smp.nx, smp.ny, smp.nz]
@@ -216,6 +237,7 @@ export class Vehicle {
     this.speed = speed
 
     // ---- position sur la piste
+    if (this.surface instanceof TunnelSurface) this.surface.update(this.pos[0], this.pos[1], this.pos[2])
     const cs = this.surface.sample(this.pos[0], this.pos[2], this.hint, tmp)
     this.hint = cs.i; this.s = cs.s; this.d = cs.d; this.trackIdx = cs.i
 
@@ -230,7 +252,7 @@ export class Vehicle {
     const toeF = W11.toeF * (1 - this.dasPos)
 
     // DRS : zones + fermeture au freinage
-    if (!this.drsAvailable || ctl.brake > 0.08) this.drsOpen = false
+    if (W11.isGT || !this.drsAvailable || ctl.brake > 0.08) this.drsOpen = false
     else if (ctl.drs) this.drsOpen = true
     this.drsPos += ((this.drsOpen ? 1 : 0) - this.drsPos) * Math.min(1, dt * 9)
 
@@ -252,17 +274,17 @@ export class Vehicle {
     if (this.gear >= 1 && this.shiftTimer <= 0) {
       let want = 0
       if (S.autoGear) {
-        if (this.gear < 8 && this.rpm > W11.upshiftRpm && !this.clutchSlip) want = 1
+        if (this.gear < GEAR_RATIOS.length && this.rpm > W11.upshiftRpm && !this.clutchSlip) want = 1
         else if (this.gear > 1) {
           const lower = rpmAt(this.gear - 1)
-          const thr = brake > 0.2 ? 11800 : W11.downshiftRpm
-          if (this.rpm < thr && lower < 12600) want = -1
+          const thr = brake > 0.2 ? W11.downshiftBrake : W11.downshiftRpm
+          if (this.rpm < thr && lower < W11.downshiftLimit) want = -1
         }
       }
       if (ctl.shiftUp) want = 1
       if (ctl.shiftDown) want = -1
-      if (want === 1 && this.gear < 8) { this.gear++; this.shiftTimer = W11.shiftCut; this.shiftEvent = 1; this.lastShiftDir = 1 }
-      else if (want === -1 && this.gear > 1 && rpmAt(this.gear - 1) < 14800) { this.gear--; this.shiftTimer = W11.downShiftTime; this.shiftEvent = -1; this.lastShiftDir = -1 }
+      if (want === 1 && this.gear < GEAR_RATIOS.length) { this.gear++; this.shiftTimer = W11.shiftCut; this.shiftEvent = 1; this.lastShiftDir = 1 }
+      else if (want === -1 && this.gear > 1 && rpmAt(this.gear - 1) < W11.manualDownLimit) { this.gear--; this.shiftTimer = W11.downShiftTime; this.shiftEvent = -1; this.lastShiftDir = -1 }
     }
 
     // TC : coupe si patinage AR
@@ -270,7 +292,7 @@ export class Vehicle {
       // patinage combiné (long. + lat.) des roues AR motrices
       let rho = 0
       for (const w of [this.wheels[2], this.wheels[3]]) if (w.kappa > 0) rho = Math.max(rho, Math.hypot(w.kappa / W11.tyre.kPeak, w.alpha / W11.tyre.aPeak * 0.7))
-      const lim = S.tc >= 2 ? 0.95 : 1.12
+      const lim = S.tc >= 2 ? 0.95 : W11.tcSlip
       if (rho > lim && vF > 1) this.tcCut = Math.min(0.9, this.tcCut + dt * 40 * (rho / lim - 1))
       else this.tcCut = Math.max(0, this.tcCut - dt * 4)
       throttle *= 1 - this.tcCut
@@ -287,7 +309,7 @@ export class Vehicle {
     // ---- moteur / ERS
     const ratio = this.ratio()
     const wheelRpm = Math.abs(rearOmega * ratio * 60 / (2 * Math.PI))
-    const clutchRpm = 4500 + 6500 * throttle
+    const clutchRpm = W11.clutchRpm0 + W11.clutchRpmK * throttle
     this.clutchSlip = this.gear !== 0 && wheelRpm < clutchRpm && Math.abs(this.gear) <= 2 && throttle > 0.02
     let rpm = this.clutchSlip ? clutchRpm : Math.max(wheelRpm, W11.rpmIdle)
     this.limiter = rpm > W11.rpmMax
@@ -297,16 +319,16 @@ export class Vehicle {
     if (throttle > 0.01) {
       let p = icePower(rpm, throttle, S.engineMode)
       // densité de l'air : le turbo compense en partie (E : P ∝ (ρ/ρ0)^0,3) ; surchauffe huile/eau → cartographie de protection
-      if (this.env) p *= Math.pow(this.env.rho / W11.rho, 0.3)
+      if (this.env) p *= Math.pow(this.env.rho / W11.rho, W11.airExp)
       p *= 1 - 0.12 * this.heatDerate
       // carburant : débit ∝ puissance (rendement ≈ 50 %), plafonné à 100 kg/h (P : règlement 2020)
-      this.fuel = Math.max(0, this.fuel - Math.min(p / (W11.fuelLHV * 0.5), 100 / 3600) * dt)
+      this.fuel = Math.max(0, this.fuel - Math.min(p / (W11.fuelLHV * W11.fuelEff), W11.fuelFlowCap) * dt)
       p += this.ers.deploy(throttle, rpm, vF, dt)
       tCrank = p / omegaE
     } else { this.ers.deploy(0, rpm, vF, dt); tCrank = engineBrakeTorque(rpm) }
     if (this.limiter) tCrank = Math.min(tCrank, 0)
     if (shifting) tCrank *= this.lastShiftDir > 0 ? 0.35 : 0.2
-    if (this.clutchSlip && rpm < 5000 && throttle < 0.05) tCrank = 0
+    if (this.clutchSlip && rpm < W11.clutchRpm0 + 500 && throttle < 0.05) tCrank = 0
     // embrayage ouvert sous le régime de ralenti sans gaz (anti-calage) : pas de frein moteur à l'arrêt (sinon la voiture recule)
     if (throttle <= 0.02 && wheelRpm < W11.rpmIdle * 1.15) tCrank = 0
     // contrôle de glissement AR du brake-by-wire : frein moteur + récupération limités si l'AR bloque
@@ -319,7 +341,7 @@ export class Vehicle {
     this.rpmVis += (rpm - this.rpmVis) * Math.min(1, dt * 30)
 
     // ---- freins (+ brake-by-wire AR avec récupération MGU-K)
-    const bFade = (T: number) => T < W11.brakeOptLo ? 0.72 + 0.28 * Math.max(0, T - 100) / (W11.brakeOptLo - 100) : T > 1100 ? Math.max(0.55, 1 - (T - 1100) / 600) : 1
+    const bFade = (T: number) => T < W11.brakeOptLo ? 0.72 + 0.28 * Math.max(0, T - 100) / (W11.brakeOptLo - 100) : T > W11.brakeFadeT ? Math.max(0.55, 1 - (T - W11.brakeFadeT) / 600) : 1
     const fl = this.wheels[0], fr = this.wheels[1], rl = this.wheels[2], rr = this.wheels[3]
     const tTot = brake * (W11.brakeTorqueF * 2 + W11.brakeTorqueR * 2)
     let tFront = tTot * S.brakeBias / 2, tRear = tTot * (1 - S.brakeBias) / 2
@@ -350,10 +372,10 @@ export class Vehicle {
     const cFront = (fl.c + fr.c) / 2, cRear = (rl.c + rr.c) / 2
     // sensibilité hauteur de caisse (E) : plus bas → plus d'appui jusqu'au contact du plancher
     const S0 = this.setup, hF = W11.rideF + (S0.rideF ?? 0) / 1000 - cFront, hR = W11.rideR + (S0.rideR ?? 0) / 1000 - cRear
-    let rh = Math.max(0.75, Math.min(1.12, 1 + 1.6 * (0.03 - hF) * 0.5 + 0.8 * (0.075 - hR) * 0.5)) * (this.scrape > 0 ? 0.92 : 1)
+    let rh = Math.max(0.75, Math.min(1.12, 1 + 1.6 * (W11.rideRefF - hF) * 0.5 + 0.8 * (W11.rideRefR - hR) * 0.5)) * (this.scrape > 0 ? 0.92 : 1)
     // effet de sol : sous ~8 mm à l'AV le flux sous le fond décroche (E) → perte brutale jusqu'à 15 %
     // (seulement sur sol dur : dans le gravier la voiture s'enfonce, la hauteur mesurée n'a plus de sens aéro)
-    if (this.wheels[0].type <= 3 && this.wheels[1].type <= 3) rh *= 1 - 0.15 * Math.max(0, Math.min(1, (0.008 - hF) / 0.008))
+    if (this.wheels[0].type <= 3 && this.wheels[1].type <= 3) rh *= 1 - 0.15 * W11.groundEffect * Math.max(0, Math.min(1, (0.008 - hF) / 0.008))
     // garage : hauteur de caisse réglée (E : ≈ 0,5 % d'appui par mm, la plate-forme basse travaille mieux ; le butoir 1,12 ci-dessus sature à haute vitesse)
     rh *= 1 - 0.005 * Math.max(-4, Math.min(10, 0.5 * (S0.rideF ?? 0) + 0.5 * (S0.rideR ?? 0)))
     // aileron AR aéroélastique : il fléchit avec la pression dynamique → moins de traînée (et un peu moins d'appui) à haute vitesse (E)
@@ -422,8 +444,10 @@ export class Vehicle {
       else {
         w.contact = true; w.c = c
         w.cdot = (c - w.cPrev) / dt
-        let f = Wst + k * c + dmp * (w.cdot > 0 ? w.cdot : w.cdot * 0.75)
-        if (c > W11.bumpTravel) f += W11.bumpK * (c - W11.bumpTravel) + dmp * 2 * Math.max(0, w.cdot)
+        // amortisseur digressif (GT) : la force sature au-delà de la vitesse de piston damperKnee (clapet de décharge) → les vibreurs ne font plus sauter les roues
+        const kn = W11.damperKnee, ca = Math.abs(w.cdot), cd = ca <= kn ? w.cdot : Math.sign(w.cdot) * (kn + (ca - kn) * W11.damperBlow)
+        let f = Wst + k * c + dmp * (cd > 0 ? cd : cd * 0.75)
+        if (c > W11.bumpTravel) f += W11.bumpK * (c - W11.bumpTravel) + dmp * 2 * Math.max(0, cd)
         w.fz = Math.max(0, Math.min(f, 26_000)) // plafond ≈ 3,5 g de charge par roue (charge réelle max ≈ 12–15 kN)
       }
       w.px = hx + up[0] * w.c - smp.nx * rEff; w.py = hy + up[1] * w.c - smp.ny * rEff; w.pz = hz + up[2] * w.c - smp.nz * rEff
@@ -468,12 +492,18 @@ export class Vehicle {
       const vy = vcx * rw[0] + vcy * rw[1] + vcz * rw[2]
       const sf = SURFACE[w.type] ?? SURFACE[1]
       let mu = muPeak(w.fz, w.tyre, S.compound, w.front) * sf.mu
+      // suspension faussée (bras tordus) : carrossage / pincement hors réglage → bande de roulement mal posée, moins d'adhérence sur CETTE roue
+      { const sd = this.damage.suspension[this.wheels.indexOf(w)] ?? 0; if (sd > 0.05) mu *= 1 - 0.32 * Math.min(1, sd) }
       let wet = 0
       if (this.env) {
         const g = this.env.grip(w.sample.s, w.sample.d, Math.abs(vx), w.tyre.kind, w.front ? W11.tyreWidthF : W11.tyreWidthR, gs)
         // herbe / gravier : l'eau aggrave l'adhérence déjà faible ; la gomme et les marbles ne concernent que la piste
         mu *= w.type <= 3 ? g.mu : Math.max(0.55, 1 - 0.6 * Math.min(1, g.water))
         wet = g.water
+        // phase 9 · lignes blanches (bord de piste, ~25 cm) : peinture lisse, glissante sous l'eau (−25 % dans un film d'eau)
+        if (w.type <= 3 && g.water > 0.05) { const e = this.surface.edges(w.sample.i, w.sample.s), d = w.sample.d
+          const near = Math.min(Math.abs(d - e[0]), Math.abs(d + e[0]), Math.abs(d - e[1]), Math.abs(d + e[1]))
+          if (near < 0.25) mu *= 1 - 0.25 * Math.min(1, g.water / 0.6) }
         if (w.front) { this.aqua = Math.max(this.aqua * 0.98, g.aqua); this.wetGrip = g.mu }
         if (g.marbles > 0.2 && Math.abs(vx) > 5) w.tyre.pickup = Math.min(1, w.tyre.pickup + g.marbles * 0.12 * dt)
       }
@@ -554,14 +584,14 @@ export class Vehicle {
     }
     for (const w of this.wheels) {
       w.angle += w.omega * dt
-      const pB = w.brakeTq * Math.abs(w.omega) * (w.front ? 1 : 0.6)
+      const pB = w.brakeTq * Math.abs(w.omega) * (w.front ? 1 : W11.brakeRearHeat)
       // disques carbone : refroidis par l'air (×1,6 sous la pluie, E), oxydation au-delà de 1000 °C (usure)
       w.brakeT += (pB - W11.brakeCool * (0.3 + speed / 15) * (1 + 0.6 * Math.min(1, this.env?.wetness ?? 0)) * (w.brakeT - this.airT)) * dt / W11.brakeHeatCap
     }
 
     // ---- contact plancher / patin (étincelles)
     this.scrape = 0
-    const plank: [number, number, number][] = [[0, 0.012 - this.cg[1] + 0.022, -1.25 - this.cg[2]], [0, 0.012 - this.cg[1] + 0.045, 0.2 - this.cg[2]], [0, 0.012 - this.cg[1] + 0.07, 1.5 - this.cg[2]], [-0.6, 0.06 - this.cg[1], -0.2 - this.cg[2]], [0.6, 0.06 - this.cg[1], -0.2 - this.cg[2]]]
+    const plank: [number, number, number][] = W11.underbody.map(u => [u[0], u[1] - this.cg[1] + u[2], u[3] - this.cg[2]] as [number, number, number])
     for (let i = 0; i < 4; i++) if (Dq.wheelOff[i]) { const w = this.wheels[i]; plank.push([w.hub[0] * 0.85, 0.03 - this.cg[1], w.hub[2]]) }
     for (const p of plank) {
       this.toWorld(p[0], p[1], p[2], pa)
@@ -628,8 +658,8 @@ export class Vehicle {
     this.wheelsOut = out; this.offTrack = out === 4
     this.flipped = this.R[4] < 0.25 ? this.flipped + dt : 0
     // températures huile / eau : chaleur ∝ puissance, refroidissement ∝ débit d'air dans les pontons (vitesse, aspiration = air chaud)
-    { const pw = this.throttleApplied * (this.rpm / 12000), cool = (0.25 + speed / 40) * (1 - 0.35 * (this.lead ? Math.exp(-this.lead.gap / 20) : 0))
-      this.waterT += (pw * 1.6 - cool * (this.waterT - this.airT - 55) * 0.03) * dt
+    { const pw = this.throttleApplied * (this.rpm / W11.coolRpmRef), cool = (0.25 + speed / 40) * (1 - 0.35 * (this.lead ? Math.exp(-this.lead.gap / 20) : 0))
+      this.waterT += (pw * W11.waterHeat - cool * (this.waterT - this.airT - 55) * 0.03) * dt
       this.oilT += ((this.waterT + 12 - this.oilT) * 0.08) * dt
       this.heatDerate = Math.max(0, Math.min(1, (this.waterT - 125) / 10)) }
   }
@@ -642,14 +672,17 @@ export class Vehicle {
     this.impact = Math.max(0, this.impact - dt * 4); this.hitKind = 0; this.damageEvent = 0
     const I = [W11.inertia.pitch, W11.inertia.yaw, W11.inertia.roll], R = this.R
     const cg = this.cg, pa = [0, 0, 0], rc = 0.05
-    const P = CAR_PTS
+    const P = W11.contour as [number, number, number][]
+    const tun = this.surface instanceof TunnelSurface ? this.surface : null, twOut = { pen: 0, nx: 0, nz: 0 }
     for (let k = 0; k < P.length; k++) {
       const p = P[k]
       this.toWorld(p[0] - cg[0], 0.3 - cg[1], p[1] - cg[2], pa)
       let px = this.pos[0] + pa[0], pz = this.pos[2] + pa[2]
       const ox = this.bInit ? this.bPrev[k * 2] : px, oz = this.bInit ? this.bPrev[k * 2 + 1] : pz
-      const [a, b] = B.cell(px, pz)
+      const tw = tun ? tun.wall(px, pz, twOut) : null
+      const [a, b] = tw ? [0, 0] : B.cell(px, pz)
       let pen = 0, nx = 0, nz = 0, kind = 0
+      if (tw && tw.pen > 0) { pen = tw.pen; nx = tw.nx; nz = tw.nz; kind = 3 }
       for (let j = a; j < b; j++) {
         const si = B.idx[j] * 4, x1 = B.S[si], z1 = B.S[si + 1], x2 = B.S[si + 2], z2 = B.S[si + 3]
         const ex = x2 - x1, ez = z2 - z1, L2 = ex * ex + ez * ez || 1e-9
@@ -733,6 +766,34 @@ export class Vehicle {
     this.impact = Math.max(this.impact, Math.min(1, dvn / 15)); this.impactPos = [this.pos[0] - nx, this.pos[1], this.pos[2] - nz]; this.hitKind = 5
     this.applyHit(dvn, part, [-nx, 0, -nz])
   }
+  private _c3 = [0, 0, 0]
+  /** centre géométrique de l'empreinte au sol (monde, plan XZ) : le CdG est décalé du centre du modèle (contacts entre voitures) */
+  centreXZ(out: number[]) { const w = this.toWorld(-this.cg[0], 0, -this.cg[2], this._c3); out[0] = this.pos[0] + w[0]; out[1] = this.pos[2] + w[2]; return out }
+  /** vitesse monde (x, z) du point lié à la voiture situé en (rx, rz) du CdG (même convention que les chocs contre les murs) */
+  pointVel(rx: number, rz: number, out: number[]) {
+    const wW = this.toWorld(this.wb[0], this.wb[1], this.wb[2], this._c3)
+    out[0] = this.vel[0] + wW[1] * rz; out[1] = this.vel[2] - wW[1] * rx
+    return out
+  }
+  /** inverse de la masse effective (1/kg) pour une impulsion le long de n (monde, plan) appliquée au point relatif (rx, rz) : masse + inertie */
+  invMassAt(nx: number, nz: number, rx: number, rz: number) {
+    const I = W11.inertia, R = this.R, a = rz * nx - rx * nz // (r × n) est vertical ; passage au repère caisse
+    const bx = R[1] * a, by = R[4] * a, bz = R[7] * a
+    return 1 / this.mass + bx * bx / I.pitch + by * by / I.yaw + bz * bz / I.roll
+  }
+  /** impulsion monde (Jx, Jz) en kg·m/s au point relatif (rx, rz) : vitesse + vitesse de rotation (ramenée à la hauteur du CdG : pas de retournement parasite) */
+  applyImpulse(rx: number, rz: number, Jx: number, Jz: number) {
+    const I = W11.inertia, R = this.R, tq = rz * Jx - rx * Jz
+    this.vel[0] += Jx / this.mass; this.vel[2] += Jz / this.mass
+    this.wb[0] += R[1] * tq / I.pitch; this.wb[1] += R[4] * tq / I.yaw; this.wb[2] += R[7] * tq / I.roll
+  }
+  /** effets + dégâts d'un choc contre une autre voiture (l'impulsion est appliquée par le solveur de sim.ts, via applyImpulse).
+   *  n = normale monde de l'AUTRE voiture vers celle-ci, dvn = vitesse normale de rapprochement (m/s), part = zone touchée (voir applyHit) */
+  carContact(nx: number, nz: number, rx: number, rz: number, dvn: number, part: number) {
+    if (dvn <= 0) return
+    this.impact = Math.max(this.impact, Math.min(1, dvn / 15)); this.impactPos = [this.pos[0] + rx, this.pos[1], this.pos[2] + rz]; this.hitKind = 5
+    this.applyHit(dvn, part, [-nx, 0, -nz])
+  }
   /** pièces qui se détachent (une seule fois chacune) → débris (pos/vitesse monde) pour le rendu et la piste */
   private emitDebris(pa: number[]) {
     const D = this.damage, v = this.vel
@@ -742,8 +803,8 @@ export class Vehicle {
       this.debris.push({ part, pos: [this.pos[0] + p[0], this.pos[1] + p[1], this.pos[2] + p[2]], vel: [v[0] * 0.8 + (Math.random() - 0.5) * 6, 2 + Math.random() * 4, v[2] * 0.8 + (Math.random() - 0.5) * 6] })
     }
     void pa
-    add('frontWing', D.frontWing > 0.7, 0, -2.6); add('endplateL', D.endplate[0] > 0.7, -0.95, -2.5); add('endplateR', D.endplate[1] > 0.7, 0.95, -2.5)
-    add('rearWing', D.rearWing > 0.65, 0, 2.55); add('bargeL', D.barge[0] > 0.6, -0.82, -0.3); add('bargeR', D.barge[1] > 0.6, 0.82, -0.3)
+    add('frontWing', D.frontWing > 0.7, 0, W11.debrisZ[0]); add('endplateL', D.endplate[0] > 0.7, -0.95, -2.5); add('endplateR', D.endplate[1] > 0.7, 0.95, -2.5)
+    add('rearWing', D.rearWing > 0.65, 0, W11.debrisZ[1]); add('bargeL', D.barge[0] > 0.6, -0.82, -0.3); add('bargeR', D.barge[1] > 0.6, 0.82, -0.3)
     for (let i = 0; i < 4; i++) { const w = this.wheels[i]; add('wheel' + i, D.wheelOff[i], w.hub[0] + this.cg[0], w.hub[2] + this.cg[2]) }
   }
   /** réparation complète (stand / redémarrage) : pièces neuves */
@@ -759,7 +820,7 @@ export class Vehicle {
     for (const w of this.wheels) { w.brakeT = w.front ? 420 : 380; w.brakeTq = 0; w.driveTq = 0; w.absF = 1; w.angle = 0 }
     const ratio = this.gear === -1 ? REVERSE_RATIO : this.gear > 0 ? GEAR_RATIOS[this.gear - 1] : 0
     const wheelRate = Math.max(Math.abs((this.wheels[2].omega + this.wheels[3].omega) / 2), Math.abs(this.forwardSpeed()) / W11.wheelRadiusR)
-    this.rpm = Math.max(4000, wheelRate * ratio * 60 / (2 * Math.PI)); this.rpmVis = this.rpm
+    this.rpm = Math.max(W11.rpmIdle, wheelRate * ratio * 60 / (2 * Math.PI)); this.rpmVis = this.rpm
   }
   private collideWalls(dt: number) {
     this.impact = Math.max(0, this.impact - dt * 4)
@@ -801,15 +862,8 @@ export class Vehicle {
   }
 }
 
-/** contour de la voiture (repère modèle : x, z ; 3e valeur = zone pour les dégâts : 1 aileron AV, 5/6 dérive AV G/D,
- *  7/8 déflecteur latéral G/D, 2 aileron AR, 10–13 roue AVG/AVD/ARG/ARD, 0 coque) — voiture orientée −Z */
-const CAR_PTS: [number, number, number][] = [
-  [0, -2.78, 1], [-0.95, -2.5, 5], [0.95, -2.5, 6], [-0.5, -2.6, 1], [0.5, -2.6, 1],
-  [-1.0, -1.95, 10], [1.0, -1.95, 11], [-1.0, -1.25, 10], [1.0, -1.25, 11],
-  [-0.82, -0.3, 7], [0.82, -0.3, 8], [-0.75, 0.6, 0], [0.75, 0.6, 0],
-  [-1.0, 1.35, 12], [1.0, 1.35, 13], [-1.0, 2.0, 12], [1.0, 2.0, 13],
-  [-0.5, 2.62, 2], [0.5, 2.62, 2], [0, 2.7, 2],
-]
+/* contour de collision : W11.contour (params.ts) — [x, z, zone] repère modèle, voiture orientée −Z ; zones : 1 aileron AV, 5/6 dérive AV G/D,
+ * 7/8 déflecteur latéral G/D, 2 aileron AR, 10–13 roue AVG/AVD/ARG/ARD, 0 coque */
 function quatFromBasis(r: number[], u: number[], b: number[]): number[] {
   // colonnes r, u, b → quaternion [x, y, z, w]
   const m00 = r[0], m10 = r[1], m20 = r[2], m01 = u[0], m11 = u[1], m21 = u[2], m02 = b[0], m12 = b[1], m22 = b[2]

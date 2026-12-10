@@ -1,0 +1,8 @@
+Circuit d'Interlagos (Autódromo José Carlos Pace)
+
+Modèle 3D : « (failed import) Interlagos Circuit 2023 layout » par Dave Love
+  https://sketchfab.com/3d-models/failed-import-interlagos-circuit-2023-layout-4e5f0ebb2f2b48d289d5f6231c22512b
+Licence : CC BY 4.0 — http://creativecommons.org/licenses/by/4.0/
+
+Modifications pour le jeu : conversion en tuiles glTF, recentrage sur la ligne d'arrivée, matériaux renommés et albédo calibré, textures recompressées (WebP) et plafonnées, inscriptions « SILVERSTONE » / « BROOKLANDS » effacées de l'atlas des tribunes temporaires, plaque de remerciements et logo publicitaire retirés, triangles dégénérés supprimés.
+(Crédit du modèle d'origine : voir la page Sketchfab ci-dessus.)

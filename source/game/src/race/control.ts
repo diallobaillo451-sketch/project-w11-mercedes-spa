@@ -77,6 +77,17 @@ export class RaceControl {
     this.msg('DRAPEAU ROUGE — ' + why + (this.sim.kind === 'race' ? ' · toutes les voitures dans la voie des stands, écarts figés' : ' · séance suspendue'), 'rc')
     for (const r of this.sim.cars) if (!r.player && !r.out && r.mode !== 'garage') { r.wantPit = 'drapeau rouge'; if (this.sim.kind !== 'race') r.mode = r.mode === 'pit' ? r.mode : 'in' }
   }
+  /** pluie torrentielle (FIA : visibilité et aquaplaning) : safety car après 20 s d'eau très profonde à la trajectoire, drapeau rouge
+   *  si ça dure 90 s (une fois par course ; ensuite, reprise derrière la safety car). Seuils en mm de film moyen (TrackEnv.wetness). */
+  private wxSC = 0; private wxRed = 0; private wxRedDone = false
+  private weatherLogic(dt: number) {
+    if (this.sim.kind !== 'race' || this.phase !== 'racing' || this.red) { this.wxSC = 0; this.wxRed = 0; return }
+    const w = this.sim.wetness()
+    this.wxSC = w > 2.4 ? this.wxSC + dt : Math.max(0, this.wxSC - dt)
+    this.wxRed = w > 2.9 ? this.wxRed + dt : Math.max(0, this.wxRed - dt * 0.5)
+    if (this.wxSC > 20 && !this.sc.active && !this.vsc) this.scDeploy('pluie torrentielle, aquaplaning')
+    if (this.wxRed > 90 && !this.wxRedDone) { this.wxRedDone = true; this.redFlag('pluie torrentielle, visibilité nulle') }
+  }
   redSlot(r: Racer) { if (!this.red || this.sim.kind !== 'race') return null; const k = this.redOrder.indexOf(r); return k < 0 ? null : k }
   update(dt: number) {
     const S = this.sim
@@ -86,6 +97,7 @@ export class RaceControl {
     if (this.vscEnding && S.t > this.vscEnding) { this.vsc = false; this.vscEnding = 0; this.greenT = S.t + 10; this.msg('PISTE LIBRE', 'flag') }
     if (this.sc.active) this.scLogic(dt)
     if (this.red) this.redLogic()
+    this.weatherLogic(dt)
     this.bluesLogic(dt)
     this.panels()
     this.stewards()
@@ -192,7 +204,7 @@ export class RaceControl {
       vt = Math.min(vt * 0.7, 64)
       const ah = this.carAheadAny(r); if (ah && ah.mode !== 'grid') { const g = S.road(r.s, ah.s); vt = Math.min(vt, Math.max(0, ah.v + (g - 32) * 0.5)) }
       const slot = S.gridPos(r.slot), togo = S.road(r.s, slot.s), formDone = r.dist - ((r as Racer & { _f0?: number })._f0 ?? r.dist) > S.L * 0.6
-      if (formDone && togo > -2 && togo < 260) { vt = Math.min(vt, Math.sqrt(2 * 4.5 * Math.max(0, togo - 0.2))); if (togo < 0.5 && r.v < 1) { r.mode = 'grid'; r.v = 0; r.d = slot.d; r.dist -= S.L } }
+      if (formDone && togo > -2 && togo < 260) { vt = Math.min(vt, Math.sqrt(2 * 4.5 * Math.max(0, togo - 0.2))); if (r.v < 1 && (togo < 0.5 || togo < 6 && r.v < 0.3 && ah?.mode === 'grid')) { r.mode = 'grid'; r.v = 0; r.d = slot.d; r.dist -= S.L } } // 2e cas : bloqué derrière une voiture déjà en place (grille serrée, Marina Bay)
       return vt
     }
     if (this.red) { const vp = r.prof.v[i] * 0.45; return Math.min(vt, vp) }
@@ -267,8 +279,8 @@ export class RaceControl {
     if (C.mode === 'lead' && S.t > C.tEnd && !pending && !C.inThisLap && this.incidents.every(x => x.kind !== 'crash' || S.t > x.until)) {
       if (S.road(C.s, 0) > 0 && S.road(C.s, 0) < 200) { C.inThisLap = true; this.msg('SAFETY CAR RENTRE À LA FIN DE CE TOUR', 'rc') }
     }
-    if (C.inThisLap) { C.lights = false; const toPit = S.road(C.s, S.pitEntryS); if (toPit > 0 && toPit < C.v * dt + 1) { C.mode = 'in'; C.pitP = 0 } }
-    if (C.mode === 'in') { C.pitP += 22 * dt; C.v = 22; if (S.pitLen && C.pitP > S.pitLen * 0.4) { C.active = false; C.mode = 'park'; this.restartHold = true; this.drsResumeT = S.t + 2 * S.leader().prof.T; this.msg('Reprise : dépassements autorisés après la ligne de contrôle', 'rc') }
+    if (C.inThisLap && C.mode !== 'in') { C.lights = false; const toPit = S.road(C.s, S.pitEntryS); if (toPit > 0 && toPit < C.v * dt + 1) { C.mode = 'in'; C.pitP = 0 } }   // (sans « mode !== 'in' » la SC restait coincée à l'entrée des stands : pitP remis à 0 à chaque pas, la course ne reprenait jamais)
+    if (C.mode === 'in') { C.pitP += 22 * dt; C.v = 22; if (!S.pitLen || C.pitP > S.pitLen * 0.4) { C.active = false; C.mode = 'park'; this.restartHold = true; this.drsResumeT = S.t + 2 * S.leader().prof.T; this.msg('Reprise : dépassements autorisés après la ligne de contrôle', 'rc') }
       this.scPose(); return }
     C.v = Math.max(0, C.v + Math.max(-12 * dt, Math.min(5.5 * dt, vt - C.v)))
     C.s = S.wrapS(C.s + C.v * dt); C.d += (S.line.e[i] - C.d) * Math.min(1, dt)
@@ -286,14 +298,28 @@ export class RaceControl {
       if (S.t > this.resumeAt && S.cars.every(r => r.player || r.mode === 'garage' || r.out)) { this.red = false; this.greenT = S.t + 10; this.msg('REPRISE DE LA SÉANCE — feu vert en sortie des stands', 'rc') }
       return
     }
-    if (S.t > this.resumeAt && S.cars.every(r => r.player || r.mode === 'pit' || r.mode === 'garage' || r.out || r.mode === 'grid')) {
+    // les voitures arrêtées en file au bout de la voie des stands (« redq ») comptent comme rentrées, et repartent à la reprise
+    if (S.t > this.resumeAt && S.cars.every(r => r.player || r.mode === 'pit' || r.mode === 'redq' || r.mode === 'garage' || r.out || r.mode === 'grid')) {
+      for (const r of S.cars) if (!r.player && r.mode === 'redq') { r.mode = S.pit ? 'pit' : 'race'; r.v = 0; if (r.wantPit === 'drapeau rouge') r.wantPit = null }
       this.red = false; this.phase = 'racing'; this.restartHold = true; this.greenT = S.t + 8
       this.msg('REPRISE — file derrière la safety car, départ arrêté après', 'rc')
       this.scDeploy('reprise après drapeau rouge')
     }
   }
   private bluesLogic(_dt: number) {}
-  private panels() {}
+  /** panneaux des postes : rouge / SC / VSC partout ; sinon jaune (ou double) au poste qui précède un incident actif, vert au poste qui le suit */
+  private panels() {
+    const S = this.sim, P = this.posts; if (!P.length) return
+    const all: Panel | null = this.red ? 'red' : this.sc.active ? 'sc' : this.vsc ? 'vsc' : null
+    for (const p of P) { p.panel = all ?? 'off'; p.flag = all ?? 'off' }
+    if (all) return
+    for (const q of this.incidents) {
+      if (q.until <= S.t) continue
+      const a = this.postBefore(q.s), b = this.postAfter(q.s)
+      if (a.panel !== 'double') { a.panel = q.sev; a.flag = q.sev }
+      if (b !== a && b.panel === 'off') { b.panel = 'green'; b.flag = 'green' }
+    }
+  }
   private stewards() {
     const S = this.sim
     for (const c of this.cases) {
@@ -362,8 +388,9 @@ export class RaceControl {
       this.msg(`${kind === 'crash' ? 'ACCIDENT' : 'VOITURE ARRÊTÉE'} : ${r?.code ?? ''} (${where}) · double drapeau jaune`, 'flag')
       const x = S.rng.next()
       if (S.kind === 'race' && this.phase === 'racing') {
+        // drapeau rouge : 3 accidents en 30 s (deux voitures sorties d'un même accrochage = safety car, comme en F1)
         const bad = this.incidents.filter(q => q.kind === 'crash' && S.t - q.t < 30).length
-        if (kind === 'crash' && (bad >= 2 || x < 0.04)) this.redFlag(bad >= 2 ? 'plusieurs voitures accidentées' : 'barrière endommagée')
+        if (kind === 'crash' && (bad >= 3 || x < 0.04)) this.redFlag(bad >= 3 ? 'plusieurs voitures accidentées' : 'barrière endommagée')
         else if (kind === 'crash' && x < 0.6) this.scDeploy(`accident de ${r?.code}`)
         else if (x < 0.85) this.vscDeploy(`${r?.code} arrêté en bord de piste`)
       } else if (S.kind !== 'race' && kind === 'crash') this.redFlag(`${r?.code} dans le mur`)

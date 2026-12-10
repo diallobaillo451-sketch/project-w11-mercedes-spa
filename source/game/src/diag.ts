@@ -23,14 +23,16 @@ export const isMobile = () => /iPhone|iPad|iPod|Android/.test(navigator.userAgen
  *  morte alors que la page était visible (onglet tué par manque de mémoire iOS) ou choix enregistré. */
 /** version des heuristiques : une nouvelle version efface les baisses de qualité mémorisées par les anciennes
  *  (qui comptaient la simple fermeture de Safari comme un plantage → qualité réduite à tort, de façon permanente). */
-const VER = 'w11.ver', CUR = '2026-11-09b'
+const VER = 'w11.ver', CUR = '2026-12-09'   // phase 3 : textures KTX2 sur tous les circuits + détection corrigée → anciennes baisses effacées
 function crashedEarly() {
   // fermer l'onglet / tuer Safari ne déclenche pas toujours « pagehide » sur iOS : seule une mort PEU après le
   // démarrage (dernier battement < 45 s après le boot) est comptée comme un plantage mémoire.
-  const a = Number(ls.get(ALIVE) || 0), hb = Number(ls.get(HB) || 0)
-  return a > 1 && hb >= a && hb - a < 45000
+  // et seulement si la page était encore en CHARGEMENT (téléchargement + envoi des textures au GPU = pic de mémoire) :
+  // quitter Safari depuis le menu, une fois tout chargé, n'est plus pris pour un plantage (faux positif du bandeau).
+  const a = Number(ls.get(ALIVE) || 0), hb = Number(ls.get(HB) || 0), st = ls.get(STAGE)
+  return a > 1 && hb >= a && hb - a < 45000 && st !== 'run'
 }
-const HB = 'w11.hb'
+const HB = 'w11.hb', STAGE = 'w11.stage'
 export function decideSafe(params: URLSearchParams) {
   diag.mobile = isMobile()
   if (ls.get(VER) !== CUR) { for (const k of [SAFE, DROP, DROP + '.why', ALIVE, HB]) ls.del(k); ls.set(VER, CUR); dlog('nouvelle version : baisses de qualité mémorisées effacées') }
@@ -39,9 +41,9 @@ export function decideSafe(params: URLSearchParams) {
   else if (ls.get(ALIVE) && crashedEarly()) { bumpDrop('la session précédente s’est arrêtée brutalement < 45 s après le démarrage (mémoire ?)') }
   else if (ls.get(SAFE) === '1') { diag.safe = true; diag.safeReason = 'mode sans échec conservé (plantage antérieur)' }
   diag.drop = Math.min(3, Number(ls.get(DROP) || 0) | 0)
-  if (diag.drop >= 3 && !diag.safe && params.get('safe') !== '0') { diag.safe = true; diag.safeReason = diag.safeReason || 'plusieurs plantages GPU' }
-  if (diag.drop) dlog('qualité réduite de ' + diag.drop + ' cran(s) après plantage · ' + (ls.get(DROP + '.why') || ''))
-  const boot = Date.now(); ls.set(ALIVE, String(boot)); ls.set(HB, String(boot))
+  // plus de bascule automatique en mode sans échec (basse qualité, DPR 1) : les plantages répétés réduisent la mémoire, pas l'image
+  if (diag.drop) dlog('économie mémoire ' + diag.drop + ' cran(s) après plantage (image inchangée) · ' + (ls.get(DROP + '.why') || ''))
+  const boot = Date.now(); ls.set(ALIVE, String(boot)); ls.set(HB, String(boot)); ls.set(STAGE, 'load')
   const off = () => ls.del(ALIVE), on = () => { ls.set(ALIVE, String(boot)); ls.set(HB, String(Date.now())) }
   // battement de cœur + récupération : 2 min stables → la baisse mémorisée diminue d'un cran (retour à la qualité max)
   setInterval(() => { if (document.hidden) return; ls.set(HB, String(Date.now()))
@@ -95,4 +97,6 @@ export function watchdog(stallS = 30, maxS = 120) {
     }
   }, 2000)
 }
-export function bootDone() { diag.ready = true; try { sessionStorage.removeItem('w11.wd') } catch { /* */ } diag.bootMs = Math.round(performance.now() - T0); dlog('prêt en ' + (diag.bootMs / 1000).toFixed(1) + ' s') }
+/** chargement terminé et textures différées envoyées (≈ 20 s après « Prêt ») : une mort de la page n'est plus comptée comme plantage mémoire */
+export function markRunning() { ls.set(STAGE, 'run') }
+export function bootDone() { diag.ready = true; setTimeout(markRunning, 20000); try { sessionStorage.removeItem('w11.wd') } catch { /* */ } diag.bootMs = Math.round(performance.now() - T0); dlog('prêt en ' + (diag.bootMs / 1000).toFixed(1) + ' s') }

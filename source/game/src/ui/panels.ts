@@ -28,7 +28,9 @@ function render(body: HTMLElement, fields: Field[], onChange: () => void) {
     } else if (f.kind === 'range') {
       const val = document.createElement('b'); val.textContent = f.fmt(f.get()); lab.appendChild(val)
       const r = document.createElement('input'); r.type = 'range'; r.min = String(f.min); r.max = String(f.max); r.step = String(f.step); r.value = String(f.get())
-      r.addEventListener('input', () => { f.set(Number(r.value)); val.textContent = f.fmt(Number(r.value)); onChange() })
+      const fill = () => r.style.setProperty('--p', ((Number(r.value) - f.min) / (f.max - f.min) * 100).toFixed(1) + '%')
+      fill()
+      r.addEventListener('input', () => { f.set(Number(r.value)); val.textContent = f.fmt(Number(r.value)); fill(); onChange() })
       el.appendChild(r)
     } else if (f.kind === 'button') {
       const b = document.createElement('button'); b.className = 'btn small'; b.textContent = f.text
@@ -49,7 +51,7 @@ export function setupPanel(body: HTMLElement, s: Settings, onChange: () => void)
     { kind: 'range', label: 'Différentiel — hors charge', hint: 'Verrouillage au lever de pied / freinage', min: 0.05, max: 0.8, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => S.diffOff, set: v => { S.diffOff = v } },
     { kind: 'seg', label: 'Mode moteur', opts: [['quali', 'Qualif'], ['race', 'Course'], ['save', 'Économie']], get: () => S.engineMode, set: v => { S.engineMode = v as typeof S.engineMode } },
     { kind: 'seg', label: 'Mode ERS', opts: [['hotlap', 'Hotlap'], ['overtake', 'Dépass.'], ['balanced', 'Équilibré'], ['charge', 'Recharge']], get: () => s.ersMode, set: v => { s.ersMode = v as typeof s.ersMode } },
-    { kind: 'seg', label: 'Météo', hint: 'Sec · humide · pluie légère · forte pluie — la piste s’assèche ou se mouille en continu', opts: [['dry', 'Sec'], ['damp', 'Humide'], ['wet', 'Pluie'], ['rain', 'Déluge']], get: () => s.weather, set: v => { s.weather = v as typeof s.weather } },
+    { kind: 'seg', label: 'Météo', hint: 'Sec · humide · pluie légère · forte pluie · déluge — la piste s’assèche ou se mouille en continu', opts: [['dry', 'Sec'], ['damp', 'Humide'], ['wet', 'Pluie'], ['rain', 'Forte pluie'], ['deluge', 'Déluge']], get: () => s.weather, set: v => { s.weather = v as typeof s.weather } },
     { kind: 'seg', label: 'Pneus Pirelli 2020', hint: 'C1 le plus dur → C5 le plus tendre ; Spa 2020 : C2/C3/C4 (P) · I intermédiaire · W pluie. Changement = train neuf', opts: [['C1', 'C1'], ['C2', 'C2'], ['C3', 'C3'], ['C4', 'C4'], ['C5', 'C5'], ['I', 'Inter'], ['W', 'Pluie']], get: () => S.compound, set: v => { S.compound = v as typeof S.compound } },
     { kind: 'range', label: 'Couvertures chauffantes AV', hint: 'FIA 2020 : 100 °C max à l’AV, 80 °C à l’AR (slicks)', min: 50, max: 100, step: 5, fmt: v => v + ' °C', get: () => s.blanketF, set: v => { s.blanketF = v } },
     { kind: 'range', label: 'Couvertures chauffantes AR', min: 50, max: 80, step: 5, fmt: v => v + ' °C', get: () => s.blanketR, set: v => { s.blanketR = v } },
@@ -80,6 +82,7 @@ export function optionsPanel(body: HTMLElement, s: Settings, onChange: () => voi
     { kind: 'range', label: 'Volume moteur', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => s.volume, set: v => { s.volume = v } },
     { kind: 'seg', label: 'Musique du menu', opts: yesNo, get: () => s.music ? '1' : '0', set: v => { s.music = v === '1' } },
     { kind: 'range', label: 'Volume musique', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => s.musicVol, set: v => { s.musicVol = v } },
+    { kind: 'range', label: 'Effet de vitesse T-cam', hint: 'Vibrations fines, à-coups aux vibreurs, champ élargi et flou des bords au-delà de 250 km/h (0 = coupé)', min: 0, max: 1, step: 0.1, fmt: v => Math.round(v * 100) + ' %', get: () => s.tcamFx ?? 0.6, set: v => { s.tcamFx = v } },
     { kind: 'seg', label: 'Compteur de performances', opts: yesNo, get: () => s.perf ? '1' : '0', set: v => { s.perf = v === '1' } },
     { kind: 'button', label: 'Diagnostic', hint: 'i/s, mémoire estimée, préréglage, dernière erreur', text: 'Ouvrir', act: () => h.diag() },
   ], onChange)
@@ -91,5 +94,7 @@ export function aboutPanel(body: HTMLElement) {
 <b>Physique</b> : modèle maison (pas fixe 240 Hz, pneus type Pacejka avec température/usure/pression, suspension, aéro + DRS, hybride ERS 4 MJ/tour). Valeurs W11 marquées P (publiées) ou E (estimées) dans RESEARCH_W11.md — les spécifications exactes de la W11 ne sont pas publiques.<br>
 <b>Éclairage</b> : hybride raster temps réel + éclairage précalculé (ciel physique préfiltré, ombres douces, occlusion ambiante écran). <u>Ce n’est pas du ray tracing temps réel.</u><br>
 <b>Son</b> : boucles moteur et musique de menu dérivées d’enregistrements fournis par l’utilisateur — <u>droits d’auteur à confirmer</u>. Les autres sons sont synthétisés. La musique ne se lance qu’après le premier toucher, et se tait en piste.<br>
+<b>GT3</b> : Ferrari 296 GT3 (essais libres, contre-la-montre, démonstration). Modèle 3D « Ferrari 296 GT3 | www.vecarz.com » par vecarz (Sketchfab), licence <u>CC BY-NC 4.0</u> — attribution obligatoire, <u>usage non commercial uniquement</u> ; livrée et marques appartiennent à leurs propriétaires. Physique : classe GT du même modèle (moteur V6 twin-turbo à courbe de couple, boîte séquentielle 6 rapports, sans DRS ni ERS) — valeurs estimées (E), dimensions mesurées sur le modèle.<br>
+<b>Son GT</b> : synthèse moteur « Engine_Sim » (V6 twin-turbo) de YigitSalihEmecen, licence MIT — github.com/YigitSalihEmecen/Engine_Sim.<br>
 <b>iPhone</b> : Safari ne permet pas de verrouiller l’orientation ; pour le plein écran, « Partager → Sur l’écran d’accueil ». Le bouton silencieux de l’iPhone coupe le son Web Audio. Le gyroscope demande une autorisation.` }], () => {})
 }

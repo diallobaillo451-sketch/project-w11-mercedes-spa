@@ -1,0 +1,11 @@
+/* Phase 9 — vue « yeux du pilote » : bord de la visière et rembourrage du casque (overlay CSS, aucun coût GPU).
+   Référence : caméras « driver's eye » F1 depuis 2021 — fente de visière : haut assombri et flou, côtés vignettés, léger reflet. */
+#visor{position:fixed;inset:0;z-index:4;pointer-events:none;display:none;
+  background:
+    linear-gradient(180deg,rgba(6,8,10,.82) 0%,rgba(6,8,10,.42) 3.2%,rgba(6,8,10,0) 8.5%),
+    linear-gradient(0deg,rgba(6,8,10,.55) 0%,rgba(6,8,10,0) 7%),
+    radial-gradient(140% 120% at 50% 46%,rgba(0,0,0,0) 62%,rgba(0,0,0,.38) 100%),
+    linear-gradient(112deg,rgba(255,255,255,0) 30%,rgba(255,255,255,.035) 38%,rgba(255,255,255,0) 46%)}
+body.ck #visor{display:block}
+body.bc-tv #visor{display:none}
+@media (prefers-reduced-transparency:reduce){#visor{opacity:.6}}

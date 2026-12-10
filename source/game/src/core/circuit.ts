@@ -2,7 +2,7 @@
  *  Hors navigateur (tests Node) : Spa. Configurations reprises du bundle live gh-pages, sans réestimation des valeurs. */
 import type { NightLook } from '../render/night.ts'
 
-export type CircuitId = 'spa' | 'monza' | 'barcelona' | 'sepang' | 'silverstone' | 'marina' | 'redbull' | 'bahrain' | 'hungaroring' | 'interlagos' | 'imola' | 'albertpark'
+export type CircuitId = 'spa' | 'monza' | 'barcelona' | 'sepang' | 'silverstone' | 'marina' | 'redbull' | 'bahrain' | 'hungaroring' | 'interlagos' | 'imola' | 'albertpark' | 'nurburgring' | 'shanghai' | 'yas'
 
 export interface Circuit {
   id: CircuitId
@@ -16,7 +16,7 @@ export interface Circuit {
   /** stands 3D de Spa (garages, PNJ, feux de sortie, lampes de commissaires) : Spa seulement */
   spaPits: boolean
   /** ressources spécifiques présentes sur disque (évite les requêtes 404 facultatives) */
-  optionalAssets: { barriers: boolean; pitlane: boolean; grassmask: boolean; crowd: boolean }
+  optionalAssets: { barriers: boolean; pitlane: boolean; grassmask: boolean; crowd: boolean; lightmap?: boolean; floods?: boolean }
   /** les tuiles ont des variantes géométriques simplifiées pour le streaming lointain */
   hasLods: boolean
   /** début et fin de la limitation à 80 km/h dans la voie des stands (s piste) */
@@ -59,7 +59,7 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
   },
   silverstone: {
     id: 'silverstone', name: 'Silverstone', trackDir: './track_silverstone/', sceneDir: './assets/silverstone/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: false, pitlane: true, grassmask: false, crowd: false }, hasLods: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: false, crowd: false }, hasLods: false,   // barriers.bin : murs réels extraits de la scène (tools/extract_barriers.mjs)
     pit: { limitFromS: 5678, limitToS: 320 }, gates: [1750, 4500],
     drs: length => { const k = length / 5905.6; return [[5700 * k, length], [0, 200 * k], [1150 * k, 1700 * k]] },
   },
@@ -69,7 +69,9 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
     pit: { limitFromS: 4880, limitToS: 180 }, gates: [1600, 3350],
     drs: length => { const k = length / 5022.6; return [[4880 * k, length], [0, 255 * k], [2985 * k, 3400 * k], [945 * k, 1290 * k]] },
     skyDir: './assets/marina/sky/',
-    night: { moon: 0.5, moonColor: 0xa9bfff, exp: 0.8, env: 0.65, hemi: 0.1, skyI: 0.4, fog: 0.0008, moonDisk: 0.35, glow: 1.0, glowSize: 1.6, lampI: 350, lampRange: 60 },
+    night: { moon: 2.0, moonColor: 0xdfe8ff, exp: 0.8, env: 0.65, hemi: 0.25, skyI: 0.4, fog: 0.0008, moonDisk: 0.35, glow: 1.3, glowSize: 1.6, lampI: 350, lampRange: 70,
+      // projecteurs LED du vrai circuit (≈ 1 500 sur ~230 mâts, ≈ 3 000 lux sur la piste) : lumière blanche, plus forte que les lampadaires de la ville
+      floodI: 3, floodGlow: 1.6, lampColor: 0xffe6c4, floodColor: 0xf4f7ff, sat: 1.25, con: 1.12 },
   },
   redbull: {
     id: 'redbull', name: 'Red Bull Ring', trackDir: './track_redbull/', sceneDir: './assets/redbull/', marshals: null, spaPits: false,
@@ -89,10 +91,14 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
     pit: { limitFromS: 0, limitToS: 0 }, gates: [1454, 2909],
     drs: length => { const k = length / 4363.2; return [[4040 * k, length], [0, 380 * k], [1230 * k, 1560 * k]] },
   },
+  // Interlagos : reconstruit depuis le GLB fourni ; valeurs alignées sur track_interlagos/meta.json.
+  // Longueur mesurée 4 322,4 m (longueur officielle FIA/F1 : 4 309 m), sens antihoraire.
+  // Secteurs et zones DRS ci-dessous estimés à partir de la géométrie, pas des positions officielles publiées.
   interlagos: {
-    id: 'interlagos', name: 'Interlagos', trackDir: './track_interlagos_2023_v2/', sceneDir: './assets/interlagos_2023_v2/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: false, pitlane: false, grassmask: false, crowd: false }, hasLods: false,
-    pit: { limitFromS: 0, limitToS: 0 }, gates: [1436.3, 2872.7], drs: () => [],
+    id: 'interlagos', name: 'Interlagos', trackDir: './track_interlagos/', sceneDir: './assets/interlagos/', marshals: null, spaPits: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: true }, hasLods: false,
+    pit: { limitFromS: 4268, limitToS: 281 }, gates: [1431, 3300],
+    drs: length => [[761, 1235], [3744, length], [0, 167]],
   },
   imola: {
     id: 'imola', name: 'Imola', trackDir: './track_imola_2024/', sceneDir: './assets/imola_2024/', marshals: null, spaPits: false,
@@ -106,13 +112,44 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
     pit: { limitFromS: 0, limitToS: 0 }, gates: [1766, 3531],
     drs: length => { const k = length / 5297.4; return [[5043 * k, length], [0, 430 * k], [820 * k, 1170 * k], [3030 * k, 3470 * k]] },
   },
+  nurburgring: {
+    id: 'nurburgring', name: 'Nürburgring GP', trackDir: './track_nurburgring/', sceneDir: './assets/nurburgring/', marshals: null, spaPits: false,
+    optionalAssets: { barriers: true, pitlane: false, grassmask: true, crowd: true }, hasLods: false,
+    pit: { limitFromS: 0, limitToS: 0 }, gates: [1716, 3432],
+    // zones DRS (m, de la piste de 5 148,6 m) : ligne droite des stands après la dernière chicane, et ligne droite du haut avant le dernier virage
+    drs: length => { const k = length / 5148.6; return [[30 * k, 510 * k], [3970 * k, 4690 * k]] },
+  },
+  shanghai: {
+    id: 'shanghai', name: 'Shanghai International Circuit', trackDir: './track_shanghai/', sceneDir: './assets/shanghai/', marshals: null, spaPits: false,
+    optionalAssets: { barriers: true, pitlane: false, grassmask: true, crowd: false }, hasLods: false,   // barriers.bin : murs réels extraits de la scène (tools/extract_barriers.mjs)
+    pit: { limitFromS: 0, limitToS: 0 }, gates: [1817, 3635],
+    // zones DRS (m, de la piste de 5 452,3 m) : ligne droite des stands (elle franchit la ligne) et ligne droite arrière (virage 13 → épingle)
+    drs: length => { const k = length / 5452.3; return [[5050 * k, length], [0, 480 * k], [3400 * k, 4570 * k]] },
+  },
+  // Yas Marina 2021 : la grille livrée mesure 5 281 stations de 1 m ; DRS, secteurs et limites stands sont estimés depuis cette géométrie.
+  yas: {
+    id: 'yas', name: 'Yas Marina (nuit)', trackDir: './track_yas/', sceneDir: './assets/yas/', marshals: null, spaPits: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: false, lightmap: true, floods: true }, hasLods: false,
+    // 80 km/h jusqu'à la sortie du tunnel des stands (ligne de sortie après le virage 2, phase 14)
+    pit: { limitFromS: 4906, limitToS: 505 }, gates: [1240, 3590],
+    drs: length => { const k = length / 5281; return [[1330 * k, 2400 * k], [2790 * k, 3380 * k]] },
+    skyDir: './assets/yas/sky/',
+    night: { moon: 1.0, moonColor: 0xb8c8ff, exp: 1.0, env: 0.9, hemi: 0.35, skyI: 0.05, fog: 0.0003, moonDisk: 0, glow: 1.3, glowSize: 2.4, lampI: 2800, lampRange: 90, lampColor: 0xe8f0ff, floodColor: 0xe4edff, floodI: 2.2, floodGlow: 1.4, sat: 1.12, con: 1.08 },
+  },
 }
 
 /** code GP 2020 utilisé par la simulation IA ; valeurs inconnues conservées avec le fallback existant de Spa. */
 export const CIRCUIT_GP_CODE: Record<CircuitId, string> = {
   spa: 'bel', monza: 'ita', barcelona: 'esp', sepang: 'mys', silverstone: 'gbr', marina: 'sgp',
-  redbull: 'aut', bahrain: 'bhr', hungaroring: 'hun', interlagos: 'bra', imola: 'emi', albertpark: 'mel',
+  redbull: 'aut', bahrain: 'bhr', hungaroring: 'hun', interlagos: 'bra', imola: 'emi', albertpark: 'mel', nurburgring: 'eif', shanghai: 'chn', yas: 'abu',
 }
+
+const GP_TO_CIRCUIT: Partial<Record<string, CircuitId>> = Object.fromEntries(
+  Object.entries(CIRCUIT_GP_CODE).map(([id, gp]) => [gp, id as CircuitId]),
+)
+// Deux manches du calendrier 2020 réutilisent un circuit déjà présent.
+GP_TO_CIRCUIT.sty = 'redbull'
+GP_TO_CIRCUIT['70a'] = 'silverstone'
 
 const KEY = 'w11.circuit'
 const ENV = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {}
@@ -122,6 +159,18 @@ const ENABLED: Record<CircuitId, boolean> = {
   sepang: ENV.VITE_SEPANG === '1', silverstone: ENV.VITE_SILVERSTONE === '1', marina: ENV.VITE_MARINA === '1',
   redbull: ENV.VITE_REDBULL === '1', bahrain: ENV.VITE_BAHRAIN === '1', hungaroring: ENV.VITE_HUNGARORING === '1',
   interlagos: ENV.VITE_INTERLAGOS === '1', imola: ENV.VITE_IMOLA === '1', albertpark: ENV.VITE_ALBERT_PARK === '1',
+  nurburgring: ENV.VITE_NURBURGRING === '1', shanghai: ENV.VITE_SHANGHAI === '1', yas: ENV.VITE_YAS === '1',
+}
+/** Piste physique correspondant au code d’une manche du calendrier 2020. */
+export function trackForGrandPrix(gp: string): CircuitId | null { return GP_TO_CIRCUIT[gp] ?? null }
+/** Vrai seulement si la piste et ses ressources sont incluses dans ce build. */
+export function isCircuitEnabled(id: CircuitId): boolean { return ENABLED[id] }
+/** Mémorise le circuit utilisé par la carrière sans modifier le sélecteur ni forcer une navigation. */
+export function rememberCircuit(id: CircuitId) { try { localStorage.setItem(KEY, id) } catch { /* stockage indisponible */ } }
+/** Utilisé par le menu de sélection (distinct de la carrière, qui peut simuler une manche). */
+export function isGrandPrixSelectable(gp: string): boolean {
+  const id = trackForGrandPrix(gp)
+  return !!id && isCircuitEnabled(id)
 }
 function isCircuitId(id: string | null): id is CircuitId { return id !== null && Object.prototype.hasOwnProperty.call(CIRCUITS, id) }
 function pick(): CircuitId {
