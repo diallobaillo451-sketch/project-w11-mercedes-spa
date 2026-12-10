@@ -58,10 +58,10 @@ export function drivableBlockers(B: Barriers, S: import('./surface.ts').TrackSur
     for (let j = jc; j < ND && okT(T[i * ND + j]) && (j - jc) * DS <= S.wr[i] + extra; j++) r = (j - jc) * DS
     band[i * 2] = Math.max(0, l - 0.2); band[i * 2 + 1] = Math.max(0, r - 0.2)
   }
-  // voie des stands : côté stands, on ne balaie que jusqu'à 6 m avant la voie (muret des stands, murs du garage gardés)
+  // voie des stands : côté stands, on ne balaie que au plus jusqu'au bord de piste et 7 m avant la voie, ±30 m (muret, nez d'entrée/sortie et murs du garage gardés)
   if (pit) for (let k = 0; k < pit.s.length; k++) {
-    const i = ((Math.round(pit.s[k] / S.ds) % N) + N) % N, d = pit.d[k], lim = Math.max(0, Math.abs(d) - 6)
-    for (let q = -3; q <= 3; q++) { const ii = (i + q + N) % N, o = ii * 2 + (d < 0 ? 0 : 1); band[o] = Math.min(band[o], lim) }
+    const i = ((Math.round(pit.s[k] / S.ds) % N) + N) % N, d = pit.d[k], lim = Math.max(0, Math.min(Math.abs(d) - 7, (d < 0 ? S.wl[i] : S.wr[i]) - 0.5))
+    for (let q = -30; q <= 30; q++) { const ii = (i + q + N) % N, o = ii * 2 + (d < 0 ? 0 : 1); band[o] = Math.min(band[o], lim) }
   }
   const pt = (i: number, d: number) => { const tx = S.tx[i], tz = S.tz[i], tn = Math.hypot(tx, tz) || 1; return [S.cx[i] - tz / tn * d, S.cz[i] + tx / tn * d] }
   for (let i = 0; i < N; i++) {
