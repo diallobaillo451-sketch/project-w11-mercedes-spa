@@ -48,9 +48,10 @@ export class WeatherDirector {
   /** valeurs pilotées (lisibles par le rendu, la radio, l'IA) */
   cloud = 0.2; rain = 0
   /** pluie attendue dans ~horizon s (mm/h), pour l'IA et l'ingénieur */
+  readonly duration: number
   constructor(circuitId: string, duration: number, opts: { scenario?: WxScenario | null; seed?: number; speed?: number; night?: boolean; dbg?: boolean } = {}) {
     this.climate = climateOf(circuitId); this.speed = opts.speed ?? 1; this.dbg = !!opts.dbg
-    const R = new Rng(opts.seed ?? (Date.now() & 0x7fffffff)), C = this.climate, D = Math.max(300, duration)
+    const R = new Rng(opts.seed ?? (Date.now() & 0x7fffffff)), C = this.climate, D = Math.max(300, duration); this.duration = D
     let sc = opts.scenario ?? null
     if (!sc) {
       const u = R.next()
@@ -102,5 +103,7 @@ export function wxParams(q: URLSearchParams | null) {
   const w = q?.get('wx') ?? null, sp = Number(q?.get('wxspeed') ?? 1), seed = q?.get('wxseed')
   const SC = ['sun', 'heat', 'clouds', 'drizzle', 'shower', 'storm', 'deluge', 'drying']
   return { mode: w === 'fixed' ? 'fixed' as const : w ? 'dynamic' as const : null, scenario: (w && SC.includes(w) ? w : null) as WxScenario | null,
-    speed: Number.isFinite(sp) && sp > 0 ? sp : 1, seed: seed ? Number(seed) : undefined, dbg: q?.get('wxdbg') === '1' }
+    speed: Number.isFinite(sp) && sp > 0 ? sp : 1, seed: seed ? Number(seed) : undefined, dbg: q?.get('wxdbg') === '1',
+    /** ?wxt=0.45 : démarre la séquence à 45 % (eau et température de piste pré-calculées jusque-là) — captures, tests */
+    t0: q?.get('wxt') ? Math.max(0, Math.min(1, Number(q.get('wxt')))) || 0 : 0 }
 }

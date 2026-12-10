@@ -133,13 +133,15 @@ export class Game {
   /** météo dynamique (phase 16, physics/weatherDyn.ts) ; null = météo fixe */
   wx: WeatherDirector | null = null
   /** active / coupe la météo dynamique pour la séance en cours (durée estimée en s) */
-  setDynamicWeather(on: boolean, duration: number, o: { scenario?: WxScenario | null; seed?: number; speed?: number; dbg?: boolean } = {}) {
+  setDynamicWeather(on: boolean, duration: number, o: { scenario?: WxScenario | null; seed?: number; speed?: number; dbg?: boolean; t0?: number } = {}) {
     this.wx = on ? new WeatherDirector(this.circuit.id, duration, { ...o, night: !!this.circuit.night }) : null
     if (this.wx) {
       this.weatherTarget = null
       // scénario qui commence sous la pluie : piste déjà mouillée (sans changer le réglage affiché)
       if (this.wx.keys[0].rain > 0 && this.env.wetness < 0.3) { const lab = this.env.weather; this.env.setWeather('rain'); this.env.weather = lab }
       this.wx.apply(this.env, 0, !!this.circuit.night); this.env.trackT = this.env.trackTTarget
+      // ?wxt : avance la séquence (eau, gomme, température) par pas de 5 s jusqu'au point demandé
+      if (o.t0) { const T = o.t0 * this.wx.duration, sp = this.wx.speed; this.wx.speed = 1; for (let t = 0; t < T; t += 5) { this.wx.apply(this.env, 5, !!this.circuit.night); this.env.update(5, 100) } this.wx.speed = sp }
     }
   }
   startField(o: { kind: SessionKind; laps: number; player: string; grid?: string[]; sessionLen?: number; seed?: number; posts?: unknown; exclude?: string[] }) {

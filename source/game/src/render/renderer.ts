@@ -733,7 +733,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     { const q = new URLSearchParams(location.search), f = q.get('treefill'), sp = q.get('treespec')
       TreesOrig.treeUniforms.uFill.value = 0.1 * this.scene.environmentIntensity
       treeUniforms.uFill.value = (f !== null ? +f : 0.1) * this.scene.environmentIntensity; if (sp !== null) treeUniforms.uSpec.value = +sp; const tr = q.get('treetrans'), db = q.get('treedbg'); if (tr !== null) treeUniforms.uTrans.value = +tr; if (db !== null) treeUniforms.uDbg.value = +db }
-    const wetT = Math.min(1, Math.max(e.wetness / 0.35, e.rainRate > 0 ? 0.55 + e.rainRate / 20 : 0))
+    const wetT = Math.min(1, Math.max(e.wetness / 0.35, 0.55 * Math.min(1, e.rainRate / 0.8) + e.rainRate / 20)) // continu : plus de marche quand la pluie commence
     wetU.uWet.value = snap ? wetT : wetU.uWet.value + (wetT - wetU.uWet.value) * Math.min(1, dt * 0.3)
     if (this.rearGlow) { // feu arrière du joueur : actif seulement quand la piste est mouillée
       const wet = wetU.uWet.value, rg = this.rearGlow, on = wet > 0.25; rg.group.visible = on

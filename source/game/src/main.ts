@@ -295,7 +295,7 @@ function setupWeather(k: SessionKind | 'demo') {
   const mode = W.mode ?? (k === 'demo' ? 'fixed' : settings.weatherMode ?? 'dynamic')
   const F = game.field, lapRef = Math.max(70, game.track.length / 52)
   const dur = F ? (F.kind === 'race' ? Math.max(1, F.laps) * lapRef : F.sessionLen || 1800) : 1800
-  game.setDynamicWeather(mode === 'dynamic', dur, { scenario: W.scenario ?? (settings.weather !== 'dry' ? 'drying' : null), seed: W.seed, speed: W.speed, dbg: W.dbg })
+  game.setDynamicWeather(mode === 'dynamic', dur, { scenario: W.scenario ?? (settings.weather !== 'dry' ? 'drying' : null), seed: W.seed, speed: W.speed, dbg: W.dbg, t0: W.t0 })
   if (game.wx) dlog(`météo dynamique : ${game.wx.scenario} (${game.wx.phases.map(p => p.name).join(' → ')}), ${Math.round(dur)} s, ×${game.wx.speed}`)
 }
 function startSession(k: SessionKind | 'demo', keepRun = false) {
@@ -1118,7 +1118,7 @@ function pitTyreTick(ev: typeof game.events) {
   if (ev.pitEntry && !game.autopilot && !(run?.kind === 'weekend' && game.session.kind !== 'race')) {
     tyrePick ??= new TyrePick()
     const F = game.field, c = game.car, laps = F ? F.laps : 0, left = F ? Math.max(0, F.laps - F.player.laps) : 0
-    tyrePick.show(c.setup.compound, TyrePick.advise(game.env.wetness, left, laps, c.setup.compound))
+    tyrePick.show(c.setup.compound, TyrePick.advise(game.env.wetness, left, laps, c.setup.compound, game.wx ? game.wx.forecastRain(110 * game.wx.speed) : 0))
   }
   if (tyrePick?.open) {
     game.pitTyre = tyrePick.choice
