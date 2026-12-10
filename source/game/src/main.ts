@@ -45,6 +45,7 @@ import { MarshalCrew } from './render/marshalCrew.ts'
 import { loadSpaPits, openGarageDoors, resetSpaPits, updateGarageAnims } from './render/pitYard.ts'
 import { loadPitDress, pitDressTile, resetPitDress, probePitWall } from './render/pitDress.ts'
 import { TyrePick } from './ui/tyrePick.ts'
+import { wxParams } from './physics/weatherDyn.ts'
 let tyrePick: TyrePick | null = null
 import { readPitAnchors } from './render/anchors.ts'
 import { PitScreens } from './render/pitScreens.ts'
@@ -288,6 +289,15 @@ function fieldTable(race: boolean) {
     return { pos: x.out ? (x.out === 'Éliminé' ? x.pos : 'AB') : k + 1, code: x.code, name: d.last.toUpperCase(), team: x.team, time, laps: x.laps, me: x.player, pen: x.pen + x.penServed + (x.player ? extra : 0) }
   })
 }
+/** météo dynamique (phase 16) : réglage « Évolution météo » (dynamique par défaut, fixe possible) ; l'URL a le dernier mot (?wx= ?wxspeed= ?wxseed=) */
+function setupWeather(k: SessionKind | 'demo') {
+  const W = wxParams(new URLSearchParams(location.search))
+  const mode = W.mode ?? (k === 'demo' ? 'fixed' : settings.weatherMode ?? 'dynamic')
+  const F = game.field, lapRef = Math.max(70, game.track.length / 52)
+  const dur = F ? (F.kind === 'race' ? Math.max(1, F.laps) * lapRef : F.sessionLen || 1800) : 1800
+  game.setDynamicWeather(mode === 'dynamic', dur, { scenario: W.scenario ?? (settings.weather !== 'dry' ? 'drying' : null), seed: W.seed, speed: W.speed, dbg: W.dbg })
+  if (game.wx) dlog(`météo dynamique : ${game.wx.scenario} (${game.wx.phases.map(p => p.name).join(' → ')}), ${Math.round(dur)} s, ×${game.wx.speed}`)
+}
 function startSession(k: SessionKind | 'demo', keepRun = false) {
   if (isGT(settings.profile.car) && k !== 'timetrial' && k !== 'practice' && k !== 'demo') { dlog('mode indisponible pour la GT : pas de plateau GT'); return }
   if (!keepRun) run = null
@@ -296,6 +306,7 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   game.autopilot = k === 'demo'
   game.start(k === 'demo' ? 'timetrial' : k)
   setupField(k)
+  setupWeather(k)
   appliedTyres = ''
   game.paused = false
   applySettings()
@@ -1343,7 +1354,7 @@ async function main() {
     wk = Weekend.load()
     const S = settings
     menu = new Menu($('menu'), {
-      profile: S.profile, get weather() { return S.weather }, set weather(v) { S.weather = v }, get damage() { return S.damage }, set damage(v) { S.damage = v },
+      profile: S.profile, get weather() { return S.weather }, set weather(v) { S.weather = v }, get weatherMode() { return S.weatherMode ?? 'dynamic' }, set weatherMode(v) { S.weatherMode = v }, get damage() { return S.damage }, set damage(v) { S.damage = v },
       save: () => saveSettings(S), setDriver: id => applyDriver(id), setCar: id => {
         applyCarPhysics(id); game.car.reconfigure(); game.rebuildLine(); audio.wantGT(isGT(id))
         void ren.setCar(id).then(() => applyDriver(settings.profile.driver)).catch(e => dlog('voiture ' + id + ' : ' + (e as Error).message))

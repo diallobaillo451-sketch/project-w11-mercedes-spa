@@ -1024,15 +1024,19 @@ vec3 w11ACES_orig( vec3 color ) {`) }
   /** phase 9 · brume de chaleur (miroitement au ras de l'horizon, circuits chauds, de jour) et exposition « TV » : diaphragme
    *  automatique lent comme une caméra de retransmission (ciel / soleil dans le cadre → on ferme, regard vers la piste → on ouvre).
    *  ?heat=0 / ?tvexp=0 pour comparer. */
-  private lookFrame(dt: number) {
+  private lookFrame(dt: number, game: Game) {
     const P = this.lookP ??= new URLSearchParams(location.search), cam = this.cams.cam, night = !!this.circuit.night
     this.perfFrame(dt)
     // copies CPU des textures déjà sur le GPU : balayage toutes les 8 s (tuiles du départ, voiture, plateau, arbres)
     { const now = performance.now(); if (now - this.freeT > 8000) { this.freeT = now; this.freeUploaded() } }   // horloge réelle (dt = 0 en pause)
     const fw = this.v3.set(0, 0, -1).applyQuaternion(cam.quaternion)
     const HOT: Record<string, number> = { bahrain: 1, sepang: 0.8, hungaroring: 0.6, barcelona: 0.6, interlagos: 0.5, albertpark: 0.5, monza: 0.5, imola: 0.4, shanghai: 0.4 }
-    const heat = night || P.get('heat') === '0' ? 0 : (HOT[this.circuit.id] ?? 0.25)
-    { const cq = P.get('clouds'); updateClouds(dt, night || cq === '0' ? 0 : cq ? +cq : 0.3) }
+    // phase 16 : brume de chaleur selon la température de piste et le soleil (nulle sous les nuages / la pluie) ; ombres des nuages selon la
+    // couverture (maximales en ciel de traîne 0,4–0,8, faibles en plein soleil, absentes en ciel couvert : plus de soleil direct)
+    const E = game.env, sunK = Math.max(0, 1 - E.cloud * 1.15) * (1 - Math.min(1, E.rainRate / 1.5))
+    const heat = night || P.get('heat') === '0' ? 0 : (HOT[this.circuit.id] ?? 0.25) * THREE.MathUtils.clamp((E.trackT - 22) / 18, 0.25, 1.5) * sunK
+    { const cq = P.get('clouds'), cs = 0.15 + 0.75 * THREE.MathUtils.smoothstep(E.cloud, 0.15, 0.55) * (1 - THREE.MathUtils.smoothstep(E.cloud, 0.8, 0.97))
+      updateClouds(dt, night || cq === '0' ? 0 : cq ? +cq : cs) }
     if (heat > 0) { const hp = tmpGlow.copy(cam.position).addScaledVector(tmpGlow2.set(fw.x, 0, fw.z).normalize(), 800).project(cam)
       this.hazeU.set(0.0011 * heat * (1 - Math.min(1, Math.abs(fw.y) * 4)), hp.y * 0.5 + 0.5, performance.now() / 1000, 0) } else this.hazeU.x = 0
     // photoréalisme 4 · adaptation de l'œil (GT7) : tunnel (Yas : la voiture sous la piste) et sous-bois (luminance moyenne de
@@ -1167,7 +1171,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     this.cams.shake = shake
     const follow = this.camFollow ?? this.car
     this.cams.update(follow, this.rig.eye, this.rig.tcam, c.speed, dt, c.gLat, c.gLong)
-    this.lookFrame(dt)
+    this.lookFrame(dt, game)
     if (this.speedPass) { const k = this.cams.speedFx; this.speedPass.enabled = k > 0.03 && this.fxLevel < 2; this.speedPass.uniforms.uK.value = k; this.speedPass.uniforms.uAsp.value = this.cams.cam.aspect }
     this.night?.update(this.car.position, this.cams.cam, this.canvas.height)
     this.crowd?.update(this.cams.cam.position)

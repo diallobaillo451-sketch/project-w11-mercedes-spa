@@ -14,7 +14,7 @@ export interface Profile {
 }
 export const defaultProfile = (): Profile => ({ driver: 'ham', circuit: 'bel', car: 'w11', mode: 'quick', laps: 5, fpMin: [20, 20, 15], qMin: [12, 10, 8], raceLaps: 10, shortWeekend: false, difficulty: 85, careerWeather: 'dynamic' })
 export interface MenuHost {
-  profile: Profile; weather: Weather; damage: 'off' | 'visual' | 'real'
+  profile: Profile; weather: Weather; weatherMode: 'dynamic' | 'fixed'; damage: 'off' | 'visual' | 'real'
   save(): void
   setDriver(id: string): void
   /** charge la piste physique associée à une manche; true si la page va être rechargée */
@@ -354,6 +354,7 @@ export class Menu {
     const H = this.H
     el.append(header('Conditions'), group(
       ctlCol('Météo', seg<Weather>([['dry', 'Sec'], ['damp', 'Humide'], ['wet', 'Mouillé'], ['rain', 'Pluie'], ['deluge', 'Déluge']], H.weather, v => { H.weather = v; H.save() })),
+      ctlCol('Évolution', seg<'dynamic' | 'fixed'>([['dynamic', 'Dynamique'], ['fixed', 'Fixe']], H.weatherMode, v => { H.weatherMode = v; H.save() })),
       ctlCol('Dégâts', seg<'off' | 'visual' | 'real'>([['off', 'Aucun'], ['visual', 'Visuels'], ['real', 'Réalistes']], H.damage, v => { H.damage = v; H.save() }))))
   }
 }
