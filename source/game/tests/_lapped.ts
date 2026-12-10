@@ -16,7 +16,7 @@ const pj = existsSync(dir + 'pitlane.json') ? JSON.parse(readFileSync(dir + 'pit
 const pit = pj ? new Pitlane(pj, { limitFromS: pj.limitFromS ?? D[C][2], limitToS: pj.limitToS ?? D[C][3] }) : null
 const line = buildRacingLine(track, 1600, 1.0)
 
-const OFFM = Number(process.env.OFFM ?? 1.0); const hist = new Map<string, number>(); let maxEx = 0, exAt = ''; let dbgN = 0; let held = 0, heldEv = 0, offF = 0, offCars = new Set<string>(), hardB = 0, lappedF = 0, passT: number[] = []
+const OFFM = Number(process.env.OFFM ?? 1.0); const hist = new Map<string, number>(); let maxEx = 0, exAt = ''; let dbgN = 0; let lost = 0; let held = 0, heldEv = 0, offF = 0, offCars = new Set<string>(), hardB = 0, lappedF = 0, passT: number[] = []
 for (let seed = 1; seed <= seeds; seed++) {
   const sim = new RaceSim({ track, line, pit, kind: 'race', laps, player: 'ham', seed, sessionLen: 720, playerAi: true, circuit: cid } as never)
   sim.planRace(); sim.ctrl.startFormation()
@@ -38,6 +38,7 @@ for (let seed = 1; seed <= seeds; seed++) {
         if (g > 0 && g < 45 && f.dist - s.dist > L * 0.5) {
           lappedF++
           const k = f.id + '>' + s.id
+          if (g < 60 && f.v < 0.9 * f.prof.v[f.idx]) lost++
           if (f.v < s.v + 6) { if (process.env.DBG && (stuck.get(k) ?? 0) > 20 && (Math.round(T * 30) % 60 === 0) && dbgN++ < 50) console.log(T.toFixed(1), f.id, 'v', f.v.toFixed(0), 'd', f.d.toFixed(1), 'off', f.off?.toFixed(1), 'att', f.attackT.toFixed(1), '| lapped', s.id, 'v', s.v.toFixed(0), 'd', s.d.toFixed(1), 'off', s.off?.toFixed(1), 'yT', s.yieldT.toFixed(1), 'yf', ((s as any)._yf ?? 1).toFixed(2), 'ys', (s as any)._ys, 'gap', g.toFixed(0), 'prof', s.prof.v[s.idx].toFixed(0), 'mode', s.mode, 'sk', s.pos); held++; stuck.set(k, (stuck.get(k) ?? 0) + 1 / 30) }
         }
       }
@@ -46,6 +47,6 @@ for (let seed = 1; seed <= seeds; seed++) {
   for (const [, t] of stuck) if (t > 1) { heldEv++; passT.push(t) }
 }
 passT.sort((a, b) => a - b)
-console.log(C, laps, 'tours ×', seeds, ': rattrapages de retardataires (images) ', lappedF, '| bloqué derrière (<6 m/s de plus) s/course', (held / 30 / seeds).toFixed(1), '| épisodes >1 s /course', (heldEv / seeds).toFixed(1), 'max', (passT[passT.length - 1] ?? 0).toFixed(1), 's | hors piste (images/course)', (offF / seeds).toFixed(0), 'voitures', [...offCars].join(','), '| freinages >18 m/s² du retardataire /course', (hardB / seeds).toFixed(1))
+console.log(C, laps, 'tours ×', seeds, ': rattrapages de retardataires (images) ', lappedF, '| temps perdu (<90 % du rythme, <60 m derrière) s/course', (lost / 30 / seeds).toFixed(1), '| bloqué derrière (<6 m/s de plus) s/course', (held / 30 / seeds).toFixed(1), '| épisodes >1 s /course', (heldEv / seeds).toFixed(1), 'max', (passT[passT.length - 1] ?? 0).toFixed(1), 's | hors piste (images/course)', (offF / seeds).toFixed(0), 'voitures', [...offCars].join(','), '| freinages >18 m/s² du retardataire /course', (hardB / seeds).toFixed(1))
 
 console.log('hors piste par zone :', [...hist].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => k + ':' + v).join(' '), '| dépassement max', maxEx.toFixed(2), 'm', exAt)

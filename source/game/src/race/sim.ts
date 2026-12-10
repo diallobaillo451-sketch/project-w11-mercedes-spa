@@ -118,7 +118,7 @@ export class RaceSim {
   sessionLen = 0; chequered = false; wearScale = 1
   /** scénarios de course rares (voir scenarios.ts) */
   scn: Scenarios; scnPlan: ScnPlan | null = null; private scnRng: Rng | null = null; scnLog: string[] = []
-  playerOnHot = false; hotK = 0; private tk = 1; gates: [number, number] = [2050, 5000]; physK = PHYS_BASE * Math.sqrt(AI_GRIP)
+  playerOnHot = false; hotK = 0; private tk = 1; rBlue = Number(XP_SIM.RBLUE ?? 0) > 0; gates: [number, number] = [2050, 5000]; physK = PHYS_BASE * Math.sqrt(AI_GRIP)
   constructor(o: { track: TrackSurface; line: RacingLine; pit: Pitlane | null; kind: SessionKind; circuit?: string; laps?: number; player: string; seed?: number; sessionLen?: number; grid?: string[]; playerAi?: boolean; exclude?: string[]; gates?: [number, number]; physBase?: number; scenarios?: Scenarios }) {
     this.scn = o.scenarios ?? scenariosFromEnv()
     this.track = o.track; this.line = o.line; this.L = o.track.length; this.N = o.line.N; this.ds = o.track.ds
@@ -463,7 +463,13 @@ export class RaceSim {
       }
       if (hot && hot !== behind) { behind = hot; gB = gH }
     }
-    const mustYield = behind && gB < Math.max(this.kind === 'race' ? 110 : 35, Math.min(420, (behind.v - r.v) * 6)) && (C.isBlue(r, behind) || (this.kind !== 'race' && behind.mode === 'push' && r.mode !== 'push') || (this.kind !== 'race' && behind.player && this.playerOnHot && r.mode !== 'push'))
+    // drapeau bleu vu de loin : la voiture qui nous double d'un tour est repérée jusqu'à 260 m (le retardataire se range tôt, en ligne droite, au lieu de la gêner dans le virage)
+    if (this.kind === 'race' && this.rBlue && (!behind || !C.isBlue(r, behind))) {
+      let bb: Racer | null = null, bg = 1e9
+      for (const o of this.cars) { if (o === r || !this.onTrack(o) || o.mode !== 'race') continue; const g = -this.road(r.s, o.s); if (g > 0 && g < 260 && g < bg && o.v > r.v - 2 && C.isBlue(r, o)) { bg = g; bb = o } }
+      if (bb) { behind = bb; gB = bg }
+    }
+    const mustYield = behind && gB < Math.max(this.kind === 'race' ? (this.rBlue ? 260 : 110) : 35, Math.min(420, (behind.v - r.v) * 6)) && (C.isBlue(r, behind) || (this.kind !== 'race' && behind.mode === 'push' && r.mode !== 'push') || (this.kind !== 'race' && behind.player && this.playerOnHot && r.mode !== 'push'))
     if (!mustYield) { const rr = r as Racer & { _yf?: number }; if (rr._yf !== undefined && rr._yf < 1) { rr._yf = Math.min(1, rr._yf + 0.1 * dt); this.tk = rr._yf } }
     if (mustYield) {
       // une fois sur ~25 (pilote distrait), l'IA ne voit pas la voiture arriver → gêne (enquête)
@@ -480,7 +486,7 @@ export class RaceSim {
         rk._yt = this.t
         r.off = Math.max(-edgeL, Math.min(edgeR, e0 + rk._ys * 3.6))
         // le retardataire lève le pied progressivement (−14 % en ~2,5 s, ≈ 5 m/s²) pour que la voiture rapide passe, sans coup de frein
-        rk._yf = Math.max(0.84, (rk._yf ?? 1) - 0.09 * dt); this.tk = rk._yf
+        { const straight = Math.abs(ln.k[i]) < 0.002; rk._yf = Math.max(straight ? 0.78 : 0.9, (rk._yf ?? 1) - (straight ? 0.12 : 0.05) * dt) } this.tk = rk._yf
       }
       return
     }
