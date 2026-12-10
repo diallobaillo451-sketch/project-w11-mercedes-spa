@@ -11,7 +11,8 @@
 // v24 : arbres d'origine remis (comme la version d'origine) sur tous les circuits
 // v26 : retour au build v24 (lightmaps cuites NON publiées, demande de Baillo) ; v25 annulée par git revert
 // v27 : lightmaps cuites (planchers anti-noir), IA par écurie (vitesse de pointe du joueur, scénarios rares), murs invisibles Barcelone/Interlagos corrigés, cube Interlagos retiré
-const V = 'w11-v27-lm-ia-murs-20261210'
+// v28 : nuit Yas/Marina (projecteurs, fenêtres, stands éclairés, tunnel de sortie des stands de Yas), retardataires plus propres, écarts IA de Barcelone
+const V = 'w11-v28-nuit-retardataires-20261210'
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(['./', './index.html', './manifest.webmanifest', './assets/spa/tiles.json']).catch(() => {}))) })
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())) })
 self.addEventListener('fetch', e => {
