@@ -44,3 +44,39 @@ export function cleanTrackBarriers(B: Barriers, S: import('./surface.ts').TrackS
   }
   return n
 }
+/** murs invisibles — test « on roule dessus » : on balaie toute la surface roulable (asphalte, vibreur, tapis contigus depuis
+ *  la ligne centrale, au plus bord + 3 m) par des lignes parallèles tous les 0,4 m, pas de 1 m ; tout segment coupé par une de
+ *  ces trajectoires bloquerait une voiture sur la piste ou les vibreurs → indices renvoyés. Les vrais murs (muret des stands,
+ *  rails) sont au-delà de la surface roulable et ne sont jamais coupés. */
+export function drivableBlockers(B: Barriers, S: import('./surface.ts').TrackSurface, pit?: { s: number[]; d: number[] } | null, extra = 3): Set<number> {
+  const out = new Set<number>(), N = S.N, ND = S.ND, D0 = S.D0, DS = S.DS, T = S.T
+  const okT = (t: number) => t === 1 || t === 2 || t === 3
+  const band = new Float32Array(N * 2)
+  for (let i = 0; i < N; i++) {
+    const jc = Math.round(-D0 / DS); let l = 0, r = 0
+    for (let j = jc; j >= 0 && okT(T[i * ND + j]) && (jc - j) * DS <= S.wl[i] + extra; j--) l = (jc - j) * DS
+    for (let j = jc; j < ND && okT(T[i * ND + j]) && (j - jc) * DS <= S.wr[i] + extra; j++) r = (j - jc) * DS
+    band[i * 2] = Math.max(0, l - 0.2); band[i * 2 + 1] = Math.max(0, r - 0.2)
+  }
+  // voie des stands : côté stands, on ne balaie que jusqu'à 6 m avant la voie (muret des stands, murs du garage gardés)
+  if (pit) for (let k = 0; k < pit.s.length; k++) {
+    const i = ((Math.round(pit.s[k] / S.ds) % N) + N) % N, d = pit.d[k], lim = Math.max(0, Math.abs(d) - 6)
+    for (let q = -3; q <= 3; q++) { const ii = (i + q + N) % N, o = ii * 2 + (d < 0 ? 0 : 1); band[o] = Math.min(band[o], lim) }
+  }
+  const pt = (i: number, d: number) => { const tx = S.tx[i], tz = S.tz[i], tn = Math.hypot(tx, tz) || 1; return [S.cx[i] - tz / tn * d, S.cz[i] + tx / tn * d] }
+  for (let i = 0; i < N; i++) {
+    const i1 = (i + 1) % N, l = Math.min(band[i * 2], band[i1 * 2]), r = Math.min(band[i * 2 + 1], band[i1 * 2 + 1])
+    for (let d = -l; d <= r; d += 0.4) {
+      const [ox, oz] = pt(i, d), [px, pz] = pt(i1, d), mx = px - ox, mz = pz - oz
+      const [a, b] = B.cell((ox + px) / 2, (oz + pz) / 2)
+      for (let j = a; j < b; j++) {
+        const k = B.idx[j]; if (out.has(k)) continue
+        const si = k * 4, x1 = B.S[si], z1 = B.S[si + 1], ex = B.S[si + 2] - x1, ez = B.S[si + 3] - z1, den = mx * ez - mz * ex
+        if (Math.abs(den) < 1e-9) continue
+        const u = ((x1 - ox) * ez - (z1 - oz) * ex) / den, v = ((x1 - ox) * mz - (z1 - oz) * mx) / den
+        if (u >= 0 && u <= 1 && v >= 0 && v <= 1) out.add(k)
+      }
+    }
+  }
+  return out
+}

@@ -6,7 +6,7 @@ import './ui/apple8.css'
 import './ui/visor.css'
 import * as THREE from 'three'
 import { TrackSurface } from './track/surface.ts'
-import { cleanTrackBarriers, Barriers } from './track/barriers.ts'
+import { cleanTrackBarriers, drivableBlockers, Barriers } from './track/barriers.ts'
 import { Tunnel } from './track/tunnel.ts'
 import { Pitlane, type PitlaneData } from './track/pitlane.ts'
 import { Game } from './core/game.ts'
@@ -179,11 +179,17 @@ async function loadTrack(circuit: Circuit = activeCircuit): Promise<TrackSurface
   bootProgress('Surface de piste…', 0.02)
   const [meta, bin, bar] = await Promise.all([fetch(circuit.trackDir + 'surface.json').then(r => r.json()), fetch(circuit.trackDir + 'surface.bin').then(r => r.arrayBuffer()),
     circuit.optionalAssets.barriers ? fetch(circuit.trackDir + 'barriers.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null) : Promise.resolve(null)])
-  const t = new TrackSurface(meta, new Uint16Array(bin)); if (bar) { t.barriers = new Barriers(bar); if (params.get('bclean') === '1' || (circuit.id === 'barcelona' && params.get('bclean') !== '0')) {   // Barcelone (signalé) ; autres circuits à vérifier (?bclean=1)
- const nb = cleanTrackBarriers(t.barriers, t); (window as unknown as { __bclean: number }).__bclean = nb; if (nb) console.info('barrières sur la piste neutralisées : ' + nb) } }
+  const t = new TrackSurface(meta, new Uint16Array(bin)); if (bar) t.barriers = new Barriers(bar)
   if (circuit.id === 'yas' && params.get('tunnel') !== '0') { const td = await fetch(circuit.trackDir + 'tunnel.json').then(r => r.ok ? r.json() : null).catch(() => null); if (td) t.tunnel = new Tunnel(td) }
   setBootMap(t)
   pitData = circuit.optionalAssets.pitlane ? await fetch(circuit.trackDir + 'pitlane.json').then(r => r.ok ? r.json() : null).catch(() => null) : null
+  // murs invisibles : Barcelone garde son nettoyage signalé (par défaut). EN TEST (?bclean=1) : segments coupés par une trajectoire
+  // sur la piste ou les vibreurs, tous circuits (muret des stands et murs réels gardés, voir drivableBlockers) — pas encore validé en conduite
+  const bdrive = params.get('bclean') === '1' || params.get('bclean') === 'all'
+  if (t.barriers && params.get('bclean') !== '0' && (bdrive || circuit.id === 'barcelona')) { const B = t.barriers, blk = bdrive ? drivableBlockers(B, t, pitData as { s: number[]; d: number[] } | null) : new Set<number>()
+    for (const k of blk) { B.S[k * 4] = B.S[k * 4 + 2] = 1e7; B.S[k * 4 + 1] = B.S[k * 4 + 3] = 1e7 }
+    const nb = blk.size + (circuit.id === 'barcelona' || params.get('bclean') === 'all' ? cleanTrackBarriers(B, t) : 0)
+    ;(window as unknown as { __bclean: number }).__bclean = nb; if (nb) console.info('barrières sur la piste neutralisées : ' + nb) }
   return t
 }
 function bindPit(root: THREE.Object3D) {
