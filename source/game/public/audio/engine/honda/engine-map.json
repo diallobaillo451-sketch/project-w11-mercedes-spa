@@ -1,143 +1,196 @@
 {
- "version": 1,
+ "version": 2,
  "pu": "honda",
- "method": "autocorrélation, varispeed ±10 %, fondu de boucle 120 ms, RMS 0,12",
- "rpm_model": "rpm = 120 × f0 (ordre 0,5 ; allumage V6 = 6 × f0) — même hypothèse que Mercedes, revalidée par l'octave médiane",
+ "method": "build_pu_banks.py : suivi par contraste harmonique, segment continu unique aplati par varispeed variable, masque en peigne harmonique (résidu −12 dB), boucle = multiple du cycle moteur, fondu 90 ms, RMS 0,12",
+ "rpm_model": "rpm = 120 × f0 (cycle 4 temps) — même hypothèse que la banque Mercedes",
  "rights": "enregistrement fourni par l'auteur du projet, droits à confirmer",
+ "stats": {
+  "frames": 5552,
+  "harmonic_frames": 2180,
+  "excluded_s": 78.3
+ },
  "samples": [
-  {
-   "id": "on_08000",
-   "load": "on",
-   "source": "honda_pu.mp3",
-   "rpm_target": 8000,
-   "rpm_measured": 8000,
-   "file": "on_08000.m4a",
-   "duration_s": 1.6,
-   "seam": 0.0579,
-   "frames": 7,
-   "codec": "aac-64k"
-  },
   {
    "id": "on_09000",
    "load": "on",
    "source": "honda_pu.mp3",
+   "src_t": [
+    115.01,
+    116.17
+   ],
    "rpm_target": 9000,
    "rpm_measured": 9000,
+   "rpm_source_range": [
+    9240,
+    10932
+   ],
    "file": "on_09000.m4a",
-   "duration_s": 1.6,
-   "seam": 0.0477,
-   "frames": 7,
+   "duration_s": 1.067,
+   "harmonicity_raw": 0.448,
+   "harmonicity": 0.521,
    "codec": "aac-64k"
   },
   {
    "id": "on_09500",
    "load": "on",
    "source": "honda_pu.mp3",
+   "src_t": [
+    115.01,
+    116.17
+   ],
    "rpm_target": 9500,
    "rpm_measured": 9500,
+   "rpm_source_range": [
+    9240,
+    10932
+   ],
    "file": "on_09500.m4a",
-   "duration_s": 1.6,
-   "seam": 0.034,
-   "frames": 8,
+   "duration_s": 1.061,
+   "harmonicity_raw": 0.502,
+   "harmonicity": 0.568,
    "codec": "aac-64k"
   },
   {
    "id": "on_10000",
    "load": "on",
    "source": "honda_pu.mp3",
+   "src_t": [
+    115.01,
+    116.17
+   ],
    "rpm_target": 10000,
    "rpm_measured": 10000,
+   "rpm_source_range": [
+    9240,
+    10932
+   ],
    "file": "on_10000.m4a",
-   "duration_s": 1.6,
-   "seam": 0.0555,
-   "frames": 23,
+   "duration_s": 1.068,
+   "harmonicity_raw": 0.541,
+   "harmonicity": 0.623,
    "codec": "aac-64k"
   },
   {
    "id": "on_10500",
    "load": "on",
    "source": "honda_pu.mp3",
+   "src_t": [
+    79.69,
+    81.41
+   ],
    "rpm_target": 10500,
    "rpm_measured": 10500,
+   "rpm_source_range": [
+    10476,
+    10932
+   ],
    "file": "on_10500.m4a",
    "duration_s": 1.6,
-   "seam": 0.004,
-   "frames": 52,
+   "harmonicity_raw": 0.591,
+   "harmonicity": 0.759,
    "codec": "aac-64k"
   },
   {
    "id": "on_11000",
    "load": "on",
    "source": "honda_pu.mp3",
+   "src_t": [
+    9.47,
+    11.59
+   ],
    "rpm_target": 11000,
    "rpm_measured": 11000,
+   "rpm_source_range": [
+    10764,
+    11436
+   ],
    "file": "on_11000.m4a",
-   "duration_s": 1.6,
-   "seam": 0.0479,
-   "frames": 50,
+   "duration_s": 1.593,
+   "harmonicity_raw": 0.455,
+   "harmonicity": 0.622,
    "codec": "aac-64k"
   },
   {
    "id": "on_11500",
    "load": "on",
    "source": "honda_pu.mp3",
+   "src_t": [
+    62.95,
+    65.29
+   ],
    "rpm_target": 11500,
-   "rpm_measured": 11495,
+   "rpm_measured": 11500,
+   "rpm_source_range": [
+    11184,
+    11388
+   ],
    "file": "on_11500.m4a",
-   "duration_s": 1.6,
-   "seam": 0.012,
-   "frames": 33,
+   "duration_s": 1.597,
+   "harmonicity_raw": 0.568,
+   "harmonicity": 0.635,
    "codec": "aac-64k"
   },
   {
    "id": "on_12000",
    "load": "on",
    "source": "honda_pu.mp3",
+   "src_t": [
+    62.95,
+    65.29
+   ],
    "rpm_target": 12000,
    "rpm_measured": 12000,
+   "rpm_source_range": [
+    11184,
+    11388
+   ],
    "file": "on_12000.m4a",
    "duration_s": 1.6,
-   "seam": 0.0763,
-   "frames": 22,
+   "harmonicity_raw": 0.772,
+   "harmonicity": 0.878,
    "codec": "aac-64k"
   },
   {
    "id": "on_12500",
    "load": "on",
    "source": "honda_pu.mp3",
+   "src_t": [
+    62.95,
+    65.29
+   ],
    "rpm_target": 12500,
-   "rpm_measured": 12580,
+   "rpm_measured": 12500,
+   "rpm_source_range": [
+    11184,
+    11388
+   ],
    "file": "on_12500.m4a",
-   "duration_s": 1.6,
-   "seam": 0.04,
-   "frames": 14,
+   "duration_s": 1.594,
+   "harmonicity_raw": 0.634,
+   "harmonicity": 0.714,
+   "codec": "aac-64k"
+  },
+  {
+   "id": "off_07500",
+   "load": "off",
+   "derived_from": "on_09000",
+   "rpm_target": 7500,
+   "rpm_measured": 7500,
+   "file": "off_07500.m4a",
+   "duration_s": 1.28,
+   "harmonicity": 0.435,
    "codec": "aac-64k"
   },
   {
    "id": "off_09500",
    "load": "off",
-   "source": "honda_pu.mp3",
+   "derived_from": "on_09500",
    "rpm_target": 9500,
    "rpm_measured": 9500,
    "file": "off_09500.m4a",
-   "duration_s": 1.6,
-   "seam": 0.0634,
-   "frames": 8,
+   "duration_s": 1.048,
+   "harmonicity": 0.617,
    "codec": "aac-64k"
-  }
- ],
- "rejected": [
-  {
-   "id": "on_07000",
-   "reason": "pas assez de matière stable à ce régime"
-  },
-  {
-   "id": "off_07500",
-   "reason": "pas assez de matière stable à ce régime"
-  },
-  {
-   "id": "off_10500",
-   "reason": "pas assez de matière stable à ce régime"
   }
  ]
 }
