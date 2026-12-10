@@ -88,7 +88,10 @@ export function tyreThermal(ty: TyreState, slipPower: number, speed: number, air
   const sp = Math.max(0, slipPower), abr = sp * (1 + Math.min(1.2, Math.sqrt(sp / WEAR.p0)))
   const thermal = 1 + 0.6 * Math.max(0, ty.temp - hi) / 15 + (ty.temp < lo - 10 ? WEAR.cold - 1 : 0)
   const surf = (wc.kerb ? WEAR.kerb : 1) * (wc.off ? WEAR.off : 1)
-  ty.wear += abr * dt * WEAR.k * T.wearC[c] * (front ? 1.15 : 1) * (1 + ty.blister) * thermal * surf * wc.mul
+  // basse vitesse (départ arrêté, sortie de gravier) : la puissance de glissement est surtout de la rotation à vide sur une
+  // empreinte peu chargée (pas d'appui aéro) → beaucoup moins d'arrachement par joule qu'un dérapage à 200 km/h
+  const vk = 0.3 + 0.7 * Math.min(1, Math.max(0, (speed - 8) / 30))
+  ty.wear += abr * dt * WEAR.k * T.wearC[c] * (front ? 1.15 : 1) * (1 + ty.blister) * thermal * surf * wc.mul * vk
   // dégradation thermique : surface au-dessus de la fenêtre (irréversible, lente)
   if (ty.temp > hi + 5) ty.thermalDeg = Math.min(1, ty.thermalDeg + (ty.temp - hi - 5) * 4e-4 * dt)
   // grainage : glissement important sur une surface froide (sous la fenêtre) ; se résorbe (« clean up ») dans la fenêtre
