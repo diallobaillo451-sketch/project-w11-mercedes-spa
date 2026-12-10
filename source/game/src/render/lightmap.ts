@@ -13,7 +13,8 @@ export const LM_TILES: Record<string, string[]> = {
   redbull: ['t00', 't01', 't02', 't03', 't04', 't05', 't06', 't07', 't08', 't09', 't10', 't11', 't12', 't13'],
   barcelona: ['t00', 't01', 't02', 't04', 't05', 't06', 't07', 't08', 't09', 't10', 't11'],
   spa: ['t00', 't01', 't02', 't03', 't04', 't05', 't06', 't07', 't08', 't09', 't10', 't11'],
-  silverstone: []
+  silverstone: [],
+  hungaroring: ['t00', 't01', 't02', 't03', 't04', 't05', 't06', 't07', 't08', 't09', 't10', 't11', 't12', 't13']
 }
 /** texel neutre (ciel 1, rebond 0, soleil 1) : tuile garée, lightmap pas encore là */
 export const LM_NEUTRAL = (() => { const t = new THREE.DataTexture(new Uint8Array([255, 0, 255, 255]), 1, 1); t.needsUpdate = true; return t })()
