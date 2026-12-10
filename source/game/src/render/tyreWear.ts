@@ -1,0 +1,122 @@
+/** Usure visible des pneus (joueur et IA) : un seul programme de shader greffé sur le matériau « Tyre » du modèle.
+ *  Coordonnées cylindriques en espace objet (axe X, rayon 1 : le maillage est quantifié normalisé) → atlas procédural
+ *  cuit dans Blender (source/blender/scripts/x1_tyre_wear_atlas.py → public/fx/tyre_wear.webp, RGBA = grainage, cloques,
+ *  gomme ramassée, abrasion). La bande de roulement passe du satiné neuf (agent de démoulage) au gris mat râpé, les
+ *  épaules s'usent selon les 3 zones de température, grainage en vagues transversales, cloques en cratères, billes de gomme
+ *  (« pick-up ») en relief, plat de blocage poli à l'angle exact du blocage, poussière de frein / terre sur le flanc.
+ *  Le flanc s'écrase sous la charge (empreinte aplatie + bombé latéral) : ≈ 3 cm à pleine charge aérodynamique.
+ *  Coût : 1 lecture de texture et un relief par dérivées, aucun appel de dessin en plus. */
+import * as THREE from 'three'
+
+export interface TyreWearUniforms {
+  uWear: { value: number }; uGrain: { value: number }; uBlister: { value: number }; uPickup: { value: number }
+  uFlat: { value: number }; uFlatDir: { value: THREE.Vector2 }; uDirt: { value: number }
+  /** usure relative intérieur / milieu / extérieur (−1 côté intérieur … +1 côté extérieur) */
+  uZone: { value: number }; uSide: { value: number }
+  uSquash: { value: number }; uDown: { value: THREE.Vector3 }; uHalfW: { value: number }
+  /** rayon extérieur du pneu dans l'espace objet du maillage (1 pour le W11 quantifié, ≈ 0,30 pour les autres modèles) */
+  uRad: { value: number }
+  uWearTex: { value: THREE.Texture | null }; uDetail: { value: number }
+}
+let atlas: THREE.Texture | null = null
+/** atlas partagé (1024×256, mipmaps, répétition) chargé une fois pour toutes les voitures */
+export function wearAtlas(anisotropy = 4): THREE.Texture {
+  if (atlas) return atlas
+  const t = new THREE.TextureLoader().load('./fx/tyre_wear.webp')
+  t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping; t.colorSpace = THREE.NoColorSpace
+  t.anisotropy = anisotropy; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter
+  atlas = t; return t
+}
+export function newWearUniforms(halfW: number, detail = 1): TyreWearUniforms {
+  return { uWear: { value: 0 }, uGrain: { value: 0 }, uBlister: { value: 0 }, uPickup: { value: 0 }, uFlat: { value: 0 }, uFlatDir: { value: new THREE.Vector2(0, -1) },
+    uDirt: { value: 0 }, uZone: { value: 0 }, uSide: { value: 1 }, uSquash: { value: 0 }, uDown: { value: new THREE.Vector3(0, -1, 0) }, uHalfW: { value: halfW }, uRad: { value: 1 },
+    uWearTex: { value: typeof document === 'undefined' ? null : wearAtlas() }, uDetail: { value: detail } }
+}
+const VERT_PARS = /* glsl */`
+uniform float uSquash, uHalfW, uRad; uniform vec3 uDown;
+varying vec3 vTyP; varying vec3 vTyN;`
+const VERT = /* glsl */`
+{ vTyP = transformed / uRad; vTyN = objectNormal;
+  // empreinte : tout ce qui dépasse le plan de contact (1 − écrasement) y est ramené ; bombé latéral du flanc juste au-dessus
+  vec2 dn = normalize(uDown.yz + vec2(1e-5)); float dd = dot(vTyP.yz, dn), lim = 1.0 - uSquash;
+  float nearC = smoothstep(lim - 0.45, lim, dd) * step(0.5, length(vTyP.yz));
+  if (dd > lim) transformed.yz -= dn * (dd - lim) * uRad;
+  transformed.x *= 1.0 + 0.55 * uSquash * nearC; }`
+const FRAG_PARS = /* glsl */`
+uniform float uWear, uGrain, uBlister, uPickup, uFlat, uDirt, uZone, uSide, uHalfW, uRad, uDetail; uniform vec2 uFlatDir; uniform sampler2D uWearTex;
+varying vec3 vTyP; varying vec3 vTyN;
+float tyTread; vec4 tyS; float tyH;
+vec3 tyBump(vec3 sp, vec3 sn, float h, float fd) {
+  vec3 sx = dFdx(sp), sy = dFdy(sp), r1 = cross(sy, sn), r2 = cross(sn, sx);
+  float det = dot(sx, r1) * fd; vec2 dh = vec2(dFdx(h), dFdy(h));
+  return normalize(abs(det) * sn - sign(det) * (dh.x * r1 + dh.y * r2)); }`
+const FRAG_COLOR = /* glsl */`
+{ float r = length(vTyP.yz); vec2 rn = vTyP.yz / max(r, 1e-4);
+  // bande de roulement : normale radiale et rayon extérieur ; flanc : normale le long de l'axe
+  tyTread = smoothstep(0.55, 0.85, abs(dot(normalize(vTyN), vec3(0.0, rn)))) * smoothstep(0.86, 0.95, r);
+  float ang = atan(vTyP.z, vTyP.y), u = ang * 1.27324 /* 8 répétitions / tour */, xw = clamp(vTyP.x * uRad / uHalfW, -1.0, 1.0);
+  tyS = texture2D(uWearTex, vec2(u, xw * 0.5 + 0.5));
+  // usure par épaule : l'épaule chaude (zones de température) s'use davantage
+  float shoulder = clamp(1.0 + uZone * xw * uSide * 0.9, 0.2, 1.8);
+  float w = clamp(uWear * shoulder, 0.0, 1.2);
+  float abr = smoothstep(0.05, 0.9, w) * (0.55 + 0.45 * tyS.a);
+  float grain = uGrain * smoothstep(0.35, 0.75, tyS.r) * smoothstep(0.15, 0.6, 1.0 - abs(xw) * 0.7);
+  float blis = uBlister * smoothstep(0.55, 0.8, tyS.g);
+  float pick = uPickup * smoothstep(0.6, 0.85, tyS.b);
+  // plat : zone polie centrée sur l'angle du blocage (≈ 12 cm d'arc pour un plat franc)
+  float fa = dot(rn, uFlatDir), flatK = uFlat * smoothstep(1.0 - 0.012 - 0.06 * uFlat, 1.0, fa);
+  vec3 c = diffuseColor.rgb;
+  vec3 worn = mix(c, vec3(0.085, 0.083, 0.08), 0.75);           // gomme râpée : gris anthracite mat
+  vec3 tread = mix(c * 0.82, worn, abr);                           // neuf : noir profond satiné
+  tread = mix(tread, vec3(0.13, 0.125, 0.12), grain * 0.8);        // crêtes de grainage plus claires
+  tread = mix(tread, vec3(0.025), blis);                           // cratères de cloques
+  tread = mix(tread, vec3(0.05, 0.048, 0.045), pick);              // billes de gomme
+  tread = mix(tread, vec3(0.16, 0.155, 0.15), flatK * 0.85);        // plat poli
+  tread = mix(tread, vec3(0.2, 0.15, 0.09), uDirt * 0.6 * (0.5 + 0.5 * tyS.a));
+  // toile apparente au-delà de 95 % (fils clairs sur l'épaule usée)
+  tread = mix(tread, vec3(0.32, 0.3, 0.27), smoothstep(0.95, 1.1, w) * step(0.55, tyS.a));
+  // flanc : poussière de gomme / frein croissante vers la bande, un peu de terre après une sortie
+  float side = 1.0 - tyTread, lip = smoothstep(0.7, 0.98, r);
+  vec3 sideC = mix(c, c * 0.7 + vec3(0.035, 0.033, 0.03), clamp(uWear * 1.2, 0.0, 0.7) * lip);
+  sideC = mix(sideC, vec3(0.19, 0.15, 0.1), uDirt * 0.35 * lip);
+  diffuseColor.rgb = mix(sideC, tread, tyTread);
+  tyH = (grain * tyS.r * 0.9 - blis * 1.2 + pick * tyS.b * 1.4 + abr * tyS.a * 0.35) * tyTread * uDetail; }`
+const FRAG_ROUGH = /* glsl */`
+roughnessFactor = mix(roughnessFactor, mix(0.58, 0.93, smoothstep(0.0, 0.25, uWear)), tyTread);
+roughnessFactor = mix(roughnessFactor, 0.42, uFlat * tyTread * smoothstep(0.98, 1.0, dot(normalize(vTyP.yz), uFlatDir)));`
+const FRAG_NORMAL = /* glsl */`
+if (tyTread > 0.01 && uDetail > 0.0) normal = tyBump(-vViewPosition, normal, tyH * 0.012, faceDirection);`
+
+/** rayon et demi-largeur d'un maillage de pneu (axe X) dans son espace objet */
+export function tyreDims(m: THREE.Mesh): { rad: number; halfW: number } {
+  if (!m.geometry.boundingBox) m.geometry.computeBoundingBox()
+  const b = m.geometry.boundingBox!
+  return { rad: Math.max(1e-3, Math.max(b.max.y - b.min.y, b.max.z - b.min.z) / 2), halfW: Math.max(1e-3, (b.max.x - b.min.x) / 2) }
+}
+/** greffe le shader d'usure (chaîné avec un éventuel onBeforeCompile existant, p. ex. la bande de couleur du composé) */
+export function installTyreWear(material: THREE.MeshStandardMaterial, U: TyreWearUniforms) {
+  const prev = material.onBeforeCompile, prevKey = material.customProgramCacheKey()
+  material.onBeforeCompile = (shader, renderer) => {
+    prev.call(material, shader, renderer)
+    Object.assign(shader.uniforms, U)
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\n' + VERT_PARS).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERT)
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + FRAG_PARS)
+      .replace('#include <map_fragment>', '#include <map_fragment>\n' + FRAG_COLOR)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + FRAG_ROUGH)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + FRAG_NORMAL)
+  }
+  material.customProgramCacheKey = () => prevKey + '|tyre-wear-v1'
+  material.needsUpdate = true
+}
+/** état d'un pneu → uniformes (lissés pour éviter tout « saut » visuel) */
+export interface WearSource { wear: number; graining: number; blister: number; pickup: number; flatSpot: number; dirt: number; zones?: [number, number, number] }
+export function applyWearState(U: TyreWearUniforms, t: WearSource, dt: number) {
+  const k = Math.min(1, dt * 4)
+  U.uWear.value += (t.wear - U.uWear.value) * k
+  U.uGrain.value += (t.graining - U.uGrain.value) * k
+  U.uBlister.value += (t.blister - U.uBlister.value) * k
+  U.uPickup.value += (Math.min(1, t.pickup * 2.5) - U.uPickup.value) * k
+  U.uFlat.value = t.flatSpot > U.uFlat.value ? t.flatSpot : U.uFlat.value + (t.flatSpot - U.uFlat.value) * k
+  U.uDirt.value += (t.dirt - U.uDirt.value) * k
+  if (t.zones) { const z = t.zones, zb = Math.max(-1, Math.min(1, (z[2] - z[0]) / 25)); U.uZone.value += (zb - U.uZone.value) * k * 0.5 }
+}

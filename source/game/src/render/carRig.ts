@@ -6,6 +6,7 @@ import type { Vehicle } from '../physics/vehicle.ts'
 import { W11, type Compound } from '../physics/params.ts'
 import { glossPaint } from './livery.ts'
 import { cloneTyreMaterials, setTyreCompoundColor } from './tyreColor.ts'
+import { installTyreWear, newWearUniforms, applyWearState, tyreDims, type TyreWearUniforms } from './tyreWear.ts'
 
 const WN = ['FL', 'FR', 'RL', 'RR'] as const
 export class CarRig {
@@ -56,6 +57,39 @@ export class CarRig {
       a.setFromUnitVectors(v1, v2); b.premultiply(a); f.parent!.getWorldQuaternion(c).invert(); f.quaternion.copy(c.multiply(b)); f.updateMatrixWorld(true)
     }
   }
+  /** usure visible : un matériau « Tyre » par roue (même programme, uniformes propres), maillage de référence pour l'espace objet */
+  wearU: TyreWearUniforms[] = []; private tyreMesh: (THREE.Mesh | null)[] = []; private flatSeen = [0, 0, 0, 0]
+  private wv = new THREE.Vector3(); private wm = new THREE.Matrix4()
+  private splitTyresPerWheel() {
+    const shared = new Set(this.tyreMaterials), mine: THREE.MeshStandardMaterial[] = []
+    for (let i = 0; i < 4; i++) {
+      const per = new Map<THREE.Material, THREE.MeshStandardMaterial>(); let ref: THREE.Mesh | null = null
+      const side = Math.sign(this.hubs[i].position.x) || (i % 2 ? 1 : -1)
+      const U = newWearUniforms(1, 1); U.uSide.value = side
+      this.spins[i].traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || Array.isArray(m.material) || !shared.has(m.material as THREE.MeshStandardMaterial)) return
+        let c = per.get(m.material); if (!c) { c = (m.material as THREE.MeshStandardMaterial).clone(); installTyreWear(c, U); per.set(m.material, c); mine.push(c) }
+        m.material = c
+        if (!ref) { ref = m; const d = tyreDims(m); U.uRad.value = d.rad; U.uHalfW.value = d.halfW } })
+      this.wearU.push(U); this.tyreMesh.push(ref)
+    }
+    // pneus hors roues (rechanges éventuels) : gardent le matériau partagé
+    for (const m of this.tyreMaterials) if (!mine.includes(m)) mine.push(m)
+    this.tyreMaterials = mine
+  }
+  /** usure, écrasement sous la charge et plat à l'angle du blocage → uniformes (4 inversions de matrice par image) */
+  private updateWear(car: Vehicle, dt: number) {
+    for (let i = 0; i < 4; i++) {
+      const U = this.wearU[i], m = this.tyreMesh[i], w = car.wheels[i]; if (!U || !m || !w) continue
+      applyWearState(U, w.tyre, dt)
+      // direction « vers le sol » dans l'espace objet du pneu (la roue tourne : l'empreinte reste en bas)
+      this.wm.copy(m.matrixWorld).invert(); this.wv.set(0, -1, 0).transformDirection(this.wm); U.uDown.value.copy(this.wv)
+      if (w.tyre.flatSpot > this.flatSeen[i] + 0.002) { this.flatSeen[i] = w.tyre.flatSpot; U.uFlatDir.value.set(this.wv.y, this.wv.z).normalize() }
+      if (w.tyre.flatSpot < this.flatSeen[i] - 0.5) this.flatSeen[i] = w.tyre.flatSpot // train neuf
+      // écrasement : ≈ fz / raideur verticale (≈ 260 kN/m) rapporté au rayon ; amorti pour suivre les bosses sans scintiller
+      const sq = w.contact ? Math.min(0.085, Math.max(0, w.fz) / 260_000 / 0.33) : 0
+      U.uSquash.value += (sq - U.uSquash.value) * Math.min(1, dt * 30)
+    }
+  }
   headMeshes: THREE.Object3D[] = []
   setCockpit(on: boolean) { for (const o of this.headMeshes) o.visible = !on }
   constructor(gltf: { scene: THREE.Object3D; animations: THREE.AnimationClip[] }, anisotropy: number, opt: { tcam?: number[] } = {}) {
@@ -74,6 +108,7 @@ export class CarRig {
         else if (/wheel_hub|RIM/i.test(m.name)) this.sharp[i].push(m)
       })
     })
+    this.splitTyresPerWheel()
     this.sw = byName('STEERING_WHEEL'); if (this.sw) { this.swQ0.copy(this.sw.quaternion); this.swP0.copy(this.sw.position) }
     this.head = byName('head')
     this.drs = byName('DRS_pivot')
@@ -217,6 +252,7 @@ export class CarRig {
   update(car: Vehicle, wheels: { c: number; angle: number; steer: number }[], dt: number) {
     if (this.tyreCompound !== car.setup.compound) { this.tyreCompound = car.setup.compound; setTyreCompoundColor(this.tyreMaterials, this.tyreCompound) }
     const fw = car.wheels
+    this.updateWear(car, dt)
     for (let i = 0; i < 4; i++) {
       const w = wheels[i], hub = this.hubs[i], b = this.base[i]
       hub.position.set(b.x, b.y + w.c, b.z)
