@@ -267,7 +267,7 @@ export class RaceSim {
     const wet = this.wetness()
     if (wet > 0.15) { const slick = r.tyre.c === 'S' || r.tyre.c === 'M' || r.tyre.c === 'H'; dl += slick ? wet * 28 : r.tyre.c === 'W' && wet < 0.6 ? (0.6 - wet) * 10 : 0; dl += wet * (1.1 - r.sk.wet) * 8 - (r.tyre.c === 'I' || r.tyre.c === 'W' ? ty.delta * Math.min(1, wet * 1.6) : 0) }
     if (this.kind === 'race') dl += r.fuel * 0.008 * this.L / 7004 // IA : même rythme en course qu'en qualif (plus de pénalité mode moteur / gestion de pneus, carburant ÷ 4) ; ancien réglage : // mode moteur course + gestion pneus (≈2 s vs Q, Spa 2020 : tours de course 1:47,5–1:49 vs pole 1:41,25), carburant (E : 0,035 s/kg)
-    const diff = 0.88 + 0.14 * (this.difficulty / 100)
+    const diff = 0.9 + 0.13 * (this.difficulty / 100)
     return r.kq * T / (T + dl) * diff
   }
   /** vraie physique (Vehicle) pour cette IA ce pas-ci */
@@ -336,7 +336,7 @@ export class RaceSim {
     const e0 = ln.e[i]
     let dT = r.off ?? e0
     if (r.mode === 'formation' || C.weave(r)) { if (k < 0.0025 && r.v > 12 && r.off === null) dT = e0 * 0.3 + Math.sin(this.t * 3.1 + r.weave) * 2.2 }
-    if (r.err?.kind === 'wide') dT = r.side > 0 ? eR + 2.6 : -(eL + 2.6)
+    if (r.err?.kind === 'wide') dT = r.side > 0 ? eR + 0.9 : -(eL + 0.9) // sortie large : deux roues sur le vibreur, jamais dans l'herbe
     if (r.mode === 'spun') dT = r.d
     if (!(r.err?.kind === 'wide') && r.mode !== 'spun') dT = Math.max(-eL, Math.min(eR, dT))
     // évitement : ne pas se rabattre sur une voiture qui est à côté
@@ -348,7 +348,7 @@ export class RaceSim {
     const nd = e0 + dev0 + dl
     // une voiture hors de la bande utilisable (retour de tête-à-queue, sortie des stands) y revient à vitesse latérale limitée au lieu d'être téléportée
     const inBand = r.d >= -(eL + 0.55) && r.d <= eR + 0.55
-    const ndc = r.err?.kind === 'wide' || r.mode === 'spun' || !inBand ? nd : Math.max(-(eL + 0.5), Math.min(eR + 0.5, nd))
+    const ndc = r.err?.kind === "wide" || r.mode === "spun" || !inBand ? nd : Math.max(-(eL + 0.1), Math.min(eR + 0.1, nd))
     if (ghost) {
       // consigne au pilote physique : vitesse plafonnée à ce que la voiture sait tenir, vitesse 0,25 s plus loin (freinage anticipé), trajectoire voulue (lissée par le pilote)
       const NN = this.N
