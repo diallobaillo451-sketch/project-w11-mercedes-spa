@@ -68,6 +68,8 @@ export class NightLamps {
   private wgt: Float32Array
   private nLamps: number
   private slot: Int32Array
+  /** niveau de fondu de chaque lumière réelle (0 → 1) */
+  private lvl: Float32Array
   private mats: THREE.ShaderMaterial[] = []
   private lampMat: THREE.ShaderMaterial; private floodMat: THREE.ShaderMaterial | null = null
   private pts: THREE.Points
@@ -111,7 +113,7 @@ export class NightLamps {
       const l = new THREE.PointLight(0xffe9cc, 0, look.lampRange, 2); l.castShadow = false; l.name = 'lamp_light_' + i
       this.lights.push(l); this.group.add(l)
     }
-    this.slot = new Int32Array(lightCount).fill(-1)
+    this.slot = new Int32Array(lightCount).fill(-1); this.lvl = new Float32Array(lightCount)
   }
 
   /** mâts de projecteurs : un mât + portique + boîtier (matériau métal sombre) et le panneau LED (émissif HDR → le bloom fait le halo), en instances */
@@ -149,18 +151,23 @@ export class NightLamps {
       best[j] = i; bd[j] = d
     }
     // les sources déjà éclairées gardent leur lumière ; les nouvelles prennent les lumières libres (pas de saut de lumière, pas d'allocation)
-    const S = this.slot
-    for (let s = 0; s < K; s++) if (S[s] >= 0 && best.indexOf(S[s]) < 0) S[s] = -1
+    // phase 14 : plus de saut de lumière. Une source qui sort des plus proches s'éteint en fondu (≈ 0,4 s) avant de libérer sa lumière ;
+    // une nouvelle s'allume en fondu ; l'intensité suit aussi la distance à la voiture (pleine à 0,45 × portée, nulle à 1,25 × portée).
+    const S = this.slot, L = this.lvl, R = this.look.lampRange
+    for (let s = 0; s < K; s++) if (S[s] >= 0 && best.indexOf(S[s]) < 0 && L[s] < 0.03) S[s] = -1
     for (const i of best) {
       if (S.includes(i)) continue
       const f = S.indexOf(-1); if (f < 0) break
-      S[f] = i
+      S[f] = i; L[f] = 0
     }
     for (let q = 0; q < K; q++) {
       const l = this.lights[q], i = S[q]
       if (i < 0) { l.intensity = 0; continue }
-      const fl = i >= this.nLamps
-      l.position.set(P[i * 3], P[i * 3 + 1] - (fl ? 0.4 : 0.6), P[i * 3 + 2]); l.intensity = this.look.lampI * this.wgt[i]; l.color.copy(fl ? this.floodC : this.lampC)
+      const want = best.indexOf(i) >= 0 ? 1 : 0
+      L[q] += (want - L[q]) * 0.12
+      const fl = i >= this.nLamps, dx = P[i * 3] - focus.x, dz = P[i * 3 + 2] - focus.z, dd = Math.sqrt(dx * dx + dz * dz)
+      const df = THREE.MathUtils.smoothstep(1.25 * R - dd, 0, 0.8 * R)
+      l.position.set(P[i * 3], P[i * 3 + 1] - (fl ? 0.4 : 0.6), P[i * 3 + 2]); l.intensity = this.look.lampI * this.wgt[i] * L[q] * df; l.color.copy(fl ? this.floodC : this.lampC)
     }
   }
   setGlow(v: number) { this.lampMat.uniforms.uI.value = v; if (this.floodMat) this.floodMat.uniforms.uI.value = v * (this.look.floodGlow ?? 1.6) }
