@@ -190,6 +190,26 @@ export class Renderer {
   bakedAO: { meshes: number; materials: number } | null = null
   look: { tm: string; exp: number; sun: number; env: number; hemi: number; sat: number; con: number }
   camFollow: THREE.Object3D | null = null
+  /** caméra imposée (réalisateur du ralenti) : renvoie true si elle a placé la caméra */
+  camOverride: ((cam: THREE.PerspectiveCamera, dt: number) => boolean) | null = null
+  private rbSave: { q: Partial<QualityPreset>; scale: number; fx: number } | null = null
+  /** ralenti : rendu « Haute qualité 30 i/s » (ou mieux si le préréglage l'est déjà) — définition, ombres, LOD, effets ;
+   *  off : restaure exactement le préréglage et le niveau adaptatif de l'utilisateur. Rien n'est rechargé. */
+  replayBoost(on: boolean) {
+    const q = this.q, U = QUALITY.ultra
+    if (on) {
+      if (this.rbSave) return
+      this.rbSave = { q: { pxBudget: q.pxBudget, dprMax: q.dprMax, shadowMap: q.shadowMap, shadowRange: q.shadowRange, lodScale: q.lodScale, probeEvery: q.probeEvery }, scale: this.scale, fx: this.fxLevel }
+      q.pxBudget = Math.max(q.pxBudget, U.pxBudget); q.dprMax = Math.max(q.dprMax, U.dprMax)
+      q.shadowMap = Math.max(q.shadowMap, U.shadowMap); q.shadowRange = Math.max(q.shadowRange, U.shadowRange)
+      q.lodScale = Math.max(q.lodScale ?? 1, U.lodScale ?? 1); q.probeEvery = Math.min(q.probeEvery, U.probeEvery)
+      this.scale = 1; this.resize(); this.fxLevel = -1; this.setFx(0)
+    } else {
+      const S = this.rbSave; if (!S) return
+      this.rbSave = null; Object.assign(q, S.q); this.scale = S.scale; this.resize(); this.fxLevel = -1; this.setFx(S.fx)
+    }
+  }
+  get boosted() { return !!this.rbSave }
   private pose: Pose = { pos: [0, 0, 0], q: [0, 0, 0, 1] }
   private cgOff = new THREE.Vector3(); private v3 = new THREE.Vector3()
   private ckPrev = false
@@ -749,7 +769,7 @@ export class Renderer {
     treeUniforms.uTime.value = performance.now() / 1000
     this.cams.shake = shake
     const follow = this.camFollow ?? this.car
-    this.cams.update(follow, this.rig.eye, this.rig.tcam, c.speed, dt, c.gLat, c.gLong)
+    if (!this.camOverride?.(this.cams.cam, dt)) this.cams.update(follow, this.rig.eye, this.rig.tcam, c.speed, dt, c.gLat, c.gLong)
     this.night?.update(this.car.position, this.cams.cam, this.canvas.height)
     this.crowd?.update(this.cams.cam.position)
     this.grass?.update(this.cams.cam.position, Math.max(0, this.grass.lastI), performance.now() / 1000)

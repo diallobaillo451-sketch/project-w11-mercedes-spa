@@ -49,6 +49,17 @@ const PROFILE: Record<AudioCam, { lp: number; low: number; intake: number; wind:
 export class AudioEngine {
   radioIn: GainNode | null = null
   ctx: BaseAudioContext | null = null; ready = false; volume = 0.8; muted = false
+  /** ralenti : facteur de hauteur appliqué à tous les moteurs (joueur, IA, safety car) */
+  rateK = 1; private slowLP: BiquadFilterNode | null = null; private rpPaused = false
+  /** synchronise le son avec la vitesse du ralenti : k = vitesse (0 = pause → contexte suspendu).
+   *  Ralenti « TV » : hauteur ∝ √k (×0,25 → ×0,5, ×0,5 → ×0,71), aigus filtrés pour l'effet ralenti ; accéléré : k^0,3. */
+  setReplayRate(k: number, paused: boolean) {
+    if (!this.ctx) return
+    const t = this.ctx.currentTime
+    if (paused !== this.rpPaused) { this.rpPaused = paused; if (live(this.ctx)) { if (paused) void this.ctx.suspend(); else void this.ctx.resume() } }
+    this.rateK = k <= 0 ? 1 : k < 1 ? Math.sqrt(k) : Math.min(1.3, k ** 0.3)
+    this.slowLP?.frequency.setTargetAtTime(k > 0 && k < 0.99 ? 900 + 9000 * k * k : 20000, t, 0.08)
+  }
   private master!: GainNode; private engBus!: GainNode; private engLP!: BiquadFilterNode; private engLow!: BiquadFilterNode
   private engP!: PannerNode | StereoPannerNode; private wheelP!: PannerNode | StereoPannerNode; private air!: BiquadFilterNode
   private wet!: GainNode; private spatial = false
@@ -76,7 +87,7 @@ export class AudioEngine {
     if (live(ctx)) {
       await ctx.resume()
       // iOS : contexte « interrupted » (appel, Siri, autre app) → reprise au prochain toucher / retour
-      const kick = () => { if (ctx.state !== 'running' && !this.muted) void ctx.resume() }
+      const kick = () => { if (ctx.state !== 'running' && !this.muted && !this.rpPaused) void ctx.resume() }
       ctx.addEventListener('statechange', () => { if (ctx.state !== 'running') setTimeout(kick, 300) })
       addEventListener('touchend', kick, { passive: true }); addEventListener('pointerup', kick, { passive: true })
     }
@@ -84,7 +95,8 @@ export class AudioEngine {
     this.master = ctx.createGain(); this.master.gain.value = this.volume
     const lim = ctx.createDynamicsCompressor(); lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.08
     const makeup = ctx.createGain(); makeup.gain.value = 1.6
-    this.master.connect(comp); comp.connect(makeup); makeup.connect(lim); lim.connect(ctx.destination)
+    this.slowLP = ctx.createBiquadFilter(); this.slowLP.type = 'lowpass'; this.slowLP.frequency.value = 20000; this.slowLP.Q.value = 0.5
+    this.master.connect(this.slowLP); this.slowLP.connect(comp); comp.connect(makeup); makeup.connect(lim); lim.connect(ctx.destination)
     this.radioIn = ctx.createGain(); this.radioIn.connect(lim) // radio de l'ingénieur : hors bus moteur, même limiteur
     // bruit partagé (blanc + rose léger)
     this.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate)
@@ -278,11 +290,11 @@ export class AudioEngine {
       for (let k = 0; k < nOn; k++) {
         const g = k === lo ? Math.cos(f * Math.PI / 2) : k === hi ? Math.sin(f * Math.PI / 2) : 0
         v.gs[k].gain.setTargetAtTime(g * onLvl, t, 0.03)
-        v.srcs[k].playbackRate.setTargetAtTime(clamp(rpm / v.rpms[k], 0.5, 1.7) * v.dop, t, 0.03)
+        v.srcs[k].playbackRate.setTargetAtTime(clamp(rpm / v.rpms[k], 0.5, 1.7) * v.dop * this.rateK, t, 0.03)
       }
       if (v.offRpm) {
         v.gs[nOn].gain.setTargetAtTime((1 - thr) * 0.6, t, 0.04)
-        v.srcs[nOn].playbackRate.setTargetAtTime(clamp(rpm / v.offRpm, 0.5, 1.7) * v.dop, t, 0.03)
+        v.srcs[nOn].playbackRate.setTargetAtTime(clamp(rpm / v.offRpm, 0.5, 1.7) * v.dop * this.rateK, t, 0.03)
       }
       // passage de rapport : coupure d'allumage ≈ 45 ms à la montée ; crépitement d'échappement au rétrogradage
       v.shT -= dt
@@ -334,7 +346,7 @@ export class AudioEngine {
   }
   setVolume(v: number) { this.volume = v; if (this.master && this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : v, this.ctx.currentTime, 0.05) }
   setMuted(m: boolean) { this.muted = m; this.setVolume(this.volume) }
-  suspend() { if (this.ctx && live(this.ctx)) void this.ctx.suspend() } resume() { if (this.ctx && live(this.ctx)) void this.ctx.resume() }
+  suspend() { if (this.ctx && live(this.ctx)) void this.ctx.suspend() } resume() { if (this.ctx && live(this.ctx) && !this.rpPaused) void this.ctx.resume() }
   private xfade(set: Loop[], rpm: number, level: number, t: number, rate: number) {
     let i = set.findIndex(l => l.rpm > rpm)
     if (i < 0) i = set.length; const lo = set[Math.max(0, i - 1)], hi = set[Math.min(set.length - 1, i)]
@@ -343,7 +355,7 @@ export class AudioEngine {
       const g = l === lo ? Math.cos(f * Math.PI / 2) : l === hi ? Math.sin(f * Math.PI / 2) : 0
       l.g.gain.setTargetAtTime(g * level, t, 0.025)
       // varispeed : la boucle la plus basse descend jusqu'au ralenti (×0,5) → plus de trou sous 7 000 tr/min
-      if (g > 0 || l.g.gain.value > 1e-3) l.src.playbackRate.setTargetAtTime(clamp(rpm / l.rpm, 0.5, 1.6) * rate, t, 0.02)
+      if (g > 0 || l.g.gain.value > 1e-3) l.src.playbackRate.setTargetAtTime(clamp(rpm / l.rpm, 0.5, 1.6) * rate * this.rateK, t, 0.02)
     }
   }
   private place(p: PannerNode | StereoPannerNode, x: number, y: number, z: number, t: number, pan: number) {
