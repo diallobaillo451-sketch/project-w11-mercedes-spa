@@ -34,6 +34,7 @@ export class Engineer {
     if (hot >= 2 && cool('hot', 45)) return { text: 'Pneus trop chauds. Moins de glisse en sortie de virage.' }
     return null
   }
+  private startTold = false; private gridPos = 0; private lastPos = 0; private lastLapTold = -1
   tick(sim: RaceSim, dt: number, tyres: { life: TyreLife; car: Vehicle } | null = null): EngineerOut | null {
     this.t += dt
     const p = sim.player, C = sim.ctrl
@@ -55,6 +56,20 @@ export class Engineer {
     }
     if (tyres && C.phase === 'racing' && !p.out) { const tc = this.tyreCall(tyres, cool, sim.kind === 'race' ? sim.laps : 99, p.laps); if (tc) return tc }
     if (sim.kind === 'race' && C.phase === 'racing' && !p.out) {
+      // course : bilan du départ, places gagnées / perdues, menace derrière, dernier tour
+      const pos = sim.ordered().indexOf(p) + 1
+      if (!this.startTold && sim.t - C.goT > 14) { this.startTold = true; const d = this.gridPos - pos
+        this.lastPos = pos; return { text: d > 0 ? `Super départ ! P${pos}, ${d} place${d > 1 ? 's' : ''} de gagnée${d > 1 ? 's' : ''}.` : d < 0 ? `P${pos}. On a perdu ${-d} place${d < -1 ? 's' : ''} au départ, reste calme.` : `P${pos}, on garde la position. Bon boulot.` } }
+      if (!this.gridPos) this.gridPos = pos
+      if (this.startTold && this.lastPos && pos !== this.lastPos && cool('pos', 6)) {
+        const was = this.lastPos; this.lastPos = pos
+        if (pos === 1) return { text: 'P1 ! Tu mènes la course. Gère l’écart.', critical: true }
+        return { text: pos < was ? `Bien joué, P${pos}.` : `On perd P${was}. P${pos} maintenant, on se remobilise.` }
+      }
+      if (this.startTold) this.lastPos = pos
+      if (p.laps === sim.laps - 1 && this.lastLapTold !== p.laps && cool('last', 60)) { this.lastLapTold = p.laps; return { text: `Dernier tour ! P${pos}, tout ce que tu as.`, critical: true } }
+      const behind = carBehind(sim, p)
+      if (behind && cool('behind', 35)) { const g = sim.road(behind.s, p.s) / Math.max(10, behind.v); if (g > 0 && g < 0.9) return { text: `${behind.code} dans le DRS, ${g.toFixed(1)} s. Défends l’intérieur.` } }
       const ahead = carAhead(sim, p)
       if (ahead && cool('gap', 22)) {
         const g = sim.road(p.s, ahead.s) / Math.max(10, p.v)
@@ -84,4 +99,9 @@ function carAhead(sim: RaceSim, r: Racer) {
     if (d > 0 && d < g) { g = d; best = o }
   }
   return best
+}
+function carBehind(sim: RaceSim, r: Racer) {
+  let best: Racer | null = null, g = 1e9
+  for (const c of sim.cars) { if (c === r || c.out || c.mode === 'pit' || c.mode === 'garage') continue; const d = sim.road(c.s, r.s); if (d > 0 && d < g) { g = d; best = c } }
+  return best && g < 300 ? best : null
 }

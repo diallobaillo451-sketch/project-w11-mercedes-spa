@@ -17,7 +17,8 @@ interface Loop { rpm: number; src: AudioBufferSourceNode; g: GainNode }
 export interface AiCarAudio { id: number; pu: string; rpm: number; throttle: number; x: number; y: number; z: number; vx?: number; vz?: number }
 interface AiBank { on: { rpm: number; buf: AudioBuffer }[]; off: { rpm: number; buf: AudioBuffer } | null }
 interface AiVoice { id: number; pu: string; srcs: AudioBufferSourceNode[]; gs: GainNode[]; rpms: number[]; offRpm: number
-  lp: BiquadFilterNode; out: GainNode; pan: PannerNode | StereoPannerNode; dop: number; px: number; py: number; pz: number; has: boolean; seen: number }
+  lp: BiquadFilterNode; out: GainNode; pan: PannerNode | StereoPannerNode; dop: number; px: number; py: number; pz: number; has: boolean; seen: number
+  lastRpm: number; lastD: number; whT: number; shT: number }
 /** nombre de moteurs IA audibles simultanément (4 voix × 4 boucles = 16 sources : raisonnable sur iPhone 13) */
 export const AI_VOICES = 4
 export type AudioCam = 'cockpit' | 'tcam' | 'close' | 'chase' | 'tv' | 'free'
@@ -221,7 +222,7 @@ export class AudioEngine {
       pan = P
     } else pan = ctx.createStereoPanner()
     lp.connect(out); out.connect(pan); pan.connect(this.aiBus)
-    return { id: -1, pu: '', srcs: [], gs: [], rpms: [], offRpm: 0, lp, out, pan, dop: 1, px: 0, py: 0, pz: 0, has: false, seen: 0 }
+    return { id: -1, pu: '', srcs: [], gs: [], rpms: [], offRpm: 0, lp, out, pan, dop: 1, px: 0, py: 0, pz: 0, has: false, seen: 0, lastRpm: 0, lastD: 1e9, whT: 0, shT: 0 }
   }
   private aiArm(v: AiVoice, bank: AiBank) {
     const ctx = this.ctx!
@@ -245,7 +246,7 @@ export class AudioEngine {
     for (const c of cars) {
       if (this.aiVoices.some(x => x.id === c.id)) continue
       const v = this.aiVoices.find(x => !x.seen); if (!v) break
-      v.id = c.id; v.seen = 1; v.has = false; v.dop = 1
+      v.id = c.id; v.seen = 1; v.has = false; v.dop = 1; v.lastRpm = 0; v.lastD = 1e9
     }
     for (const v of this.aiVoices) {
       const c = v.seen ? cars.find(x => x.id === v.id) : undefined
@@ -283,8 +284,53 @@ export class AudioEngine {
         v.gs[nOn].gain.setTargetAtTime((1 - thr) * 0.6, t, 0.04)
         v.srcs[nOn].playbackRate.setTargetAtTime(clamp(rpm / v.offRpm, 0.5, 1.7) * v.dop, t, 0.03)
       }
-      v.out.gain.setTargetAtTime(0.5, t, 0.1)
+      // passage de rapport : coupure d'allumage ≈ 45 ms à la montée ; crépitement d'échappement au rétrogradage
+      v.shT -= dt
+      const base = c.id === 999 ? 0.42 : 0.5
+      if (v.lastRpm && v.shT <= 0 && rpm < v.lastRpm - 900 && thr > 0.5) {
+        v.shT = 0.15; const g = v.out.gain; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(base * 0.18, t + 0.012); g.linearRampToValueAtTime(base, t + 0.06)
+      } else {
+        if (v.lastRpm && v.shT <= 0 && rpm > v.lastRpm + 700 && thr < 0.35) { v.shT = 0.12; for (let k = 0; k < 2; k++) this.burst(0.022, 600 + Math.random() * 700, 'bandpass', 0.22, v.pan) }
+        v.out.gain.setTargetAtTime(base, t, 0.1)
+      }
+      v.lastRpm = rpm
+      // souffle d'air au passage tout proche (point de plus courte distance, vitesse relative élevée)
+      v.whT -= dt
+      const closing = v.lastD - dist
+      if (v.whT <= 0 && dist < 9 && v.lastD < 1e8 && closing <= 0 && v.lastD <= dist && Math.abs(vr) + Math.hypot(vx - lx, vz - lz) > 25) {
+        v.whT = 1.2; const k = clamp((Math.hypot(vx - lx, vz - lz) - 20) / 60, 0.15, 1)
+        this.burst(0.42, 700 + 500 * k, 'bandpass', 0.35 * k, v.pan); this.burst(0.3, 240, 'lowpass', 0.25 * k, v.pan)
+      }
+      v.lastD = dist
     }
+  }
+  /** clameur de la foule (départ, dépassement, safety car, arrivée) : bruit filtré « voix » avec montée/descente lentes */
+  crowd(k: number, dur = 2.6) {
+    if (!this.ready || !this.ctx) return
+    const ctx = this.ctx, t = ctx.currentTime, s = ctx.createBufferSource(); s.buffer = this.noise; s.loop = true
+    const b1 = ctx.createBiquadFilter(); b1.type = 'bandpass'; b1.frequency.value = 900; b1.Q.value = 0.6
+    const b2 = ctx.createBiquadFilter(); b2.type = 'peaking'; b2.frequency.value = 2400; b2.gain.value = 5
+    const g = ctx.createGain(); g.gain.setValueAtTime(1e-4, t); g.gain.exponentialRampToValueAtTime(Math.max(2e-4, 0.11 * k), t + 0.45); g.gain.exponentialRampToValueAtTime(1e-4, t + dur)
+    // trémolo léger : une foule n'est pas un bruit stationnaire
+    const lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.frequency.value = 3.3; lg.gain.value = 0.25 * k * 0.11; lfo.connect(lg); lg.connect(g.gain)
+    s.connect(b1); b1.connect(b2); b2.connect(g); g.connect(this.master); g.connect(this.wet)
+    s.start(t, Math.random()); s.stop(t + dur + 0.05); lfo.start(t); lfo.stop(t + dur + 0.05)
+  }
+  private heliG: GainNode | null = null
+  /** hélicoptère de la réalisation TV : battement de rotor sourd (≈ 5,5 Hz) quand la caméra TV est active */
+  heli(on: boolean) {
+    if (!this.ready || !this.ctx) return
+    const ctx = this.ctx
+    if (!this.heliG) {
+      const s = ctx.createBufferSource(); s.buffer = this.noise; s.loop = true
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 160
+      const am = ctx.createGain(); am.gain.value = 0.5
+      const lfo = ctx.createOscillator(); lfo.type = 'sawtooth'; lfo.frequency.value = 5.6; const lg = ctx.createGain(); lg.gain.value = 0.5
+      lfo.connect(lg); lg.connect(am.gain)
+      this.heliG = ctx.createGain(); this.heliG.gain.value = 0
+      s.connect(lp); lp.connect(am); am.connect(this.heliG); this.heliG.connect(this.master); s.start(); lfo.start()
+    }
+    this.heliG.gain.setTargetAtTime(on ? 0.07 : 0, ctx.currentTime, 0.6)
   }
   setVolume(v: number) { this.volume = v; if (this.master && this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : v, this.ctx.currentTime, 0.05) }
   setMuted(m: boolean) { this.muted = m; this.setVolume(this.volume) }

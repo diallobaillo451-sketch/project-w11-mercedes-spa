@@ -68,3 +68,54 @@ export class AiBrakeGlow {
   }
   commit() { this.glow.needsUpdate = true; this.mesh.instanceMatrix.needsUpdate = true }
 }
+
+/** Feu arrière FIA des IA (LED rouge sur la structure anti-crash) : allumé sous la pluie, clignote (4 Hz) en récupération
+ *  d'énergie (lever de pied, freinage) et au limiteur de la voie des stands, comme sur les vraies F1 depuis 2014.
+ *  Un halo additif orienté caméra par voiture, une seule InstancedMesh (1 appel de rendu). */
+const RL_VS = /* glsl */`
+attribute float aOn;
+varying float vOn; varying vec2 vUv;
+void main(){
+  vOn = aOn; vUv = position.xy;
+  vec4 c = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+  float sz = 0.16 + 0.006 * min(80.0, -c.z);
+  c.xy += position.xy * sz; c.z += 0.12;
+  gl_Position = aOn > 0.01 ? projectionMatrix * c : vec4(2.0, 2.0, 2.0, 1.0);
+}`
+const RL_FS = /* glsl */`
+varying float vOn; varying vec2 vUv;
+void main(){
+  float r = length(vUv) * 2.0; if (r > 1.0) discard;
+  float core = smoothstep(0.35, 0.0, r), halo = pow(1.0 - r, 3.0);
+  gl_FragColor = vec4(vec3(1.0, 0.05, 0.03) * (halo * 1.1 + core * 2.4) * vOn, 1.0);
+}`
+export class AiRearLight {
+  mesh: THREE.InstancedMesh
+  private on: THREE.InstancedBufferAttribute
+  private m = new THREE.Matrix4(); private p = new THREE.Vector3()
+  private prevV: Float32Array; private harv: Float32Array
+  constructor(nCars: number) {
+    const g = new THREE.PlaneGeometry(1, 1)
+    this.on = new THREE.InstancedBufferAttribute(new Float32Array(nCars), 1); this.on.setUsage(THREE.DynamicDrawUsage)
+    g.setAttribute('aOn', this.on)
+    const mat = new THREE.ShaderMaterial({ vertexShader: RL_VS, fragmentShader: RL_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })
+    this.mesh = new THREE.InstancedMesh(g, mat, nCars); this.mesh.frustumCulled = false; this.mesh.name = 'ai_rain_light'; this.mesh.renderOrder = 3
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    this.prevV = new Float32Array(nCars).fill(-1); this.harv = new Float32Array(nCars)
+  }
+  /** k : voiture ; carM : matrice monde (null = éteint) ; rearZ : position du feu (repère voiture, +z = arrière) */
+  set(k: number, carM: THREE.Matrix4 | null, rearZ: number, v: number, dt: number, rain: number, limiter: boolean, t: number) {
+    const pv = this.prevV[k]; this.prevV[k] = v
+    const dec = pv < 0 || dt <= 0 ? 0 : (pv - v) / dt
+    // récupération : décélération sensible à vitesse élevée (lever de pied / freinage), maintenue ~0,4 s
+    this.harv[k] = dec > 2.5 && v > 25 ? 0.4 : Math.max(0, this.harv[k] - dt)
+    const blink = (Math.floor(t * 8 + k * 0.37) & 1) ? 1 : 0.08
+    let on = rain > 0.4 ? 1 : 0
+    if (this.harv[k] > 0 || limiter) on = blink
+    const a = this.on.array as Float32Array; a[k] = carM ? on : 0
+    if (!carM || on <= 0.01) return
+    this.p.set(0, 0.43, rearZ).applyMatrix4(carM)
+    this.m.makeTranslation(this.p.x, this.p.y, this.p.z); this.mesh.setMatrixAt(k, this.m)
+  }
+  commit() { this.on.needsUpdate = true; this.mesh.instanceMatrix.needsUpdate = true }
+}

@@ -11,7 +11,9 @@ import { Renderer } from './render/renderer.ts'
 import { CAM_LABEL, CAM_ORDER, type CamMode } from './render/cameras.ts'
 import { Input } from './controls/input.ts'
 import { AudioEngine, AI_VOICES, type AudioFrame, type AiCarAudio } from './audio/audio.ts'
-import type { Racer } from './race/sim.ts'
+import type { Racer, RaceSim } from './race/sim.ts'
+import { Broadcast } from './ui/broadcast.ts'
+const broadcast = new Broadcast()
 import { MenuMusic } from './audio/menuMusic.ts'
 import { AdaptiveResolution, detectDevice } from './quality/quality.ts'
 import { FramePacer } from './quality/pacer.ts'
@@ -353,13 +355,35 @@ const nearD = new Float64Array(AI_VOICES), nearR: (Racer | null)[] = new Array(A
 /** régime d'une IA « 1D » : boîte 8 rapports (vitesses de fin de rapport typiques 2020, km/h), passage à ≈ 11 800 tr/min */
 const GEAR_TOP = [85, 120, 150, 180, 215, 250, 290, 345].map(k => k / 3.6)
 const aiPrevV = new Float64Array(64), aiThr = new Float64Array(64), aiRpm = new Float64Array(64)
+let gridRev = false, aiClock = 0
+/** réactions d'ambiance : clameur au départ, aux dépassements du joueur, au safety car et à l'arrivée */
+const imm = { phase: '', pos: 0, posT: 0, sc: false, chq: false }
+function immersion(F: RaceSim, dt: number) {
+  const C = F.ctrl
+  if (imm.phase !== 'racing' && C.phase === 'racing' && imm.phase === 'lights') audio.crowd(1.0, 4.5)
+  imm.phase = C.phase
+  if (C.sc.active && !imm.sc) audio.crowd(0.55, 3)
+  imm.sc = C.sc.active
+  if (F.chequered && !imm.chq) audio.crowd(1.0, 6)
+  imm.chq = F.chequered
+  imm.posT += dt
+  if (imm.posT > 0.5 && C.phase === 'racing') {
+    imm.posT = 0; const p = F.ordered().indexOf(F.player) + 1
+    if (imm.pos && p !== imm.pos && Math.abs(p - imm.pos) <= 2) audio.crowd(p < imm.pos ? 0.6 : 0.3, 2.2)
+    imm.pos = p
+  }
+}
 function aiEngine(r: Racer, dt: number): void {
   const i = r.i & 63, v = r.v, acc = (v - aiPrevV[i]) / Math.max(1e-3, dt); aiPrevV[i] = v
   let g = 0; while (g < 7 && v > GEAR_TOP[g] * 0.985) g++
   const lo = g ? GEAR_TOP[g - 1] : 0, top = GEAR_TOP[g]
-  const target = 11800 * Math.max(v, lo * 0.9, 6) / top
+  let target = 11800 * Math.max(v, lo * 0.9, 6) / top
+  // départ : embrayage qui patine en 1re (≈ 10 500 tr/min tant que la voiture n'a pas pris de vitesse)
+  if (g === 0 && acc > 1) target = Math.max(target, 10200 + 600 * Math.min(1, v / 20))
+  let thr = acc > 0.6 ? 1 : acc > -1.5 ? 0.55 : 0
+  // en grille pendant les feux : le plateau fait chanter les moteurs (coups de gaz désynchronisés autour de 9–11 000 tr/min)
+  if (v < 0.5 && gridRev) { const ph = aiClock * (1.7 + (i % 5) * 0.23) + i * 1.9; const b = Math.max(0, Math.sin(ph)) ** 3; target = 7200 + 3800 * b; thr = 0.25 + 0.75 * b }
   aiRpm[i] += (Math.min(12300, Math.max(4800, target)) - aiRpm[i]) * Math.min(1, dt * 14)
-  const thr = acc > 0.6 ? 1 : acc > -1.5 ? 0.55 : 0
   aiThr[i] += (thr - aiThr[i]) * Math.min(1, dt * 8)
 }
 const camArr: [number, number, number] = [0, 0, 0]
@@ -439,17 +463,30 @@ function frame(now: number) {
   if (game.field && screen === 'drive') {
     // voitures proches pour l'audio : tampons réutilisés (aucune allocation par image → pas de pics du ramasse-miettes)
     // les AI_VOICES voitures les plus proches de la caméra (tri par insertion, tampons réutilisés : aucune allocation)
-    nearList.length = 0; let nn = 0
+    nearList.length = 0; let nn = 0; aiClock += Math.min(0.1, dt)
+    gridRev = game.field.ctrl.phase === 'lights' || game.field.ctrl.phase === 'gridding'
+    immersion(game.field, dt)
     const cx = cam.position.x, cy = cam.position.y, cz = cam.position.z, adt = Math.min(0.1, dt)
     for (const r of game.field.cars) {
-      if (r.player || r.out) continue
+      if (r.player || r.out || r.mode === 'garage') continue
       aiEngine(r, adt)
       const d2 = (r.wx - cx) ** 2 + (r.wy - cy) ** 2 + (r.wz - cz) ** 2
       if (d2 > 320 * 320 || (nn === AI_VOICES && d2 >= nearD[nn - 1])) continue
       let k = Math.min(nn, AI_VOICES - 1); while (k > 0 && nearD[k - 1] > d2) { nearD[k] = nearD[k - 1]; nearR[k] = nearR[k - 1]; k-- }
       nearD[k] = d2; nearR[k] = r; if (nn < AI_VOICES) nn++
     }
+    // safety car audible (V8 de route : mêmes boucles Mercedes, régime de voiture de série → timbre plus grave)
+    const SC = game.field.ctrl.sc
+    if (SC.active && SC.mode !== 'park') {
+      const d2 = (SC.wx - cx) ** 2 + (SC.wy - cy) ** 2 + (SC.wz - cz) ** 2
+      if (d2 < 260 * 260 && (nn < AI_VOICES || d2 < nearD[nn - 1])) {
+        const k = nn < AI_VOICES ? nn++ : nn - 1; nearD[k] = d2; nearR[k] = null
+        const o = nearPool[k], top = [16, 28, 39, 50, 61, 72, 89], sv = Math.max(0, SC.v); let g = 0; while (g < 6 && sv > top[g] * 0.98) g++
+        o.id = 999; o.pu = 'mercedes'; o.rpm = 4600 + 4200 * Math.min(1, Math.max(sv, 4) / top[g]); o.throttle = 0.7; o.x = SC.wx; o.y = SC.wy + 0.5; o.z = SC.wz; o.vx = SC.hx * sv; o.vz = SC.hz * sv
+      }
+    }
     for (let k = 0; k < nn; k++) {
+      if (!nearR[k]) { nearList.push(nearPool[k]); continue }
       const r = nearR[k]!, o = nearPool[k], veh = game.field.vehicleOf(r), i = r.i & 63
       o.id = r.i; o.pu = CARS2020[r.car]?.pu ?? 'mercedes'; o.x = r.wx; o.y = r.wy + 0.4; o.z = r.wz
       // voitures en physique complète : vrai régime / vraie charge ; sinon modèle de boîte
@@ -499,6 +536,8 @@ function frame(now: number) {
   radioTelemetry(dt)
   camPrev.copy(cam.position)
   hud.update(game)
+  broadcast.update(ren.cams.mode, game.car.speed, game.field ?? null, screen === 'drive', dt)
+  audio.heli(screen === 'drive' && ren.cams.mode === 'tv')
   const ckMode = ren.cams.mode === 'cockpit'
   if (ckMode !== document.body.classList.contains('ck')) document.body.classList.toggle('ck', ckMode)
   wheel?.update(game, dt, ckMode || ren.cams.mode === 'free')
