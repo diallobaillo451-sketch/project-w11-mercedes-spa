@@ -26,7 +26,7 @@ const YAS_NIGHT_CLASS: Record<string, NightClassLook> = {
   ...NIGHT_CLASS,
   // asphalte / vibreurs / dégagements : émission du modèle (facteurs 1,5–1,9 × texture) ramenée à un asphalte éclairé par projecteurs ;
   // à k = 1 la piste saturait en blanc moucheté (« des trucs sur la piste »)
-  road: { k: 0.25, lo: 1.0, hi: 1.75 }, kerb: { k: 0.5, lo: 1.0, hi: 1.7 }, paint: { k: 0.8, lo: 1.0, hi: 1.8 },
+  road: { k: 0.38, lo: 1.0, hi: 1.9 }, kerb: { k: 0.6, lo: 1.0, hi: 1.8 }, paint: { k: 0.8, lo: 1.0, hi: 1.8 },
   barrier: { k: 1.0, lo: 1.0, hi: 1.8 }, banner: { k: 1.0, lo: 1.0, hi: 1.55 }, grass: { k: 1.0, lo: 1.0, hi: 1.5 }, gravel: { k: 1.0, lo: 1.0, hi: 1.5 },
   building: { k: 1.0, lo: 1.0, hi: 1.5 }, cutout: { k: 1.0, lo: 1.0, hi: 1.5 }, stand: { k: 1.0, lo: 1.0, hi: 1.4 }, crowd: { k: 1.0, lo: 1.0, hi: 1.35 },
   other: { k: 1.0, lo: 1.0, hi: 1.5 }, tree: { k: 1.0, lo: 1.0, hi: 1.35 }, bush: { k: 1.0, lo: 1.0, hi: 1.35 },

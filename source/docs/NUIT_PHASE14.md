@@ -23,4 +23,5 @@ Rien d'autre à copier : les tuiles `assets/marina/*` et `track_marina/{lamps,fl
 - Yas : sortie des stands par le tunnel. Aujourd'hui `pitlane.json` rejoint la piste à s≈136 (avant le virage 1) alors que
   `tunnel.json` (déjà en physique) va de (48,131) à (284,−36), sous le virage 1, et ressort vers s≈500. Prolonger le chemin
   par les points du tunnel, `limitToS` ≈ 480, et vérifier IA + joueur (la sim IA voit s/d : le passage sous la piste à d≈0 doit être ignoré pour les contacts).
+- Grille de Yas : revêtement plus lumineux (YAS_NIGHT_CLASS road k 0,38 / hi 1,9, kerb k 0,6 / hi 1,8 dans nightlight.ts) — à confirmer sur iPhone (pas de moucheture visible en capture).
 - Bâtiments : fenêtres émissives (façades de Marina, hôtel W de Yas déjà en LED animée).
