@@ -80,6 +80,7 @@ export function optionsPanel(body: HTMLElement, s: Settings, onChange: () => voi
     { kind: 'range', label: 'Volume moteur', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => s.volume, set: v => { s.volume = v } },
     { kind: 'seg', label: 'Musique du menu', opts: yesNo, get: () => s.music ? '1' : '0', set: v => { s.music = v === '1' } },
     { kind: 'range', label: 'Volume musique', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => s.musicVol, set: v => { s.musicVol = v } },
+    { kind: 'seg', label: 'Écran du volant agrandi (cockpit)', hint: 'Copie nette de l’écran du volant en bas de l’écran ; touche-la pour changer de page', opts: yesNo, get: () => s.wheelMirror ? '1' : '0', set: v => { s.wheelMirror = v === '1' } },
     { kind: 'seg', label: 'Compteur de performances', opts: yesNo, get: () => s.perf ? '1' : '0', set: v => { s.perf = v === '1' } },
     { kind: 'button', label: 'Diagnostic', hint: 'i/s, mémoire estimée, préréglage, dernière erreur', text: 'Ouvrir', act: () => h.diag() },
   ], onChange)

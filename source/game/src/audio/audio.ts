@@ -188,7 +188,7 @@ export class AudioEngine {
       src.connect(g); g.connect(this.air); src.loop = true; src.start()
       this.aiNodes.push({ src, g, buf: ctx.createBuffer(1, 1, ctx.sampleRate) })
     }
-    const used = cars.slice(0, 3)
+    const used = cars
     for (let i = 0; i < this.aiNodes.length; i++) {
       const n = this.aiNodes[i], c = used[i]
       if (!c) { n.g.gain.setTargetAtTime(0, ctx.currentTime, 0.05); continue }
