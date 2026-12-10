@@ -6,6 +6,7 @@ import { TrackSurface } from '../src/track/surface.ts'
 import { Barriers } from '../src/track/barriers.ts'
 import { Pitlane } from '../src/track/pitlane.ts'
 import { CIRCUITS } from '../src/core/circuit.ts'
+import { Tunnel } from '../src/track/tunnel.ts'
 
 const dir = (process.argv[2] ?? 'public/track_yas').replace(/\/?$/, '/')
 const meta = JSON.parse(readFileSync(dir + 'surface.json', 'utf8'))
@@ -19,6 +20,8 @@ assert.ok(pit.n > 2, 'la spline des stands doit contenir plusieurs points')
 assert.ok(Math.abs(pit.cum[pit.n - 1] - data.length) < 1, 'la longueur rééchantillonnée doit correspondre à pitlane.json')
 assert.ok(pit.iIn < pit.iOut && pit.iOut < pit.n, 'les limites d’entrée et de sortie du limiteur doivent être trouvées')
 
+const tunnel = new Tunnel(JSON.parse(readFileSync(dir + 'tunnel.json', 'utf8')))
+const tunHit = { k: 0, t: 0, u: 0, l: 0, y: 0, slope: 0, tx: 0, tz: 0, wl: 0, wr: 0 }
 const sample = { h: 0, nx: 0, ny: 1, nz: 0, type: 0, s: 0, d: 0, i: 0 }
 let hint = 0, unrideable = 0, minBarrierClearance = Infinity, minBarrierAt = -1
 const pointSegmentDistance = (x: number, z: number, ax: number, az: number, bx: number, bz: number) => {
@@ -29,7 +32,9 @@ const pointSegmentDistance = (x: number, z: number, ax: number, az: number, bx: 
 for (let i = 0; i < pit.n; i++) {
   track.sample(pit.x[i], pit.z[i], hint, sample)
   hint = sample.i
-  if (sample.type === 0 || sample.type >= 4) unrideable++
+  // phase 14 : la sortie passe par le tunnel ; dans la tranchée la physique prend le revêtement du tunnel (asphalte), pas la grille
+  const th = tunnel.project(pit.x[i], pit.z[i], tunHit), inTunnel = !!th && th.l > -th.wl && th.l < th.wr
+  if (!inTunnel && (sample.type === 0 || sample.type >= 4)) unrideable++
   const [a, b] = barriers.cell(pit.x[i], pit.z[i])
   for (let j = a; j < b; j++) {
     const k = barriers.idx[j] * 4
