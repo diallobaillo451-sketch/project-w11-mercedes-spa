@@ -327,7 +327,7 @@ function wireUi() {
   cv.addEventListener('wheel', e => { ren.cams.orbitDist = THREE.MathUtils.clamp(ren.cams.orbitDist * (1 + e.deltaY * 0.001), 3.5, 30) }, { passive: true })
   addEventListener('resize', () => ren.resize())
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { audio.suspend(); if (screen === 'drive') setScreen('pause') } else audio.resume()
+    if (document.hidden) { audio.suspend(); if (screen === 'drive') setScreen('pause') } else { audio.resume(); pacer.reset() }
   })
   // iOS : empêcher le zoom / défilement par geste
   document.addEventListener('gesturestart', e => e.preventDefault())
@@ -348,14 +348,15 @@ const rightV = new THREE.Vector3(), camPrev = new THREE.Vector3(), carW = new TH
 let last = performance.now(), fpsAcc = 0, fpsN = 0, prevDist = 0
 const nearPool = [0, 1, 2].map(() => ({ pu: 'mercedes', rpm: 0, x: 0, y: 0, z: 0, throttle: 0 })), nearList: typeof nearPool = []
 const camArr: [number, number, number] = [0, 0, 0]
-/** cadence 60 / 50 / 40 / 30 i/s du préréglage (cf. quality/pacer.ts) ; menu et garage plafonnés à 30 i/s (batterie, chauffe) */
+/** cadence 60 / 50 / 40 / 30 i/s du préréglage (cf. quality/pacer.ts) ; menu et garage plafonnés à 30 i/s, pause à 20 i/s
+ *  (batterie et chauffe : un iPhone qui chauffe baisse sa fréquence GPU, mieux vaut ne pas brûler le budget dans les menus) */
 const pacer = new FramePacer()
 function frame(now: number) {
   requestAnimationFrame(frame)
   // tests : pas d'image imposé (rendu logiciel lent → simulation en temps « image par image »)
   const fixed = (window as unknown as { __w11?: { fixedDt?: number } }).__w11?.fixedDt
   const menuScr = screen === 'menu' || screen === 'garage' || screen === 'results'
-  pacer.target = menuScr ? 30 : adapt.lock30 ? Math.min(30, ren.q.fps) : ren.q.fps
+  pacer.target = screen === 'pause' ? 20 : menuScr ? 30 : adapt.lock30 ? Math.min(30, ren.q.fps) : ren.q.fps
   if (!fixed && !pacer.tick(now)) return
   const dtMs = fixed ? now - last : pacer.dtMs; last = now
   diag.pace = pacer.target; diag.hz = pacer.refreshHz
@@ -478,7 +479,7 @@ function frame(now: number) {
   if (fe.dataset.f !== fl) { fe.dataset.f = fl; fe.hidden = fl === 'none' || fl === 'green' && game.autopilot; fe.className = 'flagban ' + fl; fe.textContent = FLAG_LABEL[fl] }
   const dl = game.session.timing.delta, de = $('hDelta'), dtxt = isNaN(dl) || game.autopilot ? '' : (dl >= 0 ? '+' : '−') + Math.abs(dl).toFixed(2)
   if (de.textContent !== dtxt) { de.textContent = dtxt; de.hidden = !dtxt || !fe.hidden; de.className = 'deltachip ' + (dl <= 0 ? 'neg' : 'pos') }
-  if (settings.adaptive && adapt.sample(dtMs)) { if (ren.scale !== adapt.scale) ren.setScale(adapt.scale); ren.setFx(adapt.fx) }
+  if (settings.adaptive && screen === 'drive' && adapt.sample(dtMs)) { if (ren.scale !== adapt.scale) ren.setScale(adapt.scale); ren.setFx(adapt.fx) }
   fpsAcc += dtMs; fpsN++; adapt.track(dtMs)
   if (fpsN >= 30) { diag.fps = 1000 * fpsN / fpsAcc; if (settings.perf) $('perf').textContent = `${(1000 * fpsN / fpsAcc).toFixed(0)}/${pacer.target} i/s (écran ${pacer.refreshHz} Hz) · ${ren.q.label} · ${ren.r.info.render.calls} appels · ${(ren.r.info.render.triangles / 1e6).toFixed(2)} M tri. · éch. ${adapt.scale.toFixed(2)} · fx ${adapt.fx} · piste ${ren.tiles?.loaded.size ?? 0}/${ren.tiles?.total ?? 0} · ${adapt.stats()}`; fpsAcc = 0; fpsN = 0 }
   const ka = $('steerKnob'); ka.style.setProperty('--s', String(st.steer))
