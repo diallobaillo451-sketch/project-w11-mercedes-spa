@@ -21,8 +21,9 @@ import { SPA_Q, POLE_2020, SKILL, PIT_CREW, RELIAB, GARAGE_ORDER, TYRE, type Com
 import { RaceControl } from './control.ts'
 import { boxHit, solveImpulse, type Hit } from './contact.ts'
 import { HybridBank, type DriveCmd } from './hybrid.ts'
-import { AI_GRIP, AI_SPREAD, AI_BOOST_T, physKFor } from './tuning.ts'
+import { AI_GRIP, AI_SPREAD, AI_BOOST_T, AI_TEAM_SPREAD, physKFor } from './tuning.ts'
 import { aiDifficultyTuning } from './ai-difficulty.ts'
+import { type Scenarios, type ScnPlan, planScenarios, scenariosFromEnv } from './scenarios.ts'
 
 /** adhérence relative au sec d'un composé sur piste mouillée (film d'eau moyen w, mm) : reprise de Env.grip */
 export function wetGrip(c: Comp, w: number) {
@@ -73,7 +74,8 @@ const CL = 5.6 // longueur d'une F1 2020 (m)
 const CW = 1.9 // largeur + marge (m)
 export const PIT_LIMIT = 80 / 3.6
 /** facteur de puissance effective par équipe (C : calé sur l'I1 de Spa 2020, voir tests/race_sim.test.ts CALPOW=1) */
-export const AI_POW: Record<string, number> = {}
+/** facteur de puissance des profils IA par équipe, calé (Spa, fin de Kemmel DRS ouvert) sur la vitesse de pointe de la physique du JOUEUR ; valeurs par défaut pour les autres circuits */
+export const AI_POW: Record<string, number> = { mercedes: 0.776, ferrari: 0.783, redbull: 0.785, mclaren: 0.78, renault: 0.746, alphatauri: 0.752, racingpoint: 0.748, alfaromeo: 0.784, haas: 0.788, williams: 0.758 }
 const CALIB_POW = true
 /** marge « physique » : ce que le pilote physique tient sans sortir de piste (l'autopilote de calibrage, W11, fait le tour de référence à 1,06 × profil μ = 1 ; avec le bonus d'adhérence des IA : × √AI_GRIP, voir tuning.ts) */
 const PHYS_BASE = 1.06 // marge de l'autopilote de calibrage (Spa, Monza) ; RaceSim.physK = base × √AI_GRIP
@@ -112,8 +114,11 @@ export class RaceSim {
   private hybridBank: HybridBank | null = null
   wetness = () => 0
   sessionLen = 0; chequered = false; wearScale = 1
+  /** scénarios de course rares (voir scenarios.ts) */
+  scn: Scenarios; scnPlan: ScnPlan | null = null; private scnRng: Rng | null = null; scnLog: string[] = []
   playerOnHot = false; hotK = 0; private tk = 1; gates: [number, number] = [2050, 5000]; physK = PHYS_BASE * Math.sqrt(AI_GRIP)
-  constructor(o: { track: TrackSurface; line: RacingLine; pit: Pitlane | null; kind: SessionKind; circuit?: string; laps?: number; player: string; seed?: number; sessionLen?: number; grid?: string[]; playerAi?: boolean; exclude?: string[]; gates?: [number, number]; physBase?: number }) {
+  constructor(o: { track: TrackSurface; line: RacingLine; pit: Pitlane | null; kind: SessionKind; circuit?: string; laps?: number; player: string; seed?: number; sessionLen?: number; grid?: string[]; playerAi?: boolean; exclude?: string[]; gates?: [number, number]; physBase?: number; scenarios?: Scenarios }) {
+    this.scn = o.scenarios ?? scenariosFromEnv()
     this.track = o.track; this.line = o.line; this.L = o.track.length; this.N = o.line.N; this.ds = o.track.ds
     this.kind = o.kind; this.circuit = o.circuit ?? 'bel'; this.laps = o.laps ?? 10; this.rng = new Rng(o.seed ?? (Date.now() & 0xffffff))
     this.pit = o.pit; this.sessionLen = o.sessionLen ?? 0
@@ -168,21 +173,25 @@ export class RaceSim {
     for (const [a, b] of this.zones) for (let i = 0; i < this.N; i++) { const s = i * this.ds; if (s >= a && s <= b) drs[i] = 1 }
     for (const team of GARAGE_ORDER) {
       const id = carOfTeam(team), cp = CARS2020[id] ?? CARS2020.w11
-      applyCarPhysics(id)
+      applyCarPhysics(id, AI_TEAM_SPREAD)
       let pk = AI_POW[team] ?? 1
+      // vitesse de pointe visée (fin de Kemmel, DRS) = celle que la physique du JOUEUR atteint (≈ 328 km/h avec la W11, 326–327 pour les autres voitures)
+      const mw = CARS2020.w11, i1 = mw.spaI1 - 1.8 + (cp.spaI1 - mw.spaI1) * 0.05
       const P = { m: W11.massMin + 12, ClA: W11.ClA, CdA: W11.CdA, power: (v: number) => pk * (icePower(Math.min(12000, 9000 + v * 40), 1, 'quali') + W11.mgukPower * 0.9) }
       const pole = POLE_2020[this.circuit] ?? 101.252, tgt = aiTime(pole * cp.spaQ / CARS2020.w11.spaQ, pole)
       // puissance « effective » calée (Spa) sur la vitesse réelle en fin de Kemmel (I1, DRS ouvert, qualif 2020)
       if (this.circuit === 'bel' && CALIB_POW) { const a = Math.floor(1380 / this.ds), b = Math.floor(2230 / this.ds); let lo = 0.5, hi = 1.2
-        for (let k = 0; k < 14; k++) { pk = (lo + hi) / 2; const v = speedProfile(this.track, this.line, P, 1, drs); let m = 0; for (let i = a; i < b; i++) m = Math.max(m, v[i]); if (m * 3.6 > cp.spaI1) hi = pk; else lo = pk }
+        for (let k = 0; k < 14; k++) { pk = (lo + hi) / 2; const v = speedProfile(this.track, this.line, P, 1, drs); let m = 0; for (let i = a; i < b; i++) m = Math.max(m, v[i]); if (m * 3.6 > i1) hi = pk; else lo = pk }
         AI_POW[team] = pk }
       let lo = 0.6, hi = 1.4, v = speedProfile(this.track, this.line, P, 1, drs)
       for (let k = 0; k < 16; k++) { const mu = (lo + hi) / 2; v = speedProfile(this.track, this.line, P, mu, drs); if (profileLapTime(v, this.ds) > tgt) lo = mu; else hi = mu }
       const mu = (lo + hi) / 2, vN = speedProfile(this.track, this.line, P, mu), vD = speedProfile(this.track, this.line, P, mu, drs)
-      const aMax = 735000 * cp.ice / (W11.massMin + 60)
+      const aMax = 735000 * (CARS2020.w11.ice + (cp.ice - CARS2020.w11.ice) * AI_TEAM_SPREAD) / (W11.massMin + 60)
       // plafond « physique » (voitures hybrides) : profil à μ = 1 × PHYS_K, sans et avec DRS
-      const vP = speedProfile(this.track, this.line, P, 1), vPD = speedProfile(this.track, this.line, P, 1, drs)
-      for (let q = 0; q < this.N; q++) { vP[q] *= this.physK; vPD[q] *= this.physK }
+      // la marge « pilote » des IA (physK) est de l'ADHÉRENCE (μ = physK²) : virages, freinage et motricité plus forts, mais la vitesse de pointe reste
+      // celle de la physique du joueur (puissance / traînée) — avant, le profil entier était multiplié par physK, ligne droite comprise (+10 %)
+      const mK = this.physK * this.physK
+      const vP = speedProfile(this.track, this.line, P, mK), vPD = speedProfile(this.track, this.line, P, mK, drs)
       this.profs.set(team, { v: vN, vD, vP, vPD, T: profileLapTime(vD, this.ds), mu, aMax, car: { m: P.m, ClA: P.ClA, CdA: P.CdA } })
     }
     applyCarPhysics(keep)
@@ -246,6 +255,7 @@ export class RaceSim {
     this.t += dt
     if (this.vehicle) this.syncPlayer(this.vehicle)
     this.ctrl.update(dt)
+    if (this.kind === 'race') this.scenarioLogic()
     if (this.hybridOn && this.vehicle) { (this.hybridBank ??= new HybridBank(this)).pick(this, this.near) }
     else if (this.near.size) this.near.clear()
     for (const r of this.cars) if (!r.player) this.stepAi(r, dt)
@@ -373,8 +383,11 @@ export class RaceSim {
     if (r.mode === 'spun') dT = r.d
     if (!(r.err?.kind === 'wide') && r.mode !== 'spun') dT = Math.max(-eL, Math.min(eR, dT))
     // évitement : ne pas se rabattre sur une voiture qui est à côté
-    for (const o of this.cars) { if (o === r || !this.onTrack(o)) continue; const g = this.road(r.s, o.s); if (Math.abs(g) > CL + 0.8) continue
-      const sd = o.d - r.d; if (Math.abs(sd) < 3.2) { if (sd > 0 && dT > o.d - 2.15) dT = o.d - 2.15; if (sd <= 0 && dT < o.d + 2.15) dT = o.d + 2.15 } }
+    // marge latérale 2,45 m (2,15 avant) et fenêtre longitudinale élargie par la vitesse relative (≥ 0,25 s de rapprochement) : plus de
+    // « changement de trajectoire » sur une voiture à côté ; la voiture qui était déjà à côté garde sa ligne, l'autre cède
+    const avM = Number(XP_SIM.AVM ?? 2.9)
+    for (const o of this.cars) { if (o === r || !this.onTrack(o)) continue; const g = this.road(r.s, o.s); if (Math.abs(g) > CL + 0.8 + Math.max(0, (o.v - r.v) * (g > 0 ? -0.25 : 0.25), (r.v - o.v) * (g > 0 ? 0.25 : -0.25))) continue
+      const sd = o.d - r.d; if (Math.abs(sd) < 3.4) { if (sd > 0 && dT > o.d - avM) dT = o.d - avM; if (sd <= 0 && dT < o.d + avM) dT = o.d + avM } }
     const devT = dT - e0, dev0 = r.d - (this.lastE.get(r.i) ?? e0)
     const rate = 1.0 + 0.035 * r.v
     const dl = Math.max(-rate * dt, Math.min(rate * dt, (devT - dev0) * Math.min(1, dt * 2.5)))
@@ -517,6 +530,7 @@ export class RaceSim {
     if (r.tyre.age * this.wearScale > TYRE[r.tyre.c].cliff) M *= 2
     if ((ahead && gA < r.v * 0.6) || (behind && gB < r.v * 0.5)) M *= 1.8
     if (r.dmg.fw > 0.3) M *= 1.5
+    M *= this.scn.errorMult
     const late = r.attackT > 0 ? 2.5 : 1, push = r.mode === 'push' ? 1.4 : 1
     if (r.mode === 'sc' || this.ctrl.sc.active || this.ctrl.vsc) M *= 0.15
     const diffM = aiDifficultyTuning(this.difficulty).mistakeMultiplier
@@ -769,6 +783,29 @@ export class RaceSim {
     if (left === 2 && slick && wet < 0.2 && new Set(r.tyre.used.filter(u => u !== 'I' && u !== 'W')).size < 2) r.wantPit = r.wantPit ?? 'gomme obligatoire'
   }
   /** stratégie de départ : top 10 sur la gomme de leur meilleur Q2 (tendre), les autres choisissent ; 1 arrêt prévu */
+  /** scénarios rares : accrochage au départ, safety car / VSC aléatoires (plan tiré une fois, générateur à part) */
+  private scenarioLogic() {
+    const C = this.ctrl
+    if (C.phase !== 'racing' || C.red) return
+    if (!this.scnPlan) { this.scnRng = new Rng(((this.rng.s ^ 0x5c0de) >>> 0) + 17); this.scnPlan = planScenarios(this.scn, this.scnRng, this.laps) }
+    const P = this.scnPlan, R = this.scnRng!, sinceGo = this.t - C.goT
+    const st = P.start
+    if (st && !st.done && sinceGo >= st.at) {
+      st.done = true
+      const ord = this.ordered().filter(r => !r.player && !r.out && r.mode === 'race')
+      const a = ord[Math.min(ord.length - 2, st.pair)], b = ord[Math.min(ord.length - 1, st.pair + 1)]
+      if (a && b && a !== b) {
+        this.scnLog.push(`départ : ${a.code}/${b.code}${st.severe ? ' (grave)' : ''}`)
+        this.ctrl.msg(`ACCROCHAGE au 1er virage : ${a.code} et ${b.code}`, 'rc')
+        b.dmg.fw = Math.min(1, b.dmg.fw + 0.5); b.wantPit = b.wantPit ?? 'aileron'; b.v *= 0.6
+        if (st.severe) { this.retire(a, 'Accident'); this.ctrl.incident(a, a.s, 'crash') }
+        else { a.mode = 'spun'; a.stopT = 3 + R.next() * 3; a.v *= 0.3; this.ctrl.incident(a, a.s, 'spin') }
+      }
+    }
+    const lead = this.leader(), lapF = lead.laps / Math.max(1, this.laps)
+    if (P.sc && !P.sc.done && lapF >= P.sc.lapFrac && !C.sc.active && !C.vsc) { P.sc.done = true; this.scnLog.push('safety car'); C.scDeploy('débris sur la piste') }
+    if (P.vsc && !P.vsc.done && lapF >= P.vsc.lapFrac && !C.sc.active && !C.vsc) { P.vsc.done = true; this.scnLog.push('vsc'); C.vscDeploy('voiture arrêtée en bord de piste') }
+  }
   planRace() {
     const difficulty = aiDifficultyTuning(this.difficulty)
     for (const r of this.cars) {

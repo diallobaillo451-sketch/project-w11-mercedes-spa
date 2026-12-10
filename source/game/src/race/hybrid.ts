@@ -11,7 +11,7 @@ import { Vehicle } from '../physics/vehicle.ts'
 import { applyCarPhysics, currentCar } from '../physics/cars2020.ts'
 import { W11, type Compound } from '../physics/params.ts'
 import { AiDriver, type DriveCmd } from './driver.ts'
-import { AI_GRIP } from './tuning.ts'
+import { AI_GRIP, AI_TEAM_SPREAD } from './tuning.ts'
 export type { DriveCmd } from './driver.ts'
 
 const MAX = 19 // emplacements alloués : tout le plateau ; sim.hybridMax borne le nombre réellement actif
@@ -122,7 +122,7 @@ export class HybridBank {
       }
       v.lead = lead
       const cmd = sim.cmd.get(r.i) ?? { vt: r.v, dT: r.d }
-      applyCarPhysics(r.car)
+      applyCarPhysics(r.car, AI_TEAM_SPREAD)
       const ctl = s.d.control(sim, r, v, cmd, dt)
       W11.tyre.mu0 = mu0 * AI_GRIP // bonus d'adhérence des IA (tuning.ts), rendu juste après le pas physique
       const hs = s.far ? SUB_FAR : SUB

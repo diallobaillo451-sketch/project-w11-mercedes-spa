@@ -51,7 +51,8 @@ export const engineSound = (id: string): PU | 'v6tt' => GT_CARS[id]?.sound ?? CA
 /** applique la voiture au modèle physique du joueur (W11 muté sur place : tout le code lit W11.* à l'exécution).
  *  Changer de classe (F1 ↔ GT) change aussi la géométrie, la boîte et les pneus : après cet appel, Vehicle.reconfigure()
  *  reconstruit la voiture déjà créée (le passage F1 → F1 ne touche que l'aéro / la masse / la puissance, comme avant). */
-export function applyCarPhysics(id: string) {
+/** `keep` (0..1, IA seulement) : part des écarts de VOITURE réels (appui, traînée, puissance moteur) conservée par rapport à la W11 : 1 = voiture 2020 réelle */
+export function applyCarPhysics(id: string, keep = 1) {
   const g = GT_CARS[id]
   if (g) {
     Object.assign(W11, { ...BASE, ...GT3_PHYS, tyre: W11.tyre })
@@ -65,8 +66,9 @@ export function applyCarPhysics(id: string) {
   if (wasGT) Object.assign(W11.tyre, BASE.tyre)
   Object.assign(W11, { ...BASE, tyre: W11.tyre })
   if (wasGT) { rebuildGears(); kind = 'f1' }
-  W11.iceEff = BASE_ICE * c.ice
-  W11.ClA = c.ClA; W11.CdA = c.CdA; W11.aeroBalF = c.aeroBalF; W11.massMin = c.massMin
+  const w = CARS2020.w11, bl = (a: number, b: number) => b + (a - b) * keep
+  W11.iceEff = BASE_ICE * bl(c.ice, w.ice)
+  W11.ClA = bl(c.ClA, w.ClA); W11.CdA = bl(c.CdA, w.CdA); W11.aeroBalF = c.aeroBalF; W11.massMin = c.massMin
   cur = c.id
   return c
 }
