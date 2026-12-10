@@ -9,7 +9,8 @@
 // v22 : RBR allées et muret éclaircis, touffes d'herbe plus naturelles
 // v23 : portique de départ ajouté retiré, vibreurs RBR nets (1024²)
 // v24 : arbres d'origine remis (comme la version d'origine) sur tous les circuits
-const V = 'w11-v24-arbres-origine-20261209'
+// v26 : retour au build v24 (lightmaps cuites NON publiées, demande de Baillo) ; v25 annulée par git revert
+const V = 'w11-v26-sans-lightmaps-20261210'
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(['./', './index.html', './manifest.webmanifest', './assets/spa/tiles.json']).catch(() => {}))) })
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())) })
 self.addEventListener('fetch', e => {
