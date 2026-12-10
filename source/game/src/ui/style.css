@@ -142,3 +142,4 @@ body.ck .tcard{top:calc(48px + var(--safe-t))}
   border:2px solid rgba(255,255,255,.16);box-shadow:0 8px 30px rgba(0,0,0,.5);pointer-events:auto;z-index:6;image-rendering:auto}
 body.ck .swmirror.on{display:block}
 body.ck.swm .dash{display:none}
+body.ck.swm #bSkipF{bottom:calc(158px + var(--safe-b))}
