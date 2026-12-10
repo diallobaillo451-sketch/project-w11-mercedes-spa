@@ -19,9 +19,21 @@ Fichiers suivis par git (le build `vite build` les copie dans dist/) :
 Rien d'autre à copier : les tuiles `assets/marina/*` et `track_marina/{lamps,floods,pitlane,surface…}` déjà en ligne sont inchangées
 (elles ne sont pas dans le dépôt : elles viennent de la copie gh-pages).
 
+## Yas : sortie des stands par le tunnel (PAR DÉFAUT depuis a73e29d / suite)
+- `track_yas/pitlane.json` = nouveau chemin (stands → tranchée → tunnel sous le virage 1 → voie le long du mur extérieur à d = 11 m
+  jusqu'à s≈630 → piste à d = 3 m vers s≈700). Ancien chemin : `track_yas/pitlane_t1.json` (`?pittun=0`). Générateur : `source/yas/yas_pit_tunnel.py`.
+- Voie relevée sur les barrières (vue de dessus : `w11-shots/phase14/nuit/apres/yas_tunnel_vue_dessus.png`) ; dégagement minimal 2,0 m
+  (`node tests/_pit_clear.ts`, `node tests/yas_pit.ts` : 0 point non roulable, 2,01 m).
+- `circuit.ts` : `yas.pit.limitToS` 109 → 505 (80 km/h jusqu'à la sortie du tunnel).
+- Essais : `node tests/yas_pit_tunnel_drive.ts` (joueur, physique du jeu, 80 km/h : 0 contact, 0 impact, 0 dégât, fond du tunnel −4,5 m) ;
+  `npx tsx tests/yas_pit_tunnel_ai.ts` (6 IA en course : toutes passent au fond du tunnel, 80 km/h tenus, retour en piste à s = 698).
+- `race/sim.ts` : voitures IA des stands posées au fond du tunnel (hauteur du profil du tunnel). Les voitures des stands sont hors contacts (inchangé).
+
+## Fenêtres éclairées (nightlight.ts)
+- Matériaux de classe `building` (Marina 223, Yas) : grille d'étages procédurale dans le shader (faces verticales > 6 m, ~55 % allumées,
+  3 teintes, étages éteints), moyenne de loin (pas de scintillement). Aucun asset ni lumière en plus. `?win=0` (désactive), `?win=1.5` (intensité).
+
 ## Reste à faire
-- Yas : sortie des stands par le tunnel. Aujourd'hui `pitlane.json` rejoint la piste à s≈136 (avant le virage 1) alors que
-  `tunnel.json` (déjà en physique) va de (48,131) à (284,−36), sous le virage 1, et ressort vers s≈500. Prolonger le chemin
-  par les points du tunnel, `limitToS` ≈ 480, et vérifier IA + joueur (la sim IA voit s/d : le passage sous la piste à d≈0 doit être ignoré pour les contacts).
-- Grille de Yas : revêtement plus lumineux (YAS_NIGHT_CLASS road k 0,38 / hi 1,9, kerb k 0,6 / hi 1,8 dans nightlight.ts) — à confirmer sur iPhone (pas de moucheture visible en capture).
-- Bâtiments : fenêtres émissives (façades de Marina, hôtel W de Yas déjà en LED animée).
+- Hôtel W de Yas : résille LED déjà animée ; ses fenêtres de chambres (classe `ledshow`) ne reçoivent pas la grille.
+- Capture dans le tunnel lui-même (la caméra de poursuite ne s'y place pas : placeAt pose la voiture sur la piste au-dessus).
+- Mesure sur iPhone.
