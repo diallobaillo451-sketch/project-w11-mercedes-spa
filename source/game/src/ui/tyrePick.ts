@@ -1,6 +1,6 @@
 /** Choix des pneus à l'arrêt (phase 4) : s'ouvre à l'entrée de la voie des stands, se ferme au départ du box.
  *  Cinq trains Pirelli 2020 (Tendre C4, Medium C3, Dur C2, Intermédiaire, Pluie), conseil de l'ingénieur pré-sélectionné
- *  selon l'état de la piste et les tours restants. Tactile (gros boutons), touches 1 à 5 au clavier. */
+ *  selon l'état de la piste et les tours restants. Phase 15 : capsule épurée (verre flouté, 1 ligne, cibles 44 px) ; un seul geste = un appui sur le composé ; touches 1 à 5 au clavier. */
 import type { Compound } from '../physics/params.ts'
 
 const OPTS: { c: Compound; name: string; tag: string; col: string }[] = [
@@ -11,22 +11,27 @@ const OPTS: { c: Compound; name: string; tag: string; col: string }[] = [
   { c: 'W', name: 'Pluie', tag: 'W', col: '#1e7fd8' },
 ]
 const CSS = `
-#tyrePick{position:fixed;left:50%;top:13%;transform:translate(-50%,-8px);z-index:40;opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;
-  font:600 13px/1.2 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Arial,sans-serif;color:#fff;text-align:center;
-  background:rgba(18,18,22,.62);-webkit-backdrop-filter:blur(18px) saturate(1.4);backdrop-filter:blur(18px) saturate(1.4);
-  border:1px solid rgba(255,255,255,.12);border-radius:18px;padding:10px 12px 12px;box-shadow:0 8px 30px rgba(0,0,0,.35)}
+/* phase 15 : choix des pneus épuré (capsule de verre flouté, une seule ligne, cibles de 44 px, style iOS). Rien d'autre à l'écran :
+   le compose choisi déplie son nom, le conseil de l'ingénieur est un point discret + une ligne de légende. */
+#tyrePick{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 74px);transform:translate(-50%,-6px);z-index:40;opacity:0;pointer-events:none;
+  transition:opacity .28s,transform .28s;text-align:center;-webkit-user-select:none;user-select:none;touch-action:manipulation;
+  font:500 13px/1.2 -apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Helvetica Neue",Arial,sans-serif;color:#fff}
 #tyrePick.show{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
-#tyrePick .tp-h{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.7);margin-bottom:8px}
-#tyrePick .tp-r{display:flex;gap:8px}
-#tyrePick button{all:unset;cursor:pointer;width:58px;padding:7px 0 6px;border-radius:12px;background:rgba(255,255,255,.06);border:1.5px solid transparent;
-  display:flex;flex-direction:column;align-items:center;gap:4px;-webkit-tap-highlight-color:transparent}
-#tyrePick button.on{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.85)}
-#tyrePick .tp-t{width:30px;height:30px;border-radius:50%;box-sizing:border-box;border:5px solid var(--c);background:#151515;
-  display:flex;align-items:center;justify-content:center;font:800 12px/1 -apple-system,Arial,sans-serif;color:var(--c)}
-#tyrePick .tp-n{font-size:11px;color:rgba(255,255,255,.9)}
-#tyrePick .tp-a{font-size:9px;height:10px;color:#7fe0d4;letter-spacing:.04em}
-#tyrePick .tp-f{margin-top:7px;font-size:11px;color:rgba(255,255,255,.65)}
-@media (max-height:430px){#tyrePick{top:9%}#tyrePick button{width:52px}}
+#tyrePick.show.dim{opacity:.8}
+#tyrePick .tp-r{display:inline-flex;gap:2px;padding:4px;border-radius:28px;
+  background:rgba(30,30,34,.56);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);
+  border:.5px solid rgba(255,255,255,.22);box-shadow:0 6px 22px rgba(0,0,0,.28)}
+#tyrePick button{all:unset;cursor:pointer;box-sizing:border-box;min-width:44px;height:44px;border-radius:22px;padding:0 9px;position:relative;
+  display:flex;align-items:center;justify-content:center;gap:0;-webkit-tap-highlight-color:transparent;transition:background .2s,padding .2s}
+#tyrePick button.on{background:rgba(255,255,255,.22);padding:0 14px 0 9px;gap:7px}
+#tyrePick .tp-t{width:26px;height:26px;border-radius:50%;box-sizing:border-box;border:4px solid var(--c);background:rgba(10,10,12,.85);flex:none;
+  display:flex;align-items:center;justify-content:center;font:700 10px/1 -apple-system,"SF Pro Text",Arial,sans-serif;color:#fff}
+#tyrePick .tp-n{font-size:14px;font-weight:600;letter-spacing:-.01em;max-width:0;overflow:hidden;white-space:nowrap;opacity:0;transition:max-width .22s,opacity .2s}
+#tyrePick button.on .tp-n{max-width:72px;opacity:1}
+#tyrePick button.adv::after{content:"";position:absolute;top:5px;right:6px;width:6px;height:6px;border-radius:50%;background:#5ee0cf;box-shadow:0 0 6px rgba(94,224,207,.8)}
+#tyrePick button.on.adv::after{right:5px}
+#tyrePick .tp-f{margin-top:6px;font-size:11px;font-weight:500;letter-spacing:.01em;color:rgba(255,255,255,.88);text-shadow:0 1px 4px rgba(0,0,0,.9)}
+@media (max-height:430px){#tyrePick{top:calc(env(safe-area-inset-top,0px) + 74px)}}
 `
 
 export class TyrePick {
@@ -36,15 +41,17 @@ export class TyrePick {
   choice: Compound | null = null
   private advice: Compound = 'C3'
   open = false
+  private idle = 0
   constructor() {
     const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st)
     const el = this.el = document.createElement('div'); el.id = 'tyrePick'
-    el.innerHTML = '<div class="tp-h">Pneus au prochain arrêt</div><div class="tp-r"></div><div class="tp-f"></div>'
+    el.innerHTML = '<div class="tp-r" role="radiogroup" aria-label="Pneus au prochain arrêt"></div><div class="tp-f"></div>'
     const row = el.querySelector('.tp-r') as HTMLDivElement
     OPTS.forEach((o, i) => {
       const b = document.createElement('button'); b.type = 'button'; b.style.setProperty('--c', o.col)
-      b.innerHTML = `<span class="tp-t">${o.tag}</span><span class="tp-n">${o.name}</span><span class="tp-a"></span>`
-      b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); this.pick(OPTS[i].c) })
+      b.setAttribute('role', 'radio'); b.setAttribute('aria-label', o.name)
+      b.innerHTML = `<span class="tp-t">${o.tag}</span><span class="tp-n">${o.name}</span>`
+      b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); this.pick(OPTS[i].c); this.wake() })
       row.appendChild(b); this.btns.push(b)
     })
     this.foot = el.querySelector('.tp-f') as HTMLDivElement
@@ -61,14 +68,18 @@ export class TyrePick {
   }
   show(current: Compound, advice: Compound) {
     this.advice = advice; this.choice = advice; this.open = true
-    OPTS.forEach((o, i) => { (this.btns[i].querySelector('.tp-a') as HTMLElement).textContent = o.c === advice ? 'CONSEIL' : o.c === current ? 'MONTÉS' : '' })
-    this.refresh(); this.el.classList.add('show')
+    OPTS.forEach((o, i) => this.btns[i].classList.toggle('adv', o.c === advice))
+    this.current = current
+    this.refresh(); this.el.classList.add('show'); this.wake()
   }
+  private current: Compound = 'C3'
+  /** touché → pleine opacité ; sans geste pendant 4 s la capsule s'estompe (la piste reste lisible) */
+  private wake() { this.el.classList.remove('dim'); clearTimeout(this.idle); this.idle = window.setTimeout(() => this.el.classList.add('dim'), 4000) }
   pick(c: Compound) { this.choice = c; this.refresh() }
   private refresh() {
-    OPTS.forEach((o, i) => this.btns[i].classList.toggle('on', o.c === this.choice))
-    const o = OPTS.find(x => x.c === this.choice)
-    this.foot.textContent = o ? `${o.name} monté à l'arrêt${o.c === this.advice ? ' · conseil de l’ingénieur' : ''}` : ''
+    OPTS.forEach((o, i) => { const on = o.c === this.choice; this.btns[i].classList.toggle('on', on); this.btns[i].setAttribute('aria-checked', String(on)) })
+    const a = OPTS.find(x => x.c === this.advice)
+    this.foot.textContent = a ? `Conseil de l’ingénieur · ${a.name}${this.choice === this.advice ? ' ✓' : ''}` : ''
   }
-  hide() { this.open = false; this.el.classList.remove('show') }
+  hide() { this.open = false; clearTimeout(this.idle); this.el.classList.remove('show', 'dim') }
 }
