@@ -137,7 +137,13 @@ export class TrackSurface implements Surface {
     const h0 = h00 + (h01 - h00) * g, h1 = h10 + (h11 - h10) * g
     const rel = h0 + (h1 - h0) * f
     const cy1 = this.cy[i1] - this.cy[i]
-    const dhds = (h1 - h0 + cy1) / this.ds
+    // pente le long de s : écart réel entre les deux rangées à cet écart d (au-delà de ±45 m, grille élargie, les rangées
+    // convergent à l'intérieur d'un virage — ds nominal → pente surestimée, sauts de normale) ; inchangé sur une grille standard
+    let dsr = this.ds
+    if (d > 45 || d < -45) { const ta = Math.hypot(this.tx[i], this.tz[i]) || 1, tb = Math.hypot(this.tx[i1], this.tz[i1]) || 1
+      const ax = this.cx[i] - this.tz[i] / ta * d, az = this.cz[i] + this.tx[i] / ta * d, bx = this.cx[i1] - this.tz[i1] / tb * d, bz = this.cz[i1] + this.tx[i1] / tb * d
+      dsr = Math.max(0.25, Math.hypot(bx - ax, bz - az)) }
+    const dhds = (h1 - h0 + cy1) / dsr
     const dhdd = ((h01 - h00) * (1 - f) + (h11 - h10) * f) / this.DS
     // normale = normalize(-dhds·T - dhdd·R + Y)
     let nx = -dhds * Tx - dhdd * Rx, ny = 1, nz = -dhds * Tz - dhdd * Rz

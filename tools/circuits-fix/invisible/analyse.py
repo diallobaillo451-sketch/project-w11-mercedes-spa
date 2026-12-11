@@ -30,7 +30,8 @@ GEO = os.environ.get('GEO', '/workspace/f1-game/cf/geo')
 C = 0.25          # raster (m)
 TOL = 0.9         # un segment est adossé si une face visible est à moins de TOL
 MINH = 0.3        # hauteur minimale d'une face visible pour compter comme mur
-CAR = 1.1         # demi-largeur voiture autour du chemin des stands
+CAR = 1.1         # demi-largeur voiture
+PITW = 2.5        # couloir des stands : chemin ± 2,5 m (voie rapide ; la voie de travail est vérifiée par le dégagement)
 
 def load_surface(tdir):
     m = json.load(open(tdir + '/surface.json'))
@@ -95,6 +96,13 @@ def analyse(cid, root, out, fix=None):
         i, j = G.ij(Xs, Zs); o = G.ok(i, j)
         drv[i[o & conn], j[o & conn]] = True; kb = o & conn & ((T == 2) | (T == 3)); kerb[i[kb], j[kb]] = True
     drv = ndimage.binary_closing(drv, iterations=2)
+    # bande de piste : bords de piste (surface.json wl/wr) + 1 m — là où un mur invisible arrête une voiture en course
+    band = np.zeros((G.H, G.W), bool); wl_, wr_ = np.array(m['wl']), np.array(m['wr'])
+    inb = (D[None] >= -(wl_[:, None] + 1.0)) & (D[None] <= wr_[:, None] + 1.0)
+    for sub in (0, 0.5):
+        Xs = cx[:, None] - tz[:, None] * (D[None] + sub * DS); Zs = cz[:, None] + tx[:, None] * (D[None] + sub * DS)
+        i, j = G.ij(Xs, Zs); o = G.ok(i, j) & inb; band[i[o], j[o]] = True
+    band = ndimage.binary_closing(band, iterations=2)
     # chemin des stands (densifié 0,25 m)
     pp = None
     if pit:
@@ -118,12 +126,12 @@ def analyse(cid, root, out, fix=None):
     r = np.repeat(np.arange(len(idx)), ns); t = (np.arange(ns.sum()) - np.repeat(np.cumsum(ns) - ns, ns)) / np.repeat(ns - 1, ns)
     qx, qz = a[r, 0] + (b[r, 0] - a[r, 0]) * t, a[r, 1] + (b[r, 1] - a[r, 1]) * t
     qi, qj = G.ij(qx, qz); o = G.ok(qi, qj); qi, qj = np.clip(qi, 0, G.H - 1), np.clip(qj, 0, G.W - 1)
-    backed_pt = o & (dvis[qi, qj] <= TOL); on_drv = o & drv[qi, qj]; on_kerb = o & kerb[qi, qj]
+    backed_pt = o & (dvis[qi, qj] <= TOL); on_drv = o & band[qi, qj]; on_kerb = o & kerb[qi, qj] & band[qi, qj]
     frac_back = np.bincount(r, backed_pt, len(idx)) / ns
     n_drv = np.bincount(r, on_drv, len(idx)); n_kerb = np.bincount(r, on_kerb, len(idx))
     on_pit = np.zeros(len(idx), bool)
     if pp is not None:
-        tr = cKDTree(pp); dd, kk = tr.query(np.c_[qx, qz]); hit = dd < CAR
+        tr = cKDTree(pp); dd, kk = tr.query(np.c_[qx, qz]); hit = dd < PITW
         on_pit = np.bincount(r, hit, len(idx)) > 0
         pit_s = np.full(len(idx), -1.0); np.maximum.at(pit_s, r[hit], pL[kk[hit]])
     unb = frac_back < 0.5
@@ -157,7 +165,7 @@ def analyse(cid, root, out, fix=None):
         from scipy.spatial import cKDTree as KD
         ctr = KD(np.c_[cx, cz]); _, ii = ctr.query(pp)
         d = (pp[:, 0] - cx[ii]) * -tz[ii] + (pp[:, 1] - cz[ii]) * tx[ii]
-        jj = np.round((d - D0) / DS).astype(int); inside = (jj >= 0) & (jj < ND)
+        jj = np.round((d - D0) / DS).astype(int); inside = (d > D0 + 1) & (d < D0 + (ND - 1) * DS - 1)   # mur de sécurité de la physique 1 m avant le bord de grille (vehicle.ts)
         tp = np.where(inside, T[ii, np.clip(jj, 0, ND - 1)], 0); hp = np.where(inside, Hh[ii, np.clip(jj, 0, ND - 1)] + np.array(m['cy'])[ii], np.nan)
         bad = (~inside) | (tp == 7) | (tp == 0)
         step = np.r_[0, np.abs(np.diff(hp))]; bad |= step > 0.15
@@ -166,13 +174,14 @@ def analyse(cid, root, out, fix=None):
             w = np.nonzero(lab1 == q)[0]
             if len(w) < 3 and not (step[w] > 0.15).any(): continue
             rep['pit_issues'].append(dict(s0=round(float(pL[w[0]]), 1), s1=round(float(pL[w[-1]]), 1), x=round(float(pp[w[0], 0]), 1), z=round(float(pp[w[0], 1]), 1),
-                                          kind='hors grille' if not inside[w].all() else ('objet' if (tp[w] == 7).any() else ('marche %.2f m' % step[w].max() if (step[w] > 0.15).any() else 'type 0'))))
+                                          kind='bord de grille physique (mur invisible |d| > %.0f m)' % (-D0 - 1) if not inside[w].all() else ('objet' if (tp[w] == 7).any() else ('marche %.2f m' % step[w].max() if (step[w] > 0.15).any() else 'type 0'))))
     # murs visibles sans collision : faces ≥ 0,6 m à moins de 2,5 m de la surface roulable, sans segment à 1,2 m, amas ≥ 4 m
     coll = np.zeros((G.H, G.W), bool)
     li = idx[seg_state[idx] > 0]; ci, cj = G.ij(qx, qz); oo = G.ok(ci, cj); coll[ci[oo], cj[oo]] = True
     dcoll = ndimage.distance_transform_edt(~coll) * C
     ddrv = ndimage.distance_transform_edt(~drv) * C
-    cand = (span >= 0.6) & (ddrv <= 2.5) & (ddrv > 0.3) & (dcoll > 1.2)
+    dband = ndimage.distance_transform_edt(~band) * C
+    cand = (span >= 0.6) & (dband <= 2.5) & (dband > 0.3) & (dcoll > 1.2)
     lab2, nl2 = ndimage.label(ndimage.binary_dilation(cand, iterations=2))
     if nl2:
         cnt = ndimage.sum(cand, lab2, range(1, nl2 + 1)); cms = ndimage.center_of_mass(cand, lab2, range(1, nl2 + 1))
@@ -188,7 +197,7 @@ def analyse(cid, root, out, fix=None):
     def render(i0, i1, j0, j1, scale, path, marks=()):
         sub = (slice(i0, i1), slice(j0, j1)); h, w = i1 - i0, j1 - j0
         img = np.full((h, w, 3), 18, np.uint8)
-        img[drv[sub]] = (70, 70, 74); img[kerb[sub]] = (150, 150, 150)
+        img[drv[sub]] = (48, 48, 52); img[band[sub]] = (78, 78, 84); img[(kerb & band)[sub]] = (150, 150, 150)
         img[vis[sub]] = (40, 190, 60)
         im = Image.fromarray(img[::-1]).resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.NEAREST); dr = ImageDraw.Draw(im)
         def P(x, z): return ((x - G.x0) / C - j0) * scale, (i1 - (z - G.z0) / C) * scale
@@ -205,7 +214,7 @@ def analyse(cid, root, out, fix=None):
     # vue d'ensemble : sous-échantillonnée (1 px ≈ C/sc m)
     stp = max(1, int(round(1 / sc)))
     def render_overview(path):
-        img = np.full((G.H, G.W, 3), 18, np.uint8); img[drv] = (70, 70, 74); img[kerb] = (150, 150, 150)
+        img = np.full((G.H, G.W, 3), 18, np.uint8); img[drv] = (48, 48, 52); img[band] = (78, 78, 84); img[kerb & band] = (150, 150, 150)
         visd = ndimage.binary_dilation(vis, iterations=stp // 2) if stp > 1 else vis
         img[visd] = (40, 190, 60)
         im = Image.fromarray(img[::-1][::stp, ::stp]); dr = ImageDraw.Draw(im)

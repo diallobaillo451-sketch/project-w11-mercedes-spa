@@ -61,7 +61,7 @@ for (const [c, d] of Object.entries(DIRS)) {
     const e2 = vt - v; if (e2 > 0.3) ctl.throttle = Math.min(1, 0.4 + e2 * 0.3); else if (e2 < -0.8) ctl.brake = Math.min(1, -e2 * 0.2); else ctl.throttle = Math.max(0, 0.15 + e2 * 0.2)
     if (vt === 0) { ctl.throttle = 0; ctl.brake = 1 }
     car.step(DT, ctl as any); t += DT
-    const ay = (car.vel[1] - pvy) / DT; pvy = car.vel[1]; if (t > 1) amax = Math.max(amax, Math.abs(ay))
+    const ay = (car.vel[1] - pvy) / DT; pvy = car.vel[1]; if (t > 1) { if (Math.abs(ay) > amax && process.env.DBG) console.log("  amax", Math.abs(ay).toFixed(0), "p", tgt[j].p.toFixed(0), "s", car.s.toFixed(0), "d", car.d.toFixed(1), "types", car.wheels.map((w: any) => w.type).join("")); amax = Math.max(amax, Math.abs(ay)) }
     if (car.wheels.some((w: any) => w.type === 0 || w.type === 7)) offT += DT
     if (car.hitKind && car.hitKind < 5 && t - lastHit > 0.5) { lastHit = t; hits.push(`p${pc.toFixed(0)}`); if (process.env.DBG && hits.length < 3) { const sm = { h: 0, nx: 0, ny: 1, nz: 0, type: 0, s: 0, d: 0, i: -1 }; track.sample(tgt[j].x, tgt[j].z, -1, sm); console.log("  choc voiture s", car.s.toFixed(0), "d", car.d.toFixed(1), "v", v.toFixed(1), "· cible s", sm.s.toFixed(0), "d", sm.d.toFixed(1), "écart", err.toFixed(1)) } }
     if (car.flipped > 0.1) { hits.push('RETOURNÉE'); break }
