@@ -14,6 +14,13 @@ export function derr(e: unknown, where = '') {
   const m = (where ? where + ' : ' : '') + (e instanceof Error ? e.message : String(e))
   diag.lastError = m; dlog('ERREUR ' + m)
 }
+/** v42 : mode allégé (réductions mémoire v41) — option, désactivée par défaut (= comportement v40). ?leger=1 / ?leger=0 ou réglage « Mode allégé (v41) » */
+export function leger(): boolean {
+  try { const q = new URLSearchParams(location.search).get('leger'); if (q === '1') { try { localStorage.setItem('w11.leger', '1') } catch {} return true }
+    if (q === '0') { try { localStorage.setItem('w11.leger', '0') } catch {} return false }
+    return localStorage.getItem('w11.leger') === '1' } catch { return false }
+}
+export function setLeger(on: boolean) { try { localStorage.setItem('w11.leger', on ? '1' : '0') } catch { /* privé */ } }
 const ALIVE = 'w11.alive', SAFE = 'w11.safe', DROP = 'w11.drop'
 const ls = { get: (k: string) => { try { return localStorage.getItem(k) } catch { return null } },
   set: (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* privé */ } },

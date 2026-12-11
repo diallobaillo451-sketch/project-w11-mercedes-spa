@@ -11,7 +11,7 @@ import { measureRear, buildRearLights, makeRearLightMats, bindRearLightMats, set
 import type { RaceSim, Racer } from '../race/sim.ts'
 import { disposeTree, loadGLB, type Renderer } from './renderer.ts'
 import { carOfTeam, teamAccent } from '../data/drivers.ts'
-import { dlog } from '../diag.ts'
+import { dlog, leger } from '../diag.ts'
 import { bindLivery, readableLivery } from './livery.ts'
 import { collectAnchors, type Anchor } from './anchors.ts'
 import { cloneTyreMaterials, setTyreCompoundColor, tyreCompoundColor } from './tyreColor.ts'
@@ -364,7 +364,7 @@ export class FieldView {
   }
   /** remplace la sphère « helmet » du niveau le plus fin par le vrai casque, à la même place */
   private attachHelmet(top: THREE.Object3D, r: Racer) {
-    if (urlQ().get('aihelmet') === '0' || r.id === 'ham' || (this.ren.mobile && urlQ().get('aihelmet') !== '1')) return   // v38 : téléphone → sphère teintée (19 textures de casque en moins au départ)
+    if (urlQ().get('aihelmet') === '0' || r.id === 'ham' || (this.ren.mobile && leger() && urlQ().get('aihelmet') !== '1')) return   // v38 : téléphone → sphère teintée (19 textures de casque en moins au départ)
     const H = this.helmetGeometry(); if (!H) return
     const sp = top.getObjectByName('helmet') as THREE.Mesh | undefined; if (!sp) return
     const g = new THREE.Group(); g.name = 'helmet_hd'; g.position.copy(sp.position)
@@ -401,13 +401,13 @@ export class FieldView {
     mirrorLeftTyres(hi)
     // résolution des textures d'équipe : Basse = comme avant (−1 mip), Moyenne = 512 px conservés, Haute/Ultra = pleine résolution.
     // Mercedes (modèle W11 à 59 textures) garde −1 mip partout : la mémoire GPU reste sous contrôle.
-    const tier = this.ren.q.name, keep = team === 'mercedes' ? 256 : tier === 'low' || this.ren.mobile ? 256 : tier === 'medium' ? 1024 : 8192
+    const tier = this.ren.q.name, keep = team === 'mercedes' ? 256 : tier === 'low' || (this.ren.mobile && leger()) ? 256 : tier === 'medium' ? 1024 : 8192
     const mats: Mat[] = [], shrinks: Promise<void>[] = []
     hi.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of [m.material].flat() as Mat[]) {
         if (mats.includes(mt)) continue
         for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const) { const t = mt[k]; if (t) dropTopMip(t, keep, team !== 'mercedes') }
-        if (this.ren.mobile || tier === 'low') for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const) { const t = mt[k]; if (t) shrinks.push(shrinkUncompressed(t, 256)) }   // v41 : W11 HD non compressé 4096² → 256
+        if (leger() && (this.ren.mobile || tier === 'low')) for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const) { const t = mt[k]; if (t) shrinks.push(shrinkUncompressed(t, 256)) }   // v41 : W11 HD non compressé 4096² → 256
         readableLivery(mt); mats.push(mt)
       } })
     await Promise.all(shrinks)
@@ -426,7 +426,7 @@ export class FieldView {
     let l0: THREE.Object3D | null = null
     // v38 : téléphone → aucun modèle HD pour l'IA (comme Mercedes) : géométrie HD jetée (≈ 30 Mo de tampons pour 10 équipes, envoyés
     // au GPU au départ de course = pic mémoire → contexte WebGL perdu sur iPhone, journal utilisateur v37 Silverstone)
-    const noHi = team === 'mercedes' || (this.ren.mobile && urlQ().get('aihi') !== '1')
+    const noHi = team === 'mercedes' || (this.ren.mobile && leger() && urlQ().get('aihi') !== '1')
     if (noHi) hi.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose() })
     else { l0 = hi; hi.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.frustumCulled = true; m.castShadow = false; m.receiveShadow = false }) }
     let seat = [0, 0, 0]
@@ -521,7 +521,7 @@ export class FieldView {
     this.marshalBoardFallback = true; this.pitExitLampFallback = true
   }
   private buildViews(sim: RaceSim) {
-    this.reveal = this.ren.mobile && urlQ().get('reveal') !== '0' ? 2 : 99; this.revealT = 0
+    this.reveal = this.ren.mobile && leger() && urlQ().get('reveal') !== '0' ? 2 : 99; this.revealT = 0
     for (const v of this.views) { v.obj.removeFromParent(); v.blob.removeFromParent(); for (const m of v.tyreMaterials) m.dispose() }
     this.views = []
     const bt = blobTex(), bm = new THREE.MeshBasicMaterial({ map: bt, transparent: true, depthWrite: false })

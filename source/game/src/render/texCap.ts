@@ -1,3 +1,4 @@
+import { leger } from '../diag.ts'
 import * as THREE from 'three'
 
 export function dropTopMip(t: THREE.Texture, keep = 256, all = true) {
@@ -5,8 +6,9 @@ export function dropTopMip(t: THREE.Texture, keep = 256, all = true) {
   if (!ct.isCompressedTexture || !ct.mipmaps || ct.mipmaps.length < 2 || t.userData.cpuFreed) return   // copie CPU libérée (déjà sur le GPU) : on n'y touche plus
   const m0 = ct.mipmaps[0] as { width: number; height: number }; if (m0.width <= keep) return
   // v38 : retire TOUS les niveaux au-dessus de keep (avant : un seul → livrées 2048 restaient à 1024 sur téléphone)
-  let k = all ? 0 : 1; if (all) while (k < ct.mipmaps.length - 1 && Math.max((ct.mipmaps[k] as { width: number }).width, (ct.mipmaps[k] as { height: number }).height) > keep) k++
-  ct.mipmaps = ct.mipmaps.slice(k); const m1 = ct.mipmaps[0] as { width: number; height: number }
+  if (all && !leger()) { ct.mipmaps = ct.mipmaps.slice(1) }   // v42 : option désactivée → un seul niveau retiré, comme v40
+  else { let k = all ? 0 : 1; if (all) while (k < ct.mipmaps.length - 1 && Math.max((ct.mipmaps[k] as { width: number }).width, (ct.mipmaps[k] as { height: number }).height) > keep) k++
+  ct.mipmaps = ct.mipmaps.slice(k) } const m1 = ct.mipmaps[0] as { width: number; height: number }
   ;(ct.image as { width: number; height: number }) = { width: m1.width, height: m1.height } as never; ct.needsUpdate = true
 }
 
