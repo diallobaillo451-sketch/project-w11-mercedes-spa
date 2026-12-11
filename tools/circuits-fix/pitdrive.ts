@@ -9,6 +9,7 @@ const { Barriers } = await import(R + 'track/barriers.ts')
 const { Pitlane, pitBoxP } = await import(R + 'track/pitlane.ts')
 const { CIRCUITS } = await import(R + 'core/circuit.ts')
 const { W11 } = await import(R + 'physics/params.ts')
+const { Tunnel } = await import(R + 'track/tunnel.ts')
 import { DIRS } from './pitaudit_dirs.ts'
 const G = '/workspace/f1-game/ghp/', O = '/workspace/f1-game/cf/overlay/'
 const f = (d: string, n: string) => existsSync(O + d + '/' + n) ? O + d + '/' + n : G + d + '/' + n
@@ -18,6 +19,7 @@ for (const [c, d] of Object.entries(DIRS)) {
   const meta = JSON.parse(readFileSync(f(d, 'surface.json'), 'utf8')), buf = readFileSync(f(d, 'surface.bin'))
   const track = new TrackSurface(meta, new Uint16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2))
   if (existsSync(f(d, 'barriers.bin'))) { const bb = readFileSync(f(d, 'barriers.bin')); track.barriers = new Barriers(bb.buffer.slice(bb.byteOffset, bb.byteOffset + bb.byteLength)) }
+  if (existsSync(f(d, 'tunnel.json'))) (track as any).tunnel = new Tunnel(JSON.parse(readFileSync(f(d, 'tunnel.json'), 'utf8')))
   if (!existsSync(f(d, 'pitlane.json'))) { console.log(c.padEnd(12), 'PAS DE VOIE'); continue }
   const PD = JSON.parse(readFileSync(f(d, 'pitlane.json'), 'utf8')), circ = (CIRCUITS as any)[c]
   const P = new Pitlane(PD, circ.pit), n = P.n, box = pitBoxP(P, TEAM)
