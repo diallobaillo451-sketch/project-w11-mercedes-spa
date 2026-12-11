@@ -11,7 +11,7 @@ export interface LMUniforms { uLM: { value: THREE.Texture | null }; uLMSun: { va
 /** tuiles cuites par circuit (tools/lm_*.{mjs,py}, docs : tools/LIGHTMAPS.md) */
 export const LM_TILES: Record<string, string[]> = {
   monza: ['t00', 't01', 't02', 't03', 't04', 't05', 't06', 't08', 't09', 't10', 't12', 't13'],
-  redbull: ['t00', 't01', 't02', 't03', 't04', 't05', 't06', 't07', 't08', 't09', 't10', 't11', 't12', 't13'],
+  redbull: ['t00', 't01', 't02', 't03', 't04', 't05', 't06', 't07', 't08', 't09', 't10', 't11', 't12'],
   barcelona: ['t00', 't01', 't02', 't04', 't05', 't06', 't07', 't08', 't09', 't10', 't11'],
   spa: ['t00', 't01', 't02', 't03', 't04', 't05', 't06', 't07', 't08', 't09', 't10', 't11'],
   silverstone: [],
