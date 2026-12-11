@@ -19,7 +19,8 @@
 // v33 : ultra-réalisme — pneus v2 (IA + joueur), préréglage Moyenne 720p 30 i/s + choix de résolution, feux arrière modélisés, nuit Yas/Marina, foules, plan PBR, ciel en couches, étalonnage TV, bloom de jour resserré
 // v34 : optimisation globale — voitures IA fusionnées (moins d'appels de rendu), voile solaire corrigé (bloom de jour sur l'excès seulement), géométrie compressée (meshopt), lightmaps allégées, Montréal et Magny-Cours, écran de démarrage avec captures réelles, textes simplifiés
 // v35 : stands praticables sur les 17 circuits (IA aux stands, départ du garage en essais/qualif), collisions = murs visibles (murs invisibles retirés, Marina Bay solide), pose IA anti-rebonds, public plus léger, vibreurs Barcelone
-const V = 'w11-v35-circuits-20261211'
+// v36 : casques IA (vrai casque W11 + livrée de chaque pilote), bosses de la grille physique aplanies (Shanghai, Interlagos, RBR, Bahreïn, Yas, Albert Park, Marina…), public assis Sepang (ligne droite) et Nürburgring
+const V = 'w11-v36-casques-20261211'
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(['./', './index.html', './manifest.webmanifest', './assets/spa/tiles.json']).catch(() => {}))) })
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())) })
 self.addEventListener('fetch', e => {
