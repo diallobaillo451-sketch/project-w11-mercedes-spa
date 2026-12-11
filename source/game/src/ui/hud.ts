@@ -4,13 +4,13 @@ import type { Game } from '../core/game.ts'
 import { fmt } from '../timing/timing.ts'
 import { W11 } from '../physics/params.ts'
 import { CLIFF, type TyreLife } from '../race/tyreLife.ts'
-import { tyreTempColour, tyreWearColour } from './wheel.ts'
+import { tyreTempColour, tyreWearColour, tyreWin } from './wheel.ts'
+import { effTemp } from '../physics/tyre.ts'
 import { tyreCompoundColor, PHYSICS_TO_RACE } from '../render/tyreColor.ts'
 const $ = (id: string) => document.getElementById(id)!
 const cache = new Map<string, string>()
 function txt(id: string, v: string) { if (cache.get(id) !== v) { cache.set(id, v); $(id).textContent = v } }
 function cls(id: string, v: string) { const k = id + '.c'; if (cache.get(k) !== v) { cache.set(k, v); $(id).className = v } }
-const WIN: Record<string, [number, number]> = { C1: [110, 140], C2: [110, 135], C3: [105, 135], C4: [90, 120], C5: [85, 115], I: [55, 90], W: [45, 80] }
 const MODE: Record<string, string> = { quali: 'QUALI', race: 'COURSE', save: 'ÉCO' }
 const ERS: Record<string, string> = { hotlap: 'ERS HOTLAP', overtake: 'ERS DÉPASS.', balanced: 'ERS ÉQUIL.', charge: 'ERS RECHARGE' }
 export class Hud {
@@ -37,7 +37,7 @@ export class Hud {
   }
   private tyreCard(g: Game) {
     const c = g.car, cmp = c.setup.compound, L = this.life
-    const win = WIN[cmp] ?? [90, 120]
+    const win = tyreWin(cmp)
     txt('tcCmp', PHYSICS_TO_RACE[cmp] ?? cmp); const ce = $('tcCmp'), cc = tyreCompoundColor(cmp); if (ce.style.borderColor !== cc) ce.style.borderColor = cc
     txt('tcLaps', (L ? L.laps : 0) + (L && L.laps === 1 ? ' tour' : ' tours'))
     const ltc = L ? L.lapsToCliff(c) : NaN, worst = L?.worstWear ?? 0
@@ -77,11 +77,9 @@ export class Hud {
       else if (k === tm.sector && tm.lapStart >= 0 && tm.lastLap) v = ''
       cls('s' + k, v)
     }
-    // pneus : bleu froid < 90 °C, vert 90–115, jaune 115–130, rouge > 130 (fenêtre Pirelli C3 ≈ 105–135 °C, P/E)
-    c.wheels.forEach((w, i) => {
-      const T = w.tyre.temp + (W11.isGT ? 22 : 0) /* fenêtre slick GT ≈ 76–106 °C (≈ 22 °C sous celle du F1) */, col = T < 75 ? '#3a8bff' : T < 95 ? '#4fc3ff' : T < 120 ? '#2fd45a' : T < 135 ? '#ffd23f' : '#ff453a'
-      const el = $('t' + i); if (el.style.background !== col) el.style.background = col
-    })
+    // pneus : couleur selon la fenêtre du composé (bleu froid, vert dans la fenêtre, jaune/rouge surchauffe), température effective du modèle
+    { const win = tyreWin(c.setup.compound)
+      c.wheels.forEach((w, i) => { const col = tyreTempColour(effTemp(w.tyre), win[0], win[1]); const el = $('t' + i); if (el.style.background !== col) el.style.background = col }) }
     this.tAcc += 1; if (this.tc.length && this.tAcc >= 6) { this.tAcc = 0; this.tyreCard(g) }
     const soc = c.ers.soc / 4e6
     const e = $('hErs'); const w = Math.round(soc * 100) + '%'; if (e.style.width !== w) e.style.width = w

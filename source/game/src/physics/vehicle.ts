@@ -573,7 +573,7 @@ export class Vehicle {
       // thermique pneus & freins
       const slipP = Math.abs(Fx * (w.omega * w.r - vx)) + Math.abs(Fy * vy)
       const locked = brake > 0.2 && Math.abs(w.omega) < 0.5 && Math.abs(vx) > 8
-      const wc = this.wearCtx; wc.mul = this.wearMul; wc.kerb = w.type === 2; wc.off = w.type >= 4; wc.kappa = brake > 0.1 ? w.kappa : 0
+      const wc = this.wearCtx; wc.mul = this.wearMul; wc.kerb = w.type === 2; wc.off = w.type >= 4; wc.kappa = brake > 0.1 ? w.kappa : 0; wc.brakeT = w.brakeT
       tyreThermal(w.tyre, slipP, speed, this.airT, this.trackT, dt, S.compound, w.front, w.fz * Math.abs(vx) * 0.002, (w.left ? -1 : 1) * Fy, w.front ? -0.06 : -0.035, locked, wet, wc)
       if (this.env) this.env.pass(w.sample.s, w.sample.d, slipP, Math.abs(vx), dt, w.tyre.wear)
       // crevaison en cours : la pression chute en ~4 s

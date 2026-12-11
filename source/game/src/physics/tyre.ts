@@ -32,11 +32,31 @@ export function newTyre(front: boolean, c: Compound = 'C4', blanket?: number): T
   const t = blanket ?? (k === 'slick' ? (front ? T.blanketF : T.blanketR) : k === 'inter' ? 60 : 60) // P 2020 : couvertures 100/80 °C slicks, 60 °C pluie/inter
   return { temp: t, core: t, wear: 0, pressure: front ? T.pColdF : T.pColdR, slipPower: 0, zones: [t, t, t], thermalDeg: 0, graining: 0, blister: 0, flatSpot: 0, pickup: 0, dirt: 0, puncture: 0, kind: k }
 }
-/** Facteur d'adhérence selon la température de surface / la fenêtre Pirelli du composé. */
+/** Thermique 2 couches (DOK-10) — constantes en °C/s, exposées pour l'étalonnage et les tests.
+ *  surface : chauffée par la puissance de glissement (long. + lat.) et le roulement, refroidie par l'air (∝ √v) et l'eau,
+ *  échange avec la carcasse ; carcasse : grosse inertie (≈ 70–90 s), chauffée par la surface, la flexion sous charge et la
+ *  jante (freins), perd lentement vers l'air ambiant. L'adhérence suit la température « effective » (surface + carcasse) :
+ *  une ligne droite refroidit la bande de roulement de quelques degrés sans faire retomber le pneu à froid. */
+export const TH = {
+  heat: 1.5,        // gain chaleur surface (× la puissance de glissement normalisée)
+  roll: 0.0007,      // chauffe surface par roulement (fz·v)
+  airBase: 0.012, airSpeed: 0.0062, // convection surface : (airBase + airSpeed·√v) (1/s)
+  sc: 0.16,          // couplage surface ↔ carcasse vu de la surface (1/s)
+  cs: 0.0125,        // couplage carcasse ← surface (1/s) : inertie ≈ 80 s
+  flex: 0.00028,     // chauffe carcasse par flexion (fz·v)
+  coreAir: 0.0024,   // perte carcasse → air (1/s, × (1 + v/90))
+  rim: 0.00009,      // conduction jante ← disque (1/s) quand le frein est plus chaud que la carcasse
+  effSurf: 0.55,     // température effective = 55 % surface + 45 % carcasse
+}
+/** Température qui pilote l'adhérence, l'usure thermique et l'affichage (°C). */
+export const effTemp = (ty: { temp: number; core: number }) => TH.effSurf * ty.temp + (1 - TH.effSurf) * ty.core
+/** Facteur d'adhérence selon la température effective / la fenêtre du composé.
+ *  Froid : la gomme ne « mord » pas (−10 % à 25 °C sous la fenêtre, −28 % à 50 °C) ; surchauffe : la gomme se ramollit
+ *  (−5 % à 15 °C au-dessus, −18 % à 30 °C). Bords de fenêtre adoucis (pas de marche). */
 export function tempFactor(temp: number, c: Compound): number {
   const [lo, hi] = T.window[c]
-  if (temp < lo) { const x = (lo - temp) / 60; return Math.max(0.7, 1 - 0.3 * x * x - 0.04 * x) }
-  if (temp > hi) { const x = (temp - hi) / 35; return Math.max(0.7, 1 - 0.22 * x * x) }
+  if (temp < lo) { const x = Math.min(1.4, (lo - temp) / 50); return Math.max(0.7, 1 - 0.28 * Math.pow(x, 1.5)) }
+  if (temp > hi) { const x = (temp - hi) / 30; return Math.max(0.72, 1 - 0.15 * x * x - 0.03 * x) }
   return 1
 }
 /** μ de pic (sec, avant le multiplicateur de surface/eau). */
@@ -48,7 +68,7 @@ export function muPeak(fz: number, ty: TyreState, c: Compound, front: boolean): 
   const pF = (1 - 0.012 * Math.abs(ty.pressure - pOpt)) * (1 - 0.007 * po)
   const state = (1 - 0.06 * ty.thermalDeg) * (1 - 0.08 * ty.graining) * (1 - 0.1 * ty.blister) * (1 - 0.02 * ty.flatSpot) * (1 - 0.05 * ty.pickup) * (1 - 0.2 * ty.dirt)
   const punct = 1 - 0.72 * ty.puncture
-  return T.mu0 * load * tempFactor(ty.temp, c) * T.gripC[c] * wearF * pF * state * punct
+  return T.mu0 * load * tempFactor(effTemp(ty), c) * T.gripC[c] * wearF * pF * state * punct
 }
 /** Adhérence relative selon l'usure de la bande de roulement (0 neuf → 1 plus de gomme utile).
  *  Perte quasi linéaire tant qu'il reste de l'épaisseur (−7 % à 100 %), puis « falaise » au-delà de ≈ 62 % :
@@ -61,7 +81,7 @@ export function wearGrip(w: number): number {
  *  glissement à partir de laquelle l'abrasion devient nettement super-linéaire (glisser fort use bien plus que glisser souvent). */
 export const WEAR = { k: 3.2e-8, p0: 45_000, kerb: 1.7, off: 3.0, cold: 1.35, lockKappa: 0.55 }
 /** contexte d'usure d'une roue ce pas-ci (vibreur, hors-piste, taux de glissement longitudinal, multiplicateur de séance) */
-export interface WearCtx { mul: number; kerb: boolean; off: boolean; kappa: number }
+export interface WearCtx { mul: number; kerb: boolean; off: boolean; kappa: number; brakeT?: number }
 const WCTX: WearCtx = { mul: 1, kerb: false, off: false, kappa: 0 }
 /** Thermique et dégradation, pas de temps dt. slipPower (W) ; rolling = travail de déformation ; lat = force latérale signée
  *  (N, + vers l'extérieur de la voiture pour cette roue) ; camber (rad, négatif) ; locked = roue bloquée ; wet = film d'eau (mm). */
@@ -71,14 +91,17 @@ export function tyreThermal(ty: TyreState, slipPower: number, speed: number, air
   const kind = ty.kind
   // l'eau refroidit fortement la bande de roulement (évaporation) : pneus pluie gardés au chaud par leur gomme tendre (E)
   const wetCool = wet > 0.05 ? (2.5 + 6 * Math.min(1, wet)) * (kind === 'slick' ? 1.3 : kind === 'inter' ? 0.75 : 0.5) : 0
-  const heat = (slipPower * T.heatGain * 0.001 + rolling * 0.0009) * (front ? T.frontHeat : 1) * (kind === 'slick' ? 1 : 1.35) * (1 - 0.035 * (ty.pOff ?? 0))
-  const cool = (T.coolBase + T.coolSpeed * speed + wetCool) * (ty.temp - (airT * 0.6 + trackT * 0.4)) * 0.01
+  const heat = (slipPower * T.heatGain * 0.001 * TH.heat + rolling * TH.roll) * (front ? T.frontHeat : 1) * (kind === 'slick' ? 1 : 1.35) * (1 - 0.035 * (ty.pOff ?? 0))
+  const amb = airT * 0.55 + trackT * 0.45, v = Math.max(0, speed)
+  const air = (TH.airBase + TH.airSpeed * Math.sqrt(v) + wetCool * 0.01) * (ty.temp - amb)
   // gomme amincie : moins de masse thermique → la surface chauffe plus vite (un pneu usé surchauffe, typique des fins de relais)
-  ty.temp += (heat * 6 - cool - (ty.temp - ty.core) * 0.15) * dt / (T.heatCap * (1 - 0.35 * Math.min(1, ty.wear)))
-  ty.core += (ty.temp - ty.core) * 0.06 * dt
+  ty.temp += (heat * 6 - air - (ty.temp - ty.core) * TH.sc) * dt / (T.heatCap * (1 - 0.35 * Math.min(1, ty.wear)))
+  const rim = wc.brakeT !== undefined && wc.brakeT > ty.core ? (wc.brakeT - ty.core) * TH.rim : 0
+  ty.core += ((ty.temp - ty.core) * TH.cs + rolling * TH.flex * (front ? T.frontHeat : 1) + rim - TH.coreAir * (1 + v / 90) * (ty.core - amb) - wetCool * 0.0008 * (ty.core - amb)) * dt
+  ty.temp = Math.max(amb - 5, Math.min(190, ty.temp)); ty.core = Math.max(amb - 5, Math.min(170, ty.core))
   // 3 zones : le carrossage négatif charge l'épaule intérieure en ligne droite ; l'appui latéral charge l'épaule extérieure
   const tilt = Math.max(-1, Math.min(1, -camber / 0.06 * 0.6 - lat / 9000))
-  const zt = [ty.temp + 7 * tilt, ty.temp + 2, ty.temp - 7 * tilt]
+  const te = effTemp(ty), zt = [te + 7 * tilt, te + 2, te - 7 * tilt]
   for (let i = 0; i < 3; i++) ty.zones[i] += (zt[i] - ty.zones[i]) * Math.min(1, dt * 2)
   const [lo, hi] = T.window[c]
   // usure mécanique (abrasion) ; × usure du composé ; carcasse cloquée et surchauffe l'accélèrent
@@ -86,17 +109,17 @@ export function tyreThermal(ty: TyreState, slipPower: number, speed: number, air
   // usent bien plus qu'une conduite propre au même rythme. Surface trop chaude (gomme ramollie) ou trop froide (déchirement),
   // vibreurs (arêtes) et hors-piste (gravier abrasif) l'accélèrent ; le multiplicateur de séance compresse la course (cf. RaceSim.wearScale).
   const sp = Math.max(0, slipPower), abr = sp * (1 + Math.min(1.2, Math.sqrt(sp / WEAR.p0)))
-  const thermal = 1 + 0.6 * Math.max(0, ty.temp - hi) / 15 + (ty.temp < lo - 10 ? WEAR.cold - 1 : 0)
+  const thermal = 1 + 0.6 * Math.max(0, te - hi) / 15 + (te < lo - 10 ? WEAR.cold - 1 : 0)
   const surf = (wc.kerb ? WEAR.kerb : 1) * (wc.off ? WEAR.off : 1)
   // basse vitesse (départ arrêté, sortie de gravier) : la puissance de glissement est surtout de la rotation à vide sur une
   // empreinte peu chargée (pas d'appui aéro) → beaucoup moins d'arrachement par joule qu'un dérapage à 200 km/h
   const vk = 0.3 + 0.7 * Math.min(1, Math.max(0, (speed - 8) / 30))
   ty.wear += abr * dt * WEAR.k * T.wearC[c] * (front ? 1.15 : 1) * (1 + ty.blister) * thermal * surf * wc.mul * vk
   // dégradation thermique : surface au-dessus de la fenêtre (irréversible, lente)
-  if (ty.temp > hi + 5) ty.thermalDeg = Math.min(1, ty.thermalDeg + (ty.temp - hi - 5) * 4e-4 * dt)
+  if (te > hi + 5) ty.thermalDeg = Math.min(1, ty.thermalDeg + (te - hi - 5) * 4e-4 * dt)
   // grainage : glissement important sur une surface froide (sous la fenêtre) ; se résorbe (« clean up ») dans la fenêtre
-  if (ty.temp < lo - 8 && slipPower > 25_000) ty.graining = Math.min(1, ty.graining + (lo - 8 - ty.temp) / 40 * slipPower * 1.5e-7 * dt * T.grainC[c])
-  else if (ty.temp > lo && slipPower < 40_000) ty.graining = Math.max(0, ty.graining - 0.004 * dt)
+  if (te < lo - 8 && slipPower > 25_000) ty.graining = Math.min(1, ty.graining + (lo - 8 - te) / 40 * slipPower * 1.5e-7 * dt * T.grainC[c])
+  else if (te > lo && slipPower < 40_000) ty.graining = Math.max(0, ty.graining - 0.004 * dt)
   // cloquage : carcasse trop chaude (> haut de fenêtre + 12 °C), irréversible
   if (ty.core > hi + 12) ty.blister = Math.min(1, ty.blister + (ty.core - hi - 12) * 1.2e-3 * dt)
   // plat : roue bloquée en glissement → la gomme s'use en un point (irréversible, vibrations)

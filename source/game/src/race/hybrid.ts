@@ -12,12 +12,13 @@ import { applyCarPhysics, currentCar } from '../physics/cars2020.ts'
 import { W11, type Compound } from '../physics/params.ts'
 import { AiDriver, type DriveCmd } from './driver.ts'
 import { AI_GRIP, AI_TEAM_SPREAD } from './tuning.ts'
+import { effTemp } from '../physics/tyre.ts'
 export type { DriveCmd } from './driver.ts'
 
 const MAX = 19 // emplacements alloués : tout le plateau ; sim.hybridMax borne le nombre réellement actif
 const SUB = 1 / 240, SUB_FAR = 1 / 120, FINE = 4
 /** gomme du modèle 1D → composé Pirelli du modèle physique */
-const COMP: Record<string, Compound> = { S: 'C4', M: 'C3', H: 'C2', I: 'I', W: 'W' }
+export const COMP: Record<string, Compound> = { S: 'C4', M: 'C3', H: 'C2', I: 'I', W: 'W' }
 
 interface Slot { v: Vehicle; r: Racer | null; d: AiDriver; acc: number; far: boolean }
 
@@ -73,6 +74,9 @@ export class HybridBank {
     const r = s.r; if (!r) return
     const c = sim.track.centre(r.s), R = s.v.R, hx = -R[6], hz = -R[8], n = Math.hypot(hx, hz)
     if (n > 1e-6 && r.v > 3) { const a = Math.atan2((hx * -c.tz + hz * c.tx) / n, (hx * c.tx + hz * c.tz) / n); if (Number.isFinite(a) && Math.abs(a) < 0.5) r.lat = r.v * Math.tan(a) }
+    // température : le modèle 1D reprend celle du modèle physique (même échelle, pas de saut froid/chaud au changement de modèle)
+    { const comp = COMP[r.tyre.c] ?? 'C3'; let te = 0; for (const w of s.v.wheels) te += effTemp(w.tyre) / 4
+      if (Number.isFinite(te)) r.tyre.temp = Math.max(0.3, Math.min(1.5, 1 + (te - W11.tyre.window[comp][0]) / 40)) }
     r.q = null; s.r = null
   }
   /** une IA passe en physique : gomme + température du modèle 1D, pièces neuves puis dégâts du modèle 1D, cap de la ligne de course, batterie pleine */
@@ -82,7 +86,7 @@ export class HybridBank {
     v.env = sim.vehicle?.env ?? v.env
     v.setup.engineMode = 'quali' // IA : pleine puissance en course comme en qualif
     const comp = COMP[r.tyre.c] ?? 'C3'
-    const t = W11.tyre.window[comp][0] + (Math.max(0.3, Math.min(1.05, r.tyre.temp)) - 1) * 40 // 1 = bas de la fenêtre de température
+    const t = W11.tyre.window[comp][0] + (Math.max(0.3, Math.min(1.5, r.tyre.temp)) - 1) * 40 // 1 = bas de la fenêtre de température, 40 °C par unité (même échelle que sim.ts)
     v.fitTyres(comp, t, t)
     v.wearMul = 0 // l'usure reste celle du modèle 1D (au style de pilotage), recopiée à chaque pas : pas de double comptage
     this.syncWear(sim, v, r)
