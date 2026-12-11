@@ -414,7 +414,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
         // phase 9 · perspective atmosphérique par circuit (jour) : brume chaude et poussiéreuse à Bahreïn, humide à Sepang,
         // pollution à Shanghai, brume de forêt à Spa et au Nürburgring ; densité × et teinte mêlée à la couleur du ciel
         const HZ: Record<string, [number, number, number, number, number]> = { bahrain: [1.9, 0.86, 0.74, 0.56, 0.35], sepang: [1.7, 0.80, 0.84, 0.82, 0.3], shanghai: [2.0, 0.74, 0.74, 0.72, 0.35],
-          spa: [1.3, 0.78, 0.82, 0.86, 0.2], nurburgring: [1.3, 0.78, 0.82, 0.86, 0.2], hungaroring: [1.25, 0.86, 0.82, 0.72, 0.2], interlagos: [1.3, 0.8, 0.8, 0.78, 0.2] }
+          spa: [1.3, 0.78, 0.82, 0.86, 0.2], nurburgring: [1.3, 0.78, 0.82, 0.86, 0.2], hungaroring: [1.25, 0.86, 0.82, 0.72, 0.2], interlagos: [1.3, 0.8, 0.8, 0.78, 0.2],
+          montreal: [1.15, 0.8, 0.83, 0.87, 0.15], magnycours: [1.2, 0.8, 0.82, 0.84, 0.18] }   // île Notre-Dame (fleuve) ; campagne nivernaise
         const hz = !NT && P0.get('haze') !== '0' ? HZ[this.circuit.id] : undefined
         const fogC = this.dome.fogColor(); if (hz) fogC.lerp(new THREE.Color(hz[1], hz[2], hz[3]), hz[4])
         this.scene.fog = new THREE.FogExp2(fogC, n0('fog', (NT?.fog ?? 0.00032) * (hz ? hz[0] : 1)))
@@ -1095,7 +1096,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     // copies CPU des textures déjà sur le GPU : balayage toutes les 8 s (tuiles du départ, voiture, plateau, arbres)
     { const now = performance.now(); if (now - this.freeT > 8000) { this.freeT = now; this.freeUploaded() } }   // horloge réelle (dt = 0 en pause)
     const fw = this.v3.set(0, 0, -1).applyQuaternion(cam.quaternion)
-    const HOT: Record<string, number> = { bahrain: 1, sepang: 0.8, hungaroring: 0.6, barcelona: 0.6, interlagos: 0.5, albertpark: 0.5, monza: 0.5, imola: 0.4, shanghai: 0.4 }
+    const HOT: Record<string, number> = { bahrain: 1, sepang: 0.8, hungaroring: 0.6, barcelona: 0.6, interlagos: 0.5, albertpark: 0.5, monza: 0.5, imola: 0.4, shanghai: 0.4, montreal: 0.4, magnycours: 0.45 }
     // phase 16 : brume de chaleur selon la température de piste et le soleil (nulle sous les nuages / la pluie) ; ombres des nuages selon la
     // couverture (maximales en ciel de traîne 0,4–0,8, faibles en plein soleil, absentes en ciel couvert : plus de soleil direct)
     const E = game.env, sunK = Math.max(0, 1 - E.cloud * 1.15) * (1 - Math.min(1, E.rainRate / 1.5))

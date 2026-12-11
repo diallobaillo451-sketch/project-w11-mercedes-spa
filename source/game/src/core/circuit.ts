@@ -139,14 +139,14 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
   // Magny-Cours et Montréal : import du paquet utilisateur (circuitlib, 10 déc.)
   magnycours: {
     id: 'magnycours', name: 'Circuit de Nevers Magny-Cours', trackDir: './track_magnycours/', sceneDir: './assets/magnycours/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: false }, hasLods: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: true }, hasLods: false,
     pit: { limitFromS: 4232, limitToS: 43 }, gates: [1494, 2987],
     // zones DRS (m, de la piste de 4 480,8 m) : ligne droite des stands (elle franchit la ligne), ligne droite du haut et grande diagonale avant l'épingle du bas
     drs: length => { const k = length / 4480.8; return [[4290 * k, length], [0, 130 * k], [1240 * k, 1590 * k], [3880 * k, 4100 * k]] },
   },
   montreal: {
     id: 'montreal', name: 'Circuit Gilles-Villeneuve', trackDir: './track_montreal/', sceneDir: './assets/montreal/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: false }, hasLods: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: true }, hasLods: false,
     pit: { limitFromS: 3982, limitToS: 127 }, gates: [1454, 2907],
     // zones DRS (m, de la piste de 4 361,1 m) : ligne droite des stands (elle franchit la ligne) et ligne droite arrière (épingle → dernière chicane)
     drs: length => { const k = length / 4361.1; return [[4000 * k, length], [0, 230 * k], [2870 * k, 3880 * k]] },
