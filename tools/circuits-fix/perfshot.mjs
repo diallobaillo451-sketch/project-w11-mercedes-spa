@@ -11,7 +11,7 @@ await p.evaluate(() => { localStorage.removeItem('w11.weekend.v1'); document.get
 await p.evaluate(() => { const w = window.__w11; w.settings.weatherMode = 'fixed'; w.settings.weather = 'dry'; w.settings.profile.laps = 3; w.startQuick() })
 await p.waitForFunction(() => window.__w11.fview?.ready, null, { timeout: 300000 })
 await p.waitForTimeout(8000)
-const cnt = await p.evaluate(() => { const w = window.__w11; let n = 0; w.ren.rig.root.traverse(o => { if (o.isMesh) n++ }); return { car: n, calls: w.ren.r.info.render.calls } })
+const cnt = await p.evaluate(() => { const w = window.__w11, C = w.ren.crowd, cp = w.ren.cams.cam.position; if (!C) return { crowd: 'aucun' }; let vis = 0, near = 0, tot = 0; const m = new w.ren.cams.cam.matrix.constructor(), v = cp.clone(); for (const k of C.chunks) { tot += k.im.count; if (k.im.visible) vis++; if (!k.far) for (let i = 0; i < k.im.count; i++) { k.im.getMatrixAt(i, m); v.setFromMatrixPosition(m); if (v.distanceTo(cp) < 150) near++ } } return { chunks: C.chunks.length, vis, tot, near150: near, grp: C.group.visible, inScene: !!C.group.parent, calls: w.ren.r.info.render.calls } })
 await p.screenshot({ path: `${out}/${circ}_${tag}_grille.png` })
 console.log(tag, circ, JSON.stringify(cnt), JSON.stringify(logs), 'errs', errs.length, JSON.stringify(errs.slice(0, 3)))
 await b.close()
