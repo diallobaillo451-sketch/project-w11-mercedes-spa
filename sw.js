@@ -21,7 +21,8 @@
 // v35 : stands praticables sur les 17 circuits (IA aux stands, départ du garage en essais/qualif), collisions = murs visibles (murs invisibles retirés, Marina Bay solide), pose IA anti-rebonds, public plus léger, vibreurs Barcelone
 // v36 : casques IA (vrai casque W11 + livrée de chaque pilote), bosses de la grille physique aplanies (Shanghai, Interlagos, RBR, Bahreïn, Yas, Albert Park, Marina…), public assis Sepang (ligne droite) et Nürburgring
 // v37 : Red Bull Ring refait, normales des tuiles rétablies (8 circuits), murs invisibles / murs sans collision corrigés (analyseur statique), départ de course iPhone (safety car en arrière-plan, shaders précompilés, LOD par rang, 30 i/s constantes)
-const V = 'w11-v37-depart-20261211'
+// v38 : plantage iPhone au départ (pic mémoire GPU) : pas de modèles HD ni casques réels pour l'IA sur téléphone, livrées IA 256 px, plateau révélé progressivement, perte de contexte traitée une seule fois
+const V = 'w11-v38-memoire-20261211'
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(['./', './index.html', './manifest.webmanifest', './assets/spa/tiles.json']).catch(() => {}))) })
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())) })
 self.addEventListener('fetch', e => {
