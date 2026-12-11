@@ -65,7 +65,7 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
   },
   marina: {
     id: 'marina', name: 'Marina Bay (nuit)', trackDir: './track_marina/', sceneDir: './assets/marina/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: false, pitlane: true, grassmask: true, crowd: true }, hasLods: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: true }, hasLods: false,
     pit: { limitFromS: 4880, limitToS: 180 }, gates: [1600, 3350],
     drs: length => { const k = length / 5022.6; return [[4880 * k, length], [0, 255 * k], [2985 * k, 3400 * k], [945 * k, 1290 * k]] },
     skyDir: './assets/marina/sky/',
@@ -81,13 +81,13 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
   },
   bahrain: {
     id: 'bahrain', name: 'Bahrain International Circuit', trackDir: './track_bahrain/', sceneDir: './assets/bahrain/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: true, pitlane: false, grassmask: true, crowd: true }, hasLods: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: true }, hasLods: false,
     pit: { limitFromS: 0, limitToS: 0 }, gates: [1794, 3588],
     drs: length => { const k = length / 5382.0; return [[5030 * k, length], [0, 690 * k], [1150 * k, 1490 * k], [4440 * k, 4880 * k]] },
   },
   hungaroring: {
     id: 'hungaroring', name: 'Hungaroring', trackDir: './track_hungaroring/', sceneDir: './assets/hungaroring/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: true, pitlane: false, grassmask: true, crowd: true }, hasLods: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: true }, hasLods: false,
     pit: { limitFromS: 0, limitToS: 0 }, gates: [1454, 2909],
     drs: length => { const k = length / 4363.2; return [[4040 * k, length], [0, 380 * k], [1230 * k, 1560 * k]] },
   },
@@ -102,26 +102,26 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
   },
   imola: {
     id: 'imola', name: 'Imola', trackDir: './track_imola_2024/', sceneDir: './assets/imola_2024/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: true, pitlane: false, grassmask: true, crowd: true }, hasLods: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: true }, hasLods: false,
     pit: { limitFromS: 0, limitToS: 0 }, gates: [1628, 3257],
     drs: length => { const k = length / 4885.2; return [[4270 * k, length], [0, 620 * k], [870 * k, 1350 * k]] },
   },
   albertpark: {
     id: 'albertpark', name: 'Albert Park (Melbourne)', trackDir: './track_albert_park_2018/', sceneDir: './assets/albert_park_2018/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: true, pitlane: false, grassmask: true, crowd: true }, hasLods: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: true }, hasLods: false,
     pit: { limitFromS: 0, limitToS: 0 }, gates: [1766, 3531],
     drs: length => { const k = length / 5297.4; return [[5043 * k, length], [0, 430 * k], [820 * k, 1170 * k], [3030 * k, 3470 * k]] },
   },
   nurburgring: {
     id: 'nurburgring', name: 'Nürburgring GP', trackDir: './track_nurburgring/', sceneDir: './assets/nurburgring/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: true, pitlane: false, grassmask: true, crowd: true }, hasLods: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: true }, hasLods: false,
     pit: { limitFromS: 0, limitToS: 0 }, gates: [1716, 3432],
     // zones DRS (m, de la piste de 5 148,6 m) : ligne droite des stands après la dernière chicane, et ligne droite du haut avant le dernier virage
     drs: length => { const k = length / 5148.6; return [[30 * k, 510 * k], [3970 * k, 4690 * k]] },
   },
   shanghai: {
     id: 'shanghai', name: 'Shanghai International Circuit', trackDir: './track_shanghai/', sceneDir: './assets/shanghai/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: true, pitlane: false, grassmask: true, crowd: true }, hasLods: false,   // barriers.bin : murs réels extraits de la scène (tools/extract_barriers.mjs)
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: true }, hasLods: false,   // barriers.bin : murs réels extraits de la scène (tools/extract_barriers.mjs)
     pit: { limitFromS: 0, limitToS: 0 }, gates: [1817, 3635],
     // zones DRS (m, de la piste de 5 452,3 m) : ligne droite des stands (elle franchit la ligne) et ligne droite arrière (virage 13 → épingle)
     drs: length => { const k = length / 5452.3; return [[5050 * k, length], [0, 480 * k], [3400 * k, 4570 * k]] },

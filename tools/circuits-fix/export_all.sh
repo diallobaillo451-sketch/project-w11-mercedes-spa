@@ -1,0 +1,1 @@
+for e in "spa spa" "monza monza" "barcelona barcelona" "sepang sepang" "silverstone silverstone" "marina marina" "interlagos interlagos" "yas yas" "magnycours magnycours" "montreal montreal"; do set -- $e; [ -f $1.bin ] || node export_tiles.mjs /workspace/f1-game/ghp/assets/$2 $1; done; echo FINEXP

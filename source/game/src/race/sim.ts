@@ -252,6 +252,14 @@ export class RaceSim {
       const a = Math.atan2(r.lat, Math.max(3, r.v)), ca = Math.cos(a), sa = Math.sin(a); r.hx = c.tx * ca + rx * sa; r.hz = c.tz * ca + rz * sa
       if (r.mode === 'spun') { const sp = r.spin; r.hx = c.tx * Math.cos(sp) + rx * Math.sin(sp); r.hz = c.tz * Math.cos(sp) + rz * Math.sin(sp) } }
     const g = this.track.sample(r.wx, r.wz, r.idx, smp); r.wy = g.h; r.nx = g.nx; r.ny = g.ny; r.nz = g.nz
+    // anti-rebonds : assiette et hauteur sur le plan des 4 roues (±1,8 m, ±0,8 m), pas sur une seule cellule de 0,25 m de la
+    // grille (micro-reliefs → caisse qui sautille, surtout au ralenti des stands). Point hors sol / mur / marche > 35 cm : centre.
+    { const tr = this.track, g0 = g.h, i0 = g.i, hx = r.hx, hz = r.hz, rx = -hz, rz = hx
+      const q = (px: number, pz: number) => { const w = tr.sample(px, pz, i0, smp4); return (w.type === 0 || w.type === 7 || Math.abs(w.h - g0) > 0.35) ? g0 : w.h }
+      const F = q(r.wx + hx * 1.8, r.wz + hz * 1.8), B = q(r.wx - hx * 1.8, r.wz - hz * 1.8), L = q(r.wx - rx * 0.8, r.wz - rz * 0.8), Rr = q(r.wx + rx * 0.8, r.wz + rz * 0.8)
+      const ay = F - B, by = Rr - L, ax = hx * 3.6, az = hz * 3.6, bx = rx * 1.6, bz = rz * 1.6
+      let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx; if (ny < 0) { nx = -nx; ny = -ny; nz = -nz }
+      const nl = Math.hypot(nx, ny, nz); if (nl > 1e-6) { r.wy = (F + B + L + Rr) / 4; r.nx = nx / nl; r.ny = ny / nl; r.nz = nz / nl } }
     // Yas : voiture des stands dans le tunnel de sortie (sous le virage 1) → hauteur du fond du tunnel, pas celle de la piste au-dessus
     if (r.mode === 'pit' && this.track.tunnel) { const h = this.track.tunnel.project(r.wx, r.wz, tunHit); if (h && h.l > -h.wl - 1 && h.l < h.wr + 1 && Math.abs(r.wy - h.y) > 0.3) { r.wy = h.y; r.nx = 0; r.ny = 1; r.nz = 0 } }
     if (Math.abs(g.d) < 60 && r.mode !== 'pit') r.idx = g.i
@@ -1217,4 +1225,5 @@ export class RaceSim {
   leader() { return this.ordered()[0] }
 }
 const smp = { h: 0, nx: 0, ny: 1, nz: 0, type: 1, s: 0, d: 0, i: -1 }
+const smp4 = { h: 0, nx: 0, ny: 1, nz: 0, type: 1, s: 0, d: 0, i: -1 }
 const tunHit = { k: 0, t: 0, u: 0, l: 0, y: 0, slope: 0, tx: 0, tz: 0, wl: 0, wr: 0 }
