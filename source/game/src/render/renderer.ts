@@ -854,6 +854,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
   /** Lot 8 — voiture d'équipe : GLB public/cars/<id>_hi.glb (tools/team_cars_opt.mjs) + pilote W11 greffé (armature DRV_rig,
    *  volant, clip « steer ») à l'offset du siège mesuré dans Blender (t1_team_car.py → <id>.json). Le pilote n'existe qu'une fois :
    *  il est déplacé d'une voiture à l'autre (textures pilote conservées). La voiture précédente (hors W11) est libérée du GPU. */
+  /** casques des IA (fieldView) : maillages du casque de la W11 (géométrie partagée) */
+  helmetSource(): THREE.Object3D | null { return this.w11G?.scene ?? null }
   carId = 'w11'; private w11G: { scene: THREE.Object3D; animations: THREE.AnimationClip[] } | null = null; private w11Rig: CarRig | null = null
   private carSeq = 0; private inflight: string | null = null
   /** rigs déjà décodés (2 max) : le retour sur une voiture déjà vue est instantané, et un chargement périmé ne s'affiche pas */

@@ -5,7 +5,7 @@ const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args
 const ctx = await b.newContext({ viewport: { width: 844, height: 390 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
   userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.7 Mobile/15E148 Safari/604.1' })
 const p = await ctx.newPage(); const errs = [], logs = []
-p.on('pageerror', e => errs.push(String(e).slice(0, 300))); p.on('console', m => { const t = m.text(); if (m.type() === 'error') errs.push(t.slice(0, 200)); if (/fusion|voiture joueur|public|maillages/.test(t)) logs.push(t.slice(0, 200)) })
+p.on('pageerror', e => errs.push(String(e).slice(0, 300))); p.on('console', m => { const t = m.text(); if (m.type() === 'error') errs.push(t.slice(0, 200)); if (/casque|public/.test(t)) logs.push(t.slice(0, 200)) })
 await p.goto(url + '?circuit=' + circ + (process.env.QS || '')); await p.waitForFunction(() => window.__w11 && !document.getElementById('bootGo')?.hidden, null, { timeout: 400000 })
 await p.evaluate(() => { localStorage.removeItem('w11.weekend.v1'); document.getElementById('bootGo').click() }); await p.waitForTimeout(1500)
 await p.evaluate(() => { const w = window.__w11; w.settings.weatherMode = 'fixed'; w.settings.weather = 'dry'; w.settings.profile.laps = 3; w.startQuick() })

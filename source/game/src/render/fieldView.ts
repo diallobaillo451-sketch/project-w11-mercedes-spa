@@ -295,6 +295,56 @@ export class FieldView {
   }
   private lampState = new Map<number, string>()
   private protoRL: RearLightMats | null = null
+  // circuits-fix : casques des pilotes IA = vrai casque de la W11 (coque + bandeau de visière, 11 k triangles) avec la livrée du pilote
+  // (drivers/<id>/helmet.ktx2 : couleurs, logos d'équipe et sponsors), sur le niveau de détail le plus fin seulement ; au-delà, sphère teintée.
+  private helmetGeo: { shell: THREE.BufferGeometry; visor: THREE.BufferGeometry; visorMat: THREE.Material; ref: THREE.MeshStandardMaterial } | null | undefined
+  private helmetMats = new Map<string, THREE.MeshStandardMaterial>()
+  private helmetGeometry() {
+    if (this.helmetGeo !== undefined) return this.helmetGeo
+    const src = (this.ren as unknown as { helmetSource?: () => THREE.Object3D | null }).helmetSource?.()
+    if (!src) return null
+    src.updateMatrixWorld(true)
+    const inv = src.matrixWorld.clone().invert(), M = new THREE.Matrix4()
+    const flat = (m: THREE.Mesh) => { const g = m.geometry, c = new THREE.BufferGeometry()
+      for (const k of ['position', 'normal', 'uv']) { const a = g.getAttribute(k); if (!a) return null
+        const f = new Float32Array(a.count * a.itemSize); for (let i = 0; i < a.count; i++) for (let j = 0; j < a.itemSize; j++) f[i * a.itemSize + j] = a.getComponent(i, j)
+        c.setAttribute(k, new THREE.BufferAttribute(f, a.itemSize)) }
+      if (g.index) c.setIndex(Array.from(g.index.array as ArrayLike<number>))
+      M.multiplyMatrices(inv, m.matrixWorld); c.applyMatrix4(M); return c }
+    let base: THREE.Mesh | null = null, strip: THREE.Mesh | null = null, vis: THREE.Mesh | null = null
+    src.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || Array.isArray(m.material)) return; const n = (m.material as THREE.Material).name
+      if (n === 'Helmet_Base') base = m; else if (n === 'Helmet_Visor_Strip') strip = m; else if (n === 'Helmet_Visor') vis = m })
+    const B = base as THREE.Mesh | null, S = strip as THREE.Mesh | null, V = vis as THREE.Mesh | null
+    if (!B || !V) { dlog('casques IA : maillages du casque W11 introuvables'); return this.helmetGeo = null }
+    const parts = [flat(B), S ? flat(S) : null].filter((g): g is THREE.BufferGeometry => !!g)
+    const shell = parts.length > 1 ? mergeGeometries(parts, false) ?? parts[0] : parts[0], visor = flat(V)
+    if (!shell || !visor) return this.helmetGeo = null
+    shell.computeBoundingBox(); const c = shell.boundingBox!.getCenter(new THREE.Vector3())
+    shell.translate(-c.x, -c.y, -c.z); visor.translate(-c.x, -c.y, -c.z); shell.computeBoundingSphere(); visor.computeBoundingSphere()
+    const sz = shell.boundingBox!.getSize(new THREE.Vector3())
+    dlog(`casques IA : coque ${shell.getAttribute('position').count} sommets, visière ${visor.getAttribute('position').count}, taille ${sz.x.toFixed(2)}×${sz.y.toFixed(2)}×${sz.z.toFixed(2)} m`)
+    return this.helmetGeo = { shell, visor, visorMat: V.material as THREE.Material, ref: B.material as THREE.MeshStandardMaterial }
+  }
+  private helmetMat(id: string, team: string) {
+    let m = this.helmetMats.get(id); if (m) return m
+    const H = this.helmetGeo!
+    m = new THREE.MeshStandardMaterial({ color: teamAccent(team), roughness: Math.max(0.3, H.ref.roughness ?? 0.35), metalness: Math.min(0.2, H.ref.metalness ?? 0.1) })
+    m.name = 'ai_helmet_' + id; this.helmetMats.set(id, m)
+    const load = (this.ren as unknown as { loadDriverTex?: (u: string) => Promise<THREE.Texture> }).loadDriverTex
+    if (load && id !== 'ham') load(`./drivers/${id}/helmet.ktx2`).then(t => { t.flipY = H.ref.map?.flipY ?? false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; m!.map = t; m!.color.set(0xffffff); m!.needsUpdate = true })
+      .catch(e => dlog(`casque ${id} : ${(e as Error).message}`))
+    return m
+  }
+  /** remplace la sphère « helmet » du niveau le plus fin par le vrai casque, à la même place */
+  private attachHelmet(top: THREE.Object3D, r: Racer) {
+    if (urlQ().get('aihelmet') === '0' || r.id === 'ham') return
+    const H = this.helmetGeometry(); if (!H) return
+    const sp = top.getObjectByName('helmet') as THREE.Mesh | undefined; if (!sp) return
+    const g = new THREE.Group(); g.name = 'helmet_hd'; g.position.copy(sp.position)
+    const a = new THREE.Mesh(H.shell, this.helmetMat(r.id, r.team)), b = new THREE.Mesh(H.visor, H.visorMat)
+    for (const m of [a, b]) { m.castShadow = false; m.receiveShadow = false; m.frustumCulled = true; g.add(m) }
+    sp.visible = false; sp.parent!.add(g)
+  }
   private protos = new Map<string, { l0: THREE.Object3D | null; l1: THREE.Object3D; l2: THREE.Object3D }>()
   private camPos = new THREE.Vector3()
   private rank: { v: CarView; d: number }[] = []
@@ -440,6 +490,7 @@ export class FieldView {
         top.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && !Array.isArray(m.material) && tyreMaterials.includes(m.material as THREE.MeshStandardMaterial)) { hm.add(m.material as THREE.MeshStandardMaterial); ref ??= m } })
         if (ref) { tw = newWearUniforms(1, 1); const d = tyreDims(ref); tw.uRad.value = d.rad; tw.uHalfW.value = d.halfW; tw.uPaintC.value.set(tyreCompoundColor(r.tyre.c)); for (const m of hm) installTyreWear(m, tw) } }
       const blob = new THREE.Mesh(bg, bm); blob.matrixAutoUpdate = false; blob.renderOrder = 1
+      this.attachHelmet(top, r)
       this.root.add(lod, blob); this.views.push({ tw, brk: false, r, obj: lod, wheels, tyreMaterials, tyreCompound: r.tyre.c, blob, pitch: 0, roll: 0, spin: 0, steerVis: 0, hasHi: !!h, drsPivots, drsPos: 0, fw, rw, dmgK: -1, rl, harv: 0 })
     }
   }
