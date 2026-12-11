@@ -227,6 +227,7 @@ export class Game {
     this.events = {}; this.shifts = 0; this.maxScrape = 0; this.maxImpact = 0
     if (this.paused) { this.alpha = 1; return }
     this.acc += Math.min(realDt, 0.1)
+    this.car.wearMul = this.field && this.field.kind === 'race' ? this.field.wearScale : 1
     let n = 0
     while (this.acc >= DT && n < MAX_STEPS) {
       this.snapshot()

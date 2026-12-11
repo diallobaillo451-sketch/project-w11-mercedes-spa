@@ -214,6 +214,34 @@ export class AudioEngine {
     const t = this.ctx.currentTime, dt = this.aiT < 0 ? 1 / 60 : Math.max(1 / 240, Math.min(0.1, t - this.aiT)); this.aiT = t
     this.aiEng.update(this.wantSim ? [] : cars, cam, dt)
   }
+  /** clameur de la foule (départ, dépassement, safety car, arrivée) : bruit filtré « voix » avec montée/descente lentes */
+  cheer(k: number, dur = 2.6) {
+    if (!this.ready || !this.ctx) return
+    const ctx = this.ctx, t = ctx.currentTime, s = ctx.createBufferSource(); s.buffer = this.noise; s.loop = true
+    const b1 = ctx.createBiquadFilter(); b1.type = 'bandpass'; b1.frequency.value = 900; b1.Q.value = 0.6
+    const b2 = ctx.createBiquadFilter(); b2.type = 'peaking'; b2.frequency.value = 2400; b2.gain.value = 5
+    const g = ctx.createGain(); g.gain.setValueAtTime(1e-4, t); g.gain.exponentialRampToValueAtTime(Math.max(2e-4, 0.11 * k), t + 0.45); g.gain.exponentialRampToValueAtTime(1e-4, t + dur)
+    // trémolo léger : une foule n'est pas un bruit stationnaire
+    const lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.frequency.value = 3.3; lg.gain.value = 0.25 * k * 0.11; lfo.connect(lg); lg.connect(g.gain)
+    s.connect(b1); b1.connect(b2); b2.connect(g); g.connect(this.master); g.connect(this.wet)
+    s.start(t, Math.random()); s.stop(t + dur + 0.05); lfo.start(t); lfo.stop(t + dur + 0.05)
+  }
+  private heliG: GainNode | null = null
+  /** hélicoptère de la réalisation TV : battement de rotor sourd (≈ 5,5 Hz) quand la caméra TV est active */
+  heli(on: boolean) {
+    if (!this.ready || !this.ctx) return
+    const ctx = this.ctx
+    if (!this.heliG) {
+      const s = ctx.createBufferSource(); s.buffer = this.noise; s.loop = true
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 160
+      const am = ctx.createGain(); am.gain.value = 0.5
+      const lfo = ctx.createOscillator(); lfo.type = 'sawtooth'; lfo.frequency.value = 5.6; const lg = ctx.createGain(); lg.gain.value = 0.5
+      lfo.connect(lg); lg.connect(am.gain)
+      this.heliG = ctx.createGain(); this.heliG.gain.value = 0
+      s.connect(lp); lp.connect(am); am.connect(this.heliG); this.heliG.connect(this.master); s.start(); lfo.start()
+    }
+    this.heliG.gain.setTargetAtTime(on ? 0.07 : 0, ctx.currentTime, 0.6)
+  }
   setVolume(v: number) { this.volume = v; if (this.master && this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : v, this.ctx.currentTime, 0.05) }
   setMuted(m: boolean) { this.muted = m; this.setVolume(this.volume) }
   suspend() { if (this.ctx && live(this.ctx)) void this.ctx.suspend() } resume() { if (this.ctx && live(this.ctx)) void this.ctx.resume() }

@@ -2,12 +2,14 @@
  *  bras du pilote (clip « steer » échantillonné), tête (forces G, regard vers la corde), DAS (volant tiré), volet DRS,
  *  disques incandescents (température de frein), matériaux (vernis carrosserie, carbone anisotrope). */
 import * as THREE from 'three'
+import { RearLights, rearLightOn, W11_REAR, type RearLightPos } from './aiFx.ts'
+const IDENT = new THREE.Matrix4()
 import type { Vehicle } from '../physics/vehicle.ts'
 import { W11, type Compound } from '../physics/params.ts'
 import { glossPaint } from './livery.ts'
 import { cloneTyreMaterials, setTyreCompoundColor } from './tyreColor.ts'
-import { applyTyreWear, updateTyreWear } from './tyreWear.ts'
 import { applyCarDirt, updateCarDirt } from './carDirt.ts'
+import { installTyreWear, newWearUniforms, applyWearState, tyreDims, type TyreWearUniforms } from './tyreWearAi.ts'
 
 const WN = ['FL', 'FR', 'RL', 'RR'] as const
 export class CarRig {
@@ -16,6 +18,8 @@ export class CarRig {
   private tyreCompound: Compound | null = null
   /** feu arrière FIA (LED rouge) : allumé sous la pluie, clignote en récupération d'énergie */
   rainLight: THREE.MeshStandardMaterial[] = []; private rlInit = false
+  /** halos des 3 feux arrière (centrale + dérives), enfants de la voiture : suivent exactement sa pose */
+  private rl = new RearLights(1); private rlPos: RearLightPos = { ...W11_REAR }
   hubs: THREE.Object3D[] = []; spins: THREE.Object3D[] = []; base: THREE.Vector3[] = []
   sw: THREE.Object3D | null = null; swQ0 = new THREE.Quaternion(); swP0 = new THREE.Vector3()
   head: THREE.Object3D | null = null; noDriver = false
@@ -58,11 +62,44 @@ export class CarRig {
       a.setFromUnitVectors(v1, v2); b.premultiply(a); f.parent!.getWorldQuaternion(c).invert(); f.quaternion.copy(c.multiply(b)); f.updateMatrixWorld(true)
     }
   }
+  /** usure visible : un matériau « Tyre » par roue (même programme, uniformes propres), maillage de référence pour l'espace objet */
+  wearU: TyreWearUniforms[] = []; private tyreMesh: (THREE.Mesh | null)[] = []; private flatSeen = [0, 0, 0, 0]
+  private wv = new THREE.Vector3(); private wm = new THREE.Matrix4()
+  private splitTyresPerWheel() {
+    const shared = new Set(this.tyreMaterials), mine: THREE.MeshStandardMaterial[] = []
+    for (let i = 0; i < 4; i++) {
+      const per = new Map<THREE.Material, THREE.MeshStandardMaterial>(); let ref: THREE.Mesh | null = null
+      const side = Math.sign(this.hubs[i].position.x) || (i % 2 ? 1 : -1)
+      const U = newWearUniforms(1, 1); U.uSide.value = side
+      this.spins[i].traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || Array.isArray(m.material) || !shared.has(m.material as THREE.MeshStandardMaterial)) return
+        let c = per.get(m.material); if (!c) { c = (m.material as THREE.MeshStandardMaterial).clone(); installTyreWear(c, U); per.set(m.material, c); mine.push(c) }
+        m.material = c
+        if (!ref) { ref = m; const d = tyreDims(m); U.uRad.value = d.rad; U.uHalfW.value = d.halfW } })
+      this.wearU.push(U); this.tyreMesh.push(ref)
+    }
+    // pneus hors roues (rechanges éventuels) : gardent le matériau partagé
+    for (const m of this.tyreMaterials) if (!mine.includes(m)) mine.push(m)
+    this.tyreMaterials = mine
+  }
+  /** usure, écrasement sous la charge et plat à l'angle du blocage → uniformes (4 inversions de matrice par image) */
+  private updateWear(car: Vehicle, dt: number) {
+    for (let i = 0; i < 4; i++) {
+      const U = this.wearU[i], m = this.tyreMesh[i], w = car.wheels[i]; if (!U || !m || !w) continue
+      applyWearState(U, w.tyre, dt)
+      // direction « vers le sol » dans l'espace objet du pneu (la roue tourne : l'empreinte reste en bas)
+      this.wm.copy(m.matrixWorld).invert(); this.wv.set(0, -1, 0).transformDirection(this.wm); U.uDown.value.copy(this.wv)
+      if (w.tyre.flatSpot > this.flatSeen[i] + 0.002) { this.flatSeen[i] = w.tyre.flatSpot; U.uFlatDir.value.set(this.wv.y, this.wv.z).normalize() }
+      if (w.tyre.flatSpot < this.flatSeen[i] - 0.5) this.flatSeen[i] = w.tyre.flatSpot // train neuf
+      // écrasement : ≈ fz / raideur verticale (≈ 260 kN/m) rapporté au rayon ; amorti pour suivre les bosses sans scintiller
+      const sq = w.contact ? Math.min(0.085, Math.max(0, w.fz) / 260_000 / 0.33) : 0
+      U.uSquash.value += (sq - U.uSquash.value) * Math.min(1, dt * 30)
+    }
+  }
   headMeshes: THREE.Object3D[] = []
   setCockpit(on: boolean) { for (const o of this.headMeshes) o.visible = !on }
   constructor(gltf: { scene: THREE.Object3D; animations: THREE.AnimationClip[] }, anisotropy: number, opt: { tcam?: number[]; eye?: number[]; noDriver?: boolean } = {}) {
     this.root = gltf.scene
-    this.tyreMaterials = cloneTyreMaterials([this.root]); applyTyreWear(this.tyreMaterials); if (!opt.noDriver) applyCarDirt(this.root) // usure visible : grain, cloques, gravillons (état de la physique)
+    this.tyreMaterials = cloneTyreMaterials([this.root]); if (!opt.noDriver) applyCarDirt(this.root) // usure visible : grain, cloques, gravillons (état de la physique)
     const byName = (n: string) => this.root.getObjectByName(n) ?? null
     WN.forEach((n, i) => {
       const hub = byName('W_' + n)!, spin = byName('W_' + n + '_spin')!
@@ -76,6 +113,7 @@ export class CarRig {
         else if (/wheel_hub|RIM/i.test(m.name)) this.sharp[i].push(m)
       })
     })
+    this.splitTyresPerWheel()
     this.sw = byName('STEERING_WHEEL'); if (this.sw) { this.swQ0.copy(this.sw.quaternion); this.swP0.copy(this.sw.position) }
     this.head = byName('head')
     this.drs = byName('DRS_pivot')
@@ -223,9 +261,10 @@ export class CarRig {
   }
   /** wheels : états interpolés (compression, angle, braquage). */
   update(car: Vehicle, wheels: { c: number; angle: number; steer: number }[], dt: number) {
-    updateTyreWear(car); this.root.updateWorldMatrix(true, false); updateCarDirt(car, dt, this.root.matrixWorld.elements[13])
+    this.root.updateWorldMatrix(true, false); updateCarDirt(car, dt, this.root.matrixWorld.elements[13])
     if (this.tyreCompound !== car.setup.compound) { this.tyreCompound = car.setup.compound; setTyreCompoundColor(this.tyreMaterials, this.tyreCompound) }
     const fw = car.wheels
+    this.updateWear(car, dt)
     for (let i = 0; i < 4; i++) {
       const w = wheels[i], hub = this.hubs[i], b = this.base[i]
       hub.position.set(b.x, b.y + w.c, b.z)
@@ -265,11 +304,23 @@ export class CarRig {
       hp.getWorldQuaternion(this.hq3).invert(); this.head.quaternion.copy(this.hq3.multiply(this.hq2))
     }
     this.applyDamage(car.damage)
-    if (!this.rlInit) { this.rlInit = true; this.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; const mat = m.material as THREE.MeshStandardMaterial
-      if (mat?.name === '2020_light') { const c = mat.clone(); c.emissive = new THREE.Color(1, 0.04, 0.02); c.emissiveIntensity = 0; m.material = c; this.rainLight.push(c) } }) }
-    { const wet = (car.env?.cloud ?? 0) > 0.75 && ((car.env?.rainRate ?? 0) > 0 || (car.env?.wetness ?? 0) > 0.15)
-      const harvest = car.speed > 15 && (car.brakeApplied > 0.02 || car.throttleApplied < 0.02), blink = performance.now() % 250 < 125
-      const on = harvest ? (blink ? 1 : 0) : wet ? 1 : 0
-      for (const mt of this.rainLight) mt.emissiveIntensity = on * 14 }
+    if (!this.rlInit) { this.rlInit = true
+      // positions relevées sur les sommets réellement indexés (pas sur la boîte englobante des attributs, que le découpage
+      // des pièces endommageables partage et que la quantification int16 fausse) → repère de la racine du modèle
+      const P = { ...W11_REAR }; this.root.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(this.root.matrixWorld).invert(), v = new THREE.Vector3()
+      const mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9]; let hit = 0
+      this.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; const mat = m.material as THREE.MeshStandardMaterial
+        if (mat?.name !== '2020_light') return
+        if (!this.rainLight.length) { const c = mat.clone(); c.emissive = new THREE.Color(1, 0.04, 0.02); c.emissiveIntensity = 0; this.rainLight.push(c) }
+        m.material = this.rainLight[0]
+        const pos = m.geometry.getAttribute('position'), ix = m.geometry.index, n = ix ? ix.count : pos.count
+        for (let k = 0; k < n; k++) { v.fromBufferAttribute(pos, ix ? ix.getX(k) : k).applyMatrix4(m.matrixWorld).applyMatrix4(inv); const a = [v.x, v.y, v.z]; for (let j = 0; j < 3; j++) { mn[j] = Math.min(mn[j], a[j]); mx[j] = Math.max(mx[j], a[j]) } hit++ } })
+      if (hit && mx[0] - mn[0] > 0.3) { P.ex = (mx[0] - mn[0]) / 2 - 0.02; P.ey = (mn[1] + mx[1]) / 2; P.ez = mx[2] - 0.015; P.cz = P.ez - 0.03 }
+      this.rlPos = P; this.root.add(this.rl.mesh) }
+    { const wet = (car.env?.rainRate ?? 0) > 0.4 || (car.env?.wetness ?? 0) > 0.15
+      const harvest = car.speed > 15 && (car.brakeApplied > 0.02 || car.throttleApplied < 0.02)
+      const on = rearLightOn(wet ? 1 : 0, harvest, !!(car as unknown as { pitLimiter?: boolean }).pitLimiter, performance.now() / 1000)
+      for (const mt of this.rainLight) mt.emissiveIntensity = on * 40
+      this.rl.set(0, IDENT, this.rlPos, on); this.rl.commit() }
   }
 }

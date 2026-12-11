@@ -84,6 +84,8 @@ export class HybridBank {
     const comp = COMP[r.tyre.c] ?? 'C3'
     const t = W11.tyre.window[comp][0] + (Math.max(0.3, Math.min(1.05, r.tyre.temp)) - 1) * 40 // 1 = bas de la fenêtre de température
     v.fitTyres(comp, t, t)
+    v.wearMul = 0 // l'usure reste celle du modèle 1D (au style de pilotage), recopiée à chaque pas : pas de double comptage
+    this.syncWear(sim, v, r)
     v.repair()
     v.damage.frontWing = r.dmg.fw; v.damage.rearWing = r.dmg.rw; v.damage.floor = r.dmg.floor
     // cap : direction de la ligne de course (pas de coup de volant à l'apparition)
@@ -113,6 +115,7 @@ export class HybridBank {
       v.damage.rearWing = Math.max(v.damage.rearWing, r.dmg.rw)
       v.damage.floor = Math.max(v.damage.floor, r.dmg.floor)
       v.drsAvailable = !!(r.drs && sim.inZone(r.s))
+      this.syncWear(sim, v, r)
       // aspiration : voiture devant la plus proche (même logique que pour le joueur)
       let lead: { gap: number; lat: number } | null = null
       for (const o of sim.cars) {
@@ -149,6 +152,11 @@ export class HybridBank {
     }
     W11.tyre.mu0 = mu0
     applyCarPhysics(prev)
+  }
+  /** usure 1D → les 4 pneus du modèle physique (avant un peu plus usé à Spa), plat de blocage compris : l'adhérence suit la gomme */
+  private syncWear(sim: RaceSim, v: Vehicle, r: Racer) {
+    const w0 = sim.wearOf(r)
+    for (const w of v.wheels) { w.tyre.wear = w0 * (w.front ? 1.04 : 0.96); w.tyre.flatSpot = Math.max(w.tyre.flatSpot, r.tyre.flat * 0.8) }
   }
   /** la séparation 1D a poussé la voiture : on décale le corps rigide pour que ça tienne */
   nudge(sim: RaceSim) {

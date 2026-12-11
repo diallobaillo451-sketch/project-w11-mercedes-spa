@@ -1,7 +1,7 @@
 /** Journal de démarrage, écran d'erreur lisible, mode sans échec automatique (plantage / démarrage trop long). */
 const T0 = performance.now()
 export const diag = {
-  log: [] as string[], lastError: '', safe: false, safeReason: '', preset: '', fps: 0, bootMs: 0,
+  log: [] as string[], lastError: '', safe: false, pace: 60, hz: 60, safeReason: '', preset: '', fps: 0, bootMs: 0,
   drop: 0, ktx: false, texBytes: 0, mobile: false, lastProgress: T0, ready: false,
   gpu: null as null | { tex: number; geo: number; rt: number; sh: number; total: number },
 }

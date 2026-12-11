@@ -5,6 +5,7 @@
  *  feu de sortie des stands, commissaires (incident noté → sous enquête → décision) et pénalités (5 s, 10 s,
  *  drive-through, stop-and-go 10 s, places de grille, avertissements). Références : règlement sportif F1 2020
  *  (FIA, éd. 13) — voir docs/RESEARCH_RACE_2020.md. */
+import { SafetyCarPhys } from './safetyCarPhys.ts'
 import type { RaceSim, Racer, Msg } from './sim.ts'
 import { speedProfile, profileLapTime } from '../track/racingLine.ts'
 import { TYRE } from './data.ts'
@@ -21,7 +22,7 @@ export class RaceControl {
   posts: Post[] = []
   incidents: Incident[] = []
   cases: Case[] = []; private caseN = 0
-  sc = { active: false, mode: 'park' as 'park' | 'out' | 'lead' | 'in', s: 0, d: 0, v: 0, lights: false, lapsLed: 0, caught: false, inThisLap: false, tEnd: 0, prof: null as Float64Array | null, T: 0, dist: 0, wx: 0, wy: 0, wz: 0, hx: 0, hz: -1, pitP: 0 }
+  sc = { active: false, mode: 'park' as 'park' | 'out' | 'lead' | 'in', s: 0, d: 0, v: 0, lights: false, lapsLed: 0, caught: false, inThisLap: false, tEnd: 0, prof: null as Float64Array | null, T: 0, dist: 0, wx: 0, wy: 0, wz: 0, hx: 0, hz: -1, pitP: 0, q: null as number[] | null, steer: 0, spin: 0, susp: [0, 0, 0, 0], ny: 1 }
   vsc = false; vscEnding = 0; vscEnd = 0
   red = false; redT = 0; resumeAt = 0; private redOrder: Racer[] = []
   frozenOrder: Racer[] | null = null
@@ -279,10 +280,27 @@ export class RaceControl {
     if (C.mode === 'lead' && S.t > C.tEnd && !pending && !C.inThisLap && this.incidents.every(x => x.kind !== 'crash' || S.t > x.until)) {
       if (S.road(C.s, 0) > 0 && S.road(C.s, 0) < 200) { C.inThisLap = true; this.msg('SAFETY CAR RENTRE À LA FIN DE CE TOUR', 'rc') }
     }
-    if (C.inThisLap && C.mode !== 'in') { C.lights = false; const toPit = S.road(C.s, S.pitEntryS); if (toPit > 0 && toPit < C.v * dt + 1) { C.mode = 'in'; C.pitP = 0 } }   // (sans « mode !== 'in' » la SC restait coincée à l'entrée des stands : pitP remis à 0 à chaque pas, la course ne reprenait jamais)
-    if (C.mode === 'in') { C.pitP += 22 * dt; C.v = 22; if (!S.pitLen || C.pitP > S.pitLen * 0.4) { C.active = false; C.mode = 'park'; this.restartHold = true; this.drsResumeT = S.t + 2 * S.leader().prof.T; this.msg('Reprise : dépassements autorisés après la ligne de contrôle', 'rc') }
+    if (C.inThisLap && C.mode !== 'in') { C.lights = false; const toPit = S.road(C.s, S.pitEntryS); if (toPit > 0 && toPit < C.v * dt + 1) { C.mode = 'in'; C.pitP = 0 } }
+    if (C.mode === 'in') { C.q = null; if (S.scPhys) S.scPhys.live = false; C.pitP += 22 * dt; C.v = 22; if (!S.pitLen || C.pitP > S.pitLen * 0.4) { C.active = false; C.mode = 'park'; this.restartHold = true; this.drsResumeT = S.t + 2 * S.leader().prof.T; this.msg('Reprise : dépassements autorisés après la ligne de contrôle', 'rc') }
       this.scPose(); return }
     C.v = Math.max(0, C.v + Math.max(-12 * dt, Math.min(5.5 * dt, vt - C.v)))
+    // vraie physique (corps rigide, 4 roues sur la surface réelle) : la consigne de vitesse lissée ci-dessus devient la
+    // commande du pilote ; la position, le cap, l'assiette et les roues viennent de la physique
+    const ph = S.scPhys ??= (S.vehicle ? new SafetyCarPhys(S) : null)
+    if (ph) {
+      if (!ph.live) ph.place(S, C.s, C.d, C.v)
+      // consigne = profil de vitesse SC (déjà freinages inclus) ; anticipation ≈ 0,7 s plus loin pour freiner à temps
+      const ia = S.idxOf(S.wrapS(C.s + Math.max(20, C.v * 0.7)))
+      const vf = (ld && C.mode === 'out' && !C.caught) ? 0.75 : 1
+      if (ph.step(S, vt, S.line.e[i], dt, Math.min(vt, pr[ia] * 0.9 * vf))) {
+        const V = ph.v; C.s = S.wrapS(V.s); C.d = V.d; C.v = Math.max(0, V.forwardSpeed())
+        C.wx = V.pos[0]; C.wy = V.pos[1]; C.wz = V.pos[2]; C.hx = -V.R[6]; C.hz = -V.R[8]
+        C.q = [V.q[0], V.q[1], V.q[2], V.q[3]]; C.steer = ph.steer; C.spin = ph.spin
+        for (let w = 0; w < 4; w++) C.susp[w] = Math.max(-0.06, Math.min(0.06, V.wheels[w]?.c ?? 0))
+        return
+      }
+    }
+    C.q = null
     C.s = S.wrapS(C.s + C.v * dt); C.d += (S.line.e[i] - C.d) * Math.min(1, dt)
     this.scPose()
   }
