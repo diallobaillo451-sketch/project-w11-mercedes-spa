@@ -114,6 +114,28 @@ export class TrackSurface implements Surface {
     px = cx[im] + ex * tB - x; pz = cz[im] + ez * tB - z; const dB = px * px + pz * pz
     const o = this.pj // objet réutilisé : à lire tout de suite (ne pas le conserver d'un appel à l'autre)
     if (dA <= dB) { o.i = i0; o.f = tA } else { o.i = im; o.f = tB }
+    // projection continue : la grille est cuite le long des normales de chaque station, interpolées entre stations →
+    // on cherche f tel que (P − C(f))·T(f) = 0 (T interpolé). La projection sur la polyligne seule est discontinue loin de
+    // la ligne centrale (coins de la polyligne : f bloqué à 0/1 côté extérieur, deux segments côté intérieur) → dents de scie
+    // de plusieurs cm sur les voies des stands et les bords des virages serrés (bosses fantômes, « murs » de quelques cm).
+    for (let pass = 0; pass < 3; pass++) {
+      const a = o.i, b = (a + 1) % N
+      const Ax = x - cx[a], Az = z - cz[a], Ex = cx[b] - cx[a], Ez = cz[b] - cz[a]
+      const T0x = this.tx[a], T0z = this.tz[a], dTx = this.tx[b] - T0x, dTz = this.tz[b] - T0z
+      const c0 = Ax * T0x + Az * T0z, c1 = Ax * dTx + Az * dTz - (Ex * T0x + Ez * T0z), c2 = -(Ex * dTx + Ez * dTz)
+      let f: number
+      if (Math.abs(c2) < 1e-9) f = Math.abs(c1) > 1e-12 ? -c0 / c1 : o.f
+      else {
+        const disc = c1 * c1 - 4 * c2 * c0
+        if (disc < 0) break
+        const sq = Math.sqrt(disc), r1 = (-c1 + sq) / (2 * c2), r2 = (-c1 - sq) / (2 * c2)
+        f = Math.abs(r1 - o.f) < Math.abs(r2 - o.f) ? r1 : r2
+      }
+      if (!(f === f)) break
+      if (f < 0) { if (f < -0.02 && pass < 2) { o.i = (a - 1 + N) % N; o.f = 1; continue } f = 0 }
+      else if (f > 1) { if (f > 1.02 && pass < 2) { o.i = b; o.f = 0; continue } f = 1 }
+      o.f = f; break
+    }
     return o
   }
   private pj = { i: 0, f: 0 }

@@ -75,7 +75,8 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
   },
   redbull: {
     id: 'redbull', name: 'Red Bull Ring', trackDir: './track_redbull/', sceneDir: './assets/redbull/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: true }, hasLods: false,
+    // scène refaite (tools/rbr-rebuild/assemble.sh) : 13 tuiles groupées par matériau + LOD lointains
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: true }, hasLods: true,
     pit: { limitFromS: 0, limitToS: 0 }, gates: [1352, 2705],
     drs: length => { const k = length / 4057.8; return [[3600 * k, length], [0, 230 * k], [500 * k, 1060 * k], [1420 * k, 1830 * k]] },
   },
