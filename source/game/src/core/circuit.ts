@@ -2,7 +2,7 @@
  *  Hors navigateur (tests Node) : Spa. Configurations reprises du bundle live gh-pages, sans réestimation des valeurs. */
 import type { NightLook } from '../render/night.ts'
 
-export type CircuitId = 'spa' | 'monza' | 'barcelona' | 'sepang' | 'silverstone' | 'marina' | 'redbull' | 'bahrain' | 'hungaroring' | 'interlagos' | 'imola' | 'albertpark' | 'nurburgring' | 'shanghai' | 'yas'
+export type CircuitId = 'spa' | 'monza' | 'barcelona' | 'sepang' | 'silverstone' | 'marina' | 'redbull' | 'bahrain' | 'hungaroring' | 'interlagos' | 'imola' | 'albertpark' | 'nurburgring' | 'shanghai' | 'yas' | 'magnycours' | 'montreal'
 
 export interface Circuit {
   id: CircuitId
@@ -136,12 +136,27 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
     skyDir: './assets/yas/sky/',
     night: { moon: 1.0, moonColor: 0xb8c8ff, exp: 1.0, env: 0.9, hemi: 0.35, skyI: 0.05, fog: 0.0003, moonDisk: 0, glow: 1.3, glowSize: 2.4, lampI: 2800, lampRange: 90, lampColor: 0xe8f0ff, floodColor: 0xe4edff, floodI: 2.2, floodGlow: 1.4, sat: 1.12, con: 1.08 },
   },
+  // Magny-Cours et Montréal : import du paquet utilisateur (circuitlib, 10 déc.)
+  magnycours: {
+    id: 'magnycours', name: 'Circuit de Nevers Magny-Cours', trackDir: './track_magnycours/', sceneDir: './assets/magnycours/', marshals: null, spaPits: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: false }, hasLods: false,
+    pit: { limitFromS: 4232, limitToS: 43 }, gates: [1494, 2987],
+    // zones DRS (m, de la piste de 4 480,8 m) : ligne droite des stands (elle franchit la ligne), ligne droite du haut et grande diagonale avant l'épingle du bas
+    drs: length => { const k = length / 4480.8; return [[4290 * k, length], [0, 130 * k], [1240 * k, 1590 * k], [3880 * k, 4100 * k]] },
+  },
+  montreal: {
+    id: 'montreal', name: 'Circuit Gilles-Villeneuve', trackDir: './track_montreal/', sceneDir: './assets/montreal/', marshals: null, spaPits: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: false }, hasLods: false,
+    pit: { limitFromS: 3982, limitToS: 127 }, gates: [1454, 2907],
+    // zones DRS (m, de la piste de 4 361,1 m) : ligne droite des stands (elle franchit la ligne) et ligne droite arrière (épingle → dernière chicane)
+    drs: length => { const k = length / 4361.1; return [[4000 * k, length], [0, 230 * k], [2870 * k, 3880 * k]] },
+  },
 }
 
 /** code GP 2020 utilisé par la simulation IA ; valeurs inconnues conservées avec le fallback existant de Spa. */
 export const CIRCUIT_GP_CODE: Record<CircuitId, string> = {
   spa: 'bel', monza: 'ita', barcelona: 'esp', sepang: 'mys', silverstone: 'gbr', marina: 'sgp',
-  redbull: 'aut', bahrain: 'bhr', hungaroring: 'hun', interlagos: 'bra', imola: 'emi', albertpark: 'mel', nurburgring: 'eif', shanghai: 'chn', yas: 'abu',
+  redbull: 'aut', bahrain: 'bhr', hungaroring: 'hun', interlagos: 'bra', imola: 'emi', albertpark: 'mel', nurburgring: 'eif', shanghai: 'chn', yas: 'abu', magnycours: 'mgc', montreal: 'can',
 }
 
 const GP_TO_CIRCUIT: Partial<Record<string, CircuitId>> = Object.fromEntries(
@@ -159,7 +174,7 @@ const ENABLED: Record<CircuitId, boolean> = {
   sepang: ENV.VITE_SEPANG === '1', silverstone: ENV.VITE_SILVERSTONE === '1', marina: ENV.VITE_MARINA === '1',
   redbull: ENV.VITE_REDBULL === '1', bahrain: ENV.VITE_BAHRAIN === '1', hungaroring: ENV.VITE_HUNGARORING === '1',
   interlagos: ENV.VITE_INTERLAGOS === '1', imola: ENV.VITE_IMOLA === '1', albertpark: ENV.VITE_ALBERT_PARK === '1',
-  nurburgring: ENV.VITE_NURBURGRING === '1', shanghai: ENV.VITE_SHANGHAI === '1', yas: ENV.VITE_YAS === '1',
+  nurburgring: ENV.VITE_NURBURGRING === '1', shanghai: ENV.VITE_SHANGHAI === '1', yas: ENV.VITE_YAS === '1', magnycours: ENV.VITE_MAGNYCOURS === '1', montreal: ENV.VITE_MONTREAL === '1',
 }
 /** Piste physique correspondant au code d’une manche du calendrier 2020. */
 export function trackForGrandPrix(gp: string): CircuitId | null { return GP_TO_CIRCUIT[gp] ?? null }
