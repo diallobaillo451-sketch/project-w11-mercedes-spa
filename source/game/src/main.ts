@@ -335,7 +335,8 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   setScreen('drive')
   setCam(k === 'demo' ? 'tv' : settings.camera)
   // essais et qualifs : la voiture sort de son garage (caméra à l'intérieur), puis le joueur reprend la main dans la voie des stands
-  if ((k === 'practice' || k === 'qualifying') && game.beginGarageExit()) setCam('garage')
+  // essais et qualifs : la voiture attend à sa case dans la voie des stands, le joueur sort en accélérant (pas d'animation de sortie)
+  if ((k === 'practice' || k === 'qualifying') && game.field) { game.placeAtBox(game.field.player.team) }
   $('hSess').hidden = !run
   if (run) { game.car.fuel = run.fuel; run.started = true; run.goT = game.time; run.pen0 = game.penalties; run.tel = newTelemetry() }
   radio.clearPrompt(); radioRedFlagActive = false; radioSectorBest = [...game.session.timing.bestSectors]
@@ -941,7 +942,7 @@ function makeGarage() {
     remaining: () => run!.remaining, spend: sec => { run!.remaining = Math.max(0, run!.remaining - sec); if (run!.started) ffPending += sec }, started: () => run!.started,
     goOut: () => {
       if (run!.id !== 'RACE' && run!.remaining <= 0) { endSession(); return }
-      if (!run!.started) { startSession(sessionKind(run!.id!), true) } else { applySettings(); game.car.fitTyres(settings.setup.compound, settings.blanketF, settings.blanketR); setScreen('drive'); if (game.beginGarageExit()) setCam('garage') }
+      if (!run!.started) { startSession(sessionKind(run!.id!), true) } else { applySettings(); game.car.fitTyres(settings.setup.compound, settings.blanketF, settings.blanketR); setScreen('drive'); if (game.field) game.placeAtBox(game.field.player.team); setCam(settings.camera) }
       run!.tel = newTelemetry(); saveRun()
     },
     endSession: () => endSession(), menu: () => menuFromSession(), save: () => { applySettings(); saveRun() },

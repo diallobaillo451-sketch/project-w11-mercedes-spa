@@ -241,7 +241,13 @@ export class RaceSim {
   pose(r: Racer) {
     if (r.mode === 'pit' && this.pit && this.pitCum) { const P = this.pit, k = this.pitIdx(r.pitP), k1 = Math.min(P.n - 1, k + 1), f = Math.max(0, Math.min(1, (r.pitP - this.pitCum[k]) / Math.max(0.01, this.pitCum[k1] - this.pitCum[k])))
       r.wx = P.x[k] + (P.x[k1] - P.x[k]) * f; r.wz = P.z[k] + (P.z[k1] - P.z[k]) * f; const hx = P.x[k1] - P.x[k], hz = P.z[k1] - P.z[k], n = Math.hypot(hx, hz) || 1; r.hx = hx / n; r.hz = hz / n
-      if (r.pitLat) { const c0 = this.track.centre(P.s[k]); const gx = r.wx - c0.x, gz = r.wz - c0.z, gl = Math.hypot(gx, gz) || 1; r.wx += gx / gl * r.pitLat; r.wz += gz / gl * r.pitLat } }
+      if (r.pitLat) { const c0 = this.track.centre(P.s[k]); const gx = r.wx - c0.x, gz = r.wz - c0.z, gl = Math.hypot(gx, gz) || 1, ux = gx / gl, uz = gz / gl
+        r.wx += ux * r.pitLat; r.wz += uz * r.pitLat
+        // virage d'entrée / de sortie du garage : arc de rayon R tangent à la voie de travail à la case
+        const G = r as Racer & { _gin?: number; _gout?: number }, gi = G._gin ?? 0, go = G._gout ?? 0
+        if (gi > 0 || go > 0) { const R = 3.5, th = (gi > 0 ? gi : go) * Math.PI / 2, a = (gi > 0 ? 1 : -1) * R * Math.sin(th), l = R * (1 - Math.cos(th)), hx0 = r.hx, hz0 = r.hz
+          const sg = gi > 0 ? 1 : -1   // entrée : nez vers le garage ; sortie : nez vers la piste
+          r.wx += hx0 * a + ux * l; r.wz += hz0 * a + uz * l; r.hx = hx0 * Math.cos(th) + ux * sg * Math.sin(th); r.hz = hz0 * Math.cos(th) + uz * sg * Math.sin(th) } } }
     else { const c = this.track.centre(r.s), rx = -c.tz, rz = c.tx; r.wx = c.x + rx * r.d; r.wz = c.z + rz * r.d
       const a = Math.atan2(r.lat, Math.max(3, r.v)), ca = Math.cos(a), sa = Math.sin(a); r.hx = c.tx * ca + rx * sa; r.hz = c.tz * ca + rz * sa
       if (r.mode === 'spun') { const sp = r.spin; r.hx = c.tx * Math.cos(sp) + rx * Math.sin(sp); r.hz = c.tz * Math.cos(sp) + rz * Math.sin(sp) } }
@@ -657,20 +663,30 @@ export class RaceSim {
   enterPit(r: Racer) { r.prevMode = r.mode === 'in' || this.kind !== 'race' ? 'garage' : r.mode; r.mode = 'pit'; r.pitP = 0; r.pitT = 0; r.boxP = this.boxOf(r.team); r.off = null; r.attackT = 0; r.pitLat = 0
     this.ctrl.pitEvent(r, 'in') }
   /** départ du garage (essais/qualif) : la voiture apparaît à son box, en voie de travail, et rejoint la voie rapide */
-  leaveGarage(r: Racer) { r.mode = 'pit'; r.prevMode = 'out'; r.pitP = this.boxOf(r.team); r.boxP = -1; r.pitT = -1; r.v = 0; r.pitLat = 2.7; r.tyre.temp = 0.72; r.tyre.age = 0; r.tyre.flat = 0; r.lapValid = false
+  leaveGarage(r: Racer) { (r as Racer & { _gout?: number })._gout = this.kind !== 'race' ? 1 : 0; r.mode = 'pit'; r.prevMode = 'out'; r.pitP = this.boxOf(r.team); r.boxP = -1; r.pitT = -1; r.v = 0; r.pitLat = 2.7; r.tyre.temp = 0.72; r.tyre.age = 0; r.tyre.flat = 0; r.lapValid = false
     if (!r.tyre.used.includes(r.tyre.c)) r.tyre.used.push(r.tyre.c) }
   private stepPit(r: Racer, dt: number) {
+    // essais / qualifs : entrée au garage après l'arrêt à la case, sortie du garage en roulant (virage de 3,5 m de rayon, nez devant)
+    const G = r as Racer & { _gin?: number; _gout?: number }
+    if (G._gin && G._gin > 0) { G._gin += dt / 3.2; r.v = 1.8; if (G._gin >= 1) { G._gin = 0; r.mode = 'garage'; r.pitLat = 0; return } this.posePit(r); return }
+    if (G._gout && G._gout > 0) { G._gout -= dt / 3.4; r.v = 2.5; if (G._gout <= 0) { G._gout = 0; r.v = 2 } else { this.posePit(r); return } }
     const P = this.pit!, c = this.pitCum!, inLim = r.pitP >= c[P.iIn] - 2 && r.pitP <= c[P.iOut]
     let vt = inLim ? PIT_LIMIT - 0.3 : Math.min(55, r.prof.v[this.idxOf(P.s[this.pitIdx(r.pitP)])] * 0.8)
     if (r.pitP < c[P.iIn]) vt = Math.min(vt, Math.sqrt(PIT_LIMIT ** 2 + 2 * 14 * Math.max(0, c[P.iIn] - 4 - r.pitP)))
     // voie de travail seulement pour s'arrêter au box ; drive-through et file = voie rapide
-    const wantWork = r.boxP > 0 && r.boxP - r.pitP < 48 && r.boxP - r.pitP > -2
+    // on suit la voie rapide et on ne bifurque vers sa case qu'au dernier moment, après les voitures déjà arrêtées à leur case (pas de file derrière elles)
+    const parkedAhead = (o: Racer) => o !== r && o.mode === 'pit' && o.boxP > 0 && o.v < 0.05 && Math.abs(o.pitP - o.boxP) < 0.5
+    let workFrom = r.boxP - 30
+    if (r.boxP > 0) for (const o of this.cars) if (parkedAhead(o) && o.pitP < r.boxP - 2 && o.pitP + 9 > workFrom) workFrom = Math.min(r.boxP - 7, Math.max(workFrom, o.pitP + 9))
+    const wantWork = r.boxP > 0 && r.pitP > workFrom && r.boxP - r.pitP > -2
     const latT = wantWork ? 2.7 : 0
-    r.pitLat += (latT - r.pitLat) * Math.min(1, dt * 1.6)
+    r.pitLat += (latT - r.pitLat) * Math.min(1, dt * 2.2)
     // arrêt exactement sur la case (abscisse du chemin, voie de travail)
     if (r.boxP > 0) { const togo = r.boxP - r.pitP; vt = Math.min(vt, Math.sqrt(2 * 9 * Math.max(0, togo))); if (togo < 0.35) { r.v = 0; r.pitP = r.boxP; r.pitLat = 2.7; this.serviceTick(r, dt); this.posePit(r); return } }
     // file / voiture devant dans la voie
-    for (const o of this.cars) if (o !== r && o.mode === 'pit') { const g = o.pitP - r.pitP; if (g > 0 && g < 14) vt = Math.min(vt, Math.max(0, o.v + (g - 8) * 0.8)) }
+    for (const o of this.cars) if (o !== r && o.mode === 'pit') { const g = o.pitP - r.pitP
+      if (Math.abs(o.pitLat - r.pitLat) > 1.6 && (parkedAhead(o) || o.pitLat > 1.6)) continue   // autre voie (arrêt en cours, voiture qui sort de sa case) : on passe
+      if (g > 0 && g < 14) vt = Math.min(vt, Math.max(0, o.v + (g - 8) * 0.8)) }
     // feu de sortie : on s'arrête sur la ligne tant qu'il est rouge (drapeau rouge compris)
     const exitP = c[P.iExit]
     if ((!this.ctrl.pitExitGreen() || this.exitBusy(r, dt)) && r.pitP < exitP) vt = Math.min(vt, Math.sqrt(2 * 8 * Math.max(0, exitP - r.pitP - 1.2)))
@@ -723,7 +739,7 @@ export class RaceSim {
     r.pitPhase = names[marks.findIndex(m => u <= m)] ?? 'go'
     if (r.pitT <= 0) {
       r.boxP = -1; r.pitT = -1; r.pitPhase = 'go'; (r as Racer & { _pitTot?: number })._pitTot = 0
-      if (this.kind !== 'race' && r.prevMode === 'garage') { r.mode = 'garage'; r.v = 0; r.wantPit = null; return }
+      if (this.kind !== 'race' && r.prevMode === 'garage') { (r as Racer & { _gin?: number })._gin = 1e-3; r.v = 0; r.wantPit = null; return }
       if (r.wantPit === 'panne') { r.wantPit = null; this.retire(r, 'Panne mécanique'); r.mode = 'dnf'; return }
       r.wantPit = null
       if ((r as Racer & { _work?: boolean })._work) this.fitNext(r)
