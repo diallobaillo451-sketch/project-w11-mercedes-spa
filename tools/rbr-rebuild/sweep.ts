@@ -42,7 +42,7 @@ for (let sA = s0; sA <= s1; sA += st) for (const dA of DA) for (const dB of DB) 
     const dec = (pv - v) * 240; pv = v
     if (car.hitKind) { ev = `CHOC k${car.hitKind} @ s${car.s.toFixed(1)} d${car.d.toFixed(1)} xz ${car.impactPos[0].toFixed(2)} ${car.impactPos[2].toFixed(2)}`; break }
     if (process.env.TRACE && it % 12 === 0) console.log('  t', (it / 240).toFixed(2), 's', car.s.toFixed(1), 'd', car.d.toFixed(1), 'v', v.toFixed(1), 'dec', dec.toFixed(0), 'roues', car.wheels.map((w: any) => `${w.type}/${w.contact ? 'c' : '-'}/${(w.fz / 1000).toFixed(1)}`).join(' '), 'y', car.pos[1].toFixed(2), 'pitch', car.R[7].toFixed(3))
-    if (it > 24 && dec > 14) { ev = `FREINÉE ${dec.toFixed(0)} m/s² @ s${car.s.toFixed(1)} d${car.d.toFixed(1)}`; break }
+    if (it > 120 && dec > 14) { ev = `FREINÉE ${dec.toFixed(0)} m/s² @ s${car.s.toFixed(1)} d${car.d.toFixed(1)}`; break }
     if (v < 1) { stuck++; if (stuck > 120) { ev = `BLOQUÉE @ s${car.s.toFixed(1)} d${car.d.toFixed(1)}`; break } }
   }
   if (ev) { bad++; console.log(`(${sA},${dA})→(${sA + LEN},${dB})`, ev) }

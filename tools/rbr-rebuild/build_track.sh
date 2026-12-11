@@ -10,5 +10,7 @@ python3 genpit.py redbull track_redbull hwin=3 side=1 lin=330 keeph=6 $GENPIT | 
 python3 plotpit.py redbull track_redbull > /dev/null
 WRITE=1 node visbar.ts redbull 2>&1 | rg "INVIS|écrit" | cut -c1-160
 ADD=1 node visbar.ts redbull 2>&1 | rg "ajout"
-[ -f pitexit.py ] && python3 pitexit.py || true
+# analyseur statique (circuits-fix 25c3f39) : segments bloquants sans mur visible neutralisés
+GEO=/workspace/f1-game/rbr9/geo python3 ../circuits-fix/invisible/analyse.py --root /workspace/f1-game/rbr9/site --out /tmp/inv_fix --fix /workspace/f1-game/rbr9/fix redbull | tail -1
+cp /workspace/f1-game/rbr9/fix/track_redbull/barriers.bin $S/barriers.bin
 node pitdrive.ts redbull | tail -1; TEAM=williams node pitdrive.ts redbull | tail -1
