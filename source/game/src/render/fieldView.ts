@@ -141,6 +141,35 @@ function hideExploded(root: THREE.Object3D) {
   })
 }
 /** Les LOD n'ont pas de TEXCOORD (ou des UV quantifiées à 65535). On recopie l'UV du sommet HD le plus proche, même matériau. */
+/** DOK-10 · pneus gauches des IA : dans les GLB d'équipe, les pneus droits sont ceux qui sont bien rendus (maillage, normales et UV
+ *  du flanc justes) alors que les gauches sont construits autrement (normales et UV inverses → flanc noir sans lisibilité).
+ *  On remplace donc la géométrie de chaque pneu gauche (FL/RL) par le MIROIR EN X du pneu droit (FR/RR) du même modèle :
+ *  sommets, normales et tangentes (x → −x), UV conservés, ordre des triangles inversé pour garder les faces tournées vers l'extérieur.
+ *  Même aspect des deux côtés, sur toutes les équipes et tous les LOD qui ont des pneus séparés (LOD0 / LOD1). */
+function mirrorLeftTyres(root: THREE.Object3D) {
+  const right = new Map<string, THREE.Mesh>(), left: THREE.Mesh[] = []
+  const key = (o: THREE.Object3D) => { const un = (o.userData as { name?: unknown })?.name; const n = typeof un === 'string' ? un : o.name; const m = /^(F|R)([LR])_spin_Tyre/.exec(n); return m ? { axle: m[1], side: m[2] } : null }
+  root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; const k = key(m); if (!k) return; if (k.side === 'R') right.set(k.axle, m); else left.push(m) })
+  for (const m of left) {
+    const k = key(m)!, r = right.get(k.axle)
+    if (!r || !r.geometry.index || !r.geometry.attributes.position) continue
+    const g = r.geometry, c = new THREE.BufferGeometry()
+    for (const name of Object.keys(g.attributes)) {
+      const a = g.attributes[name] as THREE.BufferAttribute | THREE.InterleavedBufferAttribute
+      if (name === 'position' || name === 'normal' || name === 'tangent') {
+        const n = a.count, sz = a.itemSize, f = new Float32Array(n * sz)
+        for (let i = 0; i < n; i++) for (let j = 0; j < sz; j++) f[i * sz + j] = (j === 0 ? -1 : 1) * a.getComponent(i, j)
+        c.setAttribute(name, new THREE.BufferAttribute(f, sz))
+      } else c.setAttribute(name, (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).clone() as unknown as THREE.BufferAttribute : (a as THREE.BufferAttribute).clone())
+    }
+    const ix = g.index!.clone(), A = ix.array
+    for (let i = 0; i + 2 < A.length; i += 3) { const t = A[i + 1]; A[i + 1] = A[i + 2]; A[i + 2] = t }
+    c.setIndex(ix); c.computeBoundingBox(); c.computeBoundingSphere()
+    m.geometry = c
+    // même matériau que le pneu droit (gomme et lettrage identiques)
+    m.material = r.material
+  }
+}
 function transferUVs(hi: THREE.Object3D, lod: THREE.Object3D) {
   hi.updateWorldMatrix(true, true)
   const v = new THREE.Vector3()
@@ -374,6 +403,7 @@ export class FieldView {
   }
   private async proto(team: string) {
     const hi = await this.teamHi(team)
+    mirrorLeftTyres(hi)
     // résolution des textures d'équipe : Basse = comme avant (−1 mip), Moyenne = 512 px conservés, Haute/Ultra = pleine résolution.
     // Mercedes (modèle W11 à 59 textures) garde −1 mip partout : la mémoire GPU reste sous contrôle.
     const tier = this.ren.q.name, keep = team === 'mercedes' ? 256 : tier === 'low' ? 256 : tier === 'medium' ? 1024 : 8192
@@ -387,6 +417,7 @@ export class FieldView {
     const id = team === 'mercedes' ? 'mercedes' : carOfTeam(team)
     const [g1, g2] = await Promise.all([loadGLB(`./cars/${id}_lod1.glb`, () => {}), loadGLB(`./cars/${id}_lod2.glb`, () => {})])
     for (const g of [g1, g2]) {
+      mirrorLeftTyres(g.scene)
       hideExploded(g.scene)
       transferUVs(hi, g.scene)
       const r = bindLivery(g.scene, mats, this.shared)

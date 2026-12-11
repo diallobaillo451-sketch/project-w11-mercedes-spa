@@ -38,4 +38,9 @@ ok(wearAt(hi3 + 20) > wearAt((lo3 + hi3) / 2) * 1.4, `surchauffe +20 °C : usure
 const s5 = newTyre(false, 'C5', 40), s1 = newTyre(false, 'C1', 40); let i5 = -1, i1 = -1
 for (let i = 1; i <= 30; i++) { lap(s5, 'C5'); lap(s1, 'C1'); if (i5 < 0 && effTemp(s5) >= W11.tyre.window.C5[0]) i5 = i; if (i1 < 0 && effTemp(s1) >= W11.tyre.window.C1[0]) i1 = i }
 ok(i5 > 0 && (i1 < 0 || i5 < i1), `fenêtre atteinte : C5 au tour ${i5}, C1 au tour ${i1 < 0 ? '>30' : i1}`)
+// 8) jeu : tendre (C4) < médium (C3) < dur (C2) pour la mise en température ; usure inverse
+const tw = (c: any) => { const t = newTyre(false, c, 40); for (let i = 1; i <= 40; i++) { lap(t, c); if (effTemp(t) >= W11.tyre.window[c][0]) return i } return 99 }
+const wr = (c: any) => { const t = newTyre(false, c, 100); lap(t, c, 10); return t.wear }
+ok(tw('C4') <= tw('C3') && tw('C3') <= tw('C2') && tw('C4') < tw('C2'), `mise en température S/M/H : ${tw('C4')}/${tw('C3')}/${tw('C2')} tours`)
+ok(wr('C4') > wr('C3') && wr('C3') > wr('C2'), `usure 10 tours S/M/H : ${(wr('C4') * 100).toFixed(1)}/${(wr('C3') * 100).toFixed(1)}/${(wr('C2') * 100).toFixed(1)} %`)
 if (fail) { console.error(fail + ' échec(s)'); process.exit(1) } else console.log('tous les tests thermiques passent')
