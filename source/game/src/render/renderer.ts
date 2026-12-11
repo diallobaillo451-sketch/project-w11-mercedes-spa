@@ -19,8 +19,10 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
+import { PostFx } from './postFx.ts'
+import { buildTrackEdge } from './trackEdge.ts'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
-import { QUALITY, type QualityName, type QualityPreset } from '../quality/quality.ts'
+import { RES_PX, type ResName, QUALITY, type QualityName, type QualityPreset } from '../quality/quality.ts'
 import { CarRig } from './carRig.ts'
 import { Showroom } from './showroom.ts'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
@@ -100,7 +102,7 @@ const NURBURGRING_ALBEDO_FIX: Record<string, [number, number]> = {
   asph: [0.43, 0.3], asph_mid: [0.56, 0.3], asph_old: [0.58, 0.3], asph_ext_new: [0.3, 0.3],   // phase 10 : un peu plus sombre (asphalte GP réel ≈ 0,08–0,12 linéaire)
 }
 /** plan PBR 4 · intensité spéculaire minimale de l'asphalte (l'ancien plafond 0,3 éteignait le reflet rasant du ciel) */
-const FRESNEL_FLOOR: Record<string, number> = { low: 0.45, medium: 0.55, high: 0.75, ultra: 0.85 }
+const FRESNEL_FLOOR: Record<string, number> = { low: 0.45, medium: 0.75, high: 0.75, ultra: 0.85 }
 const q0Name = (n: string) => n === 'high' || n === 'ultra'
 let rendererSerial = 0
 const CANCELLED_CACHES = new Set<string>()
@@ -285,7 +287,7 @@ export class Renderer {
   private cgOff = new THREE.Vector3(); private v3 = new THREE.Vector3()
   private ckPrev = false
   private wheelsBuf: { c: number; angle: number; steer: number }[] = []
-  constructor(canvas: HTMLCanvasElement, quality: QualityName, opt: { safe?: boolean; mobile?: boolean; ktx?: boolean; onLost?: () => void; memTier?: number } = {}, circuit: Circuit = CIRCUIT) {
+  constructor(canvas: HTMLCanvasElement, quality: QualityName, opt: { safe?: boolean; mobile?: boolean; ktx?: boolean; onLost?: () => void; memTier?: number; res?: ResName } = {}, circuit: Circuit = CIRCUIT) {
     this.canvas = canvas
     this.circuit = circuit
     setPaintTier(quality)
@@ -294,6 +296,8 @@ export class Renderer {
     this.q = opt.safe ? { ...QUALITY.low, dprMax: 1 } : { ...QUALITY[quality] }
     // mobile : le GTAO écran (coûteux en pixels) n'est gardé qu'en 2K/30 i/s ; l'AO Cycles précalculée reste partout
     if (opt.mobile && !opt.safe && this.q.name !== 'ultra') this.q.gtao = false
+    // réglage « Résolution » : 720p / 1080p / 2K remplacent le budget de pixels du préréglage (toujours plafonné au natif × dprMax)
+    if (!opt.safe && opt.res && opt.res !== 'auto' && RES_PX[opt.res]) this.q.pxBudget = RES_PX[opt.res]
     // MSAA du canevas inutile quand le rendu passe par le composeur (sa cible a son propre MSAA) → mémoire économisée
     const post = this.q.bloom || this.q.gtao
     this.r = new THREE.WebGLRenderer({ canvas, antialias: this.q.msaa && !post, depth: !post, powerPreference: 'high-performance', alpha: false, stencil: false })
@@ -402,6 +406,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
         const { tex, meta } = await loadSky(this.circuit.skyDir ?? './assets/sky/', false, Math.min(this.r.capabilities.getMaxAnisotropy(), 4), this.circuit.skyDir ? null : KTX /* ciel dédié (nuit) : WebP seulement, pas de .ktx2 à essayer */)
         const NT = this.circuit.night
         this.dome = new SkyDome(tex, meta, 215, n0('skyI', NT?.skyI ?? 3.2))
+        { const DU = this.dome.mat.uniforms; DU.uCir.value = NT || this.q.name === 'low' ? 0 : 1; DU.uVol.value = this.q.name === 'ultra' ? 1 : 0 }   // ultra #9
         if (NT) this.dome.mat.uniforms.uSunI.value = n0('moonDisk', NT.moonDisk) // disque lunaire (même direction que la lumière directionnelle)
         this.sunDir.copy(this.dome.sunDir)
         this.scene.add(this.dome.mesh)
@@ -483,6 +488,10 @@ vec3 w11ACES_orig( vec3 color ) {`) }
         else dlog('vibreurs ignorés : kerbs.json ne correspond pas à surface.json')
       }
     }
+    // gomme « marbles » hors trajectoire, générée depuis la grille physique
+    if (this.surf) {
+      try { const e = buildTrackEdge(this.surf, this.circuit.id); if (e) { this.scene.add(e); this.edge = e } } catch (er) { dlog('bords de piste : ' + (er as Error).message) }
+    }
     // nuit : halos des lampadaires + quelques lumières réelles réaffectées aux lampadaires voisins (nombre FIXE → pas de recompilation des shaders) ; ?lamps=0 pour comparer
     if (this.circuit.night && P0.get('lamps') !== '0') {
       const [ld, fd] = await Promise.all([loadLamps(this.circuit.trackDir + 'lamps.json'), this.circuit.optionalAssets.floods === false ? Promise.resolve(null) : loadFloods(this.circuit.trackDir + 'floods.json')])
@@ -518,7 +527,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     if (this.circuit.optionalAssets.grassmask && q.name !== 'low' && new URLSearchParams(location.search).get('grass') !== '0') {
       const gm = await fetch(this.circuit.trackDir + 'grassmask.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null)
       // ultra : herbe 3D plus dense (×1,6) et plus loin (42 m) : les brins masquent le sol vu en rasant
-      if (gm) this.grass = new Grass(track, gm, q.name === 'medium' ? 0.6 : q.name === 'ultra' ? 1.6 : 1.0, q.name === 'medium' ? 8000 : q.name === 'ultra' ? 28000 : 14000, q.name === 'ultra' ? 42 : 34, this.detail?.tex.grass ?? null); if (this.grass) { this.scene.add(this.grass.mesh)
+      if (gm) this.grass = new Grass(track, gm, q.name === 'ultra' ? 1.6 : 1.0,  q.name === 'ultra' ? 28000 : 14000, q.name === 'ultra' ? 42 : 34, this.detail?.tex.grass ?? null); if (this.grass) { this.scene.add(this.grass.mesh)
       dlog(`herbe 3D : ${this.grass.n} touffes (fenêtre ≤ ${this.grass.cap})`) }
     }
     // public des tribunes (toutes qualités : ≤ 36 triangles par personne près, 4 loin)
@@ -756,6 +765,14 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     }
     const fog = this.scene.fog as THREE.FogExp2 | null
     if (fog) { fog.density = B.fog * (1 + 2 * co * co + 2.5 * Math.min(1, e.rainRate / 9) + 8 * dl); fog.color.copy(B.fogC).lerp(new THREE.Color(0.36, 0.38, 0.41), co).multiplyScalar(1 - 0.18 * dl) }   // déluge : rideau de pluie, on voit à peine le virage suivant
+    // perspective aérienne (nouveau rendu) : diffusion de Mie vers l'avant — face au soleil, le voile du lointain se réchauffe et
+    // s'éclaircit (lobe Henyey-Greenstein g ≈ 0,75), dos au soleil il reste bleuté ; plus fort quand le soleil est bas. Coût : CPU seulement.
+    if (fog && this.q.name !== 'low' && !this.circuit.night && new URLSearchParams(location.search).get('aerial') !== '0') {
+      const md = this.v3.set(0, 0, -1).applyQuaternion(this.cams.cam.quaternion).dot(this.sunDir), g = 0.75
+      const hg = (1 - g * g) / Math.pow(1 + g * g - 2 * g * md, 1.5) / ((1 - g * g) / Math.pow((1 - g) * (1 - g), 1.5))   // 0…1 (1 = plein soleil)
+      const low = 0.45 + 0.55 * (1 - THREE.MathUtils.smoothstep(this.sunDir.y, 0.15, 0.8)), k = Math.min(0.5, hg * 3.2) * low * (1 - co)
+      fog.color.lerp(this.aerialC.setRGB(1.0, 0.86, 0.66).multiplyScalar(Math.max(fog.color.r, fog.color.g, fog.color.b) * 1.25), k)
+    }
     this.sun.intensity = B.sun * (1 - 0.9 * co); this.scene.environmentIntensity = B.env * (1 - 0.5 * co); this.hemi.intensity = B.hemi * (1 + 1.1 * co) * (1 - 0.2 * dl)
     { const q = new URLSearchParams(location.search), f = q.get('treefill'), sp = q.get('treespec')
       TreesOrig.treeUniforms.uFill.value = 0.1 * this.scene.environmentIntensity
@@ -894,6 +911,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
   detail: DetailSet | null = null
   /** asphalte 2.0 (grain PBR + état de piste simulé : gomme, eau, gravillons) ; ?asph=0 pour comparer */
   speedPass: ShaderPass | null = null
+  edge: THREE.Group | null = null;
+  postFx: PostFx | null = null; private exBox: THREE.Box3 | null = null; private exP = new THREE.Vector3(); private exQ = new THREE.Vector3()
   hazeU = new THREE.Vector4(0, 0.5, 0, 0); tvEV = 0
   /** reflets des feux arrière sur piste mouillée (joueur ici ; IA via FieldView.glows) */
   rearGlow: RearGlow | null = null
@@ -904,6 +923,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
   private fxPlus: CarFxPlus | null = null; private fxCars: FxCar[] = []; private fxSmp = newSample()
   private probeHide: THREE.Object3D[] | null = null
   treeKit: TreeKit | null = null; trees3d = 0
+  private aerialC = new THREE.Color()
   asph: AsphaltSet | null = null; trkState: TrackState | null = null; surf: TrackSurface | null = null
   grass: Grass | null = null
   crowd: Crowd | null = null
@@ -1018,7 +1038,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     if (this.mobile && !this.upgraded) sm = Math.min(1024, sm) // iPhone : ombre ≤ 1024 tant que la montée en qualité n'est pas faite
     if (s.mapSize.x !== sm) { s.mapSize.set(sm, sm); s.map?.dispose(); s.map = null }
     this.probe?.setEvery(level >= 3 ? this.q.probeEvery * 2 : this.q.probeEvery)
-    setAsphaltFull(level < 3 && this.q.name !== 'medium') // asphalte : fissures, réparations et rides seulement tant que le budget le permet
+    setAsphaltFull(level < 3) // asphalte : fissures, réparations et rides seulement tant que le budget le permet
   }
   setupPost() {
     const q = this.q
@@ -1037,6 +1057,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       this.gtao.blendIntensity = 0.85
       this.composer.addPass(this.gtao)
     }
+    // ultra #3/#10 : brume d'échappement, miroitement d'asphalte, profondeur de champ et étalonnage TV (Haute / Haute qualité)
+    if ((q.name === 'ultra' || new URLSearchParams(location.search).get('postfx') === '1') && new URLSearchParams(location.search).get('postfx') !== '0') { this.postFx = new PostFx(); this.composer.addPass(this.postFx.pass) }
     // sensation de vitesse : flou radial périphérique (6 lectures), activé seulement à grande vitesse et tant que le budget d'effets le permet
     this.speedPass = new ShaderPass({
       uniforms: { tDiffuse: { value: null }, uK: { value: 0 }, uAsp: { value: 1 } },
@@ -1056,7 +1078,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     // (seules les vraies sources : feux arrière, lampes, LED, soleil sur le vernis) ; ?bloom=0 pour comparer
     const night = !!this.circuit.night, PB = new URLSearchParams(location.search)
     if ((q.bloom || q.name === 'ultra' || (q.name === 'high' && night)) && PB.get('bloom') !== '0') {
-      this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), night ? 0.55 : 0.22, night ? 0.5 : 0.35, night ? 0.85 : 1.25)
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), night ? 0.3 : 0.2, night ? 0.42 : 0.35, night ? 1.5 : 1.35)
       const bs = this.bloom.setSize.bind(this.bloom); this.bloom.setSize = (w: number, h: number) => bs(Math.max(64, w / 2), Math.max(64, h / 2))   // la passe divise déjà par 2 → ¼
       this.composer.addPass(this.bloom)
     }
@@ -1212,13 +1234,14 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     if (this.surf && !game.paused) { // étincelles des patins + tourbillons d'aileron (toutes les voitures proches)
       this.fxPlus ??= new CarFxPlus(this.fx, this.surf)
       const L = this.fxCars; let n = 0
-      const put = (x: number, y: number, z: number, fx: number, fz: number, v: number, s: number, id: number) => { const o = L[n] ??= { x: 0, y: 0, z: 0, fx: 0, fz: -1, v: 0, s: 0, id: 0 }; o.x = x; o.y = y; o.z = z; o.fx = fx; o.fz = fz; o.v = v; o.s = s; o.id = id; n++ }
+      const put = (x: number, y: number, z: number, fx: number, fz: number, v: number, s: number, id: number) => { const o = L[n] ??= { x: 0, y: 0, z: 0, fx: 0, fz: -1, v: 0, s: 0, id: 0 }; o.x = x; o.y = y; o.z = z; o.fx = fx; o.fz = fz; o.v = v; o.s = s; o.id = id; o.off = false; n++ }
       const M = this.car.matrixWorld.elements, hl = Math.hypot(M[8], M[10]) || 1
       put(M[12], M[13], M[14], -M[8] / hl, -M[10] / hl, c.speed, (() => { const sm = this.surf!.sample(M[12], M[14], this.fxSmp.i, this.fxSmp); return sm.s })(), -1)
-      for (const r of game.field?.cars ?? []) if (!r.player && !r.out && r.mode !== 'garage') put(r.wx, r.wy, r.wz, r.hx, r.hz, r.v, r.s, r.i)
+      for (const r of game.field?.cars ?? []) if (!r.player && !r.out && r.mode !== 'garage') { put(r.wx, r.wy, r.wz, r.hx, r.hz, r.v, r.s, r.i); L[n - 1].off = r.off !== null }
       L.length = n
       const humid = Math.max(Math.min(1, game.env.rainRate / 2), THREE.MathUtils.smoothstep(wetU.uWet.value, 0.2, 0.6) * 0.8)
-      this.fxPlus.update(L, this.cams.cam.position.x, this.cams.cam.position.z, dt, humid, this.q.name !== 'low' && this.fxLevel < 3)
+      this.fxPlus.night = this.circuit.night ? 1 : 0; this.fxPlus.density = this.q.name === 'low' ? 0.5 : 1
+      this.fxPlus.update(L, this.cams.cam.position.x, this.cams.cam.position.z, dt, humid, this.fxLevel < 3)
     }
     this.fx.update(dt)
     treeUniforms.uTime.value = performance.now() / 1000; TreesOrig.treeUniforms.uTime.value = treeUniforms.uTime.value
@@ -1227,6 +1250,27 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     const follow = this.camFollow ?? this.car
     this.cams.update(follow, this.rig.eye, this.rig.tcam, c.speed, dt, c.gLat, c.gLong)
     this.lookFrame(dt, game)
+    if (this.postFx) {
+      const cam = this.cams.cam, m = this.cams.mode, tvm = m === 'tv' || m === 'trackside' || m === 'heli' || m === 'cine'
+      if (!this.exBox) { this.car.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(this.rig.root); const inv = this.car.matrixWorld.clone().invert(); this.exBox = b.applyMatrix4(inv) }
+      // échappement du joueur : centre arrière, sous l'aileron ; panache plus visible lent (l'air ne le disperse pas)
+      const inside = m === 'cockpit' || m === 'helmet' || m === 'tcam' || m === 'nose' || m === 'wheel'
+      this.exP.set(0, this.exBox.min.y + 0.5, this.exBox.max.z - 0.3).applyMatrix4(this.car.matrixWorld)
+      this.postFx.exhaust('uEx', inside ? null : this.exP, cam, 1 - 0.55 * Math.min(1, c.speed / 70))
+      // voiture la plus proche devant la caméra (≤ 45 m) : son panache se voit quand on la suit
+      let best: { wx: number; wy: number; wz: number; hx: number; hz: number; v: number } | null = null, bd = 45 * 45
+      const fwd = this.exQ.set(0, 0, -1).applyQuaternion(cam.quaternion)
+      for (const r of game.field?.cars ?? []) { if (r.player || r.out) continue; const dx = r.wx - cam.position.x, dz = r.wz - cam.position.z, d = dx * dx + dz * dz
+        if (d < bd && dx * fwd.x + dz * fwd.z > 0) { bd = d; best = r } }
+      if (best) { const hl = Math.hypot(best.hx, best.hz) || 1; this.exQ.set(best.wx - best.hx / hl * 2.3, best.wy + 0.5, best.wz - best.hz / hl * 2.3) }
+      this.postFx.exhaust('uEx2', best ? this.exQ : null, cam, 1 - 0.55 * Math.min(1, (best?.v ?? 0) / 70))
+      // profondeur de champ TV : retirée (demande de l'utilisateur — rien n'est flou)
+      // ultra #9 : rayons crépusculaires quand le soleil (bas) est dans le champ ou juste au bord
+      { const sp = this.exQ.copy(cam.position).addScaledVector(this.sunDir, 2000).project(cam), sd = this.v3.set(0, 0, -1).applyQuaternion(cam.quaternion).dot(this.sunDir)
+        const low = 1 - THREE.MathUtils.smoothstep(this.sunDir.y, 0.25, 0.75), vis = THREE.MathUtils.smoothstep(sd, 0.2, 0.7) * (1 - Math.min(1, game.env.cloud * 1.2))
+        this.postFx.sun(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5, this.circuit.night ? 0 : low * vis * 0.6) }
+      this.postFx.frame(performance.now() / 1000, cam.aspect, this.hazeU.x > 0 && !inside ? this.hazeU.x * 0.9 * Math.min(1, c.speed / 25) : 0, tvm ? 1 : 0)
+    }
     if (this.speedPass) { const k = this.cams.speedFx; this.speedPass.enabled = k > 0.03 && this.fxLevel < 2; this.speedPass.uniforms.uK.value = k; this.speedPass.uniforms.uAsp.value = this.cams.cam.aspect }
     this.night?.update(this.car.position, this.cams.cam, this.canvas.height)
     if (this.flare) this.flare.update(this.cams.cam.position, this.sunDir, 1 - Math.min(1, Math.max(0, (game.env.cloud - 0.5) / 0.4)))

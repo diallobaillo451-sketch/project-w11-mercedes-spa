@@ -20,10 +20,14 @@ export interface QualityPreset {
  *  lodScale : distances de bascule des niveaux de détail des voitures IA (× 55 m / 170 m). */
 export const QUALITY: Record<QualityName, QualityPreset> = {
   low:    { name: 'low', label: 'Performance · 60 i/s', dprMax: 2.0, car: 'high', shadowMap: 1024, shadowRange: 24, softShadows: false, bloom: false, gtao: false, gtaoScale: 0.5, msaa: true, anisotropy: 4, envIntensity: 0.95, particles: 160, drawDistance: 2200, probe: 64, probeEvery: 3, pxBudget: 1.0e6, fps: 60, lodScale: 0.8 },
-  medium: { name: 'medium', label: 'Équilibré · 50 i/s', dprMax: 2.4, car: 'high', shadowMap: 2048, shadowRange: 30, softShadows: true, bloom: false, gtao: false, gtaoScale: 0.5, msaa: true, anisotropy: 8, envIntensity: 1.0, particles: 300, drawDistance: 3000, probe: 64, probeEvery: 2, pxBudget: 1.45e6, fps: 50, lodScale: 0.9 },
+  // ultra-réalisme : « Moyenne » = la cible iPhone 720p à 30 i/s régulières, avec les effets qui comptent (ombres douces 2048, reflets 128, décor complet)
+  medium: { name: 'medium', label: 'Moyenne · 720p 30 i/s', dprMax: 3.0, car: 'high', shadowMap: 2048, shadowRange: 32, softShadows: true, bloom: false, gtao: false, gtaoScale: 0.5, msaa: true, anisotropy: 8, envIntensity: 1.0, particles: 500, drawDistance: 3800, probe: 128, probeEvery: 2, pxBudget: 0.92e6, fps: 30, lodScale: 1.1 },
   high:   { name: 'high', label: 'Qualité · 40 i/s', dprMax: 3.0, car: 'high', shadowMap: 2048, shadowRange: 34, softShadows: true, bloom: false, gtao: true, gtaoScale: 0.5, msaa: true, anisotropy: 16, envIntensity: 1.0, particles: 600, drawDistance: 3800, probe: 128, probeEvery: 1, pxBudget: 2.08e6, fps: 40, lodScale: 1.0 },
   ultra:  { name: 'ultra', label: 'Haute qualité · 30 i/s', dprMax: 3.0, car: 'high', shadowMap: 4096, shadowRange: 40, softShadows: true, bloom: false, gtao: true, gtaoScale: 1.0, msaa: true, anisotropy: 16, envIntensity: 1.05, particles: 1000, drawDistance: 5000, probe: 256, probeEvery: 1, pxBudget: 3.0e6, fps: 30, lodScale: 1.3 },
 }
+/** résolution de rendu imposée (réglage « Résolution ») : budget de pixels remplaçant celui du préréglage, plafonné à la définition native */
+export type ResName = 'auto' | '720' | '1080' | '1440'
+export const RES_PX: Record<Exclude<ResName, 'auto'>, number> = { '720': 1280 * 720, '1080': 1920 * 1080, '1440': 2560 * 1440 }
 export interface DeviceInfo { kind: 'iphone' | 'ipad' | 'android' | 'desktop'; model: string; dpr: number; cssW: number; cssH: number; mem: number; cores: number; gpu: string }
 /** Détection de l'appareil. iOS masque le modèle (« Apple GPU ») : on recoupe taille d'écran en points + densité.
  *  390 × 844 @3 = iPhone 12 / 13 / 13 Pro / 14 (A14–A15, 4–6 Go) — la cible ; 375 × 812 @3 = X / XS / 11 Pro / 12-13 mini ;

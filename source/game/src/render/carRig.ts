@@ -7,7 +7,7 @@ const IDENT = new THREE.Matrix4()
 import type { Vehicle } from '../physics/vehicle.ts'
 import { W11, type Compound } from '../physics/params.ts'
 import { glossPaint, trackWetMaterial } from './livery.ts'
-import { cloneTyreMaterials, setTyreCompoundColor } from './tyreColor.ts'
+import { cloneTyreMaterials, setTyreCompoundColor, tyreCompoundColor } from './tyreColor.ts'
 import { applyCarDirt, updateCarDirt } from './carDirt.ts'
 import { installTyreWear, newWearUniforms, applyWearState, tyreDims, type TyreWearUniforms } from './tyreWearAi.ts'
 
@@ -20,6 +20,7 @@ export class CarRig {
   rainLight: THREE.MeshStandardMaterial[] = []; private rlInit = false
   /** halos des 3 feux arrière (centrale + dérives), enfants de la voiture : suivent exactement sa pose */
   private rl = makeRearLightMats(); nightK = 0
+  /** ultra #2/#8 : flancs Pirelli + jantes détaillées + flou angulaire */
   hubs: THREE.Object3D[] = []; spins: THREE.Object3D[] = []; base: THREE.Vector3[] = []
   sw: THREE.Object3D | null = null; swQ0 = new THREE.Quaternion(); swP0 = new THREE.Vector3()
   head: THREE.Object3D | null = null; noDriver = false
@@ -93,6 +94,7 @@ export class CarRig {
       // écrasement : ≈ fz / raideur verticale (≈ 260 kN/m) rapporté au rayon ; amorti pour suivre les bosses sans scintiller
       const sq = w.contact ? Math.min(0.085, Math.max(0, w.fz) / 260_000 / 0.33) : 0
       U.uSquash.value += (sq - U.uSquash.value) * Math.min(1, dt * 30)
+      U.uSpin.value = Math.abs(w.omega * w.r)   // pneus v2 : flou de rotation du lettrage
     }
   }
   headMeshes: THREE.Object3D[] = []
@@ -157,8 +159,9 @@ export class CarRig {
         // disparaissent avec anisotropie 1, réapparaissent dès 2 sur la seule carte de couleur) → 1 sur Safari, réglable ?caran=N ; piste inchangée (16)
         { const P = new URLSearchParams(location.search), ua = navigator.userAgent, wk = /AppleWebKit/.test(ua) && !/Chrome|Chromium|Firefox|Edg\//.test(ua)
           const an = P.has('caran') ? Number(P.get('caran')) : wk ? 1 : anisotropy
-          for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap'] as const) { const t = s[k]; if (t) t.anisotropy = an } }
-        if (/paint|merc1|livery/i.test(s.name)) glossPaint(s)
+          // plan PBR 15 : les points noirs venaient des atlas WebP ; les textures KTX2 (ASTC sur iPhone) gardent l'anisotropie 4 sur Safari
+          for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap'] as const) { const t = s[k]; if (t) t.anisotropy = wk && !P.has('caran') && (t as THREE.CompressedTexture).isCompressedTexture ? Math.min(4, anisotropy) : an } }
+        if (/paint|merc1|livery/i.test(s.name) || (/hub|rim/i.test(s.name) && !/blur/i.test(s.name))) glossPaint(s)
         if (/carbon/i.test(s.name)) { glossPaint(s)
           // anisotropie du carbone (point 8) seulement avec de vraies tangentes (sans elles : lucioles blanches) — Haute/Ultra, hors WebKit
           const g = m.geometry, ua = navigator.userAgent, wk = /AppleWebKit/.test(ua) && !/Chrome|Chromium|Firefox|Edg\//.test(ua), rich = anisotropy >= 16 && !wk
@@ -274,7 +277,7 @@ export class CarRig {
   /** wheels : états interpolés (compression, angle, braquage). */
   update(car: Vehicle, wheels: { c: number; angle: number; steer: number }[], dt: number) {
     this.root.updateWorldMatrix(true, false); updateCarDirt(car, dt, this.root.matrixWorld.elements[13])
-    if (this.tyreCompound !== car.setup.compound) { this.tyreCompound = car.setup.compound; setTyreCompoundColor(this.tyreMaterials, this.tyreCompound) }
+    if (this.tyreCompound !== car.setup.compound) { this.tyreCompound = car.setup.compound; setTyreCompoundColor(this.tyreMaterials, this.tyreCompound); for (const U of this.wearU) U.uPaintC.value.set(tyreCompoundColor(this.tyreCompound)) }
     const fw = car.wheels
     this.updateWear(car, dt)
     for (let i = 0; i < 4; i++) {

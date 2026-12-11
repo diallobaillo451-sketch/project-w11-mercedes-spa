@@ -16,7 +16,7 @@ const MOUNT: Partial<Record<CamMode, { p: [number, number, number]; look?: [numb
   wheel: { p: [-1.34, 0.55, -2.35], look: [-0.8, 0.34, -1.82], yaw: 0, pitch: 0, fov: 70, gain: 4, buf: 0.0038 },          // devant la roue avant gauche, la regarde tourner
 }
 /** force de la sensation de vitesse (flou radial périphérique) par caméra : plus forte au ras du sol / sur la caisse */
-const SPEED_FX: Partial<Record<CamMode, number>> = { cockpit: 0.8, tcam: 1, nose: 1, wheel: 0.55, rear: 0.7, close: 0.35, chase: 0.25 }
+const SPEED_FX: Partial<Record<CamMode, number>> = { cockpit: 0.8, tcam: 1, nose: 1, wheel: 0.55, rear: 0.7, close: 0.45, chase: 0.4 }   // ultra #2 : flou radial des bords plus présent en poursuite (au-delà de ~250 km/h)
 
 export class CameraRig {
   cam: THREE.PerspectiveCamera; mode: CamMode = 'chase'
@@ -174,7 +174,9 @@ export class CameraRig {
         break
       }
       case 'close': case 'chase': {
-        const dist = this.mode === 'close' ? 4.6 : 7.8, h = this.mode === 'close' ? 1.35 : 2.1
+        // ultra #1 : poursuite basse et sportive façon F1 24 — 1,25 m de haut (2,1 avant), 6,1 m derrière, recul de 0,6 m à fond
+        const spk = Math.min(1, speed / 90)
+        const dist = this.mode === 'close' ? 4.4 + spk * 0.35 : 6.1 + spk * 0.6, h = this.mode === 'close' ? 1.05 : 1.25
         // cap lissé (la caméra suit le vecteur vitesse/cap sans copier chaque oscillation)
         const yaw = Math.atan2(-fwd.x, -fwd.z)
         let dy = yaw - this.yawS; dy = Math.atan2(Math.sin(dy), Math.cos(dy))
@@ -186,8 +188,12 @@ export class CameraRig {
         if (this.first) this.pos.copy(this.tmp2)
         c.position.copy(this.pos)
         this.look.set(car.position.x - Math.sin(yawBack) * 6, car.position.y + 0.7, car.position.z - Math.cos(yawBack) * 6)
+        this.look.set(car.position.x - Math.sin(yawBack) * 8, car.position.y + 0.55, car.position.z - Math.cos(yawBack) * 8)
+        // vibration subtile : croît avec la vitesse² + à-coups (vibreurs / chocs via this.shake), amplitude ≤ 1,5 cm
+        const sa = 0.0035 * spk * spk + this.shake * 0.012
+        c.position.x += Math.sin(t * 47) * sa; c.position.y += Math.sin(t * 61 + 0.7) * sa * 0.8
         c.lookAt(this.look)
-        fov = 58 + Math.min(10, speed * 0.09)
+        fov = 56 + 14 * spk ** 1.5   // champ qui s'ouvre avec la vitesse (56° arrêté → 70° à 325 km/h)
         break
       }
       case 'tv': {

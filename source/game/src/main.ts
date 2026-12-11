@@ -238,7 +238,8 @@ function applySettings() {
   if (!settings.adaptive && adapt.step !== 0) { adapt.reset(); ren.setScale(1); ren.setFx(0) }
   audio.setVolume(settings.volume)
   // rétroviseurs rendus en direct retirés (phase 8) : deux rendus de scène en plus par image, trop chers sur iPhone ; ?mirrors=1 pour les essais
-  ren?.mirrors?.setQuality(params.get('mirrors') === '1' ? 'low' : 'off')
+  // plan PBR 18 : rétroviseurs réels 256 × 112, un miroir par image (30 Hz chacun), en Haute qualité 30 seulement (vue cockpit) ; ?mirrors=0/1
+  ren?.mirrors?.setQuality(params.get('mirrors') === '1' || (ren?.q.name === 'ultra' && params.get('mirrors') !== '0') ? 'low' : 'off')
   radio.enabled = settings.radio; radio.setVolume(settings.radioVol)
   menuMusic.setEnabled(settings.music)
   menuMusic.setVolume(settings.musicVol)
@@ -364,16 +365,16 @@ function setScreen(s: Screen) {
   if (s === 'menu') menu?.refresh()
   if (game) game.paused = s !== 'drive'
 }
-let panelBack: Screen = 'menu', panelQ = ''
+let panelBack: Screen = 'menu', panelQ = '', panelR = ''
 function openPanel(which: 'setup' | 'options' | 'about' | 'diag') {
-  panelBack = screen; panelQ = settings.quality
+  panelBack = screen; panelQ = settings.quality; panelR = settings.res ?? 'auto'
   $('panelTitle').textContent = which === 'setup' ? 'Réglages voiture' : which === 'options' ? 'Options' : which === 'diag' ? 'Diagnostic' : 'À propos'
   const body = $('panelBody')
   const prevQ = settings.quality
   if (which === 'setup') setupPanel(body, settings, applySettings)
   else if (which === 'options') optionsPanel(body, settings, () => {
     applySettings()
-    if (settings.quality !== prevQ) hud.toast('Qualité appliquée au prochain chargement', 2600)
+    if (settings.quality !== prevQ || (settings.res ?? 'auto') !== panelR) hud.toast('Qualité appliquée au prochain chargement', 2600)
   }, {
     calibrate: () => { input.calibrate(); hud.toast('Gyroscope calibré') },
     enableGyro: async () => { const ok = await input.enableGyro(); if (!ok) hud.toast('Gyroscope refusé ou indisponible', 2600); return ok },
@@ -390,7 +391,7 @@ function closePanel() {
   show('panel', false)
   if (panelBack === 'menu') setScreen('menu'); else setScreen('pause')
   // rechargement seulement si la qualité a été CHANGÉE dans ce panneau (?q= de l'URL peut différer du réglage enregistré)
-  if (panelQ && settings.quality !== panelQ) { saveSettings(settings); location.reload() }
+  if ((panelQ && settings.quality !== panelQ) || (panelR && (settings.res ?? 'auto') !== panelR)) { saveSettings(settings); location.reload() }
 }
 
 function syncWheelPad() {
@@ -728,7 +729,7 @@ async function loadCircuitAccessories() {
   else void dressPits()
   if (marshals && activeCircuit.marshals && ren.q.name !== 'low' && new URLSearchParams(location.search).get('marshals') !== '0') {
     crew = new MarshalCrew(ren.scene)
-    try { await crew.load(marshals, activeCircuit.marshals, ren.ktxAny(), ren.q.name === 'medium' ? 160 : 260) }
+    try { await crew.load(marshals, activeCircuit.marshals, ren.ktxAny(), 260) }
     catch (e) { dlog('commissaires : ' + (e as Error).message); crew.dispose(); crew = null }
   } else crew = null
   screens?.bind(fview?.anchors ?? new Map())
@@ -1373,7 +1374,7 @@ async function main() {
     rendererKtx = ktx
     const canvas = document.getElementById('c') ?? document.getElementById('gl')
     if (!canvas) throw new Error('Canvas de rendu introuvable')
-    ren = new Renderer(canvas as HTMLCanvasElement, qn, { safe: diag.safe, mobile: diag.mobile, ktx, onLost: () => gpuLost(), memTier: diag.drop }, activeCircuit)
+    ren = new Renderer(canvas as HTMLCanvasElement, qn, { safe: diag.safe, mobile: diag.mobile, ktx, onLost: () => gpuLost(), memTier: diag.drop, res: (params.get('res') as typeof settings.res | null) ?? settings.res }, activeCircuit)
     ren.onTile = root => bindPit(root)
     adapt.setNoPost(!ren.q.gtao && !ren.q.bloom)
     diag.preset = (diag.safe ? 'sans échec (' + ren.q.name + ')' : ren.q.label) + ' · ' + detectDevice().model + ' · DPR max ' + ren.q.dprMax + (ktx ? ' · KTX2' : ' · WebP')

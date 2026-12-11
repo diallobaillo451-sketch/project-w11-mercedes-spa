@@ -70,18 +70,28 @@ export function glossPaint(mt: Pbr) {
   mt.userData.liv = 1
   const role = matRole(mt.name), p = mt as THREE.MeshPhysicalMaterial
   if (role === 'carbon') { carbon(mt); return }
+  if (role === 'hub') { rim(mt); return }
   if (role !== 'paint') return
   if (/safety/i.test(mt.name)) { mt.metalness = Math.min(mt.metalness, 0.5); mt.roughness = Math.max(mt.roughness, 0.28); return }
   mt.metalness = 0.02
-  mt.roughness = TIER === 'ultra' ? 0.32 : TIER === 'high' ? 0.34 : TIER === 'medium' ? 0.37 : 0.4
+  mt.roughness = TIER === 'ultra' ? 0.32 : TIER === 'high' ? 0.34 : TIER === 'medium' ? 0.34 : 0.4
   mt.envMapIntensity = TIER === 'low' ? 0.9 : 1
   if (p.isMeshPhysicalMaterial) {
     p.clearcoat = 1
-    p.clearcoatRoughness = TIER === 'ultra' ? 0.035 : TIER === 'high' ? 0.045 : TIER === 'medium' ? 0.06 : 0.08
+    p.clearcoatRoughness = TIER === 'ultra' ? 0.035 : TIER === 'high' ? 0.045 : TIER === 'medium' ? 0.045 : 0.08
     p.specularIntensity = 1
     if (rich()) { p.clearcoatNormalMap = peelTex(); p.clearcoatNormalScale = new THREE.Vector2(0.06, 0.06) }
   }
   mt.userData.w11Paint = { r: mt.roughness, cr: p.clearcoatRoughness ?? 0 }
+}
+/** pneus v2 · jantes : magnésium forgé peint (satiné, non métallique sous la peinture), vernis fin en Haute/Ultra, voile de poussière
+ *  de frein (base un peu plus mate et plus terne) ; les cache-jantes chromés éventuels gardent leur métal. Toutes les équipes. */
+function rim(mt: Pbr) {
+  const p = mt as THREE.MeshPhysicalMaterial
+  if (mt.metalness < 0.6) { mt.metalness = Math.min(mt.metalness, 0.1); mt.roughness = THREE.MathUtils.clamp(mt.roughness, 0.36, 0.6) }
+  else mt.roughness = THREE.MathUtils.clamp(mt.roughness, 0.22, 0.45)
+  mt.color.multiplyScalar(0.94); mt.envMapIntensity = 1
+  if (p.isMeshPhysicalMaterial && TIER !== 'low') { p.clearcoat = 0.35; p.clearcoatRoughness = 0.18 }
 }
 function carbon(mt: Pbr) {
   const p = mt as THREE.MeshPhysicalMaterial

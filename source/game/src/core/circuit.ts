@@ -59,13 +59,13 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
   },
   silverstone: {
     id: 'silverstone', name: 'Silverstone', trackDir: './track_silverstone/', sceneDir: './assets/silverstone/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: true, pitlane: true, grassmask: false, crowd: false }, hasLods: false,   // barriers.bin : murs réels extraits de la scène (tools/extract_barriers.mjs)
+    optionalAssets: { barriers: true, pitlane: true, grassmask: false, crowd: true }, hasLods: false,   // barriers.bin : murs réels extraits de la scène (tools/extract_barriers.mjs)
     pit: { limitFromS: 5678, limitToS: 320 }, gates: [1750, 4500],
     drs: length => { const k = length / 5905.6; return [[5700 * k, length], [0, 200 * k], [1150 * k, 1700 * k]] },
   },
   marina: {
     id: 'marina', name: 'Marina Bay (nuit)', trackDir: './track_marina/', sceneDir: './assets/marina/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: false, pitlane: true, grassmask: true, crowd: false }, hasLods: false,
+    optionalAssets: { barriers: false, pitlane: true, grassmask: true, crowd: true }, hasLods: false,
     pit: { limitFromS: 4880, limitToS: 180 }, gates: [1600, 3350],
     drs: length => { const k = length / 5022.6; return [[4880 * k, length], [0, 255 * k], [2985 * k, 3400 * k], [945 * k, 1290 * k]] },
     skyDir: './assets/marina/sky/',
@@ -121,7 +121,7 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
   },
   shanghai: {
     id: 'shanghai', name: 'Shanghai International Circuit', trackDir: './track_shanghai/', sceneDir: './assets/shanghai/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: true, pitlane: false, grassmask: true, crowd: false }, hasLods: false,   // barriers.bin : murs réels extraits de la scène (tools/extract_barriers.mjs)
+    optionalAssets: { barriers: true, pitlane: false, grassmask: true, crowd: true }, hasLods: false,   // barriers.bin : murs réels extraits de la scène (tools/extract_barriers.mjs)
     pit: { limitFromS: 0, limitToS: 0 }, gates: [1817, 3635],
     // zones DRS (m, de la piste de 5 452,3 m) : ligne droite des stands (elle franchit la ligne) et ligne droite arrière (virage 13 → épingle)
     drs: length => { const k = length / 5452.3; return [[5050 * k, length], [0, 480 * k], [3400 * k, 4570 * k]] },
@@ -129,7 +129,7 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
   // Yas Marina 2021 : la grille livrée mesure 5 281 stations de 1 m ; DRS, secteurs et limites stands sont estimés depuis cette géométrie.
   yas: {
     id: 'yas', name: 'Yas Marina (nuit)', trackDir: './track_yas/', sceneDir: './assets/yas/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: false, lightmap: true, floods: true }, hasLods: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: true, lightmap: true, floods: true }, hasLods: false,
     // 80 km/h jusqu'à la sortie du tunnel des stands (ligne de sortie après le virage 2, phase 14)
     pit: { limitFromS: 4906, limitToS: 505 }, gates: [1240, 3590],
     drs: length => { const k = length / 5281; return [[1330 * k, 2400 * k], [2790 * k, 3380 * k]] },

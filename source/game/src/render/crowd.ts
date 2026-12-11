@@ -127,7 +127,7 @@ export class Crowd {
           float ph = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;
           if (aPole < 0.5) { float u = uv.x; p.z += sin(uTime * 6.0 + ph - u * 5.0) * 0.12 * u; p.y += sin(uTime * 4.0 + ph - u * 3.0) * 0.04 * u; }
           float sw = sin(uTime * 1.8 + ph) * 0.35; vec3 q = p; q.x = p.x * cos(sw) - (p.y - 1.0) * sin(sw) * 0.25; p = q;
-          vec4 mv = modelViewMatrix * instanceMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mv;
+          vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mvPosition;
           #include <fog_vertex>
         }`,
       fragmentShader: `#include <common>

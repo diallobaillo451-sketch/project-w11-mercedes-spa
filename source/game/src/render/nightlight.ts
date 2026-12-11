@@ -26,7 +26,7 @@ const YAS_NIGHT_CLASS: Record<string, NightClassLook> = {
   ...NIGHT_CLASS,
   // asphalte / vibreurs / dégagements : émission du modèle (facteurs 1,5–1,9 × texture) ramenée à un asphalte éclairé par projecteurs ;
   // à k = 1 la piste saturait en blanc moucheté (« des trucs sur la piste »)
-  road: { k: 0.34, lo: 0.42, hi: 2.3 }, kerb: { k: 0.6, lo: 0.6, hi: 2.0 }, paint: { k: 0.8, lo: 1.0, hi: 1.8 },
+  road: { k: 0.34, lo: 0.42, hi: 2.3 }, kerb: { k: 0.6, lo: 0.6, hi: 1.75 }, paint: { k: 0.8, lo: 1.0, hi: 1.8 },
   barrier: { k: 1.0, lo: 1.0, hi: 1.8 }, banner: { k: 1.0, lo: 1.0, hi: 1.55 }, grass: { k: 1.0, lo: 1.0, hi: 1.5 }, gravel: { k: 1.0, lo: 1.0, hi: 1.5 },
   building: { k: 1.0, lo: 1.0, hi: 1.5 }, cutout: { k: 1.0, lo: 1.0, hi: 1.5 }, stand: { k: 1.0, lo: 1.0, hi: 1.4 }, crowd: { k: 1.0, lo: 1.0, hi: 1.35 },
   other: { k: 1.0, lo: 1.0, hi: 1.5 }, tree: { k: 1.0, lo: 1.0, hi: 1.35 }, bush: { k: 1.0, lo: 1.0, hi: 1.35 },
@@ -63,7 +63,7 @@ function prepareYasEmission(mt: THREE.MeshStandardMaterial) {
 const FACADE: Record<string, number> = { building: 0.2, stand: 0.16, other: 0.1, cutout: 0.12, barrier: 0.06, banner: 0.08, glass: 0.06 }
 function patch(mt: THREE.MeshStandardMaterial, lm: NightLM, L: NightClassLook, kerb: boolean, win = false, cls = '') {
   const fac = P().get('facade') === '0' ? 0 : (FACADE[cls] ?? 0)
-  if ((cls === 'road' || cls === 'paint' || cls === 'kerb') && !mt.userData.nlSheen) { mt.userData.nlSheen = true; mt.roughness = Math.min(mt.roughness, cls === 'road' ? 0.62 : 0.5); const ph = mt as THREE.MeshPhysicalMaterial; if ('specularIntensity' in ph) ph.specularIntensity = Math.max(ph.specularIntensity ?? 1, 0.85) }
+  if ((cls === 'road' || cls === 'paint' || cls === 'kerb') && !mt.userData.nlSheen) { mt.userData.nlSheen = true; mt.roughness = Math.min(mt.roughness, cls === 'road' ? 0.62 : 0.66); const ph = mt as THREE.MeshPhysicalMaterial; if ('specularIntensity' in ph) ph.specularIntensity = Math.max(ph.specularIntensity ?? 1, 0.85) }
   const gk = num('nlk', 1), lo = num('nllo', L.lo), hi = num('nlhi', L.hi)
   mt.emissiveIntensity = L.k * gk
   if (L.d && !mt.userData.nld) { mt.userData.nld = true; mt.color.multiplyScalar(num('nld', 1) * L.d) }   // asphalte plus sombre : les lignes blanches et les vibreurs ressortent

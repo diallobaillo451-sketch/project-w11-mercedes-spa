@@ -81,9 +81,9 @@ export async function loadAsphalt(base: string, ktx: KTX2Loader | null, an: numb
   if (!(t as THREE.CompressedTexture).isCompressedTexture) { t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter }
   t.needsUpdate = true
   asphaltU.uAMic.value = t
-  const F: Record<string, [number, number, number, number]> = { medium: [18, 55, 0.9, 0.9], high: [22, 75, 1, 1], ultra: [30, 110, 1.05, 1] }
+  const F: Record<string, [number, number, number, number]> = { medium: [22, 75, 1, 1], high: [22, 75, 1, 1], ultra: [30, 110, 1.05, 1] }
   asphaltU.uAF.value.set(...(F[quality] ?? F.high))
-  asphaltU.uAR.value.z = quality === 'medium' ? 0 : 1
+  asphaltU.uAR.value.z = 1
   return { mic: t, format }
 }
 /** niveau « full » (fissures, réparations, rides) ou « lite » : suit l'échelle d'effets adaptative du moteur */
