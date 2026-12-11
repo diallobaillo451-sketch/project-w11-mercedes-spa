@@ -46,6 +46,7 @@ import { fmtClock } from './ui/kit.ts'
 import { FieldView } from './render/fieldView.ts'
 import type { CarSpray } from './render/carSpray.ts'
 import { wetU } from './render/weatherfx.ts'
+import { setCarWetness } from './render/livery.ts'
 import { MarshalCrew } from './render/marshalCrew.ts'
 import { loadSpaPits, openGarageDoors, resetSpaPits, updateGarageAnims } from './render/pitYard.ts'
 import { loadPitDress, pitDressTile, resetPitDress, probePitWall } from './render/pitDress.ts'
@@ -77,6 +78,8 @@ let game: Game, ren: Renderer
 const input = new Input(settings.input)
 const audio = new AudioEngine()
 // public des tribunes : réactions seulement pour les moments qui le méritent, et seulement près d'une tribune (crowdAudio.ts)
+/** temps fort : son (audio) + public qui se lève et agite les bras (crowd.ts) */
+function fansCheer(k: number, dur: number) { audio.cheer(k, dur); ren?.crowd?.cheer(k, dur) }
 const crowdSt = { phase: '', leader: '', ppos: 99, goT: -1 }
 function crowdTick(inside: boolean, dt: number) {
   const C = audio.crowd!, F = game.field, lis = aFrame.lis!
@@ -235,7 +238,8 @@ function applySettings() {
   if (!settings.adaptive && adapt.step !== 0) { adapt.reset(); ren.setScale(1); ren.setFx(0) }
   audio.setVolume(settings.volume)
   // rétroviseurs rendus en direct retirés (phase 8) : deux rendus de scène en plus par image, trop chers sur iPhone ; ?mirrors=1 pour les essais
-  ren?.mirrors?.setQuality(params.get('mirrors') === '1' ? 'low' : 'off')
+  // plan PBR 18 : rétroviseurs réels 256 × 112, un miroir par image (30 Hz chacun), en Haute qualité 30 seulement (vue cockpit) ; ?mirrors=0/1
+  ren?.mirrors?.setQuality(params.get('mirrors') === '1' || (ren?.q.name === 'ultra' && params.get('mirrors') !== '0') ? 'low' : 'off')
   radio.enabled = settings.radio; radio.setVolume(settings.radioVol)
   menuMusic.setEnabled(settings.music)
   menuMusic.setVolume(settings.musicVol)
@@ -361,16 +365,16 @@ function setScreen(s: Screen) {
   if (s === 'menu') menu?.refresh()
   if (game) game.paused = s !== 'drive'
 }
-let panelBack: Screen = 'menu', panelQ = ''
+let panelBack: Screen = 'menu', panelQ = '', panelR = ''
 function openPanel(which: 'setup' | 'options' | 'about' | 'diag') {
-  panelBack = screen; panelQ = settings.quality
+  panelBack = screen; panelQ = settings.quality; panelR = settings.res ?? 'auto'
   $('panelTitle').textContent = which === 'setup' ? 'Réglages voiture' : which === 'options' ? 'Options' : which === 'diag' ? 'Diagnostic' : 'À propos'
   const body = $('panelBody')
   const prevQ = settings.quality
   if (which === 'setup') setupPanel(body, settings, applySettings)
   else if (which === 'options') optionsPanel(body, settings, () => {
     applySettings()
-    if (settings.quality !== prevQ) hud.toast('Qualité appliquée au prochain chargement', 2600)
+    if (settings.quality !== prevQ || (settings.res ?? 'auto') !== panelR) hud.toast('Qualité appliquée au prochain chargement', 2600)
   }, {
     calibrate: () => { input.calibrate(); hud.toast('Gyroscope calibré') },
     enableGyro: async () => { const ok = await input.enableGyro(); if (!ok) hud.toast('Gyroscope refusé ou indisponible', 2600); return ok },
@@ -387,7 +391,7 @@ function closePanel() {
   show('panel', false)
   if (panelBack === 'menu') setScreen('menu'); else setScreen('pause')
   // rechargement seulement si la qualité a été CHANGÉE dans ce panneau (?q= de l'URL peut différer du réglage enregistré)
-  if (panelQ && settings.quality !== panelQ) { saveSettings(settings); location.reload() }
+  if ((panelQ && settings.quality !== panelQ) || (panelR && (settings.res ?? 'auto') !== panelR)) { saveSettings(settings); location.reload() }
 }
 
 function syncWheelPad() {
@@ -503,16 +507,16 @@ let gridRev = false, aiClock = 0
 const imm = { phase: '', pos: 0, posT: 0, sc: false, chq: false }
 function immersion(F: RaceSim, dt: number) {
   const C = F.ctrl
-  if (imm.phase !== 'racing' && C.phase === 'racing' && imm.phase === 'lights') audio.cheer(1.0, 4.5)
+  if (imm.phase !== 'racing' && C.phase === 'racing' && imm.phase === 'lights') fansCheer(1.0, 4.5)
   imm.phase = C.phase
-  if (C.sc.active && !imm.sc) audio.cheer(0.55, 3)
+  if (C.sc.active && !imm.sc) fansCheer(0.55, 3)
   imm.sc = C.sc.active
-  if (F.chequered && !imm.chq) audio.cheer(1.0, 6)
+  if (F.chequered && !imm.chq) fansCheer(1.0, 6)
   imm.chq = F.chequered
   imm.posT += dt
   if (imm.posT > 0.5 && C.phase === 'racing') {
     imm.posT = 0; const p = F.ordered().indexOf(F.player) + 1
-    if (imm.pos && p !== imm.pos && Math.abs(p - imm.pos) <= 2) audio.cheer(p < imm.pos ? 0.6 : 0.3, 2.2)
+    if (imm.pos && p !== imm.pos && Math.abs(p - imm.pos) <= 2) fansCheer(p < imm.pos ? 0.6 : 0.3, 2.2)
     imm.pos = p
   }
 }
@@ -578,6 +582,9 @@ function frame(now: number) {
   { const ce = ren.cams.cineEnded; if (ce) { ren.cams.cineEnded = null; setCam(ce) } } // fin de cinématique : le bouton caméra retrouve son libellé
   if (crew) crew.update(game.field?.ctrl.posts ?? [], dt, ren.cams.cam.position, ren.surf?.length ?? 6998.256)
   if (pitBoard) { if (pitBoard.group.parent !== ren.scene) ren.scene.add(pitBoard.group); pitBoard.update(game.field ?? null, dt) }
+  setCarWetness(Math.min(1, Math.max(0, (wetU.uWet.value - 0.1) / 0.6)))
+  if (fview) { fview.wet = wetU.uWet.value; fview.nightK = ren.circuit.night ? 1 : 0 }
+  if (ren.rig) ren.rig.nightK = ren.circuit.night ? 1 : 0
   if (fview && game.field) { fview.update(game.field, dt, ren.cams.cam); if (ren.rearGlow && ren.rearGlow.group.visible) fview.glows(ren.rearGlow, ren.cams.cam.position, THREE.MathUtils.smoothstep(wetU.uWet.value, 0.25, 0.7)) }
   ren.sprayFrame(game, dt, fview && game.field ? pushAiSpray : null)
   if (game.field && game.field.kind === 'race' && screen === 'drive' && run && !run.ended) rec.record(game.field, ren.car, dt, game.car.wheels[0]?.steer ?? 0)
@@ -722,7 +729,7 @@ async function loadCircuitAccessories() {
   else void dressPits()
   if (marshals && activeCircuit.marshals && ren.q.name !== 'low' && new URLSearchParams(location.search).get('marshals') !== '0') {
     crew = new MarshalCrew(ren.scene)
-    try { await crew.load(marshals, activeCircuit.marshals, ren.ktxAny(), ren.q.name === 'medium' ? 160 : 260) }
+    try { await crew.load(marshals, activeCircuit.marshals, ren.ktxAny(), 260) }
     catch (e) { dlog('commissaires : ' + (e as Error).message); crew.dispose(); crew = null }
   } else crew = null
   screens?.bind(fview?.anchors ?? new Map())
@@ -1367,7 +1374,7 @@ async function main() {
     rendererKtx = ktx
     const canvas = document.getElementById('c') ?? document.getElementById('gl')
     if (!canvas) throw new Error('Canvas de rendu introuvable')
-    ren = new Renderer(canvas as HTMLCanvasElement, qn, { safe: diag.safe, mobile: diag.mobile, ktx, onLost: () => gpuLost(), memTier: diag.drop }, activeCircuit)
+    ren = new Renderer(canvas as HTMLCanvasElement, qn, { safe: diag.safe, mobile: diag.mobile, ktx, onLost: () => gpuLost(), memTier: diag.drop, res: (params.get('res') as typeof settings.res | null) ?? settings.res }, activeCircuit)
     ren.onTile = root => bindPit(root)
     adapt.setNoPost(!ren.q.gtao && !ren.q.bloom)
     diag.preset = (diag.safe ? 'sans échec (' + ren.q.name + ')' : ren.q.label) + ' · ' + detectDevice().model + ' · DPR max ' + ren.q.dprMax + (ktx ? ' · KTX2' : ' · WebP')

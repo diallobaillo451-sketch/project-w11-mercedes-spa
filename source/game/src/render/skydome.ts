@@ -10,7 +10,7 @@ varying vec3 vDir;
 void main() { vDir = position; gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0); gl_Position.z = gl_Position.w; } // indépendant de la position de la caméra (sondes cube comprises)`
 const FS = /* glsl */`
 uniform sampler2D tSky; uniform float uS, uVMax, uUOff, uI, uSunI, uHaze; uniform vec3 uSunDir, uFog;
-uniform float uCov, uDark, uCT; uniform vec2 uWind;   // nuages : couverture 0..1, noirceur (orage), temps (s), dérive du vent
+uniform float uCov, uDark, uCT; uniform vec2 uWind; uniform float uCir, uVol;   // ultra #9 : cirrus d'altitude (toujours, sauf Performance) ; uVol : nuages en couches (Haute qualité)   // nuages : couverture 0..1, noirceur (orage), temps (s), dérive du vent
 varying vec3 vDir;
 const float PI = 3.141592653589793;
 float cH3(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
@@ -42,6 +42,8 @@ void main() {
       vec2 P = d.xz / max(hy, 0.04) * 0.65 + uWind * uCT;
       vec3 q = vec3(P, uCT * 0.012) * 0.9;
       float n = cF(q, 5), thr = mix(0.78, 0.16, uCov);
+      // ultra #9 : « volume » — deux tranches supplémentaires plus haut dans la couche (épaisseur, bords effilochés, dessous plus dense)
+      if (uVol > 0.5) { float n1 = cF(q * 1.07 + vec3(0.0, 0.0, 0.35), 4), n2 = cF(q * 1.15 + vec3(0.0, 0.0, 0.7), 3); n = n * 0.5 + n1 * 0.3 + n2 * 0.2 + (n - n1) * 0.15; }
       float dens = smoothstep(thr, thr + 0.26, n) * hor;
       if (dens > 0.002) {
         vec3 sl = normalize(vec3(uSunDir.x, 0.0, uSunDir.z) + vec3(1e-4));
@@ -56,6 +58,17 @@ void main() {
     }
     // entre les nuages le ciel vire au gris : plus de bleu pur sous la pluie
     L = mix(L, vec3(dot(L, vec3(0.2126, 0.7152, 0.0722))) * 0.9, 0.75 * smoothstep(0.55, 1.0, uCov));
+  }
+  // ultra #9 : voile de cirrus très haut (filaments étirés dans le sens du vent), éclairé par le soleil, rosé quand il est bas
+  if (uCir > 0.0 && d.y > 0.02) {
+    float hy = d.y, hor = smoothstep(0.02, 0.3, hy);
+    vec2 P = d.xz / hy * 0.22 + uWind * uCT * 0.35;
+    vec2 Q = vec2(P.x * 0.9 + P.y * 0.45, (P.y * 0.9 - P.x * 0.45) * 4.0);
+    float n = cF(vec3(Q * 1.3, uCT * 0.004), 4);
+    float cir = smoothstep(0.56, 0.86, n) * hor * uCir * (1.0 - uCov);
+    float lowSun = 1.0 - smoothstep(0.05, 0.45, uSunDir.y);
+    vec3 cc = mix(vec3(1.0, 0.98, 0.95), vec3(1.0, 0.72, 0.55), lowSun) * uI * (1.05 + 0.6 * pow(max(dot(d, uSunDir), 0.0), 6.0));
+    L = mix(L, cc, cir * 0.42);
   }
   // soleil : disque (0,27°) + halo serré (le bloom fait l'éblouissement) ; masqué par les nuages
   float c = dot(d, uSunDir);
@@ -78,7 +91,7 @@ export class SkyDome {
     const hz = meta.horizon
     this.mat = new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: FS, side: THREE.BackSide, depthWrite: false, depthTest: true, fog: false,
       uniforms: { tSky: { value: tex }, uS: { value: meta.scale }, uVMax: { value: meta.vMax }, uUOff: { value: meta.sun.u - uWant }, uI: { value: intensity },
-        uSunI: { value: 1 }, uHaze: { value: 0.35 }, uCov: { value: 0 }, uDark: { value: 0 }, uCT: { value: 0 }, uWind: { value: new THREE.Vector2(0.021, 0.008) }, uSunDir: { value: this.sunDir }, uFog: { value: new THREE.Vector3(hz[0], hz[1], hz[2]).multiplyScalar(intensity) } } })
+        uSunI: { value: 1 }, uHaze: { value: 0.35 }, uCov: { value: 0 }, uDark: { value: 0 }, uCir: { value: 1 }, uVol: { value: 0 }, uCT: { value: 0 }, uWind: { value: new THREE.Vector2(0.021, 0.008) }, uSunDir: { value: this.sunDir }, uFog: { value: new THREE.Vector3(hz[0], hz[1], hz[2]).multiplyScalar(intensity) } } })
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(50, 48, 24), this.mat)
     this.mesh.frustumCulled = false; this.mesh.renderOrder = -10; this.mesh.name = 'skydome'
   }

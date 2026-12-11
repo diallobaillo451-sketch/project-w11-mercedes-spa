@@ -1,75 +1,159 @@
-/** Public des tribunes : places extraites de la géométrie réelle (blender/scripts/t10_crowd.py), personnes assises
- *  low-poly instanciées par blocs de 24 m avec deux niveaux de détail (proche : 3 volumes, 36 triangles ; loin :
- *  2 quads, 4 triangles ; au-delà de 700 m : rien). Vêtements variés (teinte par instance), peau et pantalon fixes.
- *  Aucune texture. ?crowd=0 pour comparer (en 2020 le GP s'est couru à huis clos : option « tribunes vides »). */
+/** Public des tribunes (tous circuits) : places détectées sur la géométrie réelle des gradins (crowdfix/gen.py : marche plus
+ *  basse côté piste, plus haute derrière, rien au-dessus — places flottantes / enterrées retirées, tribunes vides remplies),
+ *  personnes assises low-poly instanciées par blocs de 24 m, deux niveaux de détail (proche : corps + bras + tête + casquette,
+ *  ≈ 64 triangles ; loin : 2 quads ; au-delà de 700 m : rien). Variété : 20 couleurs de maillot (dont couleurs d'équipes),
+ *  casquettes sur une partie du public, teintes de peau, tailles. Animation dans le shader (aucun coût CPU par personne) :
+ *  balancement, et bras levés / public debout pendant les temps forts (départ, dépassement, drapeau à damier, safety car).
+ *  Drapeaux agités (≈ 3 % du public, une seule InstancedMesh, tissu ondulant au vertex shader). La nuit, les gradins sont
+ *  éclairés par les projecteurs (léger relevé ambiant). ?crowd=0 pour comparer. */
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
-const SHIRTS = [0xf26b1d, 0xd81e1e, 0xf2f2f2, 0x1a1a1a, 0x1f4fa8, 0x00a19c, 0xffd200, 0x3a3a3a, 0x8a1538, 0x2e7d32, 0xffffff, 0x0b2a5b]
-const SKIN = [0xe0b394, 0xc68e6a, 0x8d5a3b, 0xf1c9a5]
+const SHIRTS = [0xf26b1d, 0xd81e1e, 0xf2f2f2, 0x1a1a1a, 0x1f4fa8, 0x00a19c, 0xffd200, 0x3a3a3a, 0x8a1538, 0x2e7d32, 0xffffff, 0x0b2a5b,
+  0xff8000, 0xdc0000, 0x00d2be, 0x0600ef, 0x9b0000, 0x6cd3bf, 0xb6babd, 0xf596c8]
+const SKIN = [0xe0b394, 0xc68e6a, 0x8d5a3b, 0xf1c9a5, 0xa86f4c]
+const FLAGS = [[0xdc0000, 0xffffff], [0xff8000, 0x1f4fa8], [0x00d2be, 0x111111], [0x0600ef, 0xffd200], [0xffffff, 0x0b2a5b], [0x2e7d32, 0xffffff], [0xffd200, 0x111111], [0xd81e1e, 0xffd200]]
 
-function part(g: THREE.BufferGeometry, col: number, fixed: number) {
-  const n = g.getAttribute('position').count, c = new THREE.Color(col), C = new Float32Array(n * 3), F = new Float32Array(n).fill(fixed)
+/** aFix : 0 maillot (couleur d'instance), 1 couleur fixe (pantalon), 2 peau, 3 casquette ; aArm : 1 = bras (levé quand le public exulte) */
+function part(g: THREE.BufferGeometry, col: number, fixed: number, arm = 0) {
+  const ng = g.index ? g.toNonIndexed() : g
+  const n = ng.getAttribute('position').count, c = new THREE.Color(col), C = new Float32Array(n * 3)
   for (let i = 0; i < n; i++) { C[i * 3] = c.r; C[i * 3 + 1] = c.g; C[i * 3 + 2] = c.b }
-  g.setAttribute('color', new THREE.BufferAttribute(C, 3)); g.setAttribute('aFix', new THREE.BufferAttribute(F, 1)); g.deleteAttribute('uv')
-  return g
+  ng.setAttribute('color', new THREE.BufferAttribute(C, 3)); ng.setAttribute('aFix', new THREE.BufferAttribute(new Float32Array(n).fill(fixed), 1))
+  ng.setAttribute('aArm', new THREE.BufferAttribute(new Float32Array(n).fill(arm), 1)); ng.deleteAttribute('uv')
+  return ng
 }
 function nearGeo() {
-  const legs = part(new THREE.BoxGeometry(0.38, 0.16, 0.5).translate(0, 0.38, 0.18), 0x2b2f3a, 1)
-  const shins = part(new THREE.BoxGeometry(0.34, 0.42, 0.14).translate(0, 0.21, 0.4), 0x2b2f3a, 1)
-  const torso = part(new THREE.BoxGeometry(0.42, 0.56, 0.25).translate(0, 0.74, -0.02), 0xffffff, 0)
-  const head = part(new THREE.BoxGeometry(0.19, 0.23, 0.21).translate(0, 1.15, 0), 0xffffff, 2)
-  return mergeGeometries([legs, shins, torso, head])!
+  const pants = 0x2b2f3a
+  return mergeGeometries([
+    part(new THREE.BoxGeometry(0.38, 0.16, 0.5).translate(0, 0.38, 0.18), pants, 1),
+    part(new THREE.BoxGeometry(0.34, 0.42, 0.14).translate(0, 0.21, 0.4), pants, 1),
+    part(new THREE.BoxGeometry(0.4, 0.52, 0.24).translate(0, 0.72, -0.02), 0xffffff, 0),
+    part(new THREE.BoxGeometry(0.1, 0.42, 0.11).translate(-0.25, 0.74, 0.0), 0xffffff, 0, 1),
+    part(new THREE.BoxGeometry(0.1, 0.42, 0.11).translate(0.25, 0.74, 0.0), 0xffffff, 0, 1),
+    part(new THREE.IcosahedronGeometry(0.115, 0).scale(0.9, 1.05, 0.95).translate(0, 1.13, 0), 0xffffff, 2),
+    part(new THREE.CylinderGeometry(0.105, 0.11, 0.06, 6).translate(0, 1.22, 0), 0xffffff, 3),
+  ])!
 }
 function farGeo() {
-  const body = part(new THREE.PlaneGeometry(0.42, 0.95).translate(0, 0.5, 0.05), 0xffffff, 0)
-  const head = part(new THREE.PlaneGeometry(0.2, 0.24).translate(0, 1.15, 0.05), 0xffffff, 2)
-  return mergeGeometries([body, head])!
+  return mergeGeometries([
+    part(new THREE.PlaneGeometry(0.42, 0.95).translate(0, 0.5, 0.05), 0xffffff, 0),
+    part(new THREE.PlaneGeometry(0.2, 0.24).translate(0, 1.15, 0.05), 0xffffff, 2),
+  ])!
 }
-
+const U = { uTime: { value: 0 }, uCheer: { value: 0 }, uNight: { value: 0 } }
+const VS_HEAD = `#include <common>
+attribute float aFix; attribute float aArm; attribute vec3 aSkin; attribute vec3 aCap;
+uniform float uTime, uCheer, uNight; varying float vLift;
+float w11h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }`
+const VS_BEGIN = `#include <begin_vertex>
+  vec2 ip = vec2(instanceMatrix[3].x, instanceMatrix[3].z);
+  float ph = w11h(ip) * 6.2832, who = w11h(ip + 17.3);
+  // balancement permanent (léger) ; temps forts : une majorité se lève et lève les bras, en vagues décalées
+  float cheer = uCheer * step(0.25, who) * (0.6 + 0.4 * sin(uTime * 7.0 + ph));
+  float stand = smoothstep(0.0, 0.6, uCheer) * step(0.35, who);
+  transformed.x += sin(uTime * 1.3 + ph) * 0.025 * (transformed.y);
+  if (aArm > 0.5) { float sh = 0.95; float r = clamp(cheer * 1.3, 0.0, 1.0); transformed.y = mix(transformed.y, 2.0 * sh - transformed.y + 0.05, r); transformed.x *= 1.0 + r * 0.6; }
+  transformed.y += stand * (transformed.y > 0.3 ? 0.28 : 0.1) + cheer * 0.06 * max(0.0, sin(uTime * 9.0 + ph));
+  vLift = uNight;`
 export class Crowd {
   group = new THREE.Group()
   chunks: { c: THREE.Vector3; near: THREE.InstancedMesh; far: THREE.InstancedMesh }[] = []
+  flags: THREE.InstancedMesh | null = null
+  private cheerT = 0; private cheerK = 0
   constructor(buf: ArrayBuffer) {
     const n = new Uint32Array(buf, 0, 1)[0], A = new Float32Array(buf, 4, n * 4)
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 })
     mat.onBeforeCompile = sh => {
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aFix; attribute vec3 aSkin;')
+      Object.assign(sh.uniforms, U)
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', VS_HEAD).replace('#include <begin_vertex>', VS_BEGIN)
         .replace('#include <color_vertex>', `#include <color_vertex>
           #ifdef USE_INSTANCING_COLOR
-            vColor.xyz = aFix < 0.5 ? instanceColor.xyz : aFix < 1.5 ? color.xyz : aSkin;
+            vColor.xyz = aFix < 0.5 ? instanceColor.xyz : aFix < 1.5 ? color.xyz : aFix < 2.5 ? aSkin : aCap;
           #endif`)
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vLift;')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vLift * 0.22;')
     }
-    mat.customProgramCacheKey = () => 'w11crowd'
-    const matFar = mat.clone(); matFar.side = THREE.DoubleSide; matFar.onBeforeCompile = mat.onBeforeCompile; matFar.customProgramCacheKey = () => 'w11crowdF'
+    mat.customProgramCacheKey = () => 'w11crowd2'
+    const matFar = mat.clone(); matFar.side = THREE.DoubleSide; matFar.onBeforeCompile = mat.onBeforeCompile; matFar.customProgramCacheKey = () => 'w11crowd2F'
     const gN = nearGeo(), gF = farGeo()
-    // blocs de 24 m
     const cells = new Map<string, number[]>()
     for (let i = 0; i < n; i++) { const k = Math.floor(A[i * 4] / 24) + ',' + Math.floor(A[i * 4 + 2] / 24); let l = cells.get(k); if (!l) cells.set(k, l = []); l.push(i) }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), col = new THREE.Color()
     const hash = (i: number, k: number) => { let h = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b) ^ k * 0x27d4eb2f; h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); return ((h ^ (h >>> 12)) >>> 0) / 4294967296 }
+    const flagIds: number[] = []
     for (const ids of cells.values()) {
-      const gn = gN.clone(), gf = gF.clone(), skin = new Float32Array(ids.length * 3)
+      const gn = gN.clone(), gf = gF.clone(), skin = new Float32Array(ids.length * 3), cap = new Float32Array(ids.length * 3)
       const near = new THREE.InstancedMesh(gn, mat, ids.length), far = new THREE.InstancedMesh(gf, matFar, ids.length)
       const c = new THREE.Vector3()
       ids.forEach((id, k) => {
         p.set(A[id * 4], A[id * 4 + 1], A[id * 4 + 2]); c.add(p)
         q.setFromAxisAngle(Y, Math.PI - A[id * 4 + 3] + (hash(id, 1) - 0.5) * 0.5)
-        const sc = 0.92 + hash(id, 2) * 0.16; s.set(sc, sc * (0.95 + hash(id, 3) * 0.1), sc)
+        const sc = 0.9 + hash(id, 2) * 0.2; s.set(sc, sc * (0.95 + hash(id, 3) * 0.1), sc)
         m.compose(p, q, s); near.setMatrixAt(k, m); far.setMatrixAt(k, m)
-        col.setHex(SHIRTS[Math.floor(hash(id, 4) * SHIRTS.length)]).multiplyScalar(0.62 + hash(id, 5) * 0.2); near.setColorAt(k, col); far.setColorAt(k, col)
+        col.setHex(SHIRTS[Math.floor(hash(id, 4) * SHIRTS.length)]).multiplyScalar(0.6 + hash(id, 5) * 0.25); near.setColorAt(k, col); far.setColorAt(k, col)
         col.setHex(SKIN[Math.floor(hash(id, 6) * SKIN.length)]); skin[k * 3] = col.r; skin[k * 3 + 1] = col.g; skin[k * 3 + 2] = col.b
+        // casquette : 45 % du public (couleur d'équipe), sinon cheveux sombres
+        if (hash(id, 7) < 0.45) col.setHex(SHIRTS[Math.floor(hash(id, 8) * SHIRTS.length)]).multiplyScalar(0.7); else col.setRGB(0.05 + hash(id, 9) * 0.12, 0.04 + hash(id, 9) * 0.08, 0.03)
+        cap[k * 3] = col.r; cap[k * 3 + 1] = col.g; cap[k * 3 + 2] = col.b
+        if (hash(id, 10) < 0.03) flagIds.push(id)
       })
       c.divideScalar(ids.length)
       for (const im of [near, far]) {
-        im.geometry.setAttribute('aSkin', new THREE.InstancedBufferAttribute(skin, 3)); im.computeBoundingSphere()
+        im.geometry.setAttribute('aSkin', new THREE.InstancedBufferAttribute(skin, 3)); im.geometry.setAttribute('aCap', new THREE.InstancedBufferAttribute(cap, 3)); im.computeBoundingSphere()
         im.receiveShadow = true; im.castShadow = false; im.visible = false; this.group.add(im)
       }
       this.chunks.push({ c, near, far })
     }
+    if (flagIds.length) this.flags = this.buildFlags(A, flagIds, hash)
     this.group.name = 'crowd'
   }
-  update(cam: THREE.Vector3) {
+  /** drapeaux tenus à bout de bras : hampe + tissu bicolore qui ondule (vertex shader), visibles jusqu'à 500 m */
+  private buildFlags(A: Float32Array, ids: number[], hash: (i: number, k: number) => number) {
+    const cloth = new THREE.PlaneGeometry(0.9, 0.6, 6, 1).translate(0.47, 1.95, 0)
+    const pole = new THREE.BoxGeometry(0.025, 1.3, 0.025).translate(0, 1.6, 0)
+    const cw = cloth.getAttribute('position').count, pw = pole.getAttribute('position').count
+    cloth.setAttribute('aPole', new THREE.BufferAttribute(new Float32Array(cw).fill(0), 1)); pole.setAttribute('aPole', new THREE.BufferAttribute(new Float32Array(pw).fill(1), 1))
+    cloth.deleteAttribute('normal'); pole.deleteAttribute('normal'); pole.deleteAttribute('uv')
+    const cuv = cloth.getAttribute('uv'); cloth.deleteAttribute('uv'); cloth.setAttribute('uv', cuv)
+    pole.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(pw * 2), 2))
+    const g = mergeGeometries([cloth.toNonIndexed(), pole.toNonIndexed()])!
+    const c1 = new Float32Array(ids.length * 3), c2 = new Float32Array(ids.length * 3), col = new THREE.Color()
+    const mat = new THREE.ShaderMaterial({ uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uTime: U.uTime, uNight: U.uNight }, side: THREE.DoubleSide, fog: true,
+      vertexShader: `#include <common>
+        #include <fog_pars_vertex>
+        attribute float aPole; attribute vec3 aC1; attribute vec3 aC2; uniform float uTime; varying vec2 vUv; varying vec3 vC1; varying vec3 vC2; varying float vPole;
+        void main(){ vUv = uv; vC1 = aC1; vC2 = aC2; vPole = aPole; vec3 p = position;
+          float ph = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;
+          if (aPole < 0.5) { float u = uv.x; p.z += sin(uTime * 6.0 + ph - u * 5.0) * 0.12 * u; p.y += sin(uTime * 4.0 + ph - u * 3.0) * 0.04 * u; }
+          float sw = sin(uTime * 1.8 + ph) * 0.35; vec3 q = p; q.x = p.x * cos(sw) - (p.y - 1.0) * sin(sw) * 0.25; p = q;
+          vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mvPosition;
+          #include <fog_vertex>
+        }`,
+      fragmentShader: `#include <common>
+        #include <fog_pars_fragment>
+        uniform float uNight; varying vec2 vUv; varying vec3 vC1; varying vec3 vC2; varying float vPole;
+        void main(){ vec3 c = vPole > 0.5 ? vec3(0.15) : (vUv.y > 0.5 ? vC1 : vC2); c *= 0.75 * (1.0 - uNight * 0.55); gl_FragColor = vec4(c, 1.0);
+          #include <colorspace_fragment>
+          #include <fog_fragment>
+        }` })
+    const im = new THREE.InstancedMesh(g, mat, ids.length), m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(1, 1, 1), Y = new THREE.Vector3(0, 1, 0)
+    ids.forEach((id, k) => {
+      p.set(A[id * 4], A[id * 4 + 1], A[id * 4 + 2]); q.setFromAxisAngle(Y, Math.PI - A[id * 4 + 3] + Math.PI / 2 * (hash(id, 11) - 0.5)); m.compose(p, q, s); im.setMatrixAt(k, m)
+      const F = FLAGS[Math.floor(hash(id, 12) * FLAGS.length)]
+      col.setHex(F[0]).convertSRGBToLinear(); c1.set([col.r, col.g, col.b], k * 3); col.setHex(F[1]).convertSRGBToLinear(); c2.set([col.r, col.g, col.b], k * 3) })
+    g.setAttribute('aC1', new THREE.InstancedBufferAttribute(c1, 3)); g.setAttribute('aC2', new THREE.InstancedBufferAttribute(c2, 3))
+    im.computeBoundingSphere(); im.frustumCulled = true; im.name = 'crowd_flags'; this.group.add(im)
+    return im
+  }
+  /** temps fort : k (0..1) pendant dur s */
+  cheer(k: number, dur: number) { this.cheerK = Math.max(this.cheerK, k); this.cheerT = Math.max(this.cheerT, dur) }
+  setNight(n: number) { U.uNight.value = n }
+  update(cam: THREE.Vector3, dt = 1 / 60) {
+    U.uTime.value += dt
+    this.cheerT = Math.max(0, this.cheerT - dt); const target = this.cheerT > 0 ? this.cheerK : 0
+    if (this.cheerT <= 0) this.cheerK = 0
+    U.uCheer.value += (target - U.uCheer.value) * Math.min(1, dt * (target > U.uCheer.value ? 4 : 1.2))
     for (const k of this.chunks) { const d = k.c.distanceTo(cam); k.near.visible = d < 110; k.far.visible = d >= 110 && d < 700 }
   }
 }

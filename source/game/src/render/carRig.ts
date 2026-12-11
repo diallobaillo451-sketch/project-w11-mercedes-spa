@@ -2,12 +2,12 @@
  *  bras du pilote (clip « steer » échantillonné), tête (forces G, regard vers la corde), DAS (volant tiré), volet DRS,
  *  disques incandescents (température de frein), matériaux (vernis carrosserie, carbone anisotrope). */
 import * as THREE from 'three'
-import { RearLights, rearLightOn, W11_REAR, type RearLightPos } from './aiFx.ts'
+import { measureRear, buildRearLights, makeRearLightMats, setRearLights, rainLightState } from './rearLightUnit.ts'
 const IDENT = new THREE.Matrix4()
 import type { Vehicle } from '../physics/vehicle.ts'
 import { W11, type Compound } from '../physics/params.ts'
-import { glossPaint } from './livery.ts'
-import { cloneTyreMaterials, setTyreCompoundColor } from './tyreColor.ts'
+import { glossPaint, trackWetMaterial } from './livery.ts'
+import { cloneTyreMaterials, setTyreCompoundColor, tyreCompoundColor } from './tyreColor.ts'
 import { applyCarDirt, updateCarDirt } from './carDirt.ts'
 import { installTyreWear, newWearUniforms, applyWearState, tyreDims, type TyreWearUniforms } from './tyreWearAi.ts'
 
@@ -19,7 +19,8 @@ export class CarRig {
   /** feu arrière FIA (LED rouge) : allumé sous la pluie, clignote en récupération d'énergie */
   rainLight: THREE.MeshStandardMaterial[] = []; private rlInit = false
   /** halos des 3 feux arrière (centrale + dérives), enfants de la voiture : suivent exactement sa pose */
-  private rl = new RearLights(1); private rlPos: RearLightPos = { ...W11_REAR }
+  private rl = makeRearLightMats(); nightK = 0
+  /** ultra #2/#8 : flancs Pirelli + jantes détaillées + flou angulaire */
   hubs: THREE.Object3D[] = []; spins: THREE.Object3D[] = []; base: THREE.Vector3[] = []
   sw: THREE.Object3D | null = null; swQ0 = new THREE.Quaternion(); swP0 = new THREE.Vector3()
   head: THREE.Object3D | null = null; noDriver = false
@@ -93,6 +94,7 @@ export class CarRig {
       // écrasement : ≈ fz / raideur verticale (≈ 260 kN/m) rapporté au rayon ; amorti pour suivre les bosses sans scintiller
       const sq = w.contact ? Math.min(0.085, Math.max(0, w.fz) / 260_000 / 0.33) : 0
       U.uSquash.value += (sq - U.uSquash.value) * Math.min(1, dt * 30)
+      U.uSpin.value = Math.abs(w.omega * w.r)   // pneus v2 : flou de rotation du lettrage
     }
   }
   headMeshes: THREE.Object3D[] = []
@@ -157,9 +159,14 @@ export class CarRig {
         // disparaissent avec anisotropie 1, réapparaissent dès 2 sur la seule carte de couleur) → 1 sur Safari, réglable ?caran=N ; piste inchangée (16)
         { const P = new URLSearchParams(location.search), ua = navigator.userAgent, wk = /AppleWebKit/.test(ua) && !/Chrome|Chromium|Firefox|Edg\//.test(ua)
           const an = P.has('caran') ? Number(P.get('caran')) : wk ? 1 : anisotropy
-          for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap'] as const) { const t = s[k]; if (t) t.anisotropy = an } }
-        if (/paint|merc1|livery/i.test(s.name)) glossPaint(s)
-        if (/carbon/i.test(s.name) && s.isMeshPhysicalMaterial) { /* pas d anisotropie : sans tangentes, elle créait des lucioles blanches (scintillement) sur tout l arrière */ s.anisotropy = 0; s.clearcoat = Math.max(s.clearcoat, 0.5); s.clearcoatRoughness = 0.08 }
+          // plan PBR 15 : les points noirs venaient des atlas WebP ; les textures KTX2 (ASTC sur iPhone) gardent l'anisotropie 4 sur Safari
+          for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap'] as const) { const t = s[k]; if (t) t.anisotropy = wk && !P.has('caran') && (t as THREE.CompressedTexture).isCompressedTexture ? Math.min(4, anisotropy) : an } }
+        if (/paint|merc1|livery/i.test(s.name) || (/hub|rim/i.test(s.name) && !/blur/i.test(s.name))) glossPaint(s)
+        if (/carbon/i.test(s.name)) { glossPaint(s)
+          // anisotropie du carbone (point 8) seulement avec de vraies tangentes (sans elles : lucioles blanches) — Haute/Ultra, hors WebKit
+          const g = m.geometry, ua = navigator.userAgent, wk = /AppleWebKit/.test(ua) && !/Chrome|Chromium|Firefox|Edg\//.test(ua), rich = anisotropy >= 16 && !wk
+          if (s.isMeshPhysicalMaterial && rich && g.index && g.getAttribute('uv') && g.getAttribute('normal')) { try { if (!g.getAttribute('tangent')) g.computeTangents(); s.anisotropy = 0.45; s.anisotropyRotation = 0 } catch { s.anisotropy = 0 } } else if (s.isMeshPhysicalMaterial) s.anisotropy = 0 }
+        trackWetMaterial(s)
         if (/GLASS|Visor|Clear/i.test(s.name)) { m.castShadow = false }
       }
     })
@@ -270,7 +277,7 @@ export class CarRig {
   /** wheels : états interpolés (compression, angle, braquage). */
   update(car: Vehicle, wheels: { c: number; angle: number; steer: number }[], dt: number) {
     this.root.updateWorldMatrix(true, false); updateCarDirt(car, dt, this.root.matrixWorld.elements[13])
-    if (this.tyreCompound !== car.setup.compound) { this.tyreCompound = car.setup.compound; setTyreCompoundColor(this.tyreMaterials, this.tyreCompound) }
+    if (this.tyreCompound !== car.setup.compound) { this.tyreCompound = car.setup.compound; setTyreCompoundColor(this.tyreMaterials, this.tyreCompound); for (const U of this.wearU) U.uPaintC.value.set(tyreCompoundColor(this.tyreCompound)) }
     const fw = car.wheels
     this.updateWear(car, dt)
     for (let i = 0; i < 4; i++) {
@@ -313,22 +320,11 @@ export class CarRig {
     }
     this.applyDamage(car.damage)
     if (!this.rlInit) { this.rlInit = true
-      // positions relevées sur les sommets réellement indexés (pas sur la boîte englobante des attributs, que le découpage
-      // des pièces endommageables partage et que la quantification int16 fausse) → repère de la racine du modèle
-      const P = { ...W11_REAR }; this.root.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(this.root.matrixWorld).invert(), v = new THREE.Vector3()
-      const mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9]; let hit = 0
-      this.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; const mat = m.material as THREE.MeshStandardMaterial
-        if (mat?.name !== '2020_light') return
-        if (!this.rainLight.length) { const c = mat.clone(); c.emissive = new THREE.Color(1, 0.04, 0.02); c.emissiveIntensity = 0; this.rainLight.push(c) }
-        m.material = this.rainLight[0]
-        const pos = m.geometry.getAttribute('position'), ix = m.geometry.index, n = ix ? ix.count : pos.count
-        for (let k = 0; k < n; k++) { v.fromBufferAttribute(pos, ix ? ix.getX(k) : k).applyMatrix4(m.matrixWorld).applyMatrix4(inv); const a = [v.x, v.y, v.z]; for (let j = 0; j < 3; j++) { mn[j] = Math.min(mn[j], a[j]); mx[j] = Math.max(mx[j], a[j]) } hit++ } })
-      if (hit && mx[0] - mn[0] > 0.3) { P.ex = (mx[0] - mn[0]) / 2 - 0.02; P.ey = (mn[1] + mx[1]) / 2; P.ez = mx[2] - 0.015; P.cz = P.ez - 0.03 }
-      this.rlPos = P; this.root.add(this.rl.mesh) }
+      // feux arrière modélisés, la même unité que sur les IA (rearLightUnit.ts) ; l'ancien maillage « 2020_light » est masqué
+      this.root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && ([m.material].flat() as THREE.Material[]).some(x => x?.name === '2020_light')) m.visible = false })
+      this.root.add(buildRearLights(measureRear(this.root), this.rl)) }
     { const wet = (car.env?.rainRate ?? 0) > 0.4 || (car.env?.wetness ?? 0) > 0.15
       const harvest = car.speed > 15 && (car.brakeApplied > 0.02 || car.throttleApplied < 0.02)
-      const on = rearLightOn(wet ? 1 : 0, harvest, !!(car as unknown as { pitLimiter?: boolean }).pitLimiter, performance.now() / 1000)
-      for (const mt of this.rainLight) mt.emissiveIntensity = on * 40
-      this.rl.set(0, IDENT, this.rlPos, on); this.rl.commit() }
+      setRearLights(this.rl, rainLightState(wet, harvest, !!(car as unknown as { pitLimiter?: boolean }).pitLimiter, performance.now() / 1000), this.nightK) }
   }
 }

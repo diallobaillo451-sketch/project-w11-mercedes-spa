@@ -17,6 +17,8 @@ export interface TyreWearUniforms {
   /** rayon extérieur du pneu dans l'espace objet du maillage (1 pour le W11 quantifié, ≈ 0,30 pour les autres modèles) */
   uRad: { value: number }
   uWearTex: { value: THREE.Texture | null }; uDetail: { value: number }
+  /** pneus v2 : vitesse périphérique (m/s, flou de rotation du lettrage) et couleur linéaire du composé (peinture du flanc) */
+  uSpin: { value: number }; uPaintC: { value: THREE.Color }
 }
 let atlas: THREE.Texture | null = null
 /** atlas partagé (1024×256, mipmaps, répétition) chargé une fois pour toutes les voitures */
@@ -30,22 +32,26 @@ export function wearAtlas(anisotropy = 4): THREE.Texture {
 export function newWearUniforms(halfW: number, detail = 1): TyreWearUniforms {
   return { uWear: { value: 0 }, uGrain: { value: 0 }, uBlister: { value: 0 }, uPickup: { value: 0 }, uFlat: { value: 0 }, uFlatDir: { value: new THREE.Vector2(0, -1) },
     uDirt: { value: 0 }, uZone: { value: 0 }, uSide: { value: 1 }, uSquash: { value: 0 }, uDown: { value: new THREE.Vector3(0, -1, 0) }, uHalfW: { value: halfW }, uRad: { value: 1 },
-    uWearTex: { value: typeof document === 'undefined' ? null : wearAtlas() }, uDetail: { value: detail } }
+    uWearTex: { value: typeof document === 'undefined' ? null : wearAtlas() }, uDetail: { value: detail },
+    uSpin: { value: 0 }, uPaintC: { value: new THREE.Color(0.6, 0.02, 0.01) } }
 }
 const VERT_PARS = /* glsl */`
 uniform float uSquash, uHalfW, uRad; uniform vec3 uDown;
-varying vec3 vTyP; varying vec3 vTyN;`
+varying vec3 vTyP; varying vec3 vTyN; varying vec3 vTyR;`
 const VERT = /* glsl */`
 { vTyP = transformed / uRad; vTyN = objectNormal;
-  // empreinte : tout ce qui dépasse le plan de contact (1 − écrasement) y est ramené ; bombé latéral du flanc juste au-dessus
-  vec2 dn = normalize(uDown.yz + vec2(1e-5)); float dd = dot(vTyP.yz, dn), lim = 1.0 - uSquash;
+  // pneus v2 : direction radiale en espace vue (profil du flanc) ; « vers le sol » calculé ici depuis la matrice du maillage
+  // (rotation × échelle uniforme → la transposée suffit) : marche aussi pour les voitures IA, sans calcul CPU par roue
+  vTyR = normalMatrix * vec3(0.0, vTyP.yz);
+  vec3 dO = transpose(mat3(modelMatrix)) * vec3(0.0, -1.0, 0.0);
+  vec2 dn = normalize(dO.yz + vec2(1e-5)); float dd = dot(vTyP.yz, dn), lim = 1.0 - uSquash;
   float nearC = smoothstep(lim - 0.45, lim, dd) * step(0.5, length(vTyP.yz));
   if (dd > lim) transformed.yz -= dn * (dd - lim) * uRad;
   transformed.x *= 1.0 + 0.55 * uSquash * nearC; }`
 const FRAG_PARS = /* glsl */`
-uniform float uWear, uGrain, uBlister, uPickup, uFlat, uDirt, uZone, uSide, uHalfW, uRad, uDetail; uniform vec2 uFlatDir; uniform sampler2D uWearTex;
-varying vec3 vTyP; varying vec3 vTyN;
-float tyTread; vec4 tyS; float tyH;
+uniform float uWear, uGrain, uBlister, uPickup, uFlat, uDirt, uZone, uSide, uHalfW, uRad, uDetail, uSpin; uniform vec2 uFlatDir; uniform sampler2D uWearTex; uniform vec3 uPaintC;
+varying vec3 vTyP; varying vec3 vTyN; varying vec3 vTyR;
+float tyTread; vec4 tyS; float tyH; float tyPaint;
 vec3 tyBump(vec3 sp, vec3 sn, float h, float fd) {
   vec3 sx = dFdx(sp), sy = dFdy(sp), r1 = cross(sy, sn), r2 = cross(sn, sx);
   float det = dot(sx, r1) * fd; vec2 dh = vec2(dFdx(h), dFdy(h));
@@ -81,11 +87,45 @@ const FRAG_COLOR = /* glsl */`
   sideC = mix(sideC, vec3(0.19, 0.15, 0.1), uDirt * 0.35 * lip);
   diffuseColor.rgb = mix(sideC, tread, tyTread);
   tyH = (grain * tyS.r * 0.9 - blis * 1.2 + pick * tyS.b * 1.4 + abr * tyS.a * 0.35) * tyTread * uDetail; }`
+// pneus v2 (après la recoloration du composé) : peinture du flanc mate et éraflée (plus de rouge « néon »), creux de jante assombri,
+// gomme moulée légèrement nuancée, stries circonférentielles de frottement sur la bande, lettrage brouillé par la rotation
+const FRAG_SIDE = /* glsl */`
+{ float r = length(vTyP.yz), side = (1.0 - tyTread) * step(0.5, r), ang = atan(vTyP.z, vTyP.y);
+  float fade = 1.0 - smoothstep(6.0, 30.0, length(vViewPosition));
+  vec3 c = diffuseColor.rgb; float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+  tyPaint = clamp(max((mx - mn - 0.04) / 0.18, (mx - 0.13) / 0.2), 0.0, 1.0) * side;
+  // flou de rotation : à grande vitesse le lettrage se fond en anneau (lecture du texte à mip très flou, masque recalculé)
+  float bk = smoothstep(9.0, 38.0, uSpin) * side * smoothstep(0.62, 0.72, r);
+#ifdef USE_MAP
+  if (bk > 0.01) { vec3 cb = texture2D(map, vMapUv, 5.0).rgb; float bmx = max(cb.r, max(cb.g, cb.b)), bmn = min(cb.r, min(cb.g, cb.b));
+    float bp = clamp(max((bmx - bmn - 0.02) / 0.25, (bmx - 0.08) / 0.3), 0.0, 1.0);
+    vec3 pc = mx - mn > 0.05 ? uPaintC : c; c = mix(c, mix(vec3(0.03), pc * 0.75, bp * 0.8), bk); tyPaint = mix(tyPaint, bp * side, bk); }
+#endif
+  // peinture : moins saturée, mate, éraflée par la gomme et le frottement (atlas d'usure lu en coordonnées polaires du flanc)
+  vec4 sS = texture2D(uWearTex, vec2(ang * 0.954930, r * 2.6));
+  float scuff = smoothstep(0.45, 0.85, sS.a) * (0.18 + 0.55 * clamp(uWear, 0.0, 1.0)) + uDirt * 0.3;
+  vec3 paint = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 0.82) * 0.7;
+  paint = mix(paint, vec3(0.045, 0.043, 0.04), clamp(scuff, 0.0, 0.75));
+  c = mix(c, paint, tyPaint);
+  // gomme moulée : nuance basse fréquence + creux près de la jante (occlusion du talon)
+  c *= mix(1.0, 0.92 + 0.16 * sS.g, side * (1.0 - tyPaint) * fade);
+  c *= 1.0 - 0.14 * side * (1.0 - tyPaint);   // gomme du flanc un peu plus noire que la bande (pas de poussière de roulage)
+  c *= mix(1.0, mix(0.55, 1.0, smoothstep(0.6, 0.75, r)), side);
+  // bande : stries circonférentielles de frottement (plus marquées avec l'usure)
+  float xw = clamp(vTyP.x * uRad / uHalfW, -1.0, 1.0), ln = fract(sin(floor(xw * 64.0) * 91.7) * 43758.5);
+  c *= mix(1.0, 0.86 + 0.28 * ln, tyTread * (0.35 + 0.65 * clamp(uWear * 1.5, 0.0, 1.0)) * fade);
+  diffuseColor.rgb = c; }`
 const FRAG_ROUGH = /* glsl */`
 roughnessFactor = mix(roughnessFactor, mix(0.58, 0.93, smoothstep(0.0, 0.25, uWear)), tyTread);
+roughnessFactor = mix(roughnessFactor, mix(0.62, 0.5, tyPaint), 1.0 - tyTread);   // flanc : caoutchouc moulé satiné, peinture un peu plus lisse
 roughnessFactor = mix(roughnessFactor, 0.42, uFlat * tyTread * smoothstep(0.98, 1.0, dot(normalize(vTyP.yz), uFlatDir)));`
 const FRAG_NORMAL = /* glsl */`
-if (tyTread > 0.01 && uDetail > 0.0) normal = tyBump(-vViewPosition, normal, tyH * 0.012, faceDirection);`
+if (tyTread > 0.01 && uDetail > 0.0) normal = tyBump(-vViewPosition, normal, tyH * 0.012, faceDirection);
+// profil du flanc : le maillage est presque plat ; on courbe la normale vers l'extérieur à l'épaule (arrondi vers la bande) et vers
+// la jante au talon → le flanc prend le volume « ballon » d'un vrai pneu 18 pouces à la lumière
+{ float r = length(vTyP.yz), sd = (1.0 - tyTread) * step(0.5, r);
+  float prof = 0.8 * pow(smoothstep(0.8, 0.985, r), 1.5) + 0.25 * (r - 0.8) - 0.4 * (1.0 - smoothstep(0.6, 0.72, r));
+  if (sd > 0.0) normal = normalize(normal + normalize(vTyR) * prof * sd * 1.4); }`
 
 /** rayon et demi-largeur d'un maillage de pneu (axe X) dans son espace objet */
 export function tyreDims(m: THREE.Mesh): { rad: number; halfW: number } {
@@ -102,10 +142,11 @@ export function installTyreWear(material: THREE.MeshStandardMaterial, U: TyreWea
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\n' + VERT_PARS).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERT)
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + FRAG_PARS)
       .replace('#include <map_fragment>', '#include <map_fragment>\n' + FRAG_COLOR)
+      .replace('#include <color_fragment>', '#include <color_fragment>\n' + FRAG_SIDE)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + FRAG_ROUGH)
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + FRAG_NORMAL)
   }
-  material.customProgramCacheKey = () => prevKey + '|tyre-wear-v1'
+  material.customProgramCacheKey = () => prevKey + '|tyre-wear-v2'
   material.needsUpdate = true
 }
 /** état d'un pneu → uniformes (lissés pour éviter tout « saut » visuel) */

@@ -62,7 +62,7 @@ class Pool {
 }
 
 export class Effects {
-  sparks: Pool; smoke: Pool; dust: Pool; stones: Pool; spray: Pool; group = new THREE.Group()
+  sparks: Pool; smoke: Pool; dust: Pool; stones: Pool; spray: Pool; vortex: Pool; group = new THREE.Group()
   private rnd = Math.random
   constructor(budget: number) {
     this.sparks = new Pool(Math.max(64, budget), FS_SPARK, true, 9.8, 1.2, 2.4, 0)
@@ -75,7 +75,10 @@ export class Effects {
     // gerbes d'eau (« rooster tail ») : brume claire, grossit vite, ~1,2 s
     this.spray = new Pool(Math.max(96, budget), FS_TINT, false, 1.5, 1.4, 1.1, 3.4)
     { const u = (this.spray.points.material as THREE.ShaderMaterial).uniforms; u.uColor.value.setRGB(0.78, 0.8, 0.82); u.uAlpha.value = 0.13 }
-    this.group.add(this.sparks.points, this.smoke.points, this.dust.points, this.stones.points, this.spray.points)
+    // tourbillons de bout d'aileron (air humide) : fins filets de condensation, sans gravité, vie courte
+    this.vortex = new Pool(Math.max(160, budget * 2), FS_TINT, false, 0, 0.15, 2.4, 1.6)
+    { const u = (this.vortex.points.material as THREE.ShaderMaterial).uniforms; u.uColor.value.setRGB(0.86, 0.88, 0.9); u.uAlpha.value = 0.2 }
+    this.group.add(this.sparks.points, this.smoke.points, this.dust.points, this.stones.points, this.spray.points, this.vortex.points)
   }
   /** surface sous la roue : 5 gravier (poussière beige + cailloux), 4 herbe (terre sombre + mottes vertes) */
   offroad(x: number, y: number, z: number, v: number[], speed: number, type: number) {
@@ -99,7 +102,7 @@ export class Effects {
   }
   /** fumée dense (choc, pièce arrachée, moteur cassé) */
   burst(p: number[], v: number[], n: number) { for (let i = 0; i < n; i++) this.smoke.emit(p[0] + (this.rnd() - 0.5), p[1] + 0.2, p[2] + (this.rnd() - 0.5), v[0] * 0.3 + (this.rnd() - 0.5) * 3, 0.5 + this.rnd() * 2, v[2] * 0.3 + (this.rnd() - 0.5) * 3, 0.8 + this.rnd() * 0.8, 1) }
-  setScale(h: number) { for (const p of [this.sparks, this.smoke, this.dust, this.stones, this.spray]) (p.points.material as THREE.ShaderMaterial).uniforms.uScale.value = h * 0.9 }
+  setScale(h: number) { for (const p of [this.sparks, this.smoke, this.dust, this.stones, this.spray, this.vortex]) (p.points.material as THREE.ShaderMaterial).uniforms.uScale.value = h * 0.9 }
   /** Étincelles au point de contact (monde), avec la vitesse du véhicule. */
   spark(p: number[], v: number[], amount: number) {
     const n = Math.min(12, Math.floor(amount * 6 + this.rnd()))
@@ -113,5 +116,5 @@ export class Effects {
     if (this.rnd() > amount) return
     this.smoke.emit(x, y + 0.15, z, v[0] * 0.3 + (this.rnd() - 0.5), 0.6 + this.rnd() * 0.6, v[2] * 0.3 + (this.rnd() - 0.5), 0.5 + this.rnd() * 0.4, 1)
   }
-  update(dt: number) { this.sparks.update(dt); this.smoke.update(dt); this.dust.update(dt); this.stones.update(dt); this.spray.update(dt) }
+  update(dt: number) { this.sparks.update(dt); this.smoke.update(dt); this.dust.update(dt); this.stones.update(dt); this.spray.update(dt); this.vortex.update(dt) }
 }
