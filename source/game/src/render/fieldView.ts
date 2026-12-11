@@ -442,7 +442,7 @@ export class FieldView {
     const t0 = performance.now(), g = new THREE.Group(); g.name = 'warm'
     for (const p of this.protos.values()) for (const o of [p.l0, p.l1, p.l2]) if (o) g.add(o.clone())
     g.position.set(0, -1e4, 0); g.visible = true; R.scene.add(g)
-    try { await R.r.compileAsync(g, R.cams.cam, R.scene) } catch { /* rendu normal */ }
+    try { if (R.r.extensions.has('KHR_parallel_shader_compile')) await R.r.compileAsync(g, R.cams.cam, R.scene); else R.r.compile(g, R.cams.cam, R.scene) } catch { /* rendu normal */ }
     g.removeFromParent()
     dlog(`plateau : shaders précompilés au chargement en ${Math.round(performance.now() - t0)} ms`)
   }
@@ -462,7 +462,10 @@ export class FieldView {
     const tS = performance.now()
     if (token !== this.circuitToken) return
     // v31 : shaders du plateau compilés hors image (sinon pic de compilation de toutes les variantes au premier rendu de la course)
-    try { const R = this.ren as unknown as { r: THREE.WebGLRenderer; cams?: { cam: THREE.Camera }; scene: THREE.Scene }; if (R.cams) await R.r.compileAsync(this.root, R.cams.cam, R.scene) } catch { /* rendu normal */ }
+    // v37 : sans KHR_parallel_shader_compile (WebKit/iPhone), compileAsync ne fait que sonder les programmes par setTimeout entre deux
+    // images (13 s mesurées au départ, image du jeu ≈ 2 s sous SwiftShader) → compilation synchrone directe, programmes déjà en cache (warmShaders)
+    try { const R = this.ren as unknown as { r: THREE.WebGLRenderer; cams?: { cam: THREE.Camera }; scene: THREE.Scene }
+      if (R.cams) { if (R.r.extensions.has('KHR_parallel_shader_compile')) await R.r.compileAsync(this.root, R.cams.cam, R.scene); else R.r.compile(this.root, R.cams.cam, R.scene) } } catch { /* rendu normal */ }
     if (token !== this.circuitToken) return
     this.ready = true
     dlog(`plateau : modèles ${Math.round(tP - t0)} ms · instances ${Math.round(tB - tP)} ms · safety car ${Math.round(tS - tB)} ms · shaders ${Math.round(performance.now() - tS)} ms`)

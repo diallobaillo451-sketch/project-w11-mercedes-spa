@@ -264,7 +264,9 @@ function setupField(k: SessionKind | 'demo') {
     if (kind === 'race') { const g = startingGrid(wk, player); if (g.length) grid = g }
     if (run.id === 'Q2' || run.id === 'Q3') exclude = excludedFor(wk, run.id)
   }
+  const tf0 = performance.now()
   const F = game.startField({ kind, laps: run.laps, player, grid, exclude, sessionLen: kind === 'race' ? undefined : run.remaining, posts: marshals })
+  dlog(`plateau : startField ${Math.round(performance.now() - tf0)} ms`)
   F.difficulty = settings.profile.difficulty
   F.hullCollisions = new URLSearchParams(location.search).get('hull') !== '0' // SAT actif par défaut pour le test ; ?hull=0 pour le désactiver
   F.hybridOn = new URLSearchParams(location.search).get('hybrid') !== '0' // ?hybrid=0 : IA en 1D seule (comparer la fluidité)
@@ -327,14 +329,19 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   audio.wantGT(isGT(settings.profile.car))
   mode = k
   game.autopilot = k === 'demo'
+  const T0 = performance.now()
   game.start(k === 'demo' ? 'timetrial' : k)
+  const T1 = performance.now()
   setupField(k)
+  const T2 = performance.now()
   setupWeather(k)
   appliedTyres = ''
   game.paused = false
   applySettings()
+  const T3 = performance.now()
   setScreen('drive')
   setCam(k === 'demo' ? 'tv' : settings.camera)
+  dlog(`séance ${k} : game.start ${Math.round(T1 - T0)} ms · plateau ${Math.round(T2 - T1)} ms · météo+réglages ${Math.round(T3 - T2)} ms · écran ${Math.round(performance.now() - T3)} ms`)
   // essais et qualifs : la voiture sort de son garage (caméra à l'intérieur), puis le joueur reprend la main dans la voie des stands
   // essais et qualifs : la voiture attend à sa case dans la voie des stands, le joueur sort en accélérant (pas d'animation de sortie)
   if ((k === 'practice' || k === 'qualifying') && game.field) { game.placeAtBox(game.field.player.team) }
