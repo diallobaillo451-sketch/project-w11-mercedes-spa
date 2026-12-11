@@ -590,13 +590,13 @@ export function computeFrames(sim: RaceSim, pit: Pitlane, track: THREE.Object3D 
     if (track) {
       const wallAt = (hy: number) => { ray.set(new THREE.Vector3(sx, sy + hy, sz), new THREE.Vector3(ox, 0, oz)); ray.near = 1.5; ray.far = 25
         return ray.intersectObject(track, true).find(q => (q.object as THREE.Mesh).isMesh && !(q.object as THREE.InstancedMesh).isInstancedMesh && (!q.face || Math.abs(nrm.copy(q.face.normal).transformDirection(q.object.matrixWorld).y) < 0.5)) }
-      const h = wallAt(1.3), h2 = wallAt(3.4)
+      const h = wallAt(1.0), h2 = wallAt(2.3)
       if (h) dF = h.distance
-      // DOK-7 : vraie façade de garage (même plan à 1,3 m et 3,4 m, entre 3 et 14 m de la case) → garage ouvert et aménagé
-      open = !!h && !!h2 && Math.abs(h2.distance - h.distance) < 0.7 && h.distance > 3 && h.distance < 14
+      // DOK-7 : vraie façade de garage (même plan à 1,0 m et 2,3 m, entre 3 et 14 m de la case) → garage ouvert et aménagé
+      open = !!h && !!h2 && Math.abs(h2.distance - h.distance) < 0.5 && h.distance > 3 && h.distance < 14
       ray.set(new THREE.Vector3(sx + ox * (dF + 3), sy + 3, sz + oz * (dF + 3)), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 8
       const g = ray.intersectObject(track, true).find(q => (q.object as THREE.Mesh).isMesh)
-      if (g && Math.abs(g.point.y - sy) < 1.5) floorY = g.point.y
+      if (g && Math.abs(g.point.y - sy) < 0.3) floorY = g.point.y
     }
     const ez = { x: -ox, z: -oz }
     if (open) {   // repère direct (comme le kit) : ex = (cos yaw, -sin yaw) avec ez = (sin yaw, cos yaw)

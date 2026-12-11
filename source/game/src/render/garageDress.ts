@@ -151,6 +151,7 @@ export interface CutSlot { o: { x: number; z: number }; y: number; yaw: number }
 let cuts: { x: number; z: number; y: number; c: number; s: number }[] = []
 let cutW = 9.1, cutH = 4.4, cutD = 14.2
 const doneCut = new WeakSet<THREE.Object3D>()
+export const cutLog: string[] = []
 export function resetGarageCuts() { cuts = [] }
 export function setGarageCuts(slots: CutSlot[], halfW: number, height: number, depth: number) {
   cuts = slots.map(q => ({ x: q.o.x, z: q.o.z, y: q.y, c: Math.cos(q.yaw), s: Math.sin(q.yaw) })); cutW = halfW; cutH = height; cutD = depth
@@ -163,16 +164,33 @@ export function cutGarageFronts(root: THREE.Object3D) {
   const box = new THREE.Box3(), p = new THREE.Vector3()
   root.traverse(o => {
     const m = o as THREE.Mesh
-    if (!m.isMesh || doneCut.has(m) || (m as unknown as THREE.SkinnedMesh).isSkinnedMesh || (m as unknown as THREE.InstancedMesh).isInstancedMesh) return
+    if (!m.isMesh || doneCut.has(m) || (m as unknown as THREE.SkinnedMesh).isSkinnedMesh) return
+    const im = m as unknown as THREE.InstancedMesh
+    if (im.isInstancedMesh) { doneCut.add(m); const k = cutInstances(im); if (k) { n += k; cutLog.push('inst ' + im.name + ':' + k) } return }
     if (!m.geometry?.getAttribute('position')) return
     doneCut.add(m)
     if (!m.geometry.boundingBox) m.geometry.computeBoundingBox()
     box.copy(m.geometry.boundingBox!).applyMatrix4(m.matrixWorld)
     const near = cuts.filter(c => { p.set(c.x, c.y + cutH / 2, c.z); return box.distanceToPoint(p) < cutD + cutW })
     if (!near.length) return
-    const r = cutMesh(m, near); if (r) n += r
+    const r = cutMesh(m, near); if (r) { n += r; cutLog.push(m.name + ':' + r) }
   })
-  if (n) dlog(`garages ouverts : ${n} triangles de façade retirés`)
+  if (n) dlog(`garages ouverts : ${n} triangles / instances de façade retirés (${cutLog.slice(-6).join(", ")}) · ouverture ±${cutW.toFixed(2)} m × ${cutH.toFixed(2)} m × ${cutD.toFixed(2)} m`)
+  return n
+}
+/** rideaux / portes instanciés : l'instance dont le centre tombe dans l'ouverture est retirée (échelle nulle) */
+function cutInstances(im: THREE.InstancedMesh) {
+  if (!im.geometry.boundingBox) im.geometry.computeBoundingBox()
+  const c0 = im.geometry.boundingBox!.getCenter(new THREE.Vector3()), M = new THREE.Matrix4(), p = new THREE.Vector3(), Z = new THREE.Matrix4().makeScale(0, 0, 0)
+  let n = 0
+  for (let i = 0; i < im.count; i++) {
+    im.getMatrixAt(i, M); p.copy(c0).applyMatrix4(M).applyMatrix4(im.matrixWorld)
+    for (const c of cuts) {
+      const dx = p.x - c.x, dz = p.z - c.z, lx = dx * c.c - dz * c.s, lz = dx * c.s + dz * c.c, ly = p.y - c.y
+      if (Math.abs(lx) < cutW && ly > 0 && ly < cutH && lz < 1.4 && lz > -cutD) { im.setMatrixAt(i, Z); n++; break }
+    }
+  }
+  if (n) { im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere() }
   return n
 }
 function cutMesh(m: THREE.Mesh, near: typeof cuts) {
@@ -202,7 +220,7 @@ function cutMesh(m: THREE.Mesh, near: typeof cuts) {
     touched = true
     if (all) { removed++; return }
     const e = Math.max(...[0, 1, 2].map(k => Math.hypot(...t[k].w.map((x, j) => x - t[(k + 1) % 3].w[j]))))
-    if (e < 0.45 || depth > 9) {
+    if (e < 0.15 || depth > 13) {
       const cw = [0, 1, 2].map(k => (t[0].w[k] + t[1].w[k] + t[2].w[k]) / 3)
       if (hit && inside(loc(cw[0], cw[1], cw[2], hit))) { removed++; return }
       out[gi].push(t); return
@@ -241,18 +259,18 @@ export async function garageShells(ren: Renderer, slots: GarageSlot[]) {
     node.traverse(o => {
       const m = o as THREE.Mesh; if (!m.isMesh) return
       const L = inv.clone().multiply(m.matrixWorld)
-      const gl = m.geometry.clone().applyMatrix4(L)
+      const gl = floatGeo(m.geometry).applyMatrix4(L)   // Float32 d'abord : les positions quantifiées (int16 normalisés) seraient écrêtées à ±1
       // mobilier factice (cubes) retiré, comme à Spa ; le kit instancié le remplace
-      const pa = gl.getAttribute('position'), ix = gl.index
-      if (ix && !/lights/.test(m.name + (m.parent?.name ?? ''))) { const keep: number[] = []
-        for (let t = 0; t + 2 < ix.count; t += 3) { let x = 0, y = 0, z = 0; for (let k = 0; k < 3; k++) { v.fromBufferAttribute(pa, ix.getX(t + k)); x += v.x / 3; y += v.y / 3; z += v.z / 3 }
-          if (Math.abs(x) < 8.6 && z > -13.2 && z < -0.8 && y > 0.08 && y < 1.9) continue
-          keep.push(ix.getX(t), ix.getX(t + 1), ix.getX(t + 2)) }
-        gl.setIndex(keep) }
+      const pa = gl.getAttribute('position'), lights = /lights/.test(m.name + (m.parent?.name ?? '')), keep: number[] = []
+      for (let t = 0; t + 2 < pa.count; t += 3) { let x = 0, y = 0, z = 0; for (let k = 0; k < 3; k++) { v.fromBufferAttribute(pa, t + k); x += v.x / 3; y += v.y / 3; z += v.z / 3 }
+        if (!lights && Math.abs(x) < 8.6 && z > -13.2 && z < -0.8 && y > 0.08 && y < 1.9) continue
+        if (!lights && z > -0.6) continue   // façade de la coque (bandeau, piliers) : celle du circuit reste, son bandeau d'équipe aussi
+        keep.push(t, t + 1, t + 2) }
+      gl.setIndex(keep)
       gl.computeBoundingBox(); if (!size) size = gl.boundingBox!.clone(); else size.union(gl.boundingBox!)
       gl.applyMatrix4(F)
       const mat = m.material as THREE.Material
-      let l = parts.get(mat); if (!l) { l = []; parts.set(mat, l) } l.push(gl.index ? gl.toNonIndexed() : gl)
+      let l = parts.get(mat); if (!l) { l = []; parts.set(mat, l) } l.push(gl)
     })
   }
   const grp = new THREE.Group(); grp.name = 'garage_shells'
