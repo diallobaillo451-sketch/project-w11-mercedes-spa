@@ -738,6 +738,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
   }
   private freeT = 0
   lodIn = new Map<string, THREE.Object3D>(); dbgDone = false
+  /** DOK-7 : la voiture du joueur est dans les stands (main.ts) → fenêtre de tuiles resserrée */
+  pitMode = false
   skK = [0, 0, 0, 0]
   skid!: SkidMarks; rain!: RainStreaks; drops!: LensDrops; debrisV!: DebrisView
   private wx: { sid: number; base: { skyI: number; sunI: number; haze: number; fog: number; fogC: THREE.Color; sun: number; env: number; hemi: number } | null; cloud: number; nDeb: number; w?: string } = { sid: -1, base: null, cloud: -1, nDeb: 0 }
@@ -994,7 +996,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     const mobile = this.mobile, hasLods = this.circuit.hasLods
     // cran mémoire (plantage précédent) : fenêtre réduite (moins de tuiles résidentes), la qualité de ce qui est affiché ne change pas
     const mk = [1, 0.85, 0.75, 0.65][this.memTier]
-    const FULL = (mobile ? 600 : 850) * mk, AHEAD = (mobile ? 1500 : 2000) * mk, BEHIND = (mobile ? 800 : 1100) * mk, HYST = 200
+    const FULL0 = (mobile ? 600 : 850) * mk, AHEAD0 = (mobile ? 1500 : 2000) * mk, BEHIND0 = (mobile ? 800 : 1100) * mk, HYST = 200
+    let FULL = FULL0, AHEAD = AHEAD0, BEHIND = BEHIND0
     const T = this.tiles!, wait = (ms: number) => delay(ms, this.streamAbort.signal)
     let prev: number[] | null = null, fx = 0, fz = 1
     const drop = (root: THREE.Object3D) => { this.track!.remove(root); this.lmRelease(root); root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose() }) }
@@ -1002,6 +1005,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       await wait(250)
       if (!this.streaming || token !== this.streamToken || this.disposed) return
       if (!this.track) continue
+      // DOK-7 : dans les stands (voie, case, garage) on voit peu de piste : fenêtre resserrée (moins de tuiles et d'appels), rétablie en sortie
+      { const k = this.pitMode ? 0.5 : 1; FULL = FULL0 * k; AHEAD = AHEAD0 * (this.pitMode ? 0.55 : 1); BEHIND = BEHIND0 * (this.pitMode ? 0.55 : 1) }
       const sf = this.streamFocus, p = sf ? [sf.x, sf.y, sf.z] : game.pose(this.pose).pos // replay : tuiles autour de la voiture suivie, pas de la voiture garée à l'arrivée
       if (prev) { const dx = p[0] - prev[0], dz = p[2] - prev[2], l = Math.hypot(dx, dz); if (l > 2) { fx = dx / l; fz = dz / l; prev = [p[0], p[1], p[2]] } } else prev = [p[0], p[1], p[2]]
       const d = (t: TileInfo) => Math.max(0, Math.hypot(t.cx - p[0], t.cz - p[2]) - t.r)

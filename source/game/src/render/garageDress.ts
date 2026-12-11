@@ -119,7 +119,7 @@ export class GarageDress {
         const tex = ktx.loadAsync(`./assets/spa_pits/npc_tex/npc_engineer_${s.team}_1024.ktx2`).then(t => { t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; return t as THREE.Texture }).catch(() => null)
         const mats = new Map<THREE.Material, THREE.Material>()
         // muret des stands : trois postes par équipe (directeur, ingénieurs de stratégie), assis face à la piste
-        const wall = (s.seats ?? []).slice(0, 3).map((q, k) => ({ x: 0, z: 0, yaw: q.npc_yaw + Math.PI, clip: q.clips?.[k % (q.clips?.length || 1)] ?? 'pitwall_watch', w: q.pos }))
+        const wall = (s.seats ?? []).slice(0, 2).map((q, k) => ({ x: 0, z: 0, yaw: q.npc_yaw + Math.PI, clip: q.clips?.[k % (q.clips?.length || 1)] ?? 'pitwall_watch', w: q.pos }))
         for (const e of [...(s.kit === false ? [] : ENG.map(q => ({ ...q, w: null as number[] | null }))), ...wall]) {
           const npc = SkeletonUtils.clone(src.scene) as THREE.Object3D
           npc.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.castShadow = false
@@ -139,7 +139,7 @@ export class GarageDress {
     } catch (e) { dlog('ingénieurs des garages : ' + (e as Error).message) }
   }
   update(dt: number, cam: THREE.Vector3) {
-    for (const m of this.mixers) { const d2 = m.p.distanceToSquared(cam); m.o.visible = d2 < 220 * 220; if (d2 < 150 * 150) m.mx.update(dt) }
+    for (const m of this.mixers) { const d2 = m.p.distanceToSquared(cam); m.o.visible = d2 < 160 * 160; if (d2 < 150 * 150) m.mx.update(dt) }
   }
 }
 

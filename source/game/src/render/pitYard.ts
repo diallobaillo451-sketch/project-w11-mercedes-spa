@@ -3,6 +3,8 @@
  *  Absent du dépôt : on continue avec pitlane.json. */
 import * as THREE from 'three'
 import { GarageDress } from './garageDress.ts'
+import { mergeStatic } from './mergeStatic.ts'
+import { urlQ } from '../urlq.ts'
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
 import type { Game } from '../core/game.ts'
 import { disposeTree, loadGLB, type Renderer } from './renderer.ts'
@@ -123,7 +125,7 @@ export async function loadSpaPits(game: Game, ren: Renderer, fview: FieldView, t
     try { const g = await loadGLB(url, () => {}, ktx); if (generation !== spaPitGeneration) { disposeTree(g.scene); return null }; root.add(g.scene); return g.scene }
     catch (e) { dlog('stands ' + url + ' : ' + (e as Error).message); return null }
   }
-  const [lod, lights] = await Promise.all([
+  const [lod, lights, stands] = await Promise.all([
     add('./assets/spa_pits/garages_lod.glb'),
     add('./assets/spa_pits/pit_exit_lights.glb'),
     add('./assets/spa_pits/pitwall_stands.glb'),
@@ -194,6 +196,14 @@ export async function loadSpaPits(game: Game, ren: Renderer, fview: FieldView, t
       pit_exit_light: light ? { x: light[0], z: light[2] } : undefined,
     })
     for (const g of pits.garages ?? []) if (g.pit_stop) game.pit!.setTeamBox(g.team, g.pit_stop.pos[0], g.pit_stop.pos[2])
+  }
+  // DOK-7 · appels de rendu : maillages statiques fusionnés par matériau (garages simplifiés, perchoirs, garage du joueur)
+  if (urlQ().get('pitmerge') !== '0') {
+    const KEEP = /screen|door|jack|wheelgun|timing|pitbox|anchor|light|lamp|shutter|monitor|gantry_car|blanket/i
+    const keep = (m: THREE.Mesh) => { for (let q: THREE.Object3D | null = m; q; q = q.parent) { if (KEEP.test(q.name)) return true; if (q.name === 'spa_pits') break } return KEEP.test((m.material as THREE.Material).name) }
+    let b = 0, a = 0
+    for (const r of [lod, stands, garage]) { if (!r) continue; const k = mergeStatic(r, keep); b += k.before; a += k.after }
+    dlog(`stands Spa : ${b} maillages statiques fusionnés en ${a}`)
   }
   // DOK-7 : plus de mécanicien planté sur chaque case d'arrêt ; les équipes sortent du garage à chaque arrêt (render/pitCrew.ts)
   dlog('stands Spa : ' + (pts?.length ?? 0) + ' pts de voie, garage ' + (mine?.team ?? '—'))

@@ -639,6 +639,7 @@ function frame(now: number) {
     for (let i = 0; i < playerWheels.length; i++) playerWheels[i].visible = !(wo !== undefined && (wo >> i) & 1)
   }
   game.tickGarageEntry(dt)
+  ren.pitMode = params.get('pitstream') !== '0' && (screen === 'garage' || !!game.garageExit || !!game.garageEntry || (game.inPit && game.car.speed < 25))
   ren.frame(game, dt, shake)
   tvChrome()
   { const ce = ren.cams.cineEnded; if (ce) { ren.cams.cineEnded = null; setCam(ce) } } // fin de cinématique : le bouton caméra retrouve son libellé
