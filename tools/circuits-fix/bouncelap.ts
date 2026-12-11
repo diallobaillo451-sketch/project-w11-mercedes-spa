@@ -28,7 +28,7 @@ for (const [c, d] of Object.entries(DIRS)) {
     const ctl = ap.control(car); car.step(DT, ctl); t += DT
     const ay = (car.vel[1] - pvy) / DT; pvy = car.vel[1]
     if (t > 2) { n++; sa += ay * ay; for (const w of car.wheels) { sc += w.cdot * w.cdot; if (!w.contact) air++ }
-      const a = Math.abs(ay); if (a > 25) { const k = Math.round(car.s / 50) * 50; zone.set(k, (zone.get(k) ?? 0) + 1) } if (a > worst) { worst = a; wS = car.s } }
+      const a = Math.abs(ay); if (process.env.DBG && a > +(process.env.DBG)) console.log('  ev', car.s.toFixed(1), 'd', car.d.toFixed(2), 'a', a.toFixed(0), 'types', car.wheels.map((w: { type: number; contact: boolean }) => w.type + (w.contact ? '' : '*')).join(''), 'v', (Math.hypot(car.vel[0], car.vel[2]) * 3.6).toFixed(0), 'hit', car.hitKind, 'y', car.pos?.[1]?.toFixed(3), 'comp', car.wheels.map((w: { comp?: number; susp?: number }) => (w.comp ?? w.susp ?? 0).toFixed?.(3)).join('/')); if (a > 25) { const k = Math.round(car.s / 50) * 50; zone.set(k, (zone.get(k) ?? 0) + 1) } if (a > worst) { worst = a; wS = car.s } }
     if (car.hitKind && car.hitKind < 5 && car.s - lastHit > 5) { lastHit = car.s; hits.push(`${car.s.toFixed(0)}/${car.d.toFixed(1)}/k${car.hitKind}`) }
     if (car.s > 300) armed = true
     if (armed && lastS > track.length - 200 && car.s < 200) done = true

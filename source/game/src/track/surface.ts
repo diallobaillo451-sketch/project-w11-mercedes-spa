@@ -23,6 +23,8 @@ export class TrackSurface implements Surface {
   barriers: import('./barriers.ts').Barriers | null = null
   /** tunnel praticable sous la piste (Yas Marina, facultatif) : chaque voiture le reçoit à sa création */
   tunnel: import('./tunnel.ts').Tunnel | null = null
+  /** cellules isolées corrigées au chargement */
+  despiked = 0
   constructor(meta: SurfaceMeta, grid: Uint16Array) {
     this.N = meta.N; this.ND = meta.ND; this.D0 = meta.D0; this.DS = meta.DSTEP; this.ds = meta.ds; this.length = meta.length
     this.cx = Float64Array.from(meta.cx); this.cy = Float64Array.from(meta.cy); this.cz = Float64Array.from(meta.cz)
@@ -34,6 +36,19 @@ export class TrackSurface implements Surface {
     const N0 = meta.N, ND0 = meta.ND, raw = new Float32Array(N0 * ND0)
     this.T = new Uint8Array(N0 * ND0)
     for (let k = 0; k < raw.length; k++) { raw[k] = ((grid[k] >> 3) - 4096) * 0.01; this.T[k] = grid[k] & 7 }
+    // circuits-fix : pointes isolées (1 cellule de 25 cm qui sort de ±5 cm ou plus d'un sol régulier, artefact du bake) → médiane des voisines.
+    // Un vrai relief (vibreur, bosse) couvre plusieurs cellules et n'est pas touché. Ex. Shanghai s≈1280 : +38 cm au milieu de la piste.
+    this.despiked = 0
+    { const nb = new Float32Array(8)
+      for (let i = 0; i < N0; i++) for (let j = 1; j < ND0 - 1; j++) {
+        const t0 = this.T[i * ND0 + j]; if (t0 < 1 || t0 > 3) continue
+        let n = 0, ok = true
+        for (let di = -1; di <= 1 && ok; di++) for (let dj = -1; dj <= 1; dj++) { if (!di && !dj) continue
+          const q = ((i + di + N0) % N0) * ND0 + j + dj, t = this.T[q]; if (t < 1 || t > 3) { ok = false; break } nb[n++] = raw[q] }
+        if (!ok) continue
+        const h0 = raw[i * ND0 + j]; let lo = 1e9, hi = -1e9; for (let k = 0; k < 8; k++) { lo = Math.min(lo, nb[k]); hi = Math.max(hi, nb[k]) }
+        if (hi - lo < 0.06 && (h0 > hi + 0.05 || h0 < lo - 0.05)) { const sr = Array.from(nb).sort((a, b) => a - b); raw[i * ND0 + j] = (sr[3] + sr[4]) / 2; this.despiked++ }
+      } }
     const tmp = new Float32Array(raw.length), W = [1, 2, 3, 4, 3, 2, 1]
     for (let i = 0; i < N0; i++) for (let j = 0; j < ND0; j++) {
       const h0 = raw[i * ND0 + j]; let s = 0, ws = 0
