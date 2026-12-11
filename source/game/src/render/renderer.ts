@@ -1088,12 +1088,12 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     if ((q.bloom || q.name === 'ultra' || (q.name === 'high' && night)) && PB.get('bloom') !== '0') {
       // jour : seuil 2,2 / force 0,14 — le ciel HDR et le disque solaire ne voilent plus la voiture (cause du « glare » en Haute qualité) ; nuit inchangée
       this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), night ? 0.3 : 0.14, night ? 0.42 : 0.3, night ? 1.5 : 2.2)
-      // DOK-6 · voile blanc face au soleil bas : le disque solaire et le ciel autour (luminance HDR ≫ 10) nourrissaient un halo
-      // géant qui délavait tribunes et voiture. Le jour, l'entrée du bloom est plafonnée (luminance 4) : les reflets du vernis,
-      // feux et LED gardent leur éclat, le soleil ne voile plus l'image. ?bcap= pour régler (0 = sans plafond).
-      { const cap = PB.has('bcap') ? Number(PB.get('bcap')) : night ? 0 : 4
+      // DOK-6 · voile blanc face au soleil bas : tout le ciel lumineux autour du soleil (juste au-dessus du seuil, sur une grande
+      // surface) entrait EN ENTIER dans le bloom → halo géant qui délavait tribunes et voiture. Le jour, seul l'EXCÈS au-dessus du
+      // seuil est diffusé, plafonné à 3 : les reflets du vernis, feux et LED gardent leur éclat. ?bcap= pour régler (0 = comme avant).
+      { const cap = PB.has('bcap') ? Number(PB.get('bcap')) : night ? 0 : 3
         if (cap > 0) { const M = (this.bloom as unknown as { materialHighPassFilter: THREE.ShaderMaterial }).materialHighPassFilter
-          M.fragmentShader = M.fragmentShader.replace('gl_FragColor = mix( outputColor, texel, alpha );', 'texel.rgb *= min(1.0, ' + cap.toFixed(2) + ' / max(luminance(texel.rgb), 1e-4)); gl_FragColor = mix( outputColor, texel, alpha );'); M.needsUpdate = true } }
+          M.fragmentShader = M.fragmentShader.replace('gl_FragColor = mix( outputColor, texel, alpha );', 'float wl = max(luminance(texel.rgb), 1e-4); float we = clamp(wl - luminosityThreshold, 0.0, ' + cap.toFixed(2) + '); gl_FragColor = vec4(texel.rgb * (we / wl), 1.0);'); M.needsUpdate = true } }
       const bs = this.bloom.setSize.bind(this.bloom); this.bloom.setSize = (w: number, h: number) => bs(Math.max(64, w / 2), Math.max(64, h / 2))   // la passe divise déjà par 2 → ¼
       this.composer.addPass(this.bloom)
     }
