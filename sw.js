@@ -15,7 +15,8 @@
 // v29 : météo dynamique (soleil → nuages → bruine → averse → déluge → séchage), IA et ingénieur météo, correctif tour de formation Marina
 // v30 : 70 améliorations Doki (préréglages iPhone 13 60/50/40/30, cadence, usure visible, banques moteur Ferrari/Honda/Renault, safety car physique, feux arrière, HUD pneus)
 // v31 : correctif iPhone — intro supprimée (départ direct en grille), physique complète bornée sur mobile, budget HD TV borné, shaders du plateau précompilés
-const V = 'w11-v31-hotfix-20261211'
+// v32 : perf globale iPhone — petites pièces de la voiture sans ombre portée (−60 appels de rendu / image) + correctifs v31
+const V = 'w11-v32-perf-20261211'
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(['./', './index.html', './manifest.webmanifest', './assets/spa/tiles.json']).catch(() => {}))) })
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())) })
 self.addEventListener('fetch', e => {
