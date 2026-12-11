@@ -300,6 +300,8 @@ export class Renderer {
     this.q = opt.safe ? { ...QUALITY.low, dprMax: 1 } : { ...QUALITY[quality] }
     // mobile : le GTAO écran (coûteux en pixels) n'est gardé qu'en 2K/30 i/s ; l'AO Cycles précalculée reste partout
     if (opt.mobile && !opt.safe && this.q.name !== 'ultra') this.q.gtao = false
+    // v37 : téléphone → 30 i/s CONSTANTES (cible demandée) : budget d'image 33 ms, la qualité adaptative ne vise plus 60 i/s
+    if (opt.mobile) this.q.fps = Math.min(30, this.q.fps)
     // réglage « Résolution » : 720p / 1080p / 2K remplacent le budget de pixels du préréglage (toujours plafonné au natif × dprMax)
     if (!opt.safe && opt.res && opt.res !== 'auto' && RES_PX[opt.res]) this.q.pxBudget = RES_PX[opt.res]
     // MSAA du canevas inutile quand le rendu passe par le composeur (sa cible a son propre MSAA) → mémoire économisée

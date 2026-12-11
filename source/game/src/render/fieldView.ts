@@ -30,6 +30,8 @@ const TEAMS = ['mercedes', 'ferrari', 'redbull', 'mclaren', 'renault', 'alphatau
 const LOD_HI = 36, LOD1 = 120, LOD2 = 450, LOD1_NOHI = 60
 /** nombre maximal de voitures HD affichées en même temps (les plus proches), selon le préréglage — le reste retombe en LOD1 */
 const HI_BUDGET: Record<string, number> = { low: 2, medium: 4, high: 6, ultra: 8 }
+/** v37 : nombre maximal de voitures en LOD1 (après les HD) ; les suivantes passent en LOD2 même proches */
+const LOD1_BUDGET: Record<string, number> = { low: 3, medium: 6, high: 10, ultra: 19 }
 /** Modèle SC remplaçable (Mercedes-AMG GT Black Series optimisé, plus tard sous shared/assets/safety_car/). */
 export const SAFETY_CAR_LOD = './cars/safetycar_lod1.glb'
 export const SAFETY_CAR_HI = './cars/safetycar_hi.glb'
@@ -331,7 +333,8 @@ export class FieldView {
     m = new THREE.MeshStandardMaterial({ color: teamAccent(team), roughness: Math.max(0.3, H.ref.roughness ?? 0.35), metalness: Math.min(0.2, H.ref.metalness ?? 0.1) })
     m.name = 'ai_helmet_' + id; this.helmetMats.set(id, m)
     const load = (this.ren as unknown as { loadDriverTex?: (u: string) => Promise<THREE.Texture> }).loadDriverTex
-    if (load && id !== 'ham') load(`./drivers/${id}/helmet.ktx2`).then(t => { t.flipY = H.ref.map?.flipY ?? false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; m!.map = t; m!.color.set(0xffffff); m!.needsUpdate = true })
+    if (load && id !== 'ham') load(`./drivers/${id}/helmet.ktx2`).then(t => { { const cap = this.ren.mobile || this.ren.q.name === 'low' ? 512 : this.ren.q.name === 'medium' ? 1024 : 4096; for (let k = 0; k < 4; k++) dropTopMip(t, cap) }   // v37 : casques 2048 → 512 px sur téléphone (19 × 2,8 Mo → 19 × 0,2 Mo de mémoire GPU)
+      t.flipY = H.ref.map?.flipY ?? false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; m!.map = t; m!.color.set(0xffffff); m!.needsUpdate = true })
       .catch(e => dlog(`casque ${id} : ${(e as Error).message}`))
     return m
   }
@@ -350,6 +353,8 @@ export class FieldView {
   private rank: { v: CarView; d: number }[] = []
   /** En mode TV, garde les modèles détaillés plus loin pour compenser le zoom de caméra. */
   tvBoost = false
+  /** v37 : niveau de délestage du plateau imposé par la qualité adaptative (0 normal, 1, 2 = plancher 30 i/s) */
+  perf = 0
   /** piste mouillée (0..1) et nuit (0..1) : état des feux de pluie, posés par le renderer */
   wet = 0; nightK = 0
   ready = false
@@ -561,13 +566,23 @@ export class FieldView {
     const fov = Math.max(3, Math.min(120, (cam as THREE.PerspectiveCamera).fov || 60))
     const zoom = this.tvBoost ? Math.max(0.8, Math.min(8, Math.tan(Math.PI / 6) / Math.tan(fov * Math.PI / 360))) : 1
     const rank = this.rank; rank.length = 0
-    for (const v of this.views) if (v.hasHi) { const dx = v.r.wx - this.camPos.x, dy = v.r.wy - this.camPos.y, dz = v.r.wz - this.camPos.z; rank.push({ v, d: dx * dx + dy * dy + dz * dz }) }
+    for (const v of this.views) { const dx = v.r.wx - this.camPos.x, dy = v.r.wy - this.camPos.y, dz = v.r.wz - this.camPos.z; rank.push({ v, d: dx * dx + dy * dy + dz * dz }) }
     rank.sort((x, y) => x.d - y.d)
-    const hb = HI_BUDGET[this.ren.q.name] ?? 2, hiMax = this.tvBoost ? (this.ren.mobile ? Math.min(rank.length, hb + 2) : rank.length) : hb   // v31 : TV sur mobile → budget HD borné (mémoire / GPU iPhone)
-    for (let i = 0; i < rank.length; i++) rank[i].v.obj.levels[1].distance = i < hiMax ? LOD_HI * zoom : 0
-    for (const v of this.views) {
-      if (v.hasHi) { v.obj.levels[2].distance = LOD1 * zoom; v.obj.levels[3].distance = LOD2 * zoom }
-      else { v.obj.levels[1].distance = LOD1_NOHI * zoom; v.obj.levels[2].distance = LOD2 * zoom }
+    // v37 : budgets PAR RANG (les plus proches de la caméra) — HD puis LOD1, le reste en LOD2 quelle que soit la distance.
+    // Sur la grille, 19 voitures à < 120 m étaient toutes en LOD1 (≈ 21 k tris et ~30 maillages chacune) : c'était le premier coût
+    // du départ sur iPhone. perf (qualité adaptative) : 1 = budgets réduits, 2 = aucune HD, 1 LOD1, LOD2 coupé à 260 m.
+    const P = this.perf, mob = this.ren.mobile
+    const hb0 = HI_BUDGET[this.ren.q.name] ?? 2, hb = P >= 2 ? 0 : P === 1 ? Math.min(1, hb0) : hb0
+    const hiMax = this.tvBoost && P === 0 ? (mob ? Math.min(rank.length, hb + 2) : rank.length) : hb   // v31 : TV sur mobile → budget HD borné (mémoire / GPU iPhone)
+    const l1b0 = LOD1_BUDGET[this.ren.q.name] ?? 6, l1Max = P >= 2 ? 1 : P === 1 ? Math.max(2, l1b0 >> 1) : this.tvBoost && !mob ? rank.length : l1b0
+    const far = (P >= 2 ? 260 : mob ? 340 : LOD2) * zoom
+    let nh = 0, n1 = 0
+    for (const { v } of rank) {
+      const L = v.obj.levels
+      const hi = v.hasHi && nh < hiMax, l1 = !hi && n1 < l1Max
+      if (hi) nh++; else if (l1) n1++
+      if (v.hasHi) { L[1].distance = hi ? LOD_HI * zoom : 0; L[2].distance = hi || l1 ? LOD1 * zoom : 0; L[3].distance = far }
+      else { L[1].distance = l1 ? LOD1_NOHI * zoom : 0; L[2].distance = far }
     }
     for (const v of this.views) {
       const r = v.r
