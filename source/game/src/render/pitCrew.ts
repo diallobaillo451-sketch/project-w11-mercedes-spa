@@ -34,7 +34,7 @@ const PROP_OF: Record<string, string> = { gun: 'gun', wing: 'gun', on: 'wheel', 
 const DELAY: Record<string, number> = { jackF: 0, jackR: 0.2, gun: 0.4, on: 0.9, off: 0.6, stab: 1.2, wing: 1.0 }
 
 /** repère du garage : origine au milieu de la façade, ex vers l'entrée de la voie, ez vers la voie (base éventuellement miroir) */
-export interface GFrame { team: string; o: V2; y: number; ex: V2; ez: V2; stop: CarFrame; stopY: number; boxP: number; park?: V2[] }
+export interface GFrame { team: string; o: V2; y: number; ex: V2; ez: V2; stop: CarFrame; stopY: number; boxP: number; park?: V2[]; open?: boolean }
 const gToW = (g: GFrame, x: number, z: number): V2 => ({ x: g.o.x + g.ex.x * x + g.ez.x * z, z: g.o.z + g.ex.z * x + g.ez.z * z })
 const gYaw = (g: GFrame, yaw: number) => { const dx = Math.sin(yaw), dz = Math.cos(yaw); return Math.atan2(g.ex.x * dx + g.ez.x * dz, g.ex.z * dx + g.ez.z * dz) }
 
@@ -321,7 +321,7 @@ export class PitCrews {
         m.x = ps.x; m.z = ps.z; m.yaw += angDiff(m.yaw, ps.yaw) * Math.min(1, dt * 7)
         const k = Math.min(1, m.s / Math.max(0.1, m.path.len))
         m.y = m.st === 'back' ? g.stopY + (g.y - g.stopY) * k : g.y + (g.stopY - g.y) * k
-        if (m.s >= m.path.len) { m.path = null; if (m.st === 'back') { m.st = 'home'; this.play(m, 'idle') } else this.play(m, 'idle') }
+        if (m.s >= m.path.len) { m.path = null; if (m.st === 'back') { m.st = 'home'; this.play(m, i % 2 ? 'tyre_change' : 'idle_var') } else this.play(m, 'idle') }
       }
     } else if (P.st === 'grab' || P.st === 'push') {
       const w = this.spotW(car, sp), face = yawTo(-car.fx, -car.fz)
@@ -330,15 +330,17 @@ export class PitCrews {
       const kk = P.s / Math.max(0.1, P.path.len); m.y = g.stopY + (g.y - g.stopY) * Math.min(1, kk * 1.4)
       const a = this.play(m, sp.clip)
       if (a) a.timeScale = sp.clip === 'walk' ? Math.max(0.05, P.v / WALK_SPEED) : P.st === 'grab' ? 0.15 : 0.4 + P.v * 0.65
-    } else if (m.st === 'home') { /* au fond du garage */ }
+    } else if (m.st === 'home') { m.yaw += angDiff(m.yaw, m.tgtYaw) * Math.min(1, dt * 5) }
     if (camD < ANIM_D) m.mx.update(dt)
     this.rootMatrix(m, m.root.matrix); m.root.matrixWorldNeedsUpdate = true
   }
   private sendHome(P: Push) {
     const g = P.g
     for (const m of P.mem) {
-      const h = HOME[m.role.id] ?? { x: 0, z: -2, yaw: 0 }, dst = gToW(g, h.x * 0.5, -7.5 - (P.mem.indexOf(m) % 2) * 1.2)
-      m.st = 'back'; m.path = makePath([{ x: m.x, z: m.z }, dst], 1); m.s = 0; m.wait = 0.4; m.tgtYaw = gYaw(g, 0)
+      // autour de la voiture garée (roues, aileron avant) : le travail continue dans le garage
+      const i = P.mem.indexOf(m), car = this.carAt(P), sp = [{ u: 1.85, v: 1.35 }, { u: 1.85, v: -1.35 }, { u: -1.8, v: 1.35 }, { u: -1.8, v: -1.35 }][i % 4]
+      const dst = toWorld(car, sp.u, sp.v)
+      m.st = 'back'; m.path = makePath([{ x: m.x, z: m.z }, dst], 1); m.s = 0; m.wait = 0.5 + i * 0.2; m.tgtYaw = yawTo(car.x - dst.x, car.z - dst.z)
     }
   }
   private endPush(P: Push) {
@@ -581,19 +583,27 @@ export function computeFrames(sim: RaceSim, pit: Pitlane, track: THREE.Object3D 
     if (S?.frame) {
       const yaw = S.frame.yaw
       const park = S.car_park?.length === 2 ? S.car_park.map(q => ({ x: q[0], z: q[2] })) : undefined
-      out.push({ team, o: { x: S.frame.pos[0], z: S.frame.pos[2] }, y: S.frame.pos[1], ex: { x: Math.cos(yaw), z: -Math.sin(yaw) }, ez: { x: Math.sin(yaw), z: Math.cos(yaw) }, stop, stopY: sy, boxP: p, park })
+      out.push({ team, o: { x: S.frame.pos[0], z: S.frame.pos[2] }, y: S.frame.pos[1], ex: { x: Math.cos(yaw), z: -Math.sin(yaw) }, ez: { x: Math.sin(yaw), z: Math.cos(yaw) }, stop, stopY: sy, boxP: p, park, open: true })
       continue
     }
-    let dF = 4.5, floorY = sy
+    let dF = 4.5, floorY = sy, open = false
     if (track) {
-      ray.set(new THREE.Vector3(sx, sy + 1.3, sz), new THREE.Vector3(ox, 0, oz)); ray.near = 1.5; ray.far = 25
-      const h = ray.intersectObject(track, true).find(q => (q.object as THREE.Mesh).isMesh && (!q.face || Math.abs(nrm.copy(q.face.normal).transformDirection(q.object.matrixWorld).y) < 0.5))
+      const wallAt = (hy: number) => { ray.set(new THREE.Vector3(sx, sy + hy, sz), new THREE.Vector3(ox, 0, oz)); ray.near = 1.5; ray.far = 25
+        return ray.intersectObject(track, true).find(q => (q.object as THREE.Mesh).isMesh && !(q.object as THREE.InstancedMesh).isInstancedMesh && (!q.face || Math.abs(nrm.copy(q.face.normal).transformDirection(q.object.matrixWorld).y) < 0.5)) }
+      const h = wallAt(1.3), h2 = wallAt(3.4)
       if (h) dF = h.distance
+      // DOK-7 : vraie façade de garage (même plan à 1,3 m et 3,4 m, entre 3 et 14 m de la case) → garage ouvert et aménagé
+      open = !!h && !!h2 && Math.abs(h2.distance - h.distance) < 0.7 && h.distance > 3 && h.distance < 14
       ray.set(new THREE.Vector3(sx + ox * (dF + 3), sy + 3, sz + oz * (dF + 3)), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 8
       const g = ray.intersectObject(track, true).find(q => (q.object as THREE.Mesh).isMesh)
       if (g && Math.abs(g.point.y - sy) < 1.5) floorY = g.point.y
     }
-    out.push({ team, o: { x: sx + ox * dF, z: sz + oz * dF }, y: floorY, ex: { x: -tx, z: -tz }, ez: { x: -ox, z: -oz }, stop, stopY: sy, boxP: p })
+    const ez = { x: -ox, z: -oz }
+    if (open) {   // repère direct (comme le kit) : ex = (cos yaw, -sin yaw) avec ez = (sin yaw, cos yaw)
+      const o = { x: sx + ox * dF, z: sz + oz * dF }, ex = { x: ez.z, z: -ez.x }
+      const park = [6.39, -6.39].map(x => ({ x: o.x + ex.x * x + ez.x * -5.6, z: o.z + ex.z * x + ez.z * -5.6 }))
+      out.push({ team, o, y: floorY, ex, ez, stop, stopY: sy, boxP: p, park, open: true })
+    } else out.push({ team, o: { x: sx + ox * dF, z: sz + oz * dF }, y: floorY, ex: { x: -tx, z: -tz }, ez, stop, stopY: sy, boxP: p })
   }
   return out
 }

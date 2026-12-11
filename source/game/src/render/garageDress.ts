@@ -32,6 +32,18 @@ function mirrored(g: THREE.BufferGeometry) {
   return m
 }
 
+/** copie non indexée en Float32 (attributs quantifiés « dé-normalisés ») : fusion possible entre pièces d'origines différentes */
+function floatGeo(g: THREE.BufferGeometry) {
+  const src = g.index ? g.toNonIndexed() : g, out = new THREE.BufferGeometry()
+  for (const k of Object.keys(src.attributes)) {
+    const a = src.getAttribute(k) as THREE.BufferAttribute, n = a.count, w = a.itemSize, arr = new Float32Array(n * w)
+    for (let i = 0; i < n; i++) { arr[i * w] = a.getX(i); if (w > 1) arr[i * w + 1] = a.getY(i); if (w > 2) arr[i * w + 2] = a.getZ(i); if (w > 3) arr[i * w + 3] = a.getW(i) }
+    out.setAttribute(k, new THREE.BufferAttribute(arr, w))
+  }
+  if (src !== g) src.dispose()
+  return out
+}
+
 export class GarageDress {
   group = new THREE.Group()
   private mixers: { mx: THREE.AnimationMixer; p: THREE.Vector3; o: THREE.Object3D }[] = []
@@ -75,15 +87,27 @@ export class GarageDress {
       })
     })
     const mirGeo = new Map<THREE.BufferGeometry, THREE.BufferGeometry>()
+    const teamSet = new Set(this.teamMats.values()), merged = new Map<THREE.Material, THREE.BufferGeometry[]>()
     for (const b of buckets.values()) {
       let geo = b.geo
       if (b.mir) { let g = mirGeo.get(b.geo); if (!g) { g = mirrored(b.geo); mirGeo.set(b.geo, g) } geo = g }
+      // pièces aux couleurs d'équipe : une géométrie fusionnée par équipe (1 appel par garage au lieu d'un par pièce)
+      if (teamSet.has(b.mat)) { let l = merged.get(b.mat); if (!l) { l = []; merged.set(b.mat, l) } for (const m of b.list) l.push(floatGeo(geo).applyMatrix4(m)); continue }
       const im = new THREE.InstancedMesh(geo, b.mat, b.list.length)
       b.list.forEach((m, i) => im.setMatrixAt(i, m))
       im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.computeBoundingBox()
       im.castShadow = false; im.receiveShadow = true; im.matrixAutoUpdate = false
       im.name = 'kit_' + (b.mir ? 'm_' : '') + this.calls
       this.group.add(im); this.calls++
+    }
+    if (merged.size) {
+      const { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js')
+      for (const [mat, l] of merged) {
+        const keys = Object.keys(l[0].attributes).filter(k => l.every(q => q.getAttribute(k) && q.getAttribute(k).itemSize === l[0].getAttribute(k).itemSize))
+        for (const q of l) for (const k of Object.keys(q.attributes)) if (!keys.includes(k)) q.deleteAttribute(k)
+        const g = mergeGeometries(l, false); for (const q of l) q.dispose(); if (!g) continue
+        const mesh = new THREE.Mesh(g, mat); mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.name = 'kit_team'; this.group.add(mesh); this.calls++
+      }
     }
     dlog(`garages d'équipe : ${slots.filter(q => q.kit !== false).length} intérieurs, ${this.calls} appels (instanciés)`)
     // ingénieurs
@@ -95,7 +119,7 @@ export class GarageDress {
         const tex = ktx.loadAsync(`./assets/spa_pits/npc_tex/npc_engineer_${s.team}_1024.ktx2`).then(t => { t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; return t as THREE.Texture }).catch(() => null)
         const mats = new Map<THREE.Material, THREE.Material>()
         // muret des stands : trois postes par équipe (directeur, ingénieurs de stratégie), assis face à la piste
-        const wall = (s.seats ?? []).slice(0, 3).map((q, k) => ({ x: 0, z: 0, yaw: q.npc_yaw, clip: q.clips?.[k % (q.clips?.length || 1)] ?? 'pitwall_watch', w: q.pos }))
+        const wall = (s.seats ?? []).slice(0, 3).map((q, k) => ({ x: 0, z: 0, yaw: q.npc_yaw + Math.PI, clip: q.clips?.[k % (q.clips?.length || 1)] ?? 'pitwall_watch', w: q.pos }))
         for (const e of [...(s.kit === false ? [] : ENG.map(q => ({ ...q, w: null as number[] | null }))), ...wall]) {
           const npc = SkeletonUtils.clone(src.scene) as THREE.Object3D
           npc.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.castShadow = false
@@ -117,4 +141,128 @@ export class GarageDress {
   update(dt: number, cam: THREE.Vector3) {
     for (const m of this.mixers) { const d2 = m.p.distanceToSquared(cam); m.o.visible = d2 < 220 * 220; if (d2 < 150 * 150) m.mx.update(dt) }
   }
+}
+
+// ============================================================================ autres circuits : garages ouverts
+/** DOK-7 · circuits sans pits.json : pour chaque équipe dont la façade est trouvée (pitCrew.computeFrames → open), on découpe la porte
+ *  du bâtiment du circuit (triangles subdivisés au besoin, la découpe suit le contour à ≈ 0,4 m), on y glisse la coque du garage
+ *  d'équipe de Spa (garages_lod, sol, cloisons, plafond, éclairage — fusionnée : 2 appels) et le même aménagement instancié. */
+export interface CutSlot { o: { x: number; z: number }; y: number; yaw: number }
+let cuts: { x: number; z: number; y: number; c: number; s: number }[] = []
+let cutW = 9.1, cutH = 4.4, cutD = 14.2
+const doneCut = new WeakSet<THREE.Object3D>()
+export function resetGarageCuts() { cuts = [] }
+export function setGarageCuts(slots: CutSlot[], halfW: number, height: number, depth: number) {
+  cuts = slots.map(q => ({ x: q.o.x, z: q.o.z, y: q.y, c: Math.cos(q.yaw), s: Math.sin(q.yaw) })); cutW = halfW; cutH = height; cutD = depth
+}
+/** à appeler sur la piste puis sur chaque tuile liée */
+export function cutGarageFronts(root: THREE.Object3D) {
+  if (!cuts.length) return 0
+  root.updateWorldMatrix(true, true)
+  let n = 0
+  const box = new THREE.Box3(), p = new THREE.Vector3()
+  root.traverse(o => {
+    const m = o as THREE.Mesh
+    if (!m.isMesh || doneCut.has(m) || (m as unknown as THREE.SkinnedMesh).isSkinnedMesh || (m as unknown as THREE.InstancedMesh).isInstancedMesh) return
+    if (!m.geometry?.getAttribute('position')) return
+    doneCut.add(m)
+    if (!m.geometry.boundingBox) m.geometry.computeBoundingBox()
+    box.copy(m.geometry.boundingBox!).applyMatrix4(m.matrixWorld)
+    const near = cuts.filter(c => { p.set(c.x, c.y + cutH / 2, c.z); return box.distanceToPoint(p) < cutD + cutW })
+    if (!near.length) return
+    const r = cutMesh(m, near); if (r) n += r
+  })
+  if (n) dlog(`garages ouverts : ${n} triangles de façade retirés`)
+  return n
+}
+function cutMesh(m: THREE.Mesh, near: typeof cuts) {
+  const geo = m.geometry, pos = geo.getAttribute('position'), idx = geo.index
+  const names = Object.keys(geo.attributes), attrs = names.map(k => geo.getAttribute(k) as THREE.BufferAttribute)
+  if (attrs.some(a => (a as unknown as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute && !a.getX)) return 0
+  const W = m.matrixWorld, v = new THREE.Vector3()
+  // repère local de chaque garage : lx (le long de la façade), lz (vers la voie), ly (hauteur)
+  const loc = (x: number, y: number, z: number, c: typeof cuts[0]) => { const dx = x - c.x, dz = z - c.z; return [dx * c.c - dz * c.s, y - c.y, dx * c.s + dz * c.c] }
+  const inside = (q: number[]) => Math.abs(q[0]) < cutW && q[1] > 0.04 && q[1] < cutH && q[2] < 0.9 && q[2] > -cutD
+  type V = { w: number[]; a: number[][] }
+  const read = (i: number): V => { v.fromBufferAttribute(pos, i).applyMatrix4(W); return { w: [v.x, v.y, v.z], a: attrs.map(at => { const r = [at.getX(i)]; if (at.itemSize > 1) r.push(at.getY(i)); if (at.itemSize > 2) r.push(at.getZ(i)); if (at.itemSize > 3) r.push(at.getW(i)); return r }) } }
+  const mid = (a: V, b: V): V => ({ w: a.w.map((x, k) => (x + b.w[k]) / 2), a: a.a.map((x, k) => x.map((y, j) => (y + b.a[k][j]) / 2)) })
+  const groups = geo.groups.length ? geo.groups : [{ start: 0, count: idx ? idx.count : pos.count, materialIndex: 0 }]
+  const out: V[][][] = groups.map(() => [])
+  let removed = 0, touched = false
+  const emit = (gi: number, t: V[], depth: number) => {
+    let hit: typeof cuts[0] | null = null, all = false, anyOverlap = false
+    for (const c of near) {
+      const q = t.map(x => loc(x.w[0], x.w[1], x.w[2], c))
+      const mn = [0, 1, 2].map(k => Math.min(q[0][k], q[1][k], q[2][k])), mx = [0, 1, 2].map(k => Math.max(q[0][k], q[1][k], q[2][k]))
+      if (mx[0] < -cutW || mn[0] > cutW || mx[1] < 0.04 || mn[1] > cutH || mn[2] > 0.9 || mx[2] < -cutD) continue
+      anyOverlap = true; hit = c
+      if (q.every(inside)) { all = true; break }
+    }
+    if (!anyOverlap) { out[gi].push(t); return }
+    touched = true
+    if (all) { removed++; return }
+    const e = Math.max(...[0, 1, 2].map(k => Math.hypot(...t[k].w.map((x, j) => x - t[(k + 1) % 3].w[j]))))
+    if (e < 0.45 || depth > 9) {
+      const cw = [0, 1, 2].map(k => (t[0].w[k] + t[1].w[k] + t[2].w[k]) / 3)
+      if (hit && inside(loc(cw[0], cw[1], cw[2], hit))) { removed++; return }
+      out[gi].push(t); return
+    }
+    const ab = mid(t[0], t[1]), bc = mid(t[1], t[2]), ca = mid(t[2], t[0])
+    emit(gi, [t[0], ab, ca], depth + 1); emit(gi, [ab, t[1], bc], depth + 1); emit(gi, [ca, bc, t[2]], depth + 1); emit(gi, [ab, bc, ca], depth + 1)
+  }
+  groups.forEach((g, gi) => { for (let t = g.start; t + 2 < g.start + g.count; t += 3) emit(gi, [0, 1, 2].map(k => read(idx ? idx.getX(t + k) : t + k)), 0) })
+  if (!touched || !removed) return 0
+  const total = out.reduce((a, l) => a + l.length * 3, 0)
+  const ng = new THREE.BufferGeometry()
+  names.forEach((k, ai) => {
+    const src = attrs[ai], arr = new Float32Array(total * src.itemSize); let o = 0
+    for (const l of out) for (const t of l) for (const vv of t) for (const x of vv.a[ai]) arr[o++] = x
+    ng.setAttribute(k, new THREE.BufferAttribute(arr, src.itemSize))
+  })
+  let st = 0; out.forEach((l, gi) => { ng.addGroup(st, l.length * 3, groups[gi].materialIndex ?? 0); st += l.length * 3 })
+  if (!geo.groups.length) ng.clearGroups()
+  ng.computeBoundingBox(); ng.computeBoundingSphere()
+  m.geometry = ng
+  return removed
+}
+
+/** coques des garages (garages_lod de Spa) fusionnées, posées sur les repères des autres circuits */
+export async function garageShells(ren: Renderer, slots: GarageSlot[]) {
+  const g = await loadGLB('./assets/spa_pits/garages_lod.glb', () => {}, ren.ktxAny())
+  const root = g.scene; root.updateMatrixWorld(true)
+  const parts = new Map<THREE.Material, THREE.BufferGeometry[]>()
+  let size: THREE.Box3 | null = null
+  const v = new THREE.Vector3()
+  for (const s of slots) {
+    const node = root.getObjectByName('garage_lod_' + s.team) ?? root.getObjectByName('garage_lod_mercedes'); if (!node) continue
+    const frame = node.parent && /_frame$/.test(node.parent.name) ? node.parent : node
+    const inv = frame.matrixWorld.clone().invert()
+    const F = new THREE.Matrix4().makeRotationY(s.yaw).setPosition(s.pos[0], s.pos[1], s.pos[2])
+    node.traverse(o => {
+      const m = o as THREE.Mesh; if (!m.isMesh) return
+      const L = inv.clone().multiply(m.matrixWorld)
+      const gl = m.geometry.clone().applyMatrix4(L)
+      // mobilier factice (cubes) retiré, comme à Spa ; le kit instancié le remplace
+      const pa = gl.getAttribute('position'), ix = gl.index
+      if (ix && !/lights/.test(m.name + (m.parent?.name ?? ''))) { const keep: number[] = []
+        for (let t = 0; t + 2 < ix.count; t += 3) { let x = 0, y = 0, z = 0; for (let k = 0; k < 3; k++) { v.fromBufferAttribute(pa, ix.getX(t + k)); x += v.x / 3; y += v.y / 3; z += v.z / 3 }
+          if (Math.abs(x) < 8.6 && z > -13.2 && z < -0.8 && y > 0.08 && y < 1.9) continue
+          keep.push(ix.getX(t), ix.getX(t + 1), ix.getX(t + 2)) }
+        gl.setIndex(keep) }
+      gl.computeBoundingBox(); if (!size) size = gl.boundingBox!.clone(); else size.union(gl.boundingBox!)
+      gl.applyMatrix4(F)
+      const mat = m.material as THREE.Material
+      let l = parts.get(mat); if (!l) { l = []; parts.set(mat, l) } l.push(gl.index ? gl.toNonIndexed() : gl)
+    })
+  }
+  const grp = new THREE.Group(); grp.name = 'garage_shells'
+  const { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js')
+  for (const [mat, l] of parts) {
+    // attributs communs seulement (mergeGeometries les exige identiques)
+    const keys = Object.keys(l[0].attributes).filter(k => l.every(q => q.getAttribute(k)))
+    for (const q of l) for (const k of Object.keys(q.attributes)) if (!keys.includes(k)) q.deleteAttribute(k)
+    const mg = mergeGeometries(l, false); if (!mg) continue
+    const mesh = new THREE.Mesh(mg, mat); mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; grp.add(mesh)
+  }
+  return { grp, size: size as THREE.Box3 | null }
 }

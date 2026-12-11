@@ -55,7 +55,8 @@ import { wxParams } from './physics/weatherDyn.ts'
 let tyrePick: TyrePick | null = null
 import { readPitAnchors } from './render/anchors.ts'
 import { PitScreens } from './render/pitScreens.ts'
-import { PitCrews, computeFrames, crewLift, crewWheelsOff } from './render/pitCrew.ts'
+import { PitCrews, computeFrames, crewLift, crewWheelsOff, type GFrame } from './render/pitCrew.ts'
+import { GarageDress, garageShells, setGarageCuts, cutGarageFronts, resetGarageCuts } from './render/garageDress.ts'
 import { PIT_CREW } from './race/data.ts'
 import { collectWheels } from './render/wheelRig.ts'
 import { syncRaceSkipButton, wireSkipButton } from './ui/skip.ts'
@@ -231,7 +232,7 @@ function bindPit(root: THREE.Object3D) {
   if (!game.pit) return
   const a = readPitAnchors(root)
   if (game.adoptPitAnchors(a)) dlog('voie des stands : ancres du circuit (' + (game.pit.anchored ? 'chemin ' + game.pit.n + ' pts' : '') + ')')
-  fview?.adoptScene(root); openGarageDoors(root, game.garage); openDoorList(root); pitDressTile(root)
+  fview?.adoptScene(root); openGarageDoors(root, game.garage); openDoorList(root); cutGarageFronts(root); pitDressTile(root)
 }
 let appliedTyres = '', lastPunct = '00000000'
 function applySettings() {
@@ -537,12 +538,42 @@ function immersion(F: RaceSim, dt: number) {
 }
 /** cadence 60 / 50 / 40 / 30 i/s du préréglage (cf. quality/pacer.ts) ; menu et garage plafonnés à 30 i/s, pause à 20 i/s
  *  (batterie et chauffe : un iPhone qui chauffe baisse sa fréquence GPU, mieux vaut ne pas brûler le budget dans les menus) */
+/** DOK-7 : garages ouverts et aménagés sur les circuits sans pits.json (façade découpée, coque, kit, ingénieurs) */
+let circGarRen: unknown = null, circDress: GarageDress | null = null, circGarGrp: THREE.Group | null = null
+async function installCircuitGarages(frames: GFrame[]) {
+  if (activeCircuit.spaPits || circGarRen === ren || !GarageDress.enabled()) return
+  const R = ren; circGarRen = R
+  const open = frames.filter(f => f.open)
+  if (open.length < 3) { dlog('garages ouverts : façades introuvables (' + open.length + ')'); return }
+  const slots = open.map(f => ({ team: f.team, pos: [f.o.x, f.y, f.o.z], yaw: Math.atan2(f.ez.x, f.ez.z) }))
+  try {
+    const sh = await garageShells(R, slots)
+    if (ren !== R) return
+    const b = sh.size
+    setGarageCuts(slots.map(q => ({ o: { x: q.pos[0], z: q.pos[2] }, y: q.pos[1], yaw: q.yaw })), b ? Math.min(9.1, b.max.x - 0.12) : 9.0, b ? b.max.y - 0.05 : 4.4, b ? -b.min.z - 0.2 : 13.8)
+    if (ren.track) cutGarageFronts(ren.track)
+    circGarGrp = sh.grp; ren.scene.add(sh.grp)
+    const d = new GarageDress(); circDress = d; ren.scene.add(d.group)
+    await d.build(R, slots, () => ren === R)
+    void ren.applyNight(sh.grp); void ren.applyNight(d.group)
+    // garage du joueur : sortie du garage en début d'essais / qualifs, caméra intérieure, retour poussé
+    const pf = open.find(f => f.team === F_team()), pl = slots.find(q => q.team === F_team())
+    if (pf && pl && !game.garage && pf.park) {
+      const sn = Math.sin(pl.yaw), cs = Math.cos(pl.yaw), o = pl.pos
+      game.garage = { x: o[0], y: o[1], z: o[2], yaw: pl.yaw, park: [pf.park[0].x, o[1], pf.park[0].z], stop: [pf.stop.x, pf.stopY, pf.stop.z], lane: [pf.stop.fx, pf.stop.fz],
+        cam: [o[0] + 3.0 * cs - 11.6 * sn, o[1] + 1.7, o[2] - 3.0 * sn - 11.6 * cs] }
+      ren.cams.gPos.set(game.garage.cam[0], game.garage.cam[1], game.garage.cam[2])
+    }
+    dlog(`garages ouverts : ${open.length} équipes (${activeCircuit.id})`)
+  } catch (e) { dlog('garages ouverts : ' + (e as Error).message) }
+}
+const F_team = () => carOfTeam(driverById(settings.profile.driver).team)
 /** DOK-7 : mécaniciens (après la simulation et le plateau IA) */
 function crewFrame(dt: number) {
   if (!pitCrews || !game.field || !game.pit || !fview) return
   const F = game.field
   if (F !== crewSim) { crewSim = F; crewFrameT = 0; pitCrews.setFrames(computeFrames(F, game.pit, ren.track, spaGarages)) }
-  else if (crewFrameT >= 0 && (crewFrameT += dt) > 8) { crewFrameT = -1; pitCrews.setFrames(computeFrames(F, game.pit, ren.track, spaGarages)) }   // tuiles des stands arrivées entre-temps
+  else if (crewFrameT >= 0 && (crewFrameT += dt) > 8) { crewFrameT = -1; const fr = computeFrames(F, game.pit, ren.track, spaGarages); pitCrews.setFrames(fr); void installCircuitGarages(fr) }   // tuiles des stands arrivées entre-temps
   pitCrews.setViews(fview.views)
   pitCrews.update(F, dt, ren.cams.cam, { playerCar: ren.car, views: fview.views, player: { stopT: game.pitStopT, total: (PIT_CREW[F.player.team] ?? 2.6) + Math.max(0, game.holdT), committed: game.pitCommit, served: game.pitServed, lift: game.pitShow }, entry: game.garageEntry })
 }
@@ -562,7 +593,7 @@ function frame(now: number) {
   menuMusic.update(dt)
   if (rp) { replayFrame(dt); return }
   if (ren.show.active && (screen === 'menu' || screen === 'garage' || screen === 'results')) { ren.showroomFrame(Math.min(dt, 0.05)); garageTick(); if (screen === 'garage' && game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt); return }
-  updateGarageAnims(dt, ren.cams.cam.position)
+  updateGarageAnims(dt, ren.cams.cam.position); circDress?.update(dt, ren.cams.cam.position)
   if (screen === 'garage') { garageTick(); if (game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt) }
   const st = input.poll(dt, settings.setup.autoGear)
   const c = game.car
@@ -769,6 +800,7 @@ async function loadCircuitAccessories() {
 }
 async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: Game, graphics: RuntimeGraphics, rewireBus: boolean) {
   activeCircuit = circuit; game = g
+  resetGarageCuts(); circGarRen = null; circDress = null; if (circGarGrp) { circGarGrp.removeFromParent(); circGarGrp = null }
   game.pit = pitData ? new Pitlane(pitData, circuit.pit) : null
   game.garage = null
   const canvas = document.getElementById('c') ?? document.getElementById('gl')
