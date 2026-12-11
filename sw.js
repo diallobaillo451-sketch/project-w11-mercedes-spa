@@ -23,7 +23,8 @@
 // v37 : Red Bull Ring refait, normales des tuiles rétablies (8 circuits), murs invisibles / murs sans collision corrigés (analyseur statique), départ de course iPhone (safety car en arrière-plan, shaders précompilés, LOD par rang, 30 i/s constantes)
 // v38 : plantage iPhone au départ (pic mémoire GPU) : pas de modèles HD ni casques réels pour l'IA sur téléphone, livrées IA 256 px, plateau révélé progressivement, perte de contexte traitée une seule fois
 // v39 : v37 sans effet translucide (verre dépoli retiré des menus, boutons et HUD)
-const V = 'w11-v39-v37sansflou-20261211'
+// v40 : pneus — thermique 2 couches (surface/carcasse, inertie réelle), adhérence selon la température, fenêtres tendre/médium/dur, IA sur le même modèle, HUD pneus branché ; pneus gauches des IA = miroir des droits
+const V = 'w11-v40-pneus-20261211'
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(['./', './index.html', './manifest.webmanifest', './assets/spa/tiles.json']).catch(() => {}))) })
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())) })
 self.addEventListener('fetch', e => {
