@@ -1,0 +1,447 @@
+/** DOK-7 · arrêts aux stands réalistes, pour TOUTES les voitures (joueur et IA), sur tous les circuits qui ont une voie des stands.
+ *
+ *  Déroulé, calqué sur un arrêt F1 réel (source/docs/RESEARCH_PITSTOP.md) :
+ *   1. la voiture entre dans la voie → son équipe (18 mécaniciens) SORT du garage avec son matériel (crics, pistolets, roues
+ *      neuves) : chacun part de son poste d'attente au fond du garage (pitPlan.HOME) et marche jusqu'à son poste autour de la case ;
+ *      rien n'apparaît sur la case, aucun cric n'y est posé à l'avance ;
+ *   2. à poste, attente (clips pc_ready_*) ; le cric arrière attend sur le côté et ne se place derrière la voiture qu'à son arrivée ;
+ *   3. voiture arrêtée : clips pc_work_* lus à l'échelle de l'arrêt (t_ref = progression × 2,2 s, pitPlan) — levage avant/arrière,
+ *      pistolets, roue usée retirée (la roue du modèle passe dans les mains du mécanicien, sans saut), roue neuve posée, stabilisateurs ;
+ *      changement d'aileron avant : les voitures restent levées pendant que les deux mécaniciens de l'aileron travaillent (≈ 7 s de plus) ;
+ *   4. voiture repartie : retour au garage, roues usées à la main (ramassées au sol), crics et pistolets rapportés ; puis l'équipe
+ *      reste au fond du garage et n'est masquée qu'hors de vue.
+ *  Plusieurs arrêts simultanés : une équipe par box, jusqu'à MAX_CREWS en même temps (au-delà, les plus lointains ne sont pas animés).
+ *  Coût : rien tant qu'aucune voiture ne s'arrête ; une équipe = 18 maillages skinnés + accessoires, animée seulement à < 160 m.
+ *  ?pitcrew=0 pour revenir aux arrêts sans mécaniciens. */
+import * as THREE from 'three'
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
+import { loadGLB, type Renderer } from './renderer.ts'
+import type { RaceSim, Racer } from '../race/sim.ts'
+import type { Pitlane } from '../track/pitlane.ts'
+import { ROLES, HOME, stationOf, waitingOf, liftAt, T0, EV, makePath, sampleAt, angDiff, DEFAULT_GEOM, type Role, type CarFrame, type CarGeom, type Path, type V2 } from './pitPlan.ts'
+import { collectWheels } from './wheelRig.ts'
+import { dlog } from '../diag.ts'
+import { urlQ } from '../urlq.ts'
+
+type Key = number[]                                    // [t, x, y, z, qx, qy, qz, qw] dans le repère du mécanicien
+type PropTracks = Record<string, Record<string, Key[]>>
+const WALK_SPEED = 1.45, MAX_CREWS = 4, ANIM_D = 160, SHOW_D = 320
+/** rôles retenus : la sucette (« board ») a disparu en F1 au profit des feux du portique — ils sont dans le garage du joueur */
+const CREW_ROLES = ROLES.filter(r => r.kind !== 'board')
+const WALK_CLIP: Record<string, string> = { gun: 'pc_walk_gun', on: 'pc_walk_wheel', jackF: 'pc_walk_jackF', jackR: 'pc_walk_jackR', wing: 'pc_walk_gun', off: 'walk', stab: 'walk' }
+const PROP_OF: Record<string, string> = { gun: 'gun', wing: 'gun', on: 'wheel', off: 'wheel', jackF: 'jackF', jackR: 'jackR' }
+/** ordre de sortie (s) : crics et pistolets d'abord, comme dans la voie des stands */
+const DELAY: Record<string, number> = { jackF: 0, jackR: 0.2, gun: 0.4, on: 0.9, off: 0.6, stab: 1.2, wing: 1.0 }
+
+/** repère du garage : origine au milieu de la façade, ex vers l'entrée de la voie, ez vers la voie (base éventuellement miroir) */
+export interface GFrame { team: string; o: V2; y: number; ex: V2; ez: V2; stop: CarFrame; stopY: number; boxP: number }
+const gToW = (g: GFrame, x: number, z: number): V2 => ({ x: g.o.x + g.ex.x * x + g.ez.x * z, z: g.o.z + g.ex.z * x + g.ez.z * z })
+const gYaw = (g: GFrame, yaw: number) => { const dx = Math.sin(yaw), dz = Math.cos(yaw); return Math.atan2(g.ex.x * dx + g.ez.x * dz, g.ex.z * dx + g.ez.z * dz) }
+
+/** levage et roues du modèle pour chaque voiture servie (lus par fieldView et par la boucle du joueur) */
+const liftOf = new WeakMap<Racer, number>(), wheelsOffOf = new WeakMap<Racer, number>()
+export function crewLift(r: Racer): number | undefined { return liftOf.get(r) }
+/** masque de roues retirées (bit 0 = FL … bit 3 = RR), undefined si aucun mécanicien ne sert la voiture */
+export function crewWheelsOff(r: Racer): number | undefined { return wheelsOffOf.get(r) }
+
+export interface CrewCtx { playerCar: THREE.Object3D | null; views: { r: Racer; obj: THREE.Object3D; wheels: { spin: THREE.Object3D }[] }[]; player: { stopT: number; total: number; committed: boolean; served: boolean; lift: { lift: number } } | null }
+interface Mem {
+  role: Role; root: THREE.Object3D; mx: THREE.AnimationMixer; acts: Map<string, THREE.AnimationAction>; cur: string
+  prop: THREE.Object3D | null; propOff: THREE.Matrix4 | null; track: Key[] | null
+  x: number; z: number; yaw: number; y: number; path: Path | null; s: number; st: 'home' | 'out' | 'ready' | 'work' | 'pick' | 'back'
+  wait: number; t: number; tgtYaw: number; slide: { x: number; z: number; t: number } | null
+}
+interface Crew { team: string; g: GFrame; mem: Mem[]; group: THREE.Group; car: Racer | null; st: 'idle' | 'out' | 'work' | 'back'; geom: CarGeom; frame: CarFrame
+  wheels: THREE.Object3D[]; tRef: number; wing: boolean; extra: number; servedT: number; seen: number; jackAngle: number }
+
+export class PitCrews {
+  group = new THREE.Group()
+  private src: THREE.Object3D | null = null
+  private clips = new Map<string, THREE.AnimationClip>()
+  private tracks: PropTracks = {}
+  private props = new Map<string, THREE.Object3D>()
+  private frames = new Map<string, GFrame>()
+  private crews = new Map<string, Crew>()
+  private texCache = new Map<string, Promise<THREE.Texture | null>>()
+  private ready = false
+  private m4 = new THREE.Matrix4(); private m4b = new THREE.Matrix4(); private q = new THREE.Quaternion(); private v = new THREE.Vector3(); private s1 = new THREE.Vector3(1, 1, 1)
+  private ren: Renderer
+  constructor(ren: Renderer) { this.ren = ren; this.group.name = 'pit_crews' }
+  static enabled() { return urlQ().get('pitcrew') !== '0' }
+
+  async load() {
+    const ktx = this.ren.ktxAny()
+    const [mech, clipsG, propsG, tracks] = await Promise.all([
+      loadGLB('./assets/spa_pits/npc_mechanic.glb', () => {}, ktx),
+      loadGLB('./pitcrew/pc_clips.glb', () => {}),
+      loadGLB('./pitcrew/pit_crew_props.glb', () => {}, ktx),
+      fetch('./pitcrew/pc_props.json').then(r => r.json() as Promise<PropTracks>),
+    ])
+    this.src = mech.scene
+    this.src.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = false; m.receiveShadow = false; m.frustumCulled = true } })
+    for (const c of [...(mech.animations ?? []), ...(clipsG.animations ?? [])]) this.clips.set(c.name, c)
+    this.tracks = tracks
+    for (const name of ['jack_front', 'jack_rear', 'wheelgun_car1_1']) {
+      const n = propsG.scene.getObjectByName(name); if (!n) continue
+      n.removeFromParent(); n.position.set(0, 0, 0); n.quaternion.identity(); n.updateMatrix()
+      n.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = false; m.receiveShadow = false } })
+      this.props.set(name === 'jack_front' ? 'jackF' : name === 'jack_rear' ? 'jackR' : 'gun', n)
+    }
+    this.ready = true
+    dlog(`mécaniciens : ${this.clips.size} clips, ${this.props.size} accessoires`)
+  }
+
+  /** repères des garages : un par équipe, au droit de la case d'arrêt réelle (RaceSim.boxOf, voie de travail à 2,7 m) */
+  setFrames(list: GFrame[]) { this.frames.clear(); for (const f of list) this.frames.set(f.team, f) }
+  frameOf(team: string) { return this.frames.get(team) ?? null }
+
+  private texFor(team: string) {
+    let p = this.texCache.get(team)
+    if (!p) {
+      p = this.ren.ktxAny().loadAsync(`./assets/spa_pits/npc_tex/npc_mechanic_${team}_1024.ktx2`).then(t => { t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; return t as THREE.Texture }).catch(() => null)
+      this.texCache.set(team, p)
+    }
+    return p
+  }
+
+  private makeCrew(team: string, g: GFrame): Crew {
+    const group = new THREE.Group(); group.name = 'crew_' + team; this.group.add(group)
+    const mats = new Map<THREE.Material, THREE.Material>()
+    const mem: Mem[] = []
+    for (const role of CREW_ROLES) {
+      const root = SkeletonUtils.clone(this.src!) as THREE.Object3D
+      root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
+        const src = m.material as THREE.MeshStandardMaterial; let mt = mats.get(src)
+        if (!mt) { mt = src.clone(); mats.set(src, mt); void this.texFor(team).then(t => { if (t) { (mt as THREE.MeshStandardMaterial).map = t; mt!.needsUpdate = true } }) }
+        m.material = mt })
+      root.matrixAutoUpdate = false; root.visible = false
+      group.add(root)
+      const mx = new THREE.AnimationMixer(root)
+      let prop: THREE.Object3D | null = null
+      const pk = PROP_OF[role.kind]
+      if (pk && pk !== 'wheel') { const p = this.props.get(pk); if (p) { prop = p.clone(true); prop.matrixAutoUpdate = false; prop.visible = false; group.add(prop) } }
+      mem.push({ role, root, mx, acts: new Map(), cur: '', prop, propOff: null, track: null, x: 0, z: 0, yaw: 0, y: g.y, path: null, s: 0, st: 'home', wait: 0, t: 0, tgtYaw: 0, slide: null })
+    }
+    const crew: Crew = { team, g, mem, group, car: null, st: 'idle', geom: DEFAULT_GEOM, frame: g.stop, wheels: [], tRef: 0, wing: false, extra: 0, servedT: 0, seen: 0, jackAngle: 0 }
+    this.crews.set(team, crew)
+    return crew
+  }
+
+  private play(m: Mem, name: string, loop = true, fade = 0.18) {
+    if (m.cur === name) return m.acts.get(name) ?? null
+    const clip = this.clips.get(name); if (!clip) return null
+    let a = m.acts.get(name)
+    if (!a) { a = m.mx.clipAction(clip); m.acts.set(name, a) }
+    a.reset(); a.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity); a.clampWhenFinished = !loop
+    const prev = m.cur ? m.acts.get(m.cur) : null
+    a.play(); if (prev && fade > 0) a.crossFadeFrom(prev, fade, false); else if (prev) prev.stop()
+    m.cur = name
+    const pk = PROP_OF[m.role.kind]
+    m.track = pk ? this.tracks[name]?.[pk] ?? null : null
+    return a
+  }
+
+  /** pose d'un accessoire suivant la trajectoire du clip, à l'instant t du clip */
+  private propLocal(track: Key[], t: number, out: THREE.Matrix4) {
+    let i = 1; while (i < track.length - 1 && track[i][0] < t) i++
+    const a = track[i - 1], b = track[i], f = Math.max(0, Math.min(1, (t - a[0]) / Math.max(1e-4, b[0] - a[0])))
+    this.v.set(a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f, a[3] + (b[3] - a[3]) * f)
+    const qa = new THREE.Quaternion(a[4], a[5], a[6], a[7]), qb = new THREE.Quaternion(b[4], b[5], b[6], b[7])
+    this.q.slerpQuaternions(qa, qb, f)
+    return out.compose(this.v, this.q, this.s1)
+  }
+
+  private rootMatrix(m: Mem, out: THREE.Matrix4) { this.q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, m.yaw); this.v.set(m.x, m.y, m.z); return out.compose(this.v, this.q, this.s1) }
+
+  /** voiture → repère (position du milieu de l'empattement, cap) et matrices des 4 roues dans le monde */
+  private carPose(r: Racer, playerCar: THREE.Object3D | null, views: { r: Racer; obj: THREE.Object3D; wheels: { spin: THREE.Object3D }[] }[]) {
+    const v = r.player ? null : views.find(q => q.r === r) ?? null
+    const wheels: THREE.Object3D[] = r.player ? (playerCar ? collectWheels(playerCar).map(w => w.spin) : []) : (v ? v.wheels.slice(0, 4).map(w => w.spin) : [])
+    return { v, wheels }
+  }
+  private wheelWorld(w: THREE.Object3D, carObj: THREE.Object3D | null, out: THREE.Matrix4) {
+    if (!carObj) { w.updateWorldMatrix(true, false); return out.copy(w.matrixWorld) }
+    // IA : niveau de LOD peut-être masqué → on recompose roue → caisse à la main
+    out.identity(); let o: THREE.Object3D | null = w
+    while (o && o !== carObj) { o.updateMatrix(); out.premultiply(o.matrix); o = o.parent }
+    return out.premultiply(carObj.matrix)
+  }
+
+  /** à appeler à chaque image, après la simulation */
+  update(sim: RaceSim | null, dt: number, cam: THREE.Camera, ctx: CrewCtx) {
+    if (!this.ready || !sim || !sim.pit) return
+    this.playerCar = ctx.playerCar; this.playerLift = ctx.player?.lift ?? null
+    const camP = cam.position
+    // 1) qui vient s'arrêter ?
+    const want = new Map<string, Racer>()
+    for (const r of sim.cars) {
+      if (r.out) continue
+      let coming = false
+      if (r.player) coming = !!ctx.player && (ctx.player.committed || ctx.player.stopT > 0) && !ctx.player.served
+      else coming = r.mode === 'pit' && r.boxP > 0
+      if (!coming) continue
+      const cur = want.get(r.team)
+      if (!cur || (r.boxP - r.pitP) < (cur.boxP - cur.pitP)) want.set(r.team, r)
+    }
+    for (const [team, r] of want) {
+      const g = this.frames.get(team); if (!g) continue
+      let c = this.crews.get(team)
+      if (c && c.st !== 'idle' && c.car && c.car !== r) continue
+      if (!c) { if ([...this.crews.values()].filter(k => k.st !== 'idle').length >= MAX_CREWS) continue; c = this.makeCrew(team, g) }
+      if (c.st === 'idle' || (c.st === 'back' && c.car !== r)) this.dispatch(c, r, ctx)
+    }
+    // 2) chaque équipe active
+    for (const c of this.crews.values()) {
+      if (c.st === 'idle') continue
+      const d = Math.hypot(c.g.o.x - camP.x, c.g.o.z - camP.z)
+      this.step(c, sim, dt, ctx, d)
+      c.group.visible = d < SHOW_D
+    }
+  }
+
+  private dispatch(c: Crew, r: Racer, ctx: CrewCtx) {
+    c.car = r; c.st = 'out'; c.tRef = 0; c.extra = 0; c.servedT = 0; c.wing = !r.player && r.dmg.fw > 0.2
+    const { wheels } = this.carPose(r, ctx.playerCar, ctx.views)
+    c.wheels = wheels
+    c.frame = c.g.stop; c.geom = DEFAULT_GEOM
+    for (const m of c.mem) {
+      const h = HOME[m.role.id] ?? { x: 0, z: -2, yaw: 0 }
+      if (m.st === 'home' || !m.root.visible) { const p = gToW(c.g, h.x, h.z); m.x = p.x; m.z = p.z; m.yaw = gYaw(c.g, h.yaw); m.y = c.g.y; m.root.visible = true }
+      m.st = 'out'; m.wait = DELAY[m.role.kind] ?? 0.5; m.t = 0; m.slide = null
+      // chemin : poste d'attente du garage → seuil de la porte → poste autour de la voiture (cric arrière : sur le côté)
+      const dst = waitingOf(m.role, c.frame, c.geom)
+      const local = { x: (h.x), z: 0.8 }
+      const door = gToW(c.g, local.x, local.z)
+      m.path = makePath([{ x: m.x, z: m.z }, door, { x: (door.x + dst.x) / 2, z: (door.z + dst.z) / 2 }, { x: dst.x, z: dst.z }], 2); m.s = 0; m.tgtYaw = dst.yaw
+      if (m.role.kind === 'on') this.giveWheel(c, m, 'new')
+      if (m.role.kind === 'off' && m.prop) m.prop.visible = false
+      this.play(m, 'pc_ready_' + m.role.kind)
+    }
+    dlog(`arrêt ${r.code ?? r.team} : l'équipe ${c.team} sort du garage`)
+  }
+
+  /** matrice de la caisse arrêtée sur sa case (même convention que fieldView : +Z du modèle vers l'arrière) */
+  private carStop(c: Crew, out: THREE.Matrix4) {
+    const f = c.frame, vy = new THREE.Vector3(0, 1, 0), vz = new THREE.Vector3(-f.fx, 0, -f.fz).normalize(), vx = new THREE.Vector3().crossVectors(vy, vz)
+    return out.makeBasis(vx, vy, vz).setPosition(f.x, c.g.stopY + 0.04, f.z)
+  }
+  /** roue → caisse (repère du modèle) */
+  private wheelLocal(c: Crew, corner: number, out: THREE.Matrix4) {
+    const w = c.wheels[corner], r = c.car
+    if (!w || !r) return null
+    if (r.player) { const car = this.playerCar; if (!car) return null; car.updateWorldMatrix(true, true); return out.copy(car.matrixWorld).invert().multiply(w.matrixWorld) }
+    const carObj = this.findView(c); out.identity(); let o: THREE.Object3D | null = w
+    while (o && o !== carObj && o.parent) { o.updateMatrix(); out.premultiply(o.matrix); o = o.parent }
+    return out
+  }
+  /** décalage main → roue : la roue tenue coïncide exactement avec celle de la voiture à l'instant de l'échange */
+  private wheelOffset(c: Crew, m: Mem) {
+    const corner = m.role.corner ?? 0, kind = m.role.kind
+    const track = this.tracks['pc_work_' + kind]?.wheel; if (!track) return
+    const loc = this.wheelLocal(c, corner, new THREE.Matrix4()); if (!loc) return
+    const st = stationOf(m.role, c.frame, c.geom)
+    this.q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, st.yaw); this.v.set(st.x, c.g.stopY, st.z)
+    const Rh = new THREE.Matrix4().compose(this.v, this.q, this.s1)
+    const Lh = this.propLocal(track, kind === 'off' ? EV.oldWheelOff : EV.newWheelOn, new THREE.Matrix4())
+    const hand = kind === 'off' ? EV.oldWheelOff : EV.newWheelOn
+    let car: THREE.Matrix4
+    if (c.st === 'work' && c.car?.player && this.playerCar) { this.playerCar.updateWorldMatrix(true, false); car = this.playerCar.matrixWorld.clone(); car.elements[13] += liftAt(hand) - (this.playerLift?.lift ?? 0) }
+    else if (c.st === 'work' && !c.car?.player && this.findView(c)) { car = this.findView(c)!.matrix.clone(); car.elements[13] = c.car!.wy + liftAt(hand) }
+    else { car = this.carStop(c, new THREE.Matrix4()); car.elements[13] += liftAt(hand) - 0.04 }
+    const Ww = car.multiply(loc)
+    m.propOff = Rh.multiply(Lh).invert().multiply(Ww)
+  }
+  private playerCar: THREE.Object3D | null = null; private playerLift: { lift: number } | null = null
+  /** roue tenue : clone de la roue du modèle (pneus Pirelli de la voiture, gomme du train servi) */
+  private giveWheel(c: Crew, m: Mem, which: 'new' | 'old') {
+    const corner = m.role.corner ?? 0, w = c.wheels[corner]
+    if (m.prop) { m.prop.removeFromParent(); m.prop = null }
+    if (!w) return
+    const p = w.clone(true); p.matrixAutoUpdate = false; p.visible = true
+    p.traverse(o => { const mm = o as THREE.Mesh; if (mm.isMesh) { mm.castShadow = false; mm.receiveShadow = false; mm.visible = true } else o.visible = true })
+    c.group.add(p); m.prop = p; m.propOff = null
+    this.wheelOffset(c, m)
+    void which
+  }
+
+  private serviceTime(c: Crew, sim: RaceSim, ctx: CrewCtx) {
+    const r = c.car!
+    if (r.player) { const P = ctx.player; if (!P || P.stopT <= 0) return null; return { e: P.stopT, T: Math.max(0.5, P.total), done: P.served } }
+    if (r.mode !== 'pit' || r.boxP <= 0 || r.pitP < r.boxP - 0.01 || r.pitT < 0) return r.pitT < 0 && c.st === 'work' ? { e: 1, T: 1, done: true } : null
+    const tot = (r as Racer & { _pitTot?: number })._pitTot || 0
+    if (!tot) return { e: 0, T: 3, done: false }
+    return { e: tot - Math.max(0, r.pitT), T: tot, done: r.pitT <= 0 }
+    void sim
+  }
+
+  private step(c: Crew, sim: RaceSim, dt: number, ctx: CrewCtx, camD: number) {
+    const r = c.car!
+    const sv = c.st === 'back' ? null : this.serviceTime(c, sim, ctx)
+    // voiture arrêtée : passage au travail, repère RÉEL de la voiture (le joueur peut s'arrêter à ±3 m de la case)
+    if (c.st === 'out' && sv && !sv.done) {
+      c.st = 'work'
+      const f: CarFrame = { x: r.wx, z: r.wz, fx: r.hx, fz: r.hz }
+      c.frame = f; c.geom = this.measureGeom(c, r, ctx) ?? DEFAULT_GEOM
+      for (const m of c.mem) { const st = stationOf(m.role, f, c.geom); m.slide = { x: st.x, z: st.z, t: 0 }; m.tgtYaw = st.yaw; m.st = 'work'; m.path = null; m.y = c.g.stopY; if (m.prop && (m.role.kind === 'on' || m.role.kind === 'off')) this.wheelOffset(c, m) }
+    }
+    if (c.st === 'work') {
+      if (!sv || sv.done) { c.servedT += dt } 
+      if (sv && !sv.done) {
+        const W = sv.T, mainW = c.wing ? Math.max(1.2, W - 7) : W, e = sv.e
+        let t: number
+        if (e < W - 0.35) t = Math.min(1.95, e / Math.max(0.3, mainW - 0.35) * 1.95 * ((mainW - 0.35) / mainW) + 0)
+        else t = 1.95 + Math.min(1, (e - (W - 0.35)) / 0.35) * (T0 - 1.95)
+        c.tRef = Math.max(c.tRef, Math.min(T0, t))
+        c.extra = c.wing ? e : 0
+      } else c.tRef = Math.min(2.4, c.tRef + dt)
+      liftOf.set(r, liftAt(c.tRef))
+      if (r.player && ctx.player) ctx.player.lift.lift = liftAt(c.tRef)
+      const off = c.tRef >= EV.oldWheelOff && c.tRef < EV.newWheelOn ? 15 : 0
+      wheelsOffOf.set(r, off)
+      // la voiture est repartie (≥ 4 m de sa case, ou service fini depuis 1,5 s) → retour au garage
+      const gone = Math.hypot(r.wx - c.frame.x, r.wz - c.frame.z) > 4 || c.servedT > 6
+      if ((sv?.done || !sv) && gone) this.release(c)
+    }
+    if (c.st === 'out' || c.st === 'work') {
+      // le cric arrière ne se place qu'au passage de la voiture : < 6 m de la case
+      if (c.st === 'out' && !r.player && r.mode === 'pit' && r.boxP - r.pitP < 6) { const m = c.mem.find(k => k.role.kind === 'jackR'); if (m && m.st === 'ready') { const st = stationOf(m.role, c.frame, c.geom); m.slide = { x: st.x, z: st.z, t: 0 }; m.tgtYaw = st.yaw } }
+    }
+    const anim = camD < ANIM_D
+    let allHome = c.st === 'back'
+    for (const m of c.mem) {
+      this.stepMem(c, m, dt)
+      if (m.st !== 'home') allHome = false
+      if (anim || m.st === 'work') m.mx.update(dt)
+      this.rootMatrix(m, m.root.matrix); m.root.matrixWorldNeedsUpdate = true
+      this.placeProp(c, m)
+    }
+    if (allHome) { c.st = 'idle'; c.car = null; if (camD > 60) for (const m of c.mem) { m.root.visible = false; if (m.prop) m.prop.visible = false } }
+  }
+
+  private measureGeom(c: Crew, r: Racer, ctx: CrewCtx): CarGeom | null {
+    const { v, wheels } = this.carPose(r, ctx.playerCar, ctx.views)
+    if (wheels.length < 4) return null
+    const carObj = r.player ? ctx.playerCar : v?.obj ?? null
+    if (!carObj) return null
+    carObj.updateMatrix()
+    const inv = (r.player ? (carObj.updateWorldMatrix(true, false), carObj.matrixWorld) : carObj.matrix).clone().invert()
+    const u: number[] = [], vv: number[] = []
+    for (const w of wheels) { const M = this.wheelWorld(w, r.player ? null : carObj, this.m4); this.v.setFromMatrixPosition(M).applyMatrix4(inv); u.push(-this.v.z); vv.push(-this.v.x) }
+    if (u.some(x => !isFinite(x)) || Math.abs(u[0] - u[2]) < 2) return null
+    c.wheels = wheels
+    return { u, v: vv }
+  }
+
+  private release(c: Crew) {
+    c.st = 'back'
+    if (c.car) { liftOf.delete(c.car); wheelsOffOf.delete(c.car) }
+    for (const m of c.mem) {
+      const h = HOME[m.role.id] ?? { x: 0, z: -2, yaw: 0 }
+      const home = gToW(c.g, h.x, h.z), door = gToW(c.g, h.x, 0.8)
+      m.wait = 0.25 + Math.random() * 0.9
+      m.path = makePath([{ x: m.x, z: m.z }, { x: (m.x + door.x) / 2, z: (m.z + door.z) / 2 }, door, home], 2); m.s = 0; m.tgtYaw = gYaw(c.g, h.yaw)
+      m.slide = null
+      if (m.role.kind === 'off') { m.st = 'pick'; m.t = 0; m.wait = 0.15 } else m.st = 'back'
+      if (m.role.kind === 'on' && m.prop) { m.prop.removeFromParent(); m.prop = null }
+    }
+  }
+
+  private stepMem(c: Crew, m: Mem, dt: number) {
+    if (m.slide) {   // court ajustement (≤ 0,5 s) vers le poste exact
+      m.slide.t += dt; const k = Math.min(1, m.slide.t / 0.45)
+      m.x += (m.slide.x - m.x) * Math.min(1, k + dt * 6); m.z += (m.slide.z - m.z) * Math.min(1, k + dt * 6)
+      m.yaw += angDiff(m.yaw, m.tgtYaw) * Math.min(1, dt * 10)
+      if (k >= 1) { m.x = m.slide.x; m.z = m.slide.z; m.slide = null }
+    }
+    if (m.st === 'out' || m.st === 'back') {
+      if (m.wait > 0) { m.wait -= dt; if (m.st === 'back') this.play(m, m.role.kind === 'off' ? 'pc_walk_wheel' : WALK_CLIP[m.role.kind] ?? 'walk'); return }
+      const p = m.path!
+      this.play(m, m.st === 'back' && m.role.kind === 'on' ? 'walk' : m.st === 'back' && m.role.kind === 'off' ? 'pc_walk_wheel' : WALK_CLIP[m.role.kind] ?? 'walk')
+      m.s += WALK_SPEED * dt
+      const ps = sampleAt(p, m.s)
+      m.x = ps.x; m.z = ps.z; m.yaw += angDiff(m.yaw, ps.yaw) * Math.min(1, dt * 7)
+      { const k = Math.min(1, m.s / Math.max(0.1, p.len)); m.y = m.st === 'out' ? c.g.y + (c.g.stopY - c.g.y) * k : c.g.stopY + (c.g.y - c.g.stopY) * k }
+      if (m.s >= p.len) {
+        m.path = null
+        if (m.st === 'out') { m.st = 'ready'; this.play(m, 'pc_ready_' + m.role.kind) }
+        else { m.st = 'home'; this.play(m, 'idle'); if (m.role.kind === 'off' && m.prop) { m.prop.removeFromParent(); m.prop = null } }
+      }
+      return
+    }
+    if (m.st === 'ready') { m.yaw += angDiff(m.yaw, m.tgtYaw) * Math.min(1, dt * 6); return }
+    if (m.st === 'home') { m.yaw += angDiff(m.yaw, m.tgtYaw) * Math.min(1, dt * 4); return }
+    if (m.st === 'work') {
+      const a = this.play(m, 'pc_work_' + m.role.kind, false, 0.12)
+      if (a) { a.time = m.role.kind === 'wing' && c.wing ? (c.extra % 2.2) : Math.min(2.39, c.tRef); a.paused = true }
+      if (m.role.kind === 'off' && !m.prop && c.tRef >= EV.oldWheelOff) { this.giveWheel(c, m, 'old') }
+      return
+    }
+    if (m.st === 'pick') {   // roue usée ramassée au sol, puis retour
+      if (m.wait > 0) { m.wait -= dt; return }
+      const a = this.play(m, 'pc_pickup_wheel_floor', false, 0.15)
+      m.t += dt; if (a) { a.time = Math.min(1.79, m.t); a.paused = true }
+      if (m.t >= 1.8) { m.st = 'back'; m.wait = 0 }
+    }
+  }
+
+  private placeProp(c: Crew, m: Mem) {
+    const p = m.prop; if (!p) return
+    const corner = m.role.corner ?? 0
+    const show = m.root.visible && (m.role.kind !== 'on' || c.st !== 'work' || c.tRef < EV.newWheelOn) && (m.role.kind !== 'off' || c.st !== 'work' || c.tRef >= EV.oldWheelOff)
+    p.visible = show; if (!show || !m.track) { if (!m.track) p.visible = show && m.st === 'home' ? false : p.visible && !!m.track; return }
+    const a = m.acts.get(m.cur); const t = a ? a.time : 0
+    const R = this.rootMatrix(m, this.m4b)
+    const L = this.propLocal(m.track, t, this.m4)
+    const W = R.multiply(L)
+    if (m.propOff) W.multiply(m.propOff)
+    p.matrix.copy(W); p.matrixWorldNeedsUpdate = true
+  }
+  private viewsRef: { r: Racer; obj: THREE.Object3D }[] = []
+  setViews(v: { r: Racer; obj: THREE.Object3D }[]) { this.viewsRef = v }
+  private findView(c: Crew) { return this.viewsRef.find(v => v.r === c.car)?.obj ?? null }
+
+  dispose() {
+    for (const c of this.crews.values()) { for (const m of c.mem) { m.mx.stopAllAction(); m.mx.uncacheRoot(m.root) } c.group.removeFromParent() }
+    this.crews.clear(); this.group.removeFromParent()
+  }
+}
+
+/** repères des garages pour tous les circuits : Spa (pits.json → garages[].frame) ou façade trouvée par lancer de rayon
+ *  depuis la case d'arrêt, perpendiculairement à la voie (porte box-door des tuiles, sinon premier mur vertical à 2–25 m). */
+export function computeFrames(sim: RaceSim, pit: Pitlane, track: THREE.Object3D | null, spa: { team: string; frame?: { pos: number[]; yaw: number }; pit_stop?: { pos: number[] } }[] | null): GFrame[] {
+  const teams = [...new Set(sim.cars.map(r => r.team))]
+  const out: GFrame[] = []
+  const ray = new THREE.Raycaster(), smp = { h: 0, nx: 0, ny: 1, nz: 0, type: 0, s: 0, d: 0, i: 0 }
+  const nrm = new THREE.Vector3()
+  for (const team of teams) {
+    const p = sim.boxOf(team); if (!(p > 0)) continue
+    const c = pit.cum; let lo = 0, hi = c.length - 1
+    while (lo < hi - 1) { const m = (lo + hi) >> 1; if (c[m] <= p) lo = m; else hi = m }
+    const k1 = Math.min(pit.n - 1, lo + 1), f = Math.max(0, Math.min(1, (p - c[lo]) / Math.max(0.01, c[k1] - c[lo])))
+    const px = pit.x[lo] + (pit.x[k1] - pit.x[lo]) * f, pz = pit.z[lo] + (pit.z[k1] - pit.z[lo]) * f
+    let tx = pit.x[k1] - pit.x[lo], tz = pit.z[k1] - pit.z[lo]; const tn = Math.hypot(tx, tz) || 1; tx /= tn; tz /= tn
+    const c0 = sim.track.centre(pit.s[lo]); let gx = px - c0.x, gz = pz - c0.z; const gl = Math.hypot(gx, gz) || 1; gx /= gl; gz /= gl
+    const sx = px + gx * 2.7, sz = pz + gz * 2.7
+    // direction « vers les garages » perpendiculaire à la voie
+    const sd = Math.sign(-tz * gx + tx * gz) || 1, ox = -tz * sd, oz = tx * sd
+    const sy = sim.track.sample(sx, sz, 0, smp).h
+    const stop: CarFrame = { x: sx, z: sz, fx: tx, fz: tz }
+    const S = spa?.find(g => g.team === team)
+    if (S?.frame) {
+      const yaw = S.frame.yaw
+      out.push({ team, o: { x: S.frame.pos[0], z: S.frame.pos[2] }, y: S.frame.pos[1], ex: { x: Math.cos(yaw), z: -Math.sin(yaw) }, ez: { x: Math.sin(yaw), z: Math.cos(yaw) }, stop, stopY: sy, boxP: p })
+      continue
+    }
+    let dF = 4.5, floorY = sy
+    if (track) {
+      ray.set(new THREE.Vector3(sx, sy + 1.3, sz), new THREE.Vector3(ox, 0, oz)); ray.near = 1.5; ray.far = 25
+      const h = ray.intersectObject(track, true).find(q => (q.object as THREE.Mesh).isMesh && (!q.face || Math.abs(nrm.copy(q.face.normal).transformDirection(q.object.matrixWorld).y) < 0.5))
+      if (h) dF = h.distance
+      ray.set(new THREE.Vector3(sx + ox * (dF + 3), sy + 3, sz + oz * (dF + 3)), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 8
+      const g = ray.intersectObject(track, true).find(q => (q.object as THREE.Mesh).isMesh)
+      if (g && Math.abs(g.point.y - sy) < 1.5) floorY = g.point.y
+    }
+    out.push({ team, o: { x: sx + ox * dF, z: sz + oz * dF }, y: floorY, ex: { x: -tx, z: -tz }, ez: { x: -ox, z: -oz }, stop, stopY: sy, boxP: p })
+  }
+  return out
+}

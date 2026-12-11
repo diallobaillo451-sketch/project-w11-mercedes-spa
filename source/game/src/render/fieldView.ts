@@ -19,6 +19,7 @@ import { collectWheels, wheelSteerAngle, type WheelRef } from './wheelRig.ts'
 import type { CarSpray } from './carSpray.ts'
 import { paintLight, shouldCreateFallbackMarshalBoards } from './signals.ts'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { crewLift, crewWheelsOff } from './pitCrew.ts'
 import { matRole } from './livery.ts'
 
 type Mat = THREE.MeshStandardMaterial
@@ -553,15 +554,16 @@ export class FieldView {
         m4.makeBasis(vx, vy, vz)
         eT.set(v.pitch, 0, v.roll); mR.makeRotationFromEuler(eT); m4.multiply(mR)
       }
-      m4.setPosition(r.wx, r.wy + (jacked ? 0.09 : 0), r.wz)
+      const cl = crewLift(r)   // DOK-7 : levage réel des crics (pitPlan.liftAt) quand les mécaniciens servent la voiture
+      m4.setPosition(r.wx, r.wy + (cl ?? (jacked ? 0.09 : 0)), r.wz)
       v.obj.matrix.copy(m4); v.obj.matrixWorldNeedsUpdate = true
       v.blob.matrix.copy(m4); v.blob.matrix.elements[13] = r.wy + 0.03; v.blob.matrixWorldNeedsUpdate = true
       v.obj.update(cam)
       v.spin -= r.v / 0.33 * dt
       v.steerVis += (wheelSteerAngle(r) - v.steerVis) * Math.min(1, dt * 14)
       const steer = v.steerVis
-      const wheelsOff = phase === 'off'
-      for (const w of v.wheels) { w.spin.visible = !wheelsOff; w.spin.rotation.x = w.spin0 + v.spin; if (w.steer) w.steer.rotation.y = w.steer0 + steer }
+      const wheelsOff = phase === 'off', wm = crewWheelsOff(r)
+      for (let wi = 0; wi < v.wheels.length; wi++) { const w = v.wheels[wi]; w.spin.visible = wm !== undefined ? !((wm >> (wi % 4)) & 1) : !wheelsOff; w.spin.rotation.x = w.spin0 + v.spin; if (w.steer) w.steer.rotation.y = w.steer0 + steer }
       // DRS : ouvert quand il est accordé ET que la voiture est dans une zone ; ouverture / fermeture ≈ 0,12 s
       const drsT = r.drs && sim.inZone(r.s) ? 1 : 0
       if (v.drsPos !== drsT && v.drsPivots.length) { v.drsPos += Math.sign(drsT - v.drsPos) * Math.min(Math.abs(drsT - v.drsPos), dt * 8); const a = v.drsPos * DRS_RAD; for (const pv of v.drsPivots) pv.rotation.x = a }
