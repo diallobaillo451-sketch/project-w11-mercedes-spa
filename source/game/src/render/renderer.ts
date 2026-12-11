@@ -37,6 +37,7 @@ import { brightAlbedo, applyDecalOffset, applyLumaCutout, applyCatchFence, wants
 import { SkyDome, loadSky } from './skydome.ts'
 import { NightLamps, loadLamps, loadFloods } from './night.ts'
 import { loadNightLM, applyNightTile, type NightLM } from './nightlight.ts'
+import { mergeStatic } from './mergeStatic.ts'
 import { loadKerbs, buildKerbs } from './kerbs.ts'
 import { loadDetail, applyDetail, type DetailSet } from './detail.ts'
 import { classifyGround, tintGround, GROUND_KEEP, setTexMeans } from './groundRoles.ts'
@@ -700,6 +701,11 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyGlass(mt as THREE.MeshStandardMaterial, cid) })
     if (this.nlmP) { const nlm = await this.nlmP; if (nlm) applyNightTile(root, nlm, this.surf ?? null, this.circuit.id === 'yas') }   // nuit : lightmap d'émission; vibreurs rayés Marina uniquement
     if (useLM && this.lmU) { const e = this.lmTiles.get(t.id)!, r = applyLightmap(root, e.U); this.lmStat = { tiles: this.lmTiles.size, meshes: (this.lmStat?.meshes ?? 0) + r.meshes, materials: (this.lmStat?.materials ?? 0) + r.materials }; dlog(`lightmap ${t.id} : ${r.meshes} maillages, ${r.materials} matériaux`) }
+    // DOK-7 : petits maillages de décor d'un même matériau fusionnés (moins d'appels, rendu identique) — avant l'envoi au GPU
+    if (urlQ().get('tilemerge') !== '0') { const KEEP = /anchor|door|garage|pit|lamp|light|flag|screen|board|marshal|post|gate|shutter|sign|panel|tower|crowd|tree|grass/i
+      const r = mergeStatic(root, m => { const mt = m.material as THREE.Material; if (mt.transparent || mt.alphaTest > 0 || (m.geometry.getAttribute('position')?.count ?? 0) > 4000) return true
+        for (let q: THREE.Object3D | null = m; q && q !== root; q = q.parent) if (KEEP.test(q.name)) return true; return KEEP.test(mt.name) })
+      if (r.before) dlog(`tuile ${t.id}${lod ? ' (LOD)' : ''} : ${r.before} petits maillages fusionnés en ${r.after}`) }
     root.name = 'tile_' + t.id + (lod ? '_lod' : '')
     root.updateMatrixWorld(true)
     if (this.cams) { // streaming en jeu : shaders compilés et textures envoyées au GPU avant l'ajout (pas de saccade visible)
@@ -738,6 +744,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
   }
   private freeT = 0
   lodIn = new Map<string, THREE.Object3D>(); dbgDone = false
+  /** DOK-7 : la voiture du joueur est dans les stands (main.ts) → fenêtre de tuiles resserrée */
+  pitMode = false
   skK = [0, 0, 0, 0]
   skid!: SkidMarks; rain!: RainStreaks; drops!: LensDrops; debrisV!: DebrisView
   private wx: { sid: number; base: { skyI: number; sunI: number; haze: number; fog: number; fogC: THREE.Color; sun: number; env: number; hemi: number } | null; cloud: number; nDeb: number; w?: string } = { sid: -1, base: null, cloud: -1, nDeb: 0 }
@@ -994,7 +1002,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     const mobile = this.mobile, hasLods = this.circuit.hasLods
     // cran mémoire (plantage précédent) : fenêtre réduite (moins de tuiles résidentes), la qualité de ce qui est affiché ne change pas
     const mk = [1, 0.85, 0.75, 0.65][this.memTier]
-    const FULL = (mobile ? 600 : 850) * mk, AHEAD = (mobile ? 1500 : 2000) * mk, BEHIND = (mobile ? 800 : 1100) * mk, HYST = 200
+    const FULL0 = (mobile ? 600 : 850) * mk, AHEAD0 = (mobile ? 1500 : 2000) * mk, BEHIND0 = (mobile ? 800 : 1100) * mk, HYST = 200
+    let FULL = FULL0, AHEAD = AHEAD0, BEHIND = BEHIND0
     const T = this.tiles!, wait = (ms: number) => delay(ms, this.streamAbort.signal)
     let prev: number[] | null = null, fx = 0, fz = 1
     const drop = (root: THREE.Object3D) => { this.track!.remove(root); this.lmRelease(root); root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose() }) }
@@ -1002,6 +1011,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       await wait(250)
       if (!this.streaming || token !== this.streamToken || this.disposed) return
       if (!this.track) continue
+      // DOK-7 : dans les stands (voie, case, garage) on voit peu de piste : fenêtre resserrée (moins de tuiles et d'appels), rétablie en sortie
+      { const k = this.pitMode ? 0.5 : 1; FULL = FULL0 * k; AHEAD = AHEAD0 * (this.pitMode ? 0.55 : 1); BEHIND = BEHIND0 * (this.pitMode ? 0.55 : 1) }
       const sf = this.streamFocus, p = sf ? [sf.x, sf.y, sf.z] : game.pose(this.pose).pos // replay : tuiles autour de la voiture suivie, pas de la voiture garée à l'arrivée
       if (prev) { const dx = p[0] - prev[0], dz = p[2] - prev[2], l = Math.hypot(dx, dz); if (l > 2) { fx = dx / l; fz = dz / l; prev = [p[0], p[1], p[2]] } } else prev = [p[0], p[1], p[2]]
       const d = (t: TileInfo) => Math.max(0, Math.hypot(t.cx - p[0], t.cz - p[2]) - t.r)

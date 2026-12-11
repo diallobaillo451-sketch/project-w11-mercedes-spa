@@ -84,10 +84,38 @@ export class Game {
   garageExit: { pts: number[][]; cum: number[]; len: number; s: number; v: number; i: number } | null = null
   private gLocal(g: GarageSpot, p: number[]): [number, number] { const sn = Math.sin(g.yaw), cs = Math.cos(g.yaw), dx = p[0] - g.x, dz = p[2] - g.z; return [dx * cs - dz * sn, dx * sn + dz * cs] }
   private gWorld(g: GarageSpot, lx: number, lz: number): [number, number] { const sn = Math.sin(g.yaw), cs = Math.cos(g.yaw); return [g.x + lx * cs + lz * sn, g.z - lx * sn + lz * cs] }
+  /** DOK-7 · essais / qualifs : la voiture arrêtée devant son garage y est poussée en marche arrière par les mécaniciens */
+  garageEntry: { pts: number[][]; cum: number[]; len: number; s: number; v: number; go: boolean; fx: number; fz: number } | null = null
+  beginGarageEntry() {
+    const g = this.garage, c = this.car; if (!g || this.garageExit || this.garageEntry) return false
+    const R = c.R as unknown as number[]; let fx = -R[6], fz = -R[8]; const fl = Math.hypot(fx, fz) || 1; fx /= fl; fz /= fl
+    const x0 = c.pos[0], z0 = c.pos[2], x3 = g.park[0], z3 = g.park[2]
+    if (Math.hypot(x3 - x0, z3 - z0) > 22 || c.speed > 3) return false
+    const ezx = Math.sin(g.yaw), ezz = Math.cos(g.yaw)
+    const x1 = x0 - fx * 3.2, z1 = z0 - fz * 3.2, x2 = x3 + ezx * 4.6, z2 = z3 + ezz * 4.6
+    const pts: number[][] = []
+    for (let i = 0; i <= 40; i++) { const t = i / 40, a = (1 - t) ** 3, b = 3 * (1 - t) ** 2 * t, k = 3 * (1 - t) * t * t, d = t ** 3; pts.push([a * x0 + b * x1 + k * x2 + d * x3, a * z0 + b * z1 + k * z2 + d * z3]) }
+    const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]))
+    this.garageEntry = { pts, cum, len: cum[cum.length - 1], s: 0, v: 0, go: false, fx, fz }
+    c.speed = 0
+    return true
+  }
+  /** avance la poussée (appelé à chaque image, écran Garage compris) ; les mécaniciens donnent le départ (go) */
+  tickGarageEntry(dt: number) {
+    const E = this.garageEntry; if (!E || !E.go) return
+    E.v = Math.min(0.95, E.v + dt * 0.6, Math.sqrt(2 * 0.5 * Math.max(0, E.len - E.s)) + 0.05); E.s += E.v * dt
+    if (E.s >= E.len) { this.garageEntry = null; this.parkInGarage(); return }
+    let i = 1; while (i < E.pts.length - 1 && E.cum[i] < E.s) i++
+    const a = E.pts[i - 1], b = E.pts[i], t = (E.s - E.cum[i - 1]) / Math.max(1e-6, E.cum[i] - E.cum[i - 1])
+    let dx = b[0] - a[0], dz = b[1] - a[1]; const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl
+    E.fx = -dx; E.fz = -dz
+    this.car.placeAtXZ(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, -dx, -dz, 0); this.car.speed = 0
+    this.snapshot()
+  }
   /** pose la voiture dans son garage, nez vers la voie des stands */
   parkInGarage() {
     const g = this.garage; if (!g) return false
-    this.garageExit = null
+    this.garageExit = null; this.garageEntry = null
     this.car.placeAtXZ(g.park[0], g.park[2], Math.sin(g.yaw), Math.cos(g.yaw), 0)
     this.car.speed = 0; this.car.rpmVis = 4000
     this.snapshot()

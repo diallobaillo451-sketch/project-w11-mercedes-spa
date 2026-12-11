@@ -48,13 +48,17 @@ import type { CarSpray } from './render/carSpray.ts'
 import { wetU } from './render/weatherfx.ts'
 import { setCarWetness } from './render/livery.ts'
 import { MarshalCrew } from './render/marshalCrew.ts'
-import { loadSpaPits, openGarageDoors, resetSpaPits, updateGarageAnims } from './render/pitYard.ts'
+import { loadSpaPits, openGarageDoors, openDoorList, resetSpaPits, updateGarageAnims } from './render/pitYard.ts'
 import { loadPitDress, pitDressTile, resetPitDress, probePitWall } from './render/pitDress.ts'
 import { TyrePick } from './ui/tyrePick.ts'
 import { wxParams } from './physics/weatherDyn.ts'
 let tyrePick: TyrePick | null = null
 import { readPitAnchors } from './render/anchors.ts'
 import { PitScreens } from './render/pitScreens.ts'
+import { PitCrews, computeFrames, crewLift, crewWheelsOff, type GFrame } from './render/pitCrew.ts'
+import { GarageDress, garageShells, setGarageCuts, cutGarageFronts, resetGarageCuts } from './render/garageDress.ts'
+import { PIT_CREW } from './race/data.ts'
+import { collectWheels } from './render/wheelRig.ts'
 import { syncRaceSkipButton, wireSkipButton } from './ui/skip.ts'
 import { Engineer } from './race/engineer.ts'
 import { award, careerCalendar, careerTrack, leaders, loadCareer, newCareer, playerPos, resolveCareerConditions, rollEvents, rollWeather, saveCareer, Rng as CareerRng, type CareerState } from './core/career.ts'
@@ -99,6 +103,17 @@ const menuMusic = new MenuMusic()
 const adapt = new AdaptiveResolution()
 let hud: Hud
 /** lot 8 C : plateau IA (rendu), tour de chronométrage, postes des commissaires (marshals.json de New Bot) */
+/** DOK-7 : mécaniciens des arrêts (render/pitCrew.ts) */
+let pitCrews: PitCrews | null = null, crewSim: unknown = null, crewFrameT = 0, spaGarages: { team: string; frame?: { pos: number[]; yaw: number } }[] | null = null
+let playerWheels: THREE.Object3D[] = [], playerWheelsOf: THREE.Object3D | null = null
+function ensureCrews() {
+  if (pitCrews || !fview || !PitCrews.enabled()) return
+  const pc = new PitCrews(ren); pitCrews = pc; crewSim = null; ren.scene.add(pc.group)
+  spaGarages = null
+  if (activeCircuit.spaPits) void fetch('./assets/spa_pits/pits.json').then(r => r.ok ? r.json() : null).then(j => { spaGarages = j?.garages ?? null; crewSim = null }).catch(() => {})
+  pc.load().catch(e => { dlog('mécaniciens : ' + (e as Error).message); if (pitCrews === pc) { pc.dispose(); pitCrews = null } })
+}
+function resetCrews() { pitCrews?.dispose(); pitCrews = null; crewSim = null; playerWheels = []; playerWheelsOf = null }
 let fview: FieldView | null = null, tower: Tower | null = null, marshals: unknown = null, ffPending = 0, crew: MarshalCrew | null = null
 const pushAiSpray = (s: CarSpray) => { fview?.pushSpray(s, game.env) } // callback stable : pas d’allocation par image
 let screens: PitScreens | null = null
@@ -217,7 +232,7 @@ function bindPit(root: THREE.Object3D) {
   if (!game.pit) return
   const a = readPitAnchors(root)
   if (game.adoptPitAnchors(a)) dlog('voie des stands : ancres du circuit (' + (game.pit.anchored ? 'chemin ' + game.pit.n + ' pts' : '') + ')')
-  fview?.adoptScene(root); openGarageDoors(root, game.garage); pitDressTile(root)
+  fview?.adoptScene(root); openGarageDoors(root, game.garage); openDoorList(root); cutGarageFronts(root); pitDressTile(root)
 }
 let appliedTyres = '', lastPunct = '00000000'
 function applySettings() {
@@ -351,7 +366,7 @@ function setScreen(s: Screen) {
   const g3d = s === 'garage' && !!game?.garage
   const studio = s === 'menu' || s === 'results' || (s === 'garage' && !g3d)
   if (studio && !ren.show.active) ren.enterShowroom(); else if (!studio && s !== 'boot' && ren.show.active) ren.exitShowroom()
-  if (g3d) { game.parkInGarage(); setCam('garage') }
+  if (g3d) { if (!(game.field && game.field.kind !== 'race' && run?.started && pitCrews && game.beginGarageEntry())) game.parkInGarage(); setCam('garage') }   // DOK-7 : poussée au garage
   else if (s === 'drive' && ren.cams.mode === 'garage' && !game.garageExit) setCam(settings.camera)
   if (s !== 'boot') audio.setMuted(studio || g3d || settings.muted)
   const bc = document.getElementById('bCircuit'); if (bc) bc.hidden = s !== 'menu'
@@ -523,6 +538,45 @@ function immersion(F: RaceSim, dt: number) {
 }
 /** cadence 60 / 50 / 40 / 30 i/s du préréglage (cf. quality/pacer.ts) ; menu et garage plafonnés à 30 i/s, pause à 20 i/s
  *  (batterie et chauffe : un iPhone qui chauffe baisse sa fréquence GPU, mieux vaut ne pas brûler le budget dans les menus) */
+/** DOK-7 : garages ouverts et aménagés sur les circuits sans pits.json (façade découpée, coque, kit, ingénieurs) */
+let circGarRen: unknown = null, circDress: GarageDress | null = null, circGarGrp: THREE.Group | null = null
+async function installCircuitGarages(frames: GFrame[]) {
+  if (activeCircuit.spaPits || circGarRen === ren || !GarageDress.enabled()) return
+  const R = ren; circGarRen = R
+  const open = frames.filter(f => f.open)
+  if (open.length < 3) { dlog('garages ouverts : façades introuvables (' + open.length + ')'); return }
+  const slots = open.map(f => ({ team: f.team, pos: [f.o.x, f.y, f.o.z], yaw: Math.atan2(f.ez.x, f.ez.z) }))
+  try {
+    const sh = await garageShells(R, slots)
+    if (ren !== R) return
+    const b = sh.size
+    setGarageCuts(slots.map(q => ({ o: { x: q.pos[0], z: q.pos[2] }, y: q.pos[1], yaw: q.yaw })), b ? Math.min(9.1, b.max.x - 0.12) : 9.0, b ? b.max.y - 0.05 : 4.4, b ? -b.min.z - 0.2 : 13.8)
+    if (ren.track) cutGarageFronts(ren.track)
+    circGarGrp = sh.grp; ren.scene.add(sh.grp)
+    const d = new GarageDress(); circDress = d; ren.scene.add(d.group)
+    await d.build(R, slots, () => ren === R)
+    void ren.applyNight(sh.grp); void ren.applyNight(d.group)
+    // garage du joueur : sortie du garage en début d'essais / qualifs, caméra intérieure, retour poussé
+    const pf = open.find(f => f.team === F_team()), pl = slots.find(q => q.team === F_team())
+    if (pf && pl && !game.garage && pf.park) {
+      const sn = Math.sin(pl.yaw), cs = Math.cos(pl.yaw), o = pl.pos
+      game.garage = { x: o[0], y: o[1], z: o[2], yaw: pl.yaw, park: [pf.park[0].x, o[1], pf.park[0].z], stop: [pf.stop.x, pf.stopY, pf.stop.z], lane: [pf.stop.fx, pf.stop.fz],
+        cam: [o[0] + 3.0 * cs - 11.6 * sn, o[1] + 1.7, o[2] - 3.0 * sn - 11.6 * cs] }
+      ren.cams.gPos.set(game.garage.cam[0], game.garage.cam[1], game.garage.cam[2])
+    }
+    dlog(`garages ouverts : ${open.length} équipes (${activeCircuit.id})`)
+  } catch (e) { dlog('garages ouverts : ' + (e as Error).message) }
+}
+const F_team = () => carOfTeam(driverById(settings.profile.driver).team)
+/** DOK-7 : mécaniciens (après la simulation et le plateau IA) */
+function crewFrame(dt: number) {
+  if (!pitCrews || !game.field || !game.pit || !fview) return
+  const F = game.field
+  if (F !== crewSim) { crewSim = F; crewFrameT = 0; pitCrews.setFrames(computeFrames(F, game.pit, ren.track, spaGarages)) }
+  else if (crewFrameT >= 0 && (crewFrameT += dt) > 8) { crewFrameT = -1; const fr = computeFrames(F, game.pit, ren.track, spaGarages); pitCrews.setFrames(fr); void installCircuitGarages(fr) }   // tuiles des stands arrivées entre-temps
+  pitCrews.setViews(fview.views)
+  pitCrews.update(F, dt, ren.cams.cam, { playerCar: ren.car, views: fview.views, player: { stopT: game.pitStopT, total: (PIT_CREW[F.player.team] ?? 2.6) + Math.max(0, game.holdT), committed: game.pitCommit, served: game.pitServed, lift: game.pitShow }, entry: game.garageEntry })
+}
 const pacer = new FramePacer()
 let skipAcc = 0
 function frame(now: number) {
@@ -539,7 +593,7 @@ function frame(now: number) {
   menuMusic.update(dt)
   if (rp) { replayFrame(dt); return }
   if (ren.show.active && (screen === 'menu' || screen === 'garage' || screen === 'results')) { ren.showroomFrame(Math.min(dt, 0.05)); garageTick(); if (screen === 'garage' && game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt); return }
-  updateGarageAnims(dt)
+  updateGarageAnims(dt, ren.cams.cam.position); circDress?.update(dt, ren.cams.cam.position)
   if (screen === 'garage') { garageTick(); if (game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt) }
   const st = input.poll(dt, settings.setup.autoGear)
   const c = game.car
@@ -578,6 +632,14 @@ function frame(now: number) {
   // § 8.2 n° 10 : retour haptique des manettes compatibles (Gamepad API, vibrationActuator) : vibreurs, gravier, chocs. iPhone : Safari n'expose pas le moteur Taptic
   if (settings.haptics !== false && shake > 0.05) rumble(shake, game.maxImpact)
   ren.cams.tcamFx = params.get('tcamfx') !== null ? +params.get('tcamfx')! : settings.tcamFx ?? 0.6
+  if (pitCrews && game.field) {   // DOK-7 : levage et roues du joueur pilotés par ses mécaniciens
+    const pl = game.field.player, lf = crewLift(pl), wo = crewWheelsOff(pl)
+    if (lf !== undefined) game.pitShow.lift = lf
+    if (playerWheelsOf !== ren.car.children[0]) { playerWheelsOf = ren.car.children[0] ?? null; playerWheels = collectWheels(ren.car).map(w => w.spin) }
+    for (let i = 0; i < playerWheels.length; i++) playerWheels[i].visible = !(wo !== undefined && (wo >> i) & 1)
+  }
+  game.tickGarageEntry(dt)
+  ren.pitMode = params.get('pitstream') !== '0' && (screen === 'garage' || !!game.garageExit || !!game.garageEntry || (game.inPit && game.car.speed < 25))
   ren.frame(game, dt, shake)
   tvChrome()
   { const ce = ren.cams.cineEnded; if (ce) { ren.cams.cineEnded = null; setCam(ce) } } // fin de cinématique : le bouton caméra retrouve son libellé
@@ -587,6 +649,7 @@ function frame(now: number) {
   if (fview) { fview.wet = wetU.uWet.value; fview.nightK = ren.circuit.night ? 1 : 0 }
   if (ren.rig) ren.rig.nightK = ren.circuit.night ? 1 : 0
   if (fview && game.field) { fview.update(game.field, dt, ren.cams.cam); if (ren.rearGlow && ren.rearGlow.group.visible) fview.glows(ren.rearGlow, ren.cams.cam.position, THREE.MathUtils.smoothstep(wetU.uWet.value, 0.25, 0.7)) }
+  crewFrame(dt)
   ren.sprayFrame(game, dt, fview && game.field ? pushAiSpray : null)
   if (game.field && game.field.kind === 'race' && screen === 'drive' && run && !run.ended) rec.record(game.field, ren.car, dt, game.car.wheels[0]?.steer ?? 0)
   tower?.update(dt); updateTimeTowers(tower?.sim ?? game.field ?? null, dt)
@@ -734,9 +797,11 @@ async function loadCircuitAccessories() {
     catch (e) { dlog('commissaires : ' + (e as Error).message); crew.dispose(); crew = null }
   } else crew = null
   screens?.bind(fview?.anchors ?? new Map())
+  ensureCrews()
 }
 async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: Game, graphics: RuntimeGraphics, rewireBus: boolean) {
   activeCircuit = circuit; game = g
+  resetGarageCuts(); circGarRen = null; circDress = null; if (circGarGrp) { circGarGrp.removeFromParent(); circGarGrp = null }
   game.pit = pitData ? new Pitlane(pitData, circuit.pit) : null
   game.garage = null
   const canvas = document.getElementById('c') ?? document.getElementById('gl')
@@ -782,7 +847,7 @@ async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promi
     const track = await loadTrack(target), targetPitData = pitData
     pitData = oldPitData
     fview?.root.removeFromParent(); fview?.resetCircuit()
-    crew?.dispose(); crew = null; resetSpaPits(); resetPitDress(); resetTimeTowers(); tower?.bind(null); screens?.bind(new Map()); garage = null; marshals = null
+    crew?.dispose(); crew = null; resetCrews(); resetSpaPits(); resetPitDress(); resetTimeTowers(); tower?.bind(null); screens?.bind(new Map()); garage = null; marshals = null
     oldDisposed = true
     await oldRenderer.dispose()
     activeCircuit = target; pitData = targetPitData
@@ -799,7 +864,7 @@ async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promi
       if (oldDisposed) {
         resetBootScreen(oldCircuit); setBootMap(oldGame.track)
         fview?.root.removeFromParent(); fview?.resetCircuit()
-        crew?.dispose(); crew = null; resetSpaPits(); resetPitDress()
+        crew?.dispose(); crew = null; resetCrews(); resetSpaPits(); resetPitDress()
         if (ren !== oldRenderer) await ren.dispose().catch(() => {})
         activeCircuit = oldCircuit; pitData = oldPitData; game = oldGame
         applyCarPhysics(settings.profile.car)
@@ -1387,6 +1452,7 @@ async function main() {
     if (activeCircuit.spaPits) void loadSpaPits(game, ren, fview, carOfTeam(driverById(settings.profile.driver).team)).catch(e => dlog('stands : ' + (e as Error).message))
     else void dressPits()
     screens = new PitScreens()
+    ensureCrews()
     engineer = new Engineer()
     career = loadCareer()
     bootProgress('Plateau 2020…', 0.9)
@@ -1481,7 +1547,16 @@ async function main() {
       if (params.has('careerAuto')) { if (startCareer()) clearCareerRoute() }
       else clearCareerRoute()
     }
-    ;(window as unknown as { __w11: unknown }).__w11 = { get game() { return game }, get ren() { return ren }, diag, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, CrowdAudio, get wheel() { return wheel }, tyreLife, pacer, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get pitBoard() { return pitBoard }, probePitWall: (x: number, z: number) => probePitWall(game, ren, x, z), probeGround: (x: number, z: number) => { const rc = new THREE.Raycaster(new THREE.Vector3(x, 400, z), new THREE.Vector3(0, -1, 0), 0, 900); const h = rc.intersectObjects(ren.scene.children, true).find(q => (q.object as THREE.Mesh).isMesh && !(q.object as THREE.InstancedMesh).isInstancedMesh && q.object.visible); if (!h) return null; const m = (q => Array.isArray(q.material) ? q.material[h.face?.materialIndex ?? 0] : q.material)(h.object as THREE.Mesh) as THREE.MeshStandardMaterial; return m?.name ?? '?' }, probeRay: (ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, far = 30) => { const rc = new THREE.Raycaster(new THREE.Vector3(ox, oy, oz), new THREE.Vector3(dx, dy, dz).normalize(), 0, far); return rc.intersectObjects(ren.scene.children, true).filter(q => (q.object as THREE.Mesh).isMesh && !(q.object as THREE.InstancedMesh).isInstancedMesh && q.object.visible).slice(0, 3).map(h => { const mm = (h.object as THREE.Mesh).material, m = (Array.isArray(mm) ? mm[h.face?.materialIndex ?? 0] : mm) as THREE.Material; return [+h.distance.toFixed(2), m?.name ?? '?', h.object.name] }) }, probeLayers: (x: number, z: number) => { const rc = new THREE.Raycaster(new THREE.Vector3(x, 400, z), new THREE.Vector3(0, -1, 0), 0, 900); return rc.intersectObjects(ren.scene.children, true).filter(q => (q.object as THREE.Mesh).isMesh && !(q.object as THREE.InstancedMesh).isInstancedMesh && q.object.visible).map(h => { const mm = (h.object as THREE.Mesh).material, m = (Array.isArray(mm) ? mm[h.face?.materialIndex ?? 0] : mm) as THREE.Material; return [+h.point.y.toFixed(2), m?.name ?? '?', h.object.name, h.face ? +h.face.normal.clone().transformDirection(h.object.matrixWorld).y.toFixed(2) : 0] }) }, get tower() { return tower }, skipFormation, get screen() { return screen }, get rec() { return rec }, openReplay, closeReplay, finishOverlay, tvIntro, get rp() { return rp }, tyrePick: () => (tyrePick ??= new TyrePick()), pitTyreTick, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
+    ;(window as unknown as { __w11: unknown }).__w11 = { get game() { return game }, get ren() { return ren }, diag, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, CrowdAudio, get wheel() { return wheel }, tyreLife, pacer, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get pitBoard() { return pitBoard }, probePitWall: (x: number, z: number) => probePitWall(game, ren, x, z), probeGround: (x: number, z: number) => { const rc = new THREE.Raycaster(new THREE.Vector3(x, 400, z), new THREE.Vector3(0, -1, 0), 0, 900); const h = rc.intersectObjects(ren.scene.children, true).find(q => (q.object as THREE.Mesh).isMesh && !(q.object as THREE.InstancedMesh).isInstancedMesh && q.object.visible); if (!h) return null; const m = (q => Array.isArray(q.material) ? q.material[h.face?.materialIndex ?? 0] : q.material)(h.object as THREE.Mesh) as THREE.MeshStandardMaterial; return m?.name ?? '?' }, probeRay: (ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, far = 30) => { const rc = new THREE.Raycaster(new THREE.Vector3(ox, oy, oz), new THREE.Vector3(dx, dy, dz).normalize(), 0, far); return rc.intersectObjects(ren.scene.children, true).filter(q => (q.object as THREE.Mesh).isMesh && !(q.object as THREE.InstancedMesh).isInstancedMesh && q.object.visible).slice(0, 3).map(h => { const mm = (h.object as THREE.Mesh).material, m = (Array.isArray(mm) ? mm[h.face?.materialIndex ?? 0] : mm) as THREE.Material; return [+h.distance.toFixed(2), m?.name ?? '?', h.object.name] }) }, probeLayers: (x: number, z: number) => { const rc = new THREE.Raycaster(new THREE.Vector3(x, 400, z), new THREE.Vector3(0, -1, 0), 0, 900); return rc.intersectObjects(ren.scene.children, true).filter(q => (q.object as THREE.Mesh).isMesh && !(q.object as THREE.InstancedMesh).isInstancedMesh && q.object.visible).map(h => { const mm = (h.object as THREE.Mesh).material, m = (Array.isArray(mm) ? mm[h.face?.materialIndex ?? 0] : mm) as THREE.Material; return [+h.point.y.toFixed(2), m?.name ?? '?', h.object.name, h.face ? +h.face.normal.clone().transformDirection(h.object.matrixWorld).y.toFixed(2) : 0] }) }, get tower() { return tower }, skipFormation, get screen() { return screen }, get rec() { return rec }, openReplay, closeReplay, finishOverlay, tvIntro, get rp() { return rp }, tyrePick: () => (tyrePick ??= new TyrePick()), pitTyreTick, get pitCrews() { return pitCrews }, crewFrame, probeGarage: (team: string) => { const f = pitCrews?.frameOf(team); if (!f) return null; const out: unknown[] = []
+      for (const hy of [0.5, 1.0, 2.3, 3.5]) { const rc = new THREE.Raycaster(new THREE.Vector3(f.stop.x, f.stopY + hy, f.stop.z), new THREE.Vector3(-f.ez.x, 0, -f.ez.z), 0, 30)
+        out.push(hy + ': ' + rc.intersectObjects(ren.scene.children, true).filter(q => (q.object as THREE.Mesh).isMesh && q.object.visible).slice(0, 4).map(h => `${h.distance.toFixed(2)} ${h.object.name}${(h.object as THREE.InstancedMesh).isInstancedMesh ? '[I' + h.instanceId + ']' : ''} ${((h.object as THREE.Mesh).geometry.getAttribute('position').count)}v`).join(' | ')) }
+      const o = { x: f.o.x - f.stop.x, z: f.o.z - f.stop.z }; out.push('façade à ' + Math.hypot(o.x, o.z).toFixed(2) + ' m')
+      { const rc = new THREE.Raycaster(new THREE.Vector3(f.stop.x, f.stopY + 1.5, f.stop.z), new THREE.Vector3(-f.ez.x, 0, -f.ez.z), 0, 30)
+        const h = rc.intersectObjects(ren.scene.children, true).find(q => (q.object as THREE.Mesh).isMesh && q.object.visible)
+        if (h && h.face) { const m = h.object as THREE.Mesh, pa = m.geometry.getAttribute('position'), yaw = Math.atan2(f.ez.x, f.ez.z), c = Math.cos(yaw), sn = Math.sin(yaw)
+          const L = [h.face.a, h.face.b, h.face.c].map(i => { const v = new THREE.Vector3().fromBufferAttribute(pa, i).applyMatrix4(m.matrixWorld); const dx = v.x - f.o.x, dz = v.z - f.o.z; return [+(dx * c - dz * sn).toFixed(2), +(v.y - f.y).toFixed(2), +(dx * sn + dz * c).toFixed(2)] })
+          out.push('tri ' + JSON.stringify(L) + ' parent ' + m.parent?.name + ' idx ' + !!m.geometry.index + ' grp ' + m.geometry.groups.length) } }
+      return out }, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
     ;(window as unknown as { __w11diag: unknown }).__w11diag = diag
   } catch (e) {
     console.error(e)

@@ -121,7 +121,7 @@ export async function loadPitDress(game: Game, ren: Renderer, myTeam: string, my
   if (!game.pit || !ren.track || game.circuit.spaPits) return
   const gen = generation
   const qp = urlQ().get('pitdress')
-  const c: Ctx = { game, ren, myTeam, myNum, off: qp === '0', full: qp === 'full', stands: null, headers: null, area: null }
+  const c: Ctx = { game, ren, myTeam, myNum, off: qp === '0', full: qp !== 'mine', stands: null, headers: null, area: null }
   if (!c.off && c.full) {
     const [st, hd] = await Promise.all([
       loadGLB('./assets/spa_pits/pitwall_stands.glb', () => {}, ren.ktxAny()).then(g => g.scene).catch(e => { dlog('muret : ' + (e as Error).message); return null }),

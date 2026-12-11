@@ -657,20 +657,28 @@ export class RaceSim {
   enterPit(r: Racer) { r.prevMode = r.mode === 'in' || this.kind !== 'race' ? 'garage' : r.mode; r.mode = 'pit'; r.pitP = 0; r.pitT = 0; r.boxP = this.boxOf(r.team); r.off = null; r.attackT = 0; r.pitLat = 0
     this.ctrl.pitEvent(r, 'in') }
   /** départ du garage (essais/qualif) : la voiture apparaît à son box, en voie de travail, et rejoint la voie rapide */
-  leaveGarage(r: Racer) { r.mode = 'pit'; r.prevMode = 'out'; r.pitP = this.boxOf(r.team); r.boxP = -1; r.pitT = -1; r.v = 0; r.pitLat = 2.7; r.tyre.temp = 0.72; r.tyre.age = 0; r.tyre.flat = 0; r.lapValid = false
+  leaveGarage(r: Racer) { (r as Racer & { _outHold?: number })._outHold = this.kind !== 'race' ? 6.5 : 0; r.mode = 'pit'; r.prevMode = 'out'; r.pitP = this.boxOf(r.team); r.boxP = -1; r.pitT = -1; r.v = 0; r.pitLat = 2.7; r.tyre.temp = 0.72; r.tyre.age = 0; r.tyre.flat = 0; r.lapValid = false
     if (!r.tyre.used.includes(r.tyre.c)) r.tyre.used.push(r.tyre.c) }
   private stepPit(r: Racer, dt: number) {
+    // DOK-7 : la voiture sort du garage par ses propres moyens (rendu : pitCrew) avant de repartir depuis sa case
+    const oh = r as Racer & { _outHold?: number }
+    if (oh._outHold && oh._outHold > 0) { oh._outHold -= dt; r.v = 0; this.posePit(r); return }
     const P = this.pit!, c = this.pitCum!, inLim = r.pitP >= c[P.iIn] - 2 && r.pitP <= c[P.iOut]
     let vt = inLim ? PIT_LIMIT - 0.3 : Math.min(55, r.prof.v[this.idxOf(P.s[this.pitIdx(r.pitP)])] * 0.8)
     if (r.pitP < c[P.iIn]) vt = Math.min(vt, Math.sqrt(PIT_LIMIT ** 2 + 2 * 14 * Math.max(0, c[P.iIn] - 4 - r.pitP)))
     // voie de travail seulement pour s'arrêter au box ; drive-through et file = voie rapide
-    const wantWork = r.boxP > 0 && r.boxP - r.pitP < 48 && r.boxP - r.pitP > -2
+    // DOK-7 : on ne rejoint la voie de travail qu'après avoir dépassé les voitures arrêtées à leur case (sinon on les « traverse »)
+    const parkedAhead = (o: Racer) => o !== r && o.mode === 'pit' && o.boxP > 0 && o.v < 0.05 && Math.abs(o.pitP - o.boxP) < 0.5
+    let workFrom = r.boxP - 48
+    if (r.boxP > 0) for (const o of this.cars) if (parkedAhead(o) && o.pitP < r.boxP - 2 && o.pitP + 9 > workFrom) workFrom = Math.min(r.boxP - 6, Math.max(workFrom, o.pitP + 9))
+    const wantWork = r.boxP > 0 && r.pitP > workFrom && r.boxP - r.pitP > -2
     const latT = wantWork ? 2.7 : 0
     r.pitLat += (latT - r.pitLat) * Math.min(1, dt * 1.6)
     // arrêt exactement sur la case (abscisse du chemin, voie de travail)
     if (r.boxP > 0) { const togo = r.boxP - r.pitP; vt = Math.min(vt, Math.sqrt(2 * 9 * Math.max(0, togo))); if (togo < 0.35) { r.v = 0; r.pitP = r.boxP; r.pitLat = 2.7; this.serviceTick(r, dt); this.posePit(r); return } }
     // file / voiture devant dans la voie
-    for (const o of this.cars) if (o !== r && o.mode === 'pit') { const g = o.pitP - r.pitP; if (g > 0 && g < 14) vt = Math.min(vt, Math.max(0, o.v + (g - 8) * 0.8)) }
+    for (const o of this.cars) if (o !== r && o.mode === 'pit') { const g = o.pitP - r.pitP; if (parkedAhead(o) && Math.abs(o.pitLat - r.pitLat) > 1.6) continue   // voie rapide : on dépasse les arrêts en cours
+      if (g > 0 && g < 14) vt = Math.min(vt, Math.max(0, o.v + (g - 8) * 0.8)) }
     // feu de sortie : on s'arrête sur la ligne tant qu'il est rouge (drapeau rouge compris)
     const exitP = c[P.iExit]
     if ((!this.ctrl.pitExitGreen() || this.exitBusy(r, dt)) && r.pitP < exitP) vt = Math.min(vt, Math.sqrt(2 * 8 * Math.max(0, exitP - r.pitP - 1.2)))
