@@ -336,7 +336,7 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   radio.clearPrompt(); radioRedFlagActive = false; radioSectorBest = [...game.session.timing.bestSectors]
   lapsDone = 0; if (k === 'timetrial') radio.say('script_timetrial_start', 0)
   else if (k === 'practice') radio.say('script_practice_start', 0)
-  if (k === 'race') { radio.say('script_race_start', 0); hud.toast('Course · tour de formation terminé, place aux feux', 2600); setCam('cine'); ren.cams.startCine('tv', 12, settings.camera); tvIntro() } // survol de la grille puis retour à la caméra choisie
+  if (k === 'race') { radio.say('script_race_start', 0); hud.toast('En grille · place aux feux', 2200); if (game.field) { rec.reset(game.field); game.field.ctrl.skipFormation() } } // v31 : plus d'intro (ni survol, ni carton titre, ni tour de formation) → directement en grille, feux
   else if (k === 'qualifying') { radio.say('script_qualifying_start', 0); hud.toast((run?.id ? WK_LABEL[run.id] : 'Qualifications') + ' · départ des stands') }
   else hud.toast(k === 'timetrial' ? 'Contre-la-montre · tour lancé' : k === 'practice' ? (run?.id ? WK_LABEL[run.id] : 'Essais libres') + ' · départ des stands' : 'Démo : pilote automatique')
 }
@@ -635,7 +635,7 @@ function frame(now: number) {
       const tv = ren.cams?.mode === 'tv' || !!game.spectate
       fview.tvBoost = tv
       game.field.focus = game.spectate === 'tv' ? game.field.leader() : game.spectate ? (fview.views.find(x => x.r.id === game.spectate)?.r ?? null) : null
-      game.field.hybridMax = adapt.lock30 || adapt.fx >= 3 ? 10 : 19   // physique complète pour tout le plateau ; 10 voitures si l'iPhone sature
+      game.field.hybridMax = ren.mobile ? (adapt.lock30 || adapt.fx >= 3 ? 6 : 10) : adapt.lock30 || adapt.fx >= 3 ? 10 : 19   // v31 : mobile ≤ 10 voitures en physique complète (6 si l'iPhone sature) — gros gain CPU
     }
     if (game.spectate && game.spectate !== 'tv' && fview) {
       const step = Math.floor(game.spectateT / 8)
