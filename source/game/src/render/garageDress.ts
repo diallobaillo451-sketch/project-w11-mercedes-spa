@@ -34,6 +34,17 @@ function mirrored(g: THREE.BufferGeometry) {
   return m
 }
 
+/** miroir X d'une géométrie non indexée (Float32) : sommets 2 et 3 de chaque triangle échangés, signe des tangentes inversé */
+function mirrorFlat(g: THREE.BufferGeometry) {
+  g.applyMatrix4(MX)
+  const n = g.getAttribute('position').count
+  for (const k of Object.keys(g.attributes)) { const a = g.getAttribute(k) as THREE.BufferAttribute, w = a.itemSize, arr = a.array as Float32Array
+    for (let t = 0; t + 2 < n; t += 3) for (let c = 0; c < w; c++) { const i1 = (t + 1) * w + c, i2 = (t + 2) * w + c, v = arr[i1]; arr[i1] = arr[i2]; arr[i2] = v } }
+  const tg = g.getAttribute('tangent') as THREE.BufferAttribute | undefined
+  if (tg) for (let i = 0; i < tg.count; i++) tg.setW(i, -tg.getW(i))
+  return g
+}
+
 /** copie non indexée en Float32 (attributs quantifiés « dé-normalisés ») : fusion possible entre pièces d'origines différentes */
 function floatGeo(g: THREE.BufferGeometry) {
   const src = g.index ? g.toNonIndexed() : g, out = new THREE.BufferGeometry()
@@ -74,6 +85,12 @@ export class GarageDress {
       b.list.push(m); b.si.push(si)
     }
     this.slotP = F.map(f => new THREE.Vector3(0, 1.2, -6).applyMatrix4(f))
+    // pièces sans couleurs d'équipe : géométries d'un même matériau fusionnées dans le repère du garage (une primitive instanciée
+    // par matériau × miroir × portée au lieu d'une par pièce)
+    type P = { mat: THREE.Material; mir: boolean; range: number; geos: THREE.BufferGeometry[] }
+    const pieces = new Map<string, P>()
+    const addPiece = (mat: THREE.Material, mir: boolean, range: number, g: THREE.BufferGeometry) => {
+      const k = mat.uuid + '|' + mir + '|' + range; let q = pieces.get(k); if (!q) { q = { mat, mir, range, geos: [] }; pieces.set(k, q) } q.geos.push(g) }
     root.traverse(o => {
       const m = o as THREE.Mesh; if (!m.isMesh) return
       let top: THREE.Object3D = o; while (top.parent && top.parent !== root) top = top.parent
@@ -81,14 +98,33 @@ export class GarageDress {
       const per = PER_CAR.test(top.name), L = m.matrixWorld, range = SMALL.test(top.name) ? 48 : 115
       const mat0 = m.material as THREE.Material, team = mat0.name === 'team_atlas'
       const key = m.geometry.uuid + '|' + mat0.uuid
+      if (!team) { addPiece(mat0, false, range, floatGeo(m.geometry).applyMatrix4(L)); if (per) addPiece(mat0, true, range, mirrorFlat(floatGeo(m.geometry).applyMatrix4(L))); return }
       F.forEach((f, si) => {
         if (slots[si].kit === false) return
         // matériau aux couleurs de l'équipe (même atlas que le garage du joueur : textures/team_<id>.ktx2)
-        const mat = team ? this.teamMat(ktx, mat0, slots[si].team) : mat0, k = team ? key + '|' + slots[si].team : key
+        const mat = this.teamMat(ktx, mat0, slots[si].team), k = key + '|' + slots[si].team
         push(k, m.geometry, mat, false, f.clone().multiply(L), si, range)
         if (per) push(k + '|m', m.geometry, mat, true, f.clone().multiply(MX).multiply(L).multiply(MX), si, range)
       })
     })
+    const { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js')
+    const mergeList = (l: THREE.BufferGeometry[]) => {
+      if (l.length === 1) return l[0]
+      const keys = Object.keys(l[0].attributes).filter(k => l.every(q => q.getAttribute(k) && q.getAttribute(k).itemSize === l[0].getAttribute(k).itemSize))
+      for (const q of l) for (const k of Object.keys(q.attributes)) if (!keys.includes(k)) q.deleteAttribute(k)
+      const g = mergeGeometries(l, false); for (const q of l) q.dispose(); return g
+    }
+    const kitSlots = F.map((f, si) => ({ f, si })).filter(q => slots[q.si].kit !== false)
+    for (const q of pieces.values()) {
+      const geo = mergeList(q.geos); if (!geo || !kitSlots.length) continue
+      const im = new THREE.InstancedMesh(geo, q.mat, kitSlots.length), list = kitSlots.map(k => k.f)
+      list.forEach((m, i) => im.setMatrixAt(i, m))
+      im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.computeBoundingBox()
+      im.castShadow = false; im.receiveShadow = true; im.matrixAutoUpdate = false
+      im.name = 'kit_' + (q.mir ? 'm_' : '') + this.calls
+      this.group.add(im); this.calls++
+      this.live.push({ im, list, si: kitSlots.map(k => k.si), range: q.range })
+    }
     const mirGeo = new Map<THREE.BufferGeometry, THREE.BufferGeometry>()
     const teamSet = new Set(this.teamMats.values()), merged = new Map<THREE.Material, THREE.BufferGeometry[]>()
     for (const b of buckets.values()) {
@@ -96,20 +132,10 @@ export class GarageDress {
       if (b.mir) { let g = mirGeo.get(b.geo); if (!g) { g = mirrored(b.geo); mirGeo.set(b.geo, g) } geo = g }
       // pièces aux couleurs d'équipe : une géométrie fusionnée par équipe (1 appel par garage au lieu d'un par pièce)
       if (teamSet.has(b.mat)) { let l = merged.get(b.mat); if (!l) { l = []; merged.set(b.mat, l); this.teamSlot.set(b.mat, b.si[0]) } for (const m of b.list) l.push(floatGeo(geo).applyMatrix4(m)); continue }
-      const im = new THREE.InstancedMesh(geo, b.mat, b.list.length)
-      b.list.forEach((m, i) => im.setMatrixAt(i, m))
-      im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.computeBoundingBox()
-      im.castShadow = false; im.receiveShadow = true; im.matrixAutoUpdate = false
-      im.name = 'kit_' + (b.mir ? 'm_' : '') + this.calls
-      this.group.add(im); this.calls++
-      this.live.push({ im, list: b.list, si: b.si, range: b.range })
     }
     if (merged.size) {
-      const { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js')
       for (const [mat, l] of merged) {
-        const keys = Object.keys(l[0].attributes).filter(k => l.every(q => q.getAttribute(k) && q.getAttribute(k).itemSize === l[0].getAttribute(k).itemSize))
-        for (const q of l) for (const k of Object.keys(q.attributes)) if (!keys.includes(k)) q.deleteAttribute(k)
-        const g = mergeGeometries(l, false); for (const q of l) q.dispose(); if (!g) continue
+        const g = mergeList(l); if (!g) continue
         const mesh = new THREE.Mesh(g, mat); mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.name = 'kit_team'; this.group.add(mesh); this.calls++
         this.teamMeshes.push({ mesh, si: this.teamSlot.get(mat) ?? 0 })
       }
