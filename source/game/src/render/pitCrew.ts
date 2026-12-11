@@ -223,7 +223,10 @@ export class PitCrews {
   /** matrice de la caisse arrêtée sur sa case (même convention que fieldView : +Z du modèle vers l'arrière) */
   private carStop(c: Crew, out: THREE.Matrix4) {
     const f = c.frame, vy = new THREE.Vector3(0, 1, 0), vz = new THREE.Vector3(-f.fx, 0, -f.fz).normalize(), vx = new THREE.Vector3().crossVectors(vy, vz)
-    return out.makeBasis(vx, vy, vz).setPosition(f.x, c.g.stopY + 0.04, f.z)
+    // échelle de la caisse (les modèles IA sont mis à l'échelle sur l'objet LOD) — sans elle, la roue apportée du garage serait géante
+    const o = c.car?.player ? this.playerCar : this.findView(c)
+    let k = 1; if (o) { if (c.car?.player) o.updateWorldMatrix(true, false); else o.updateMatrix(); k = this.v.setFromMatrixScale(c.car?.player ? o.matrixWorld : o.matrix).x }
+    return out.makeBasis(vx.multiplyScalar(k), vy.multiplyScalar(k), vz.multiplyScalar(k)).setPosition(f.x, c.g.stopY + 0.04, f.z)
   }
   /** roue → caisse (repère du modèle) */
   private wheelLocal(c: Crew, corner: number, out: THREE.Matrix4) {

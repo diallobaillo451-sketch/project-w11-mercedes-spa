@@ -664,13 +664,18 @@ export class RaceSim {
     let vt = inLim ? PIT_LIMIT - 0.3 : Math.min(55, r.prof.v[this.idxOf(P.s[this.pitIdx(r.pitP)])] * 0.8)
     if (r.pitP < c[P.iIn]) vt = Math.min(vt, Math.sqrt(PIT_LIMIT ** 2 + 2 * 14 * Math.max(0, c[P.iIn] - 4 - r.pitP)))
     // voie de travail seulement pour s'arrêter au box ; drive-through et file = voie rapide
-    const wantWork = r.boxP > 0 && r.boxP - r.pitP < 48 && r.boxP - r.pitP > -2
+    // DOK-7 : on ne rejoint la voie de travail qu'après avoir dépassé les voitures arrêtées à leur case (sinon on les « traverse »)
+    const parkedAhead = (o: Racer) => o !== r && o.mode === 'pit' && o.boxP > 0 && o.v < 0.05 && Math.abs(o.pitP - o.boxP) < 0.5
+    let workFrom = r.boxP - 48
+    if (r.boxP > 0) for (const o of this.cars) if (parkedAhead(o) && o.pitP < r.boxP - 2 && o.pitP + 9 > workFrom) workFrom = Math.min(r.boxP - 6, Math.max(workFrom, o.pitP + 9))
+    const wantWork = r.boxP > 0 && r.pitP > workFrom && r.boxP - r.pitP > -2
     const latT = wantWork ? 2.7 : 0
     r.pitLat += (latT - r.pitLat) * Math.min(1, dt * 1.6)
     // arrêt exactement sur la case (abscisse du chemin, voie de travail)
     if (r.boxP > 0) { const togo = r.boxP - r.pitP; vt = Math.min(vt, Math.sqrt(2 * 9 * Math.max(0, togo))); if (togo < 0.35) { r.v = 0; r.pitP = r.boxP; r.pitLat = 2.7; this.serviceTick(r, dt); this.posePit(r); return } }
     // file / voiture devant dans la voie
-    for (const o of this.cars) if (o !== r && o.mode === 'pit') { const g = o.pitP - r.pitP; if (g > 0 && g < 14) vt = Math.min(vt, Math.max(0, o.v + (g - 8) * 0.8)) }
+    for (const o of this.cars) if (o !== r && o.mode === 'pit') { const g = o.pitP - r.pitP; if (parkedAhead(o) && Math.abs(o.pitLat - r.pitLat) > 1.6) continue   // voie rapide : on dépasse les arrêts en cours
+      if (g > 0 && g < 14) vt = Math.min(vt, Math.max(0, o.v + (g - 8) * 0.8)) }
     // feu de sortie : on s'arrête sur la ligne tant qu'il est rouge (drapeau rouge compris)
     const exitP = c[P.iExit]
     if ((!this.ctrl.pitExitGreen() || this.exitBusy(r, dt)) && r.pitP < exitP) vt = Math.min(vt, Math.sqrt(2 * 8 * Math.max(0, exitP - r.pitP - 1.2)))
