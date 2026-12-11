@@ -1,135 +1,207 @@
 {
- "version": 1,
+ "version": 2,
  "pu": "renault",
- "method": "autocorrélation, varispeed ±10 %, fondu de boucle 120 ms, RMS 0,12",
- "rpm_model": "rpm = 120 × f0 (ordre 0,5 ; allumage V6 = 6 × f0) — même hypothèse que Mercedes, revalidée par l'octave médiane",
+ "method": "build_pu_banks.py : suivi par contraste harmonique, segment continu unique aplati par varispeed variable, masque en peigne harmonique (résidu −12 dB), boucle = multiple du cycle moteur, fondu 90 ms, RMS 0,12",
+ "rpm_model": "rpm = 120 × f0 (cycle 4 temps) — même hypothèse que la banque Mercedes",
  "rights": "enregistrement fourni par l'auteur du projet, droits à confirmer",
+ "stats": {
+  "frames": 4959,
+  "harmonic_frames": 2340,
+  "excluded_s": 60.8
+ },
  "samples": [
-  {
-   "id": "on_07000",
-   "load": "on",
-   "source": "renault_pu.mp3",
-   "rpm_target": 7000,
-   "rpm_measured": 7000,
-   "file": "on_07000.m4a",
-   "duration_s": 1.6,
-   "seam": 0.0316,
-   "frames": 19,
-   "codec": "aac-64k"
-  },
   {
    "id": "on_09000",
    "load": "on",
    "source": "renault_pu.mp3",
+   "src_t": [
+    87.93,
+    89.09
+   ],
    "rpm_target": 9000,
    "rpm_measured": 9000,
+   "rpm_source_range": [
+    10320,
+    10608
+   ],
    "file": "on_09000.m4a",
-   "duration_s": 1.6,
-   "seam": 0.0254,
-   "frames": 9,
+   "duration_s": 1.067,
+   "harmonicity_raw": 0.362,
+   "harmonicity": 0.51,
    "codec": "aac-64k"
   },
   {
    "id": "on_09500",
    "load": "on",
    "source": "renault_pu.mp3",
+   "src_t": [
+    87.93,
+    89.09
+   ],
    "rpm_target": 9500,
-   "rpm_measured": 9460,
+   "rpm_measured": 9500,
+   "rpm_source_range": [
+    10320,
+    10608
+   ],
    "file": "on_09500.m4a",
-   "duration_s": 1.6,
-   "seam": 0.0613,
-   "frames": 14,
+   "duration_s": 1.061,
+   "harmonicity_raw": 0.367,
+   "harmonicity": 0.503,
    "codec": "aac-64k"
   },
   {
    "id": "on_10000",
    "load": "on",
    "source": "renault_pu.mp3",
+   "src_t": [
+    87.93,
+    89.09
+   ],
    "rpm_target": 10000,
    "rpm_measured": 10000,
+   "rpm_source_range": [
+    10320,
+    10608
+   ],
    "file": "on_10000.m4a",
-   "duration_s": 1.6,
-   "seam": 0.0543,
-   "frames": 20,
+   "duration_s": 1.068,
+   "harmonicity_raw": 0.373,
+   "harmonicity": 0.546,
    "codec": "aac-64k"
   },
   {
    "id": "on_10500",
    "load": "on",
    "source": "renault_pu.mp3",
+   "src_t": [
+    66.66,
+    67.8
+   ],
    "rpm_target": 10500,
-   "rpm_measured": 10405,
+   "rpm_measured": 10500,
+   "rpm_source_range": [
+    10428,
+    10752
+   ],
    "file": "on_10500.m4a",
-   "duration_s": 1.6,
-   "seam": 0.0081,
-   "frames": 20,
+   "duration_s": 1.04,
+   "harmonicity_raw": 0.424,
+   "harmonicity": 0.631,
    "codec": "aac-64k"
   },
   {
    "id": "on_11000",
    "load": "on",
    "source": "renault_pu.mp3",
+   "src_t": [
+    75.81,
+    78.48
+   ],
    "rpm_target": 11000,
    "rpm_measured": 11000,
+   "rpm_source_range": [
+    10692,
+    11520
+   ],
    "file": "on_11000.m4a",
-   "duration_s": 1.6,
-   "seam": 0.069,
-   "frames": 24,
+   "duration_s": 1.593,
+   "harmonicity_raw": 0.364,
+   "harmonicity": 0.538,
    "codec": "aac-64k"
   },
   {
    "id": "on_11500",
    "load": "on",
    "source": "renault_pu.mp3",
+   "src_t": [
+    85.29,
+    87.59
+   ],
    "rpm_target": 11500,
    "rpm_measured": 11500,
+   "rpm_source_range": [
+    10560,
+    11760
+   ],
    "file": "on_11500.m4a",
-   "duration_s": 1.6,
-   "seam": 0.0375,
-   "frames": 24,
+   "duration_s": 1.597,
+   "harmonicity_raw": 0.421,
+   "harmonicity": 0.654,
    "codec": "aac-64k"
   },
   {
    "id": "on_12000",
    "load": "on",
    "source": "renault_pu.mp3",
+   "src_t": [
+    85.29,
+    87.59
+   ],
    "rpm_target": 12000,
    "rpm_measured": 12000,
+   "rpm_source_range": [
+    10560,
+    11760
+   ],
    "file": "on_12000.m4a",
    "duration_s": 1.6,
-   "seam": 0.0748,
-   "frames": 21,
+   "harmonicity_raw": 0.406,
+   "harmonicity": 0.619,
+   "codec": "aac-64k"
+  },
+  {
+   "id": "on_12500",
+   "load": "on",
+   "source": "renault_pu.mp3",
+   "src_t": [
+    64.37,
+    65.97
+   ],
+   "rpm_target": 12500,
+   "rpm_measured": 12500,
+   "rpm_source_range": [
+    10788,
+    11760
+   ],
+   "file": "on_12500.m4a",
+   "duration_s": 1.344,
+   "harmonicity_raw": 0.405,
+   "harmonicity": 0.643,
+   "codec": "aac-64k"
+  },
+  {
+   "id": "off_07500",
+   "load": "off",
+   "derived_from": "on_09000",
+   "rpm_target": 7500,
+   "rpm_measured": 7500,
+   "file": "off_07500.m4a",
+   "duration_s": 1.28,
+   "harmonicity": 0.489,
    "codec": "aac-64k"
   },
   {
    "id": "off_09500",
    "load": "off",
-   "source": "renault_pu.mp3",
+   "derived_from": "on_09500",
    "rpm_target": 9500,
    "rpm_measured": 9500,
    "file": "off_09500.m4a",
-   "duration_s": 1.6,
-   "seam": 0.147,
-   "frames": 10,
+   "duration_s": 1.048,
+   "harmonicity": 0.564,
    "codec": "aac-64k"
-  }
- ],
- "rejected": [
-  {
-   "id": "on_08000",
-   "reason": "pas assez de matière stable à ce régime"
-  },
-  {
-   "id": "on_12500",
-   "reason": "pas assez de matière stable à ce régime"
-  },
-  {
-   "id": "off_07500",
-   "reason": "pas assez de matière stable à ce régime"
   },
   {
    "id": "off_10500",
-   "reason": "pas assez de matière stable à ce régime"
+   "load": "off",
+   "derived_from": "on_10500",
+   "rpm_target": 10500,
+   "rpm_measured": 10500,
+   "file": "off_10500.m4a",
+   "duration_s": 1.04,
+   "harmonicity": 0.636,
+   "codec": "aac-64k"
   }
  ]
 }

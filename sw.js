@@ -13,7 +13,8 @@
 // v27 : lightmaps cuites (planchers anti-noir), IA par écurie (vitesse de pointe du joueur, scénarios rares), murs invisibles Barcelone/Interlagos corrigés, cube Interlagos retiré
 // v28 : nuit Yas/Marina (projecteurs, fenêtres, stands éclairés, tunnel de sortie des stands de Yas), retardataires plus propres, écarts IA de Barcelone
 // v29 : météo dynamique (soleil → nuages → bruine → averse → déluge → séchage), IA et ingénieur météo, correctif tour de formation Marina
-const V = 'w11-v29-meteo-20261210'
+// v30 : 70 améliorations Doki (préréglages iPhone 13 60/50/40/30, cadence, usure visible, banques moteur Ferrari/Honda/Renault, safety car physique, feux arrière, HUD pneus)
+const V = 'w11-v30-doki70-20261211'
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(['./', './index.html', './manifest.webmanifest', './assets/spa/tiles.json']).catch(() => {}))) })
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())) })
 self.addEventListener('fetch', e => {
