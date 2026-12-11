@@ -17,6 +17,8 @@ import { urlQ } from '../urlq.ts'
 export interface GarageSlot { team: string; pos: number[]; yaw: number; seats?: { pos: number[]; npc_yaw: number; clips?: string[] }[]; kit?: boolean }
 /** objets propres à une baie (copiés en miroir dans la baie de la voiture 2) */
 const PER_CAR = /car1|tyre_blanket/
+/** petits objets (détail visible de près seulement) */
+const SMALL = /imac|nitrogen|telemetry|workbench|cooling_fan|front_wing_stand|tyre_blanket|tire_rack/
 /** déjà portés par chaque case d'arrêt / inutiles dans un garage d'équipe */
 const SKIP = /^(pitbox_light|driver_monitor_arm)/
 /** ingénieurs : bureau (2, face aux iMac) et télémétrie (1) — repère garage_local */
@@ -65,25 +67,26 @@ export class GarageDress {
     if (!alive()) return
     const root = kit.scene; root.updateMatrixWorld(true)
     const F = slots.map(s => new THREE.Matrix4().makeRotationY(s.yaw).setPosition(s.pos[0], s.pos[1], s.pos[2]))
-    type B = { geo: THREE.BufferGeometry; mat: THREE.Material; mir: boolean; list: THREE.Matrix4[] }
+    type B = { geo: THREE.BufferGeometry; mat: THREE.Material; mir: boolean; list: THREE.Matrix4[]; si: number[]; range: number }
     const buckets = new Map<string, B>()
-    const push = (key: string, geo: THREE.BufferGeometry, mat: THREE.Material, mir: boolean, m: THREE.Matrix4) => {
-      let b = buckets.get(key); if (!b) { b = { geo, mat, mir, list: [] }; buckets.set(key, b) }
-      b.list.push(m)
+    const push = (key: string, geo: THREE.BufferGeometry, mat: THREE.Material, mir: boolean, m: THREE.Matrix4, si: number, range: number) => {
+      let b = buckets.get(key); if (!b) { b = { geo, mat, mir, list: [], si: [], range }; buckets.set(key, b) }
+      b.list.push(m); b.si.push(si)
     }
+    this.slotP = F.map(f => new THREE.Vector3(0, 1.2, -6).applyMatrix4(f))
     root.traverse(o => {
       const m = o as THREE.Mesh; if (!m.isMesh) return
       let top: THREE.Object3D = o; while (top.parent && top.parent !== root) top = top.parent
       if (SKIP.test(top.name)) return
-      const per = PER_CAR.test(top.name), L = m.matrixWorld
+      const per = PER_CAR.test(top.name), L = m.matrixWorld, range = SMALL.test(top.name) ? 48 : 115
       const mat0 = m.material as THREE.Material, team = mat0.name === 'team_atlas'
       const key = m.geometry.uuid + '|' + mat0.uuid
       F.forEach((f, si) => {
         if (slots[si].kit === false) return
         // matériau aux couleurs de l'équipe (même atlas que le garage du joueur : textures/team_<id>.ktx2)
         const mat = team ? this.teamMat(ktx, mat0, slots[si].team) : mat0, k = team ? key + '|' + slots[si].team : key
-        push(k, m.geometry, mat, false, f.clone().multiply(L))
-        if (per) push(k + '|m', m.geometry, mat, true, f.clone().multiply(MX).multiply(L).multiply(MX))
+        push(k, m.geometry, mat, false, f.clone().multiply(L), si, range)
+        if (per) push(k + '|m', m.geometry, mat, true, f.clone().multiply(MX).multiply(L).multiply(MX), si, range)
       })
     })
     const mirGeo = new Map<THREE.BufferGeometry, THREE.BufferGeometry>()
@@ -92,13 +95,14 @@ export class GarageDress {
       let geo = b.geo
       if (b.mir) { let g = mirGeo.get(b.geo); if (!g) { g = mirrored(b.geo); mirGeo.set(b.geo, g) } geo = g }
       // pièces aux couleurs d'équipe : une géométrie fusionnée par équipe (1 appel par garage au lieu d'un par pièce)
-      if (teamSet.has(b.mat)) { let l = merged.get(b.mat); if (!l) { l = []; merged.set(b.mat, l) } for (const m of b.list) l.push(floatGeo(geo).applyMatrix4(m)); continue }
+      if (teamSet.has(b.mat)) { let l = merged.get(b.mat); if (!l) { l = []; merged.set(b.mat, l); this.teamSlot.set(b.mat, b.si[0]) } for (const m of b.list) l.push(floatGeo(geo).applyMatrix4(m)); continue }
       const im = new THREE.InstancedMesh(geo, b.mat, b.list.length)
       b.list.forEach((m, i) => im.setMatrixAt(i, m))
       im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.computeBoundingBox()
       im.castShadow = false; im.receiveShadow = true; im.matrixAutoUpdate = false
       im.name = 'kit_' + (b.mir ? 'm_' : '') + this.calls
       this.group.add(im); this.calls++
+      this.live.push({ im, list: b.list, si: b.si, range: b.range })
     }
     if (merged.size) {
       const { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js')
@@ -107,6 +111,7 @@ export class GarageDress {
         for (const q of l) for (const k of Object.keys(q.attributes)) if (!keys.includes(k)) q.deleteAttribute(k)
         const g = mergeGeometries(l, false); for (const q of l) q.dispose(); if (!g) continue
         const mesh = new THREE.Mesh(g, mat); mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.name = 'kit_team'; this.group.add(mesh); this.calls++
+        this.teamMeshes.push({ mesh, si: this.teamSlot.get(mat) ?? 0 })
       }
     }
     dlog(`garages d'équipe : ${slots.filter(q => q.kit !== false).length} intérieurs, ${this.calls} appels (instanciés)`)
@@ -138,8 +143,25 @@ export class GarageDress {
       })
     } catch (e) { dlog('ingénieurs des garages : ' + (e as Error).message) }
   }
+  /** garages proches seulement (petits objets < 48 m, mobilier < 115 m) : instances réécrites 4 fois par seconde */
+  private live: { im: THREE.InstancedMesh; list: THREE.Matrix4[]; si: number[]; range: number }[] = []
+  private teamMeshes: { mesh: THREE.Mesh; si: number }[] = []
+  private teamSlot = new Map<THREE.Material, number>()
+  private slotP: THREE.Vector3[] = []
+  private lodT = 0
   update(dt: number, cam: THREE.Vector3) {
-    for (const m of this.mixers) { const d2 = m.p.distanceToSquared(cam); m.o.visible = d2 < 160 * 160; if (d2 < 150 * 150) m.mx.update(dt) }
+    if ((this.lodT -= dt) <= 0 && this.slotP.length) {
+      this.lodT = 0.25
+      const d = this.slotP.map(p => p.distanceTo(cam))
+      for (const L of this.live) {
+        let n = 0
+        for (let i = 0; i < L.list.length; i++) if (d[L.si[i]] < L.range) L.im.setMatrixAt(n++, L.list[i])
+        if (n !== L.im.count || n) { L.im.count = n; L.im.instanceMatrix.needsUpdate = true }
+        L.im.visible = n > 0
+      }
+      for (const t of this.teamMeshes) t.mesh.visible = d[t.si] < 115
+    }
+    for (const m of this.mixers) { const d2 = m.p.distanceToSquared(cam); m.o.visible = d2 < 85 * 85; if (d2 < 150 * 150) m.mx.update(dt) }
   }
 }
 
