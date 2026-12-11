@@ -186,7 +186,9 @@ def analyse(cid, root, out, fix=None, focus=None):
     if nl2:
         cnt = ndimage.sum(cand, lab2, range(1, nl2 + 1)); cms = ndimage.center_of_mass(cand, lab2, range(1, nl2 + 1))
         for q in np.nonzero(cnt * C >= 4)[0]:
-            ci0, cj0 = cms[q]; rep['walls_without_collision'].append(dict(x=round(G.x0 + cj0 * C, 1), z=round(G.z0 + ci0 * C, 1), len=round(float(cnt[q] * C), 1)))
+            ci0, cj0 = cms[q]; wi, wj = np.nonzero(cand & (lab2 == q + 1))
+            rep['walls_without_collision'].append(dict(x=round(G.x0 + cj0 * C, 1), z=round(G.z0 + ci0 * C, 1), len=round(float(cnt[q] * C), 1),
+                                                       pts=[[round(float(G.x0 + (b + .5) * C), 2), round(float(G.z0 + (a + .5) * C), 2)] for a, b in zip(wi, wj)]))
     # résumé
     crit = [s for s in rep['blocking'] if s['backed'] < 0.5]
     rep['summary'] = dict(segments=rep['segments'], unbacked=len(rep['unbacked']), blocking=len(rep['blocking']), blocking_unbacked=len(crit),

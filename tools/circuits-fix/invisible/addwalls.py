@@ -26,9 +26,14 @@ def write_barriers(path, S, K, C=8.0, margin=1.6):
 if __name__ == '__main__':
     c, tdir, zf = sys.argv[1], sys.argv[2], sys.argv[3]; opt = dict(a.split('=') for a in sys.argv[4:])
     rad, clr = float(opt.get('rayon', 25)), float(opt.get('clr', 1.6)); OV = f'/workspace/f1-game/cf/overlay/{tdir}'
+    GH = opt.get('root', f'/workspace/f1-game/ghp') + '/' + tdir
+    if not os.path.exists(OV + '/barriers.bin'): os.makedirs(OV, exist_ok=True); import shutil; shutil.copy(GH + '/barriers.bin', OV + '/barriers.bin')
     S, K = A.load_barriers(OV + '/barriers.bin'); S = S.astype(np.float32).copy(); K = K.copy()
-    Z = json.load(open(zf)); zx, zz = np.array(Z['x'], float), np.array(Z['z'], float)
-    P = json.load(open(OV + '/pitlane.json')); px, pz = np.array(P['x'], float), np.array(P['z'], float)
+    Z = json.load(open(zf))
+    if 'walls_without_collision' in Z:   # rapport analyse.py : cellules exactes des murs visibles sans collision
+        pts = np.array([p for w in Z['walls_without_collision'] for p in w.get('pts', [])], float).reshape(-1, 2); Z = dict(x=pts[:, 0], z=pts[:, 1])
+    zx, zz = np.array(Z['x'], float), np.array(Z['z'], float)
+    P = json.load(open(OV + '/pitlane.json' if os.path.exists(OV + '/pitlane.json') else GH + '/pitlane.json')); px, pz = np.array(P['x'], float), np.array(P['z'], float)
     tg = np.gradient(np.c_[px, pz], axis=0); tg /= np.linalg.norm(tg, axis=1)[:, None]; side = np.sign(np.median(P['d'])) or 1
     lanes = np.r_[np.c_[px, pz], np.c_[px - tg[:, 1] * 2.7 * side, pz + tg[:, 0] * 2.7 * side]]
     lanes = np.r_[lanes, (lanes[:-1] + lanes[1:]) / 2]; trL = cKDTree(lanes)
