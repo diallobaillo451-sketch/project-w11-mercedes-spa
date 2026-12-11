@@ -75,7 +75,7 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
   },
   redbull: {
     id: 'redbull', name: 'Red Bull Ring', trackDir: './track_redbull/', sceneDir: './assets/redbull/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: true, pitlane: false, grassmask: true, crowd: true }, hasLods: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: true }, hasLods: false,
     pit: { limitFromS: 0, limitToS: 0 }, gates: [1352, 2705],
     drs: length => { const k = length / 4057.8; return [[3600 * k, length], [0, 230 * k], [500 * k, 1060 * k], [1420 * k, 1830 * k]] },
   },

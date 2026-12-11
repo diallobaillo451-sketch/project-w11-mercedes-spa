@@ -2,7 +2,7 @@ import { GARAGE_ORDER } from '../race/data.ts'
 /** Voie des stands : chemin praticable (pitlane.json) ou spline `pitlane_path` livrée par Ty.
  *  Lignes : entrée, début / fin des 80 km/h, sortie. Deux voies : rapide (sur le chemin) et de travail
  *  (décalée vers les garages). Sans ancres, les lignes retombent sur le fichier de piste. */
-export interface PitlaneData { x: number[]; z: number[]; s: number[]; d: number[]; length: number }
+export interface PitlaneData { x: number[]; z: number[]; s: number[]; d: number[]; length: number; boxes?: Record<string, number>; limit?: [number, number] }
 export interface XZ { x: number; z: number }
 /** Noms tels que Ty les pose dans le GLB. Tous facultatifs. */
 export interface PitAnchors {
@@ -30,6 +30,7 @@ export class Pitlane {
   setTeamBox(team: string, x: number, z: number) { this.boxAt.set(team, this.probe(x, z).p) }
   private last = 0
   constructor(p: PitlaneData, opts: { limitFromS?: number; limitToS?: number; wall?: number } = {}) {
+    if (p.limit) opts = { ...opts, limitFromS: p.limit[0], limitToS: p.limit[1] }   // voie générée : zone des 80 km/h fournie avec le chemin
     this.x = Float32Array.from(p.x); this.z = Float32Array.from(p.z); this.d = Float32Array.from(p.d); this.s = Int32Array.from(p.s); this.n = p.x.length
     this.cum = cumOf(this.x, this.z)
     // par défaut : premier point derrière le muret (|d| > wall) → début de la limitation ; dernier avant de rejoindre la piste
@@ -41,6 +42,8 @@ export class Pitlane {
     this.iEntry = 0; this.iIn = a; this.iOut = b; this.iExit = this.n - 1
     this.light = { x: this.x[this.iExit], z: this.z[this.iExit] }
     this.workSign = Math.sign(this.d[Math.min(this.n - 1, (a + b) >> 1)] || 1) || 1
+    // cases des équipes devant la façade réelle des garages (abscisse le long du chemin, tools : cf/geo/genpit.py)
+    if (p.boxes) for (const [t, v] of Object.entries(p.boxes)) if (Number.isFinite(v)) this.boxAt.set(t, v)
   }
   /** Remplace les lignes (et le chemin, si `pitlane_path` est là). `locate` donne s/d piste d'un point monde. */
   applyAnchors(a: PitAnchors, locate?: (x: number, z: number) => { s: number; d: number }) {
