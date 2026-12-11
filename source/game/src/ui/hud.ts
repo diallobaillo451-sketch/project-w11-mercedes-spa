@@ -66,7 +66,7 @@ export class Hud {
     const flash = c.limiter && (performance.now() % 160 < 80)
     for (let i = 0; i < 15; i++) { const v = flash ? 'b' : i < n ? (i < 5 ? 'g' : i < 10 ? 'r' : 'b') : ''; if (this.leds[i].className !== v) this.leds[i].className = v }
     txt('hTime', tm.lapStart >= 0 ? fmt(tm.current) : '--:--.---')
-    txt('hLap', tm.lapStart >= 0 ? `Tour ${tm.laps.length + 1}${tm.valid ? '' : ' · invalide'}` : g.autopilot ? 'Démo' : 'Tour de lancement')
+    txt('hLap', tm.lapStart >= 0 ? `Tour ${tm.laps.length + 1}${tm.valid ? '' : ' · invalide'}` : g.autopilot ? 'Démo' : g.session.kind === 'race' ? 'En grille' : 'Tour de lancement')
     cls('hLap', 'pill' + (tm.valid ? '' : ' inv'))
     txt('hLast', 'Dernier ' + (tm.lastLap ? fmt(tm.lastLap.time) + (tm.lastLap.valid ? '' : ' ✕') : '—'))
     const best = g.storedBest

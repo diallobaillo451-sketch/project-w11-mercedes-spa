@@ -330,6 +330,9 @@ export class FieldView {
     this.buildViews(sim)
     await this.ensureSC(token)
     if (token !== this.circuitToken) return
+    // v31 : shaders du plateau compilés hors image (sinon pic de compilation de toutes les variantes au premier rendu de la course)
+    try { const R = this.ren as unknown as { r: THREE.WebGLRenderer; cams?: { cam: THREE.Camera }; scene: THREE.Scene }; if (R.cams) await R.r.compileAsync(this.root, R.cams.cam, R.scene) } catch { /* rendu normal */ }
+    if (token !== this.circuitToken) return
     this.ready = true
     const gb = this.gpuBytes()
     dlog(`plateau : ${this.views.length} voitures, ${this.protos.size} équipes en ${Math.round(performance.now() - t0)} ms · HD ${this.stats.tris0 | 0} tris, LOD1 ${this.stats.tris1 | 0} tris, LOD2 ${this.stats.tris2 | 0} · GPU ≈ ${(gb.tex / 1048576).toFixed(1)} + ${(gb.geo / 1048576).toFixed(1)} Mo`)
@@ -446,7 +449,7 @@ export class FieldView {
     const rank = this.rank; rank.length = 0
     for (const v of this.views) if (v.hasHi) { const dx = v.r.wx - this.camPos.x, dy = v.r.wy - this.camPos.y, dz = v.r.wz - this.camPos.z; rank.push({ v, d: dx * dx + dy * dy + dz * dz }) }
     rank.sort((x, y) => x.d - y.d)
-    const hiMax = this.tvBoost ? rank.length : HI_BUDGET[this.ren.q.name] ?? 2
+    const hb = HI_BUDGET[this.ren.q.name] ?? 2, hiMax = this.tvBoost ? (this.ren.mobile ? Math.min(rank.length, hb + 2) : rank.length) : hb   // v31 : TV sur mobile → budget HD borné (mémoire / GPU iPhone)
     for (let i = 0; i < rank.length; i++) rank[i].v.obj.levels[1].distance = i < hiMax ? LOD_HI * zoom : 0
     for (const v of this.views) {
       if (v.hasHi) { v.obj.levels[2].distance = LOD1 * zoom; v.obj.levels[3].distance = LOD2 * zoom }
