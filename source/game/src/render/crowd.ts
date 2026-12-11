@@ -58,7 +58,7 @@ const VS_BEGIN = `#include <begin_vertex>
   vLift = uNight;`
 export class Crowd {
   group = new THREE.Group()
-  chunks: { c: THREE.Vector3; near: THREE.InstancedMesh; far: THREE.InstancedMesh }[] = []
+  chunks: { c: THREE.Vector3; im: THREE.InstancedMesh; far: boolean; r: number }[] = []
   flags: THREE.InstancedMesh | null = null
   private cheerT = 0; private cheerK = 0
   constructor(buf: ArrayBuffer) {
@@ -74,36 +74,44 @@ export class Crowd {
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vLift;')
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vLift * 0.22;')
     }
-    mat.customProgramCacheKey = () => 'w11crowd2'
-    const matFar = mat.clone(); matFar.side = THREE.DoubleSide; matFar.onBeforeCompile = mat.onBeforeCompile; matFar.customProgramCacheKey = () => 'w11crowd2F'
+    mat.customProgramCacheKey = () => 'w11crowd3'
+    // circuits-fix (perf) : bascule proche / lointain PAR SPECTATEUR dans le shader (même seuil de 110 m qu'avant) →
+    // les blocs lointains peuvent être 4× plus grands (≈ 16 fois moins d'appels de rendu) sans trou ni double affichage
+    const base = mat.onBeforeCompile
+    const sw = (far: boolean) => (sh: THREE.WebGLProgramParametersWithUniforms, r: THREE.WebGLRenderer) => { base.call(mat, sh, r)
+      sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+        { vec3 wc = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz; float dc = distance(wc, cameraPosition);
+          if (${far ? 'dc < 110.0 || dc >= 700.0' : 'dc >= 110.0'}) gl_Position = vec4(0.0, 0.0, 2.0, 1.0); }`) }
+    mat.onBeforeCompile = sw(false)
+    const matFar = mat.clone(); matFar.side = THREE.DoubleSide; matFar.onBeforeCompile = sw(true); matFar.customProgramCacheKey = () => 'w11crowd3F'
     const gN = nearGeo(), gF = farGeo()
-    const cells = new Map<string, number[]>()
-    for (let i = 0; i < n; i++) { const k = Math.floor(A[i * 4] / 24) + ',' + Math.floor(A[i * 4 + 2] / 24); let l = cells.get(k); if (!l) cells.set(k, l = []); l.push(i) }
+    const cellsOf = (sz: number) => { const cells = new Map<string, number[]>()
+      for (let i = 0; i < n; i++) { const k = Math.floor(A[i * 4] / sz) + ',' + Math.floor(A[i * 4 + 2] / sz); let l = cells.get(k); if (!l) cells.set(k, l = []); l.push(i) }
+      return cells }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), col = new THREE.Color()
     const hash = (i: number, k: number) => { let h = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b) ^ k * 0x27d4eb2f; h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); return ((h ^ (h >>> 12)) >>> 0) / 4294967296 }
     const flagIds: number[] = []
-    for (const ids of cells.values()) {
-      const gn = gN.clone(), gf = gF.clone(), skin = new Float32Array(ids.length * 3), cap = new Float32Array(ids.length * 3)
-      const near = new THREE.InstancedMesh(gn, mat, ids.length), far = new THREE.InstancedMesh(gf, matFar, ids.length)
+    for (const [far, sz] of [[false, 24], [true, 96]] as [boolean, number][]) for (const ids of cellsOf(sz).values()) {
+      const g = (far ? gF : gN).clone(), skin = new Float32Array(ids.length * 3), cap = new Float32Array(ids.length * 3)
+      const im = new THREE.InstancedMesh(g, far ? matFar : mat, ids.length)
       const c = new THREE.Vector3()
       ids.forEach((id, k) => {
         p.set(A[id * 4], A[id * 4 + 1], A[id * 4 + 2]); c.add(p)
         q.setFromAxisAngle(Y, Math.PI - A[id * 4 + 3] + (hash(id, 1) - 0.5) * 0.5)
         const sc = 0.9 + hash(id, 2) * 0.2; s.set(sc, sc * (0.95 + hash(id, 3) * 0.1), sc)
-        m.compose(p, q, s); near.setMatrixAt(k, m); far.setMatrixAt(k, m)
-        col.setHex(SHIRTS[Math.floor(hash(id, 4) * SHIRTS.length)]).multiplyScalar(0.6 + hash(id, 5) * 0.25); near.setColorAt(k, col); far.setColorAt(k, col)
+        m.compose(p, q, s); im.setMatrixAt(k, m)
+        col.setHex(SHIRTS[Math.floor(hash(id, 4) * SHIRTS.length)]).multiplyScalar(0.6 + hash(id, 5) * 0.25); im.setColorAt(k, col)
         col.setHex(SKIN[Math.floor(hash(id, 6) * SKIN.length)]); skin[k * 3] = col.r; skin[k * 3 + 1] = col.g; skin[k * 3 + 2] = col.b
         // casquette : 45 % du public (couleur d'équipe), sinon cheveux sombres
         if (hash(id, 7) < 0.45) col.setHex(SHIRTS[Math.floor(hash(id, 8) * SHIRTS.length)]).multiplyScalar(0.7); else col.setRGB(0.05 + hash(id, 9) * 0.12, 0.04 + hash(id, 9) * 0.08, 0.03)
         cap[k * 3] = col.r; cap[k * 3 + 1] = col.g; cap[k * 3 + 2] = col.b
-        if (hash(id, 10) < 0.03) flagIds.push(id)
+        if (!far && hash(id, 10) < 0.03) flagIds.push(id)
       })
       c.divideScalar(ids.length)
-      for (const im of [near, far]) {
-        im.geometry.setAttribute('aSkin', new THREE.InstancedBufferAttribute(skin, 3)); im.geometry.setAttribute('aCap', new THREE.InstancedBufferAttribute(cap, 3)); im.computeBoundingSphere()
-        im.receiveShadow = true; im.castShadow = false; im.visible = false; this.group.add(im)
-      }
-      this.chunks.push({ c, near, far })
+      im.geometry.setAttribute('aSkin', new THREE.InstancedBufferAttribute(skin, 3)); im.geometry.setAttribute('aCap', new THREE.InstancedBufferAttribute(cap, 3)); im.computeBoundingSphere()
+      im.receiveShadow = true; im.castShadow = false; im.visible = false; this.group.add(im)
+      const bs = im.boundingSphere; if (bs) c.copy(bs.center).applyMatrix4(im.matrixWorld)
+      this.chunks.push({ c, im, far, r: bs?.radius ?? sz })
     }
     if (flagIds.length) this.flags = this.buildFlags(A, flagIds, hash)
     this.group.name = 'crowd'
@@ -154,6 +162,6 @@ export class Crowd {
     this.cheerT = Math.max(0, this.cheerT - dt); const target = this.cheerT > 0 ? this.cheerK : 0
     if (this.cheerT <= 0) this.cheerK = 0
     U.uCheer.value += (target - U.uCheer.value) * Math.min(1, dt * (target > U.uCheer.value ? 4 : 1.2))
-    for (const k of this.chunks) { const d = k.c.distanceTo(cam); k.near.visible = d < 110; k.far.visible = d >= 110 && d < 700 }
+    for (const k of this.chunks) { const d = k.c.distanceTo(cam); k.im.visible = k.far ? d + k.r >= 110 && d - k.r < 700 : d - k.r < 110 }
   }
 }

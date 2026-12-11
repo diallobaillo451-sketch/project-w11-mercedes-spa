@@ -7,7 +7,7 @@ import { buildRacingLine, type RacingLine } from '../track/racingLine.ts'
 import { Autopilot } from '../physics/autopilot.ts'
 import { Session, type SessionKind, type Flag } from './session.ts'
 import { EventBus } from './events.ts'
-import type { Pitlane, PitAnchors } from '../track/pitlane.ts'
+import { pitBoxP, type Pitlane, type PitAnchors } from '../track/pitlane.ts'
 import { RaceSim } from '../race/sim.ts'
 import { CIRCUIT, CIRCUIT_GP_CODE, type Circuit } from './circuit.ts'
 import { WeatherDirector, type WxScenario } from '../physics/weatherDyn.ts'
@@ -90,6 +90,23 @@ export class Game {
     this.garageExit = null
     this.car.placeAtXZ(g.park[0], g.park[2], Math.sin(g.yaw), Math.cos(g.yaw), 0)
     this.car.speed = 0; this.car.rpmVis = 4000
+    this.snapshot()
+    return true
+  }
+  /** essais / qualifs : la voiture attend à sa case (voie de travail, nez dans le sens de la voie), moteur tournant ; le joueur sort en accélérant */
+  placeAtBox(team: string) {
+    const P = this.pit; if (!P || P.n < 4) return false
+    const p = this.field ? this.field.boxOf(team) : pitBoxP(P, team)
+    let i = 0; while (i < P.n - 2 && P.cum[i + 1] < p) i++
+    const f = Math.max(0, Math.min(1, (p - P.cum[i]) / Math.max(0.01, P.cum[i + 1] - P.cum[i])))
+    const x = P.x[i] + (P.x[i + 1] - P.x[i]) * f, z = P.z[i] + (P.z[i + 1] - P.z[i]) * f
+    let tx = P.x[i + 1] - P.x[i], tz = P.z[i + 1] - P.z[i]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl
+    // côté garages = à l'opposé de la ligne centrale de la piste (même règle que RaceSim.pose)
+    const c0 = this.track.centre(P.s[i]); let ux = x - c0.x, uz = z - c0.z; const ul = Math.hypot(ux, uz) || 1; ux /= ul; uz /= ul
+    this.garageExit = null
+    this.car.placeAtXZ(x + ux * 2.7, z + uz * 2.7, tx, tz, 0)
+    this.car.speed = 0; this.car.rpmVis = 4000
+    this.pitCommit = true; this.pitNear = true; this.pitMark = p; this.pitServed = true; this.holdT = 0; this.pitStopT = 0; this.pitShow.lift = 0
     this.snapshot()
     return true
   }

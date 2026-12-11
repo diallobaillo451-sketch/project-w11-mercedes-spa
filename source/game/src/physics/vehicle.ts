@@ -741,9 +741,12 @@ export class Vehicle {
       this.bPrev[k * 2] = px; this.bPrev[k * 2 + 1] = pz
     }
     this.bInit = true
-    // bord de la grille physique (±44 m) : limite de sécurité là où aucune barrière n'existe
+    // bord de la grille physique (1 m avant la dernière colonne, ±44 m sur une grille standard) : limite de sécurité là où aucune
+    // barrière n'existe — une grille élargie (widen.py, Silverstone : routes des stands à ~100 m) recule cette limite du côté élargi
     const smp = this.surface.sample(this.pos[0], this.pos[2], this.hint, tmp)
-    const lim = 44
+    const sf = this.surface as { D0?: number; ND?: number; DS?: number }
+    const limL = sf.D0 !== undefined ? -sf.D0 - 1 : 44, limR = sf.D0 !== undefined && sf.ND && sf.DS ? sf.D0 + (sf.ND - 1) * sf.DS - 1 : 44
+    const lim = smp.d > 0 ? limR : limL
     if (Math.abs(smp.d) > lim) { const c = this.surface.centre(smp.s), sg = smp.d > 0 ? -1 : 1, nx = -c.tz * sg, nz = c.tx * sg, pen = Math.abs(smp.d) - lim
       this.pos[0] += nx * pen; this.pos[2] += nz * pen; const vn = this.vel[0] * nx + this.vel[2] * nz; if (vn < 0) { this.vel[0] -= nx * vn * 1.2; this.vel[2] -= nz * vn * 1.2 } }
   }

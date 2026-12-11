@@ -23,6 +23,8 @@ export class TrackSurface implements Surface {
   barriers: import('./barriers.ts').Barriers | null = null
   /** tunnel praticable sous la piste (Yas Marina, facultatif) : chaque voiture le reçoit à sa création */
   tunnel: import('./tunnel.ts').Tunnel | null = null
+  /** cellules isolées corrigées au chargement */
+  despiked = 0
   constructor(meta: SurfaceMeta, grid: Uint16Array) {
     this.N = meta.N; this.ND = meta.ND; this.D0 = meta.D0; this.DS = meta.DSTEP; this.ds = meta.ds; this.length = meta.length
     this.cx = Float64Array.from(meta.cx); this.cy = Float64Array.from(meta.cy); this.cz = Float64Array.from(meta.cz)
@@ -34,6 +36,19 @@ export class TrackSurface implements Surface {
     const N0 = meta.N, ND0 = meta.ND, raw = new Float32Array(N0 * ND0)
     this.T = new Uint8Array(N0 * ND0)
     for (let k = 0; k < raw.length; k++) { raw[k] = ((grid[k] >> 3) - 4096) * 0.01; this.T[k] = grid[k] & 7 }
+    // circuits-fix : pointes isolées (1 cellule de 25 cm qui sort de ±5 cm ou plus d'un sol régulier, artefact du bake) → médiane des voisines.
+    // Un vrai relief (vibreur, bosse) couvre plusieurs cellules et n'est pas touché. Ex. Shanghai s≈1280 : +38 cm au milieu de la piste.
+    this.despiked = 0
+    { const nb = new Float32Array(8)
+      for (let i = 0; i < N0; i++) for (let j = 1; j < ND0 - 1; j++) {
+        const t0 = this.T[i * ND0 + j]; if (t0 < 1 || t0 > 3) continue
+        let n = 0, ok = true
+        for (let di = -1; di <= 1 && ok; di++) for (let dj = -1; dj <= 1; dj++) { if (!di && !dj) continue
+          const q = ((i + di + N0) % N0) * ND0 + j + dj, t = this.T[q]; if (t < 1 || t > 3) { ok = false; break } nb[n++] = raw[q] }
+        if (!ok) continue
+        const h0 = raw[i * ND0 + j]; let lo = 1e9, hi = -1e9; for (let k = 0; k < 8; k++) { lo = Math.min(lo, nb[k]); hi = Math.max(hi, nb[k]) }
+        if (hi - lo < 0.06 && (h0 > hi + 0.05 || h0 < lo - 0.05)) { const sr = Array.from(nb).sort((a, b) => a - b); raw[i * ND0 + j] = (sr[3] + sr[4]) / 2; this.despiked++ }
+      } }
     const tmp = new Float32Array(raw.length), W = [1, 2, 3, 4, 3, 2, 1]
     for (let i = 0; i < N0; i++) for (let j = 0; j < ND0; j++) {
       const h0 = raw[i * ND0 + j]; let s = 0, ws = 0
@@ -99,6 +114,28 @@ export class TrackSurface implements Surface {
     px = cx[im] + ex * tB - x; pz = cz[im] + ez * tB - z; const dB = px * px + pz * pz
     const o = this.pj // objet réutilisé : à lire tout de suite (ne pas le conserver d'un appel à l'autre)
     if (dA <= dB) { o.i = i0; o.f = tA } else { o.i = im; o.f = tB }
+    // projection continue : la grille est cuite le long des normales de chaque station, interpolées entre stations →
+    // on cherche f tel que (P − C(f))·T(f) = 0 (T interpolé). La projection sur la polyligne seule est discontinue loin de
+    // la ligne centrale (coins de la polyligne : f bloqué à 0/1 côté extérieur, deux segments côté intérieur) → dents de scie
+    // de plusieurs cm sur les voies des stands et les bords des virages serrés (bosses fantômes, « murs » de quelques cm).
+    for (let pass = 0; pass < 3; pass++) {
+      const a = o.i, b = (a + 1) % N
+      const Ax = x - cx[a], Az = z - cz[a], Ex = cx[b] - cx[a], Ez = cz[b] - cz[a]
+      const T0x = this.tx[a], T0z = this.tz[a], dTx = this.tx[b] - T0x, dTz = this.tz[b] - T0z
+      const c0 = Ax * T0x + Az * T0z, c1 = Ax * dTx + Az * dTz - (Ex * T0x + Ez * T0z), c2 = -(Ex * dTx + Ez * dTz)
+      let f: number
+      if (Math.abs(c2) < 1e-9) f = Math.abs(c1) > 1e-12 ? -c0 / c1 : o.f
+      else {
+        const disc = c1 * c1 - 4 * c2 * c0
+        if (disc < 0) break
+        const sq = Math.sqrt(disc), r1 = (-c1 + sq) / (2 * c2), r2 = (-c1 - sq) / (2 * c2)
+        f = Math.abs(r1 - o.f) < Math.abs(r2 - o.f) ? r1 : r2
+      }
+      if (!(f === f)) break
+      if (f < 0) { if (f < -0.02 && pass < 2) { o.i = (a - 1 + N) % N; o.f = 1; continue } f = 0 }
+      else if (f > 1) { if (f > 1.02 && pass < 2) { o.i = b; o.f = 0; continue } f = 1 }
+      o.f = f; break
+    }
     return o
   }
   private pj = { i: 0, f: 0 }
@@ -122,7 +159,13 @@ export class TrackSurface implements Surface {
     const h0 = h00 + (h01 - h00) * g, h1 = h10 + (h11 - h10) * g
     const rel = h0 + (h1 - h0) * f
     const cy1 = this.cy[i1] - this.cy[i]
-    const dhds = (h1 - h0 + cy1) / this.ds
+    // pente le long de s : écart réel entre les deux rangées à cet écart d (au-delà de ±45 m, grille élargie, les rangées
+    // convergent à l'intérieur d'un virage — ds nominal → pente surestimée, sauts de normale) ; inchangé sur une grille standard
+    let dsr = this.ds
+    if (d > 45 || d < -45) { const ta = Math.hypot(this.tx[i], this.tz[i]) || 1, tb = Math.hypot(this.tx[i1], this.tz[i1]) || 1
+      const ax = this.cx[i] - this.tz[i] / ta * d, az = this.cz[i] + this.tx[i] / ta * d, bx = this.cx[i1] - this.tz[i1] / tb * d, bz = this.cz[i1] + this.tx[i1] / tb * d
+      dsr = Math.max(0.25, Math.hypot(bx - ax, bz - az)) }
+    const dhds = (h1 - h0 + cy1) / dsr
     const dhdd = ((h01 - h00) * (1 - f) + (h11 - h10) * f) / this.DS
     // normale = normalize(-dhds·T - dhdd·R + Y)
     let nx = -dhds * Tx - dhdd * Rx, ny = 1, nz = -dhds * Tz - dhdd * Rz

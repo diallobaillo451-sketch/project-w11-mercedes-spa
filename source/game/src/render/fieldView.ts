@@ -30,17 +30,21 @@ const TEAMS = ['mercedes', 'ferrari', 'redbull', 'mclaren', 'renault', 'alphatau
 const LOD_HI = 36, LOD1 = 120, LOD2 = 450, LOD1_NOHI = 60
 /** nombre maximal de voitures HD affichées en même temps (les plus proches), selon le préréglage — le reste retombe en LOD1 */
 const HI_BUDGET: Record<string, number> = { low: 2, medium: 4, high: 6, ultra: 8 }
+/** v37 : nombre maximal de voitures en LOD1 (après les HD) ; les suivantes passent en LOD2 même proches */
+const LOD1_BUDGET: Record<string, number> = { low: 3, medium: 6, high: 10, ultra: 19 }
 /** Modèle SC remplaçable (Mercedes-AMG GT Black Series optimisé, plus tard sous shared/assets/safety_car/). */
 export const SAFETY_CAR_LOD = './cars/safetycar_lod1.glb'
 export const SAFETY_CAR_HI = './cars/safetycar_hi.glb'
 const m4 = new THREE.Matrix4(), qT = new THREE.Quaternion(), eT = new THREE.Euler(), mR = new THREE.Matrix4()
 const vx = new THREE.Vector3(), vy = new THREE.Vector3(), vz = new THREE.Vector3()
 
-function dropTopMip(t: THREE.Texture, keep = 256) {
+function dropTopMip(t: THREE.Texture, keep = 256, all = true) {
   const ct = t as THREE.CompressedTexture
   if (!ct.isCompressedTexture || !ct.mipmaps || ct.mipmaps.length < 2 || t.userData.cpuFreed) return   // copie CPU libérée (déjà sur le GPU) : on n'y touche plus
   const m0 = ct.mipmaps[0] as { width: number; height: number }; if (m0.width <= keep) return
-  ct.mipmaps = ct.mipmaps.slice(1); const m1 = ct.mipmaps[0] as { width: number; height: number }
+  // v38 : retire TOUS les niveaux au-dessus de keep (avant : un seul → livrées 2048 restaient à 1024 sur téléphone)
+  let k = all ? 0 : 1; if (all) while (k < ct.mipmaps.length - 1 && Math.max((ct.mipmaps[k] as { width: number }).width, (ct.mipmaps[k] as { height: number }).height) > keep) k++
+  ct.mipmaps = ct.mipmaps.slice(k); const m1 = ct.mipmaps[0] as { width: number; height: number }
   ;(ct.image as { width: number; height: number }) = { width: m1.width, height: m1.height } as never; ct.needsUpdate = true
 }
 /** Dégâts visibles des IA : dans chaque maillage de carrosserie, les triangles devant l'essieu AV (nez + aileron AV) et
@@ -81,10 +85,11 @@ const DRS_RAD = 25 * Math.PI / 180
  *  DRS, ailerons détachables (dmg_*), feux arrière, pneus, matériaux transparents ou à ordre de rendu forcé, maillages masqués.
  *  Même géométrie, mêmes matériaux → image identique, ≈ 3× moins d'appels par voiture. ?aimerge=0 pour comparer. */
 const KEEP_SUB = /^(W_(FL|FR|RL|RR)|DRS_pivot|dmg_fw|dmg_rw|rear_light)/
-function mergeStatic(root: THREE.Object3D) {
+function mergeStatic(root: THREE.Object3D, aggressive = false) {
+  const keep = aggressive ? /^rear_light/ : KEEP_SUB
   root.updateMatrixWorld(true)
   const inv = root.matrixWorld.clone().invert(), skip = new Set<THREE.Object3D>()
-  root.traverse(o => { const un = (o.userData as { name?: unknown })?.name; if (o !== root && (KEEP_SUB.test(o.name) || (typeof un === 'string' && KEEP_SUB.test(un)))) o.traverse(c => skip.add(c)) })
+  root.traverse(o => { const un = (o.userData as { name?: unknown })?.name; if (o !== root && (keep.test(o.name) || (typeof un === 'string' && keep.test(un)))) o.traverse(c => skip.add(c)) })
   const groups = new Map<string, { mat: THREE.Material; geos: THREE.BufferGeometry[]; meshes: THREE.Mesh[] }>()
   const vis = (o: THREE.Object3D) => { for (let q: THREE.Object3D | null = o; q && q !== root; q = q.parent) if (!q.visible) return false; return true }
   const m4 = new THREE.Matrix4()
@@ -92,7 +97,7 @@ function mergeStatic(root: THREE.Object3D) {
     const m = o as THREE.Mesh
     if (!m.isMesh || skip.has(m) || (m as THREE.SkinnedMesh).isSkinnedMesh || (m as unknown as THREE.InstancedMesh).isInstancedMesh || Array.isArray(m.material) || !vis(m) || m.renderOrder !== 0) return
     const mat = m.material as THREE.Material, g = m.geometry
-    if (!mat || mat.transparent || matRole(mat.name || '') === 'tyre' || /tyre|tire|pneu/i.test(m.name) || /rear_light|2020_light/.test(mat.name || '')) return
+    if (!mat || mat.transparent || (!aggressive && (matRole(mat.name || '') === 'tyre' || /tyre|tire|pneu/i.test(m.name))) || /rear_light|2020_light/.test(mat.name || '')) return
     if (Object.keys(g.morphAttributes).length || g.groups.length > 1 || !g.attributes.position) return
     m4.multiplyMatrices(inv, m.matrixWorld); const flip = m4.determinant() < 0
     if (flip && !g.index) return
@@ -295,11 +300,65 @@ export class FieldView {
   }
   private lampState = new Map<number, string>()
   private protoRL: RearLightMats | null = null
+  // circuits-fix : casques des pilotes IA = vrai casque de la W11 (coque + bandeau de visière, 11 k triangles) avec la livrée du pilote
+  // (drivers/<id>/helmet.ktx2 : couleurs, logos d'équipe et sponsors), sur le niveau de détail le plus fin seulement ; au-delà, sphère teintée.
+  private helmetGeo: { shell: THREE.BufferGeometry; visor: THREE.BufferGeometry; visorMat: THREE.Material; ref: THREE.MeshStandardMaterial } | null | undefined
+  private helmetMats = new Map<string, THREE.MeshStandardMaterial>()
+  private helmetGeometry() {
+    if (this.helmetGeo !== undefined) return this.helmetGeo
+    const src = (this.ren as unknown as { helmetSource?: () => THREE.Object3D | null }).helmetSource?.()
+    if (!src) return null
+    src.updateMatrixWorld(true)
+    const inv = src.matrixWorld.clone().invert(), M = new THREE.Matrix4()
+    const flat = (m: THREE.Mesh) => { const g = m.geometry, c = new THREE.BufferGeometry()
+      for (const k of ['position', 'normal', 'uv']) { const a = g.getAttribute(k); if (!a) return null
+        const f = new Float32Array(a.count * a.itemSize); for (let i = 0; i < a.count; i++) for (let j = 0; j < a.itemSize; j++) f[i * a.itemSize + j] = a.getComponent(i, j)
+        c.setAttribute(k, new THREE.BufferAttribute(f, a.itemSize)) }
+      if (g.index) c.setIndex(Array.from(g.index.array as ArrayLike<number>))
+      M.multiplyMatrices(inv, m.matrixWorld); c.applyMatrix4(M); return c }
+    let base: THREE.Mesh | null = null, strip: THREE.Mesh | null = null, vis: THREE.Mesh | null = null
+    src.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || Array.isArray(m.material)) return; const n = (m.material as THREE.Material).name
+      if (n === 'Helmet_Base') base = m; else if (n === 'Helmet_Visor_Strip') strip = m; else if (n === 'Helmet_Visor') vis = m })
+    const B = base as THREE.Mesh | null, S = strip as THREE.Mesh | null, V = vis as THREE.Mesh | null
+    if (!B || !V) { dlog('casques IA : maillages du casque W11 introuvables'); return this.helmetGeo = null }
+    const parts = [flat(B), S ? flat(S) : null].filter((g): g is THREE.BufferGeometry => !!g)
+    const shell = parts.length > 1 ? mergeGeometries(parts, false) ?? parts[0] : parts[0], visor = flat(V)
+    if (!shell || !visor) return this.helmetGeo = null
+    shell.computeBoundingBox(); const c = shell.boundingBox!.getCenter(new THREE.Vector3())
+    shell.translate(-c.x, -c.y, -c.z); visor.translate(-c.x, -c.y, -c.z); shell.computeBoundingSphere(); visor.computeBoundingSphere()
+    const sz = shell.boundingBox!.getSize(new THREE.Vector3())
+    dlog(`casques IA : coque ${shell.getAttribute('position').count} sommets, visière ${visor.getAttribute('position').count}, taille ${sz.x.toFixed(2)}×${sz.y.toFixed(2)}×${sz.z.toFixed(2)} m`)
+    return this.helmetGeo = { shell, visor, visorMat: V.material as THREE.Material, ref: B.material as THREE.MeshStandardMaterial }
+  }
+  private helmetMat(id: string, team: string) {
+    let m = this.helmetMats.get(id); if (m) return m
+    const H = this.helmetGeo!
+    m = new THREE.MeshStandardMaterial({ color: teamAccent(team), roughness: Math.max(0.3, H.ref.roughness ?? 0.35), metalness: Math.min(0.2, H.ref.metalness ?? 0.1) })
+    m.name = 'ai_helmet_' + id; this.helmetMats.set(id, m)
+    const load = (this.ren as unknown as { loadDriverTex?: (u: string) => Promise<THREE.Texture> }).loadDriverTex
+    if (load && id !== 'ham') load(`./drivers/${id}/helmet.ktx2`).then(t => { { const cap = this.ren.mobile || this.ren.q.name === 'low' ? 512 : this.ren.q.name === 'medium' ? 1024 : 4096; for (let k = 0; k < 4; k++) dropTopMip(t, cap) }   // v37 : casques 2048 → 512 px sur téléphone (19 × 2,8 Mo → 19 × 0,2 Mo de mémoire GPU)
+      t.flipY = H.ref.map?.flipY ?? false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; m!.map = t; m!.color.set(0xffffff); m!.needsUpdate = true })
+      .catch(e => dlog(`casque ${id} : ${(e as Error).message}`))
+    return m
+  }
+  /** remplace la sphère « helmet » du niveau le plus fin par le vrai casque, à la même place */
+  private attachHelmet(top: THREE.Object3D, r: Racer) {
+    if (urlQ().get('aihelmet') === '0' || r.id === 'ham' || (this.ren.mobile && urlQ().get('aihelmet') !== '1')) return   // v38 : téléphone → sphère teintée (19 textures de casque en moins au départ)
+    const H = this.helmetGeometry(); if (!H) return
+    const sp = top.getObjectByName('helmet') as THREE.Mesh | undefined; if (!sp) return
+    const g = new THREE.Group(); g.name = 'helmet_hd'; g.position.copy(sp.position)
+    const a = new THREE.Mesh(H.shell, this.helmetMat(r.id, r.team)), b = new THREE.Mesh(H.visor, H.visorMat)
+    for (const m of [a, b]) { m.castShadow = false; m.receiveShadow = false; m.frustumCulled = true; g.add(m) }
+    sp.visible = false; sp.parent!.add(g)
+  }
   private protos = new Map<string, { l0: THREE.Object3D | null; l1: THREE.Object3D; l2: THREE.Object3D }>()
   private camPos = new THREE.Vector3()
   private rank: { v: CarView; d: number }[] = []
   /** En mode TV, garde les modèles détaillés plus loin pour compenser le zoom de caméra. */
   tvBoost = false
+  /** v37 : niveau de délestage du plateau imposé par la qualité adaptative (0 normal, 1, 2 = plancher 30 i/s) */
+  perf = 0
+  private reveal = 99; private revealT = 0; private hidden = new Set<CarView>()
   /** piste mouillée (0..1) et nuit (0..1) : état des feux de pluie, posés par le renderer */
   wet = 0; nightK = 0
   ready = false
@@ -320,12 +379,12 @@ export class FieldView {
     const hi = await this.teamHi(team)
     // résolution des textures d'équipe : Basse = comme avant (−1 mip), Moyenne = 512 px conservés, Haute/Ultra = pleine résolution.
     // Mercedes (modèle W11 à 59 textures) garde −1 mip partout : la mémoire GPU reste sous contrôle.
-    const tier = this.ren.q.name, keep = team === 'mercedes' ? 256 : tier === 'low' ? 256 : tier === 'medium' ? 1024 : 8192
+    const tier = this.ren.q.name, keep = team === 'mercedes' ? 256 : tier === 'low' || this.ren.mobile ? 256 : tier === 'medium' ? 1024 : 8192
     const mats: Mat[] = []
     hi.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of [m.material].flat() as Mat[]) {
         if (mats.includes(mt)) continue
-        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const) { const t = mt[k]; if (t) dropTopMip(t, keep) }
+        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const) { const t = mt[k]; if (t) dropTopMip(t, keep, team !== 'mercedes') }
         readableLivery(mt); mats.push(mt)
       } })
     const id = team === 'mercedes' ? 'mercedes' : carOfTeam(team)
@@ -340,7 +399,10 @@ export class FieldView {
     // Le modèle HD est CONSERVÉ pour les voitures d'équipe (géométrie ≈ 1,5 Mo par équipe) : il sert aux voitures proches.
     // Mercedes : le W11 du joueur (232 k tris) est trop lourd pour l'IA → on jette sa géométrie comme avant et on garde son LOD1 (52 k tris).
     let l0: THREE.Object3D | null = null
-    if (team === 'mercedes') hi.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose() })
+    // v38 : téléphone → aucun modèle HD pour l'IA (comme Mercedes) : géométrie HD jetée (≈ 30 Mo de tampons pour 10 équipes, envoyés
+    // au GPU au départ de course = pic mémoire → contexte WebGL perdu sur iPhone, journal utilisateur v37 Silverstone)
+    const noHi = team === 'mercedes' || (this.ren.mobile && urlQ().get('aihi') !== '1')
+    if (noHi) hi.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose() })
     else { l0 = hi; hi.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.frustumCulled = true; m.castShadow = false; m.receiveShadow = false }) }
     let seat = [0, 0, 0]
     if (id !== 'mercedes') { try { const meta = await (await fetch(`./cars/${id}.json`)).json() as { seat_gltf?: number[] }; seat = meta.seat_gltf ?? seat } catch { /* casque au défaut */ } }
@@ -361,7 +423,8 @@ export class FieldView {
     const tri = (o: THREE.Object3D) => { let n = 0; o.traverse(x => { const m = x as THREE.Mesh; if (m.isMesh) n += (m.geometry.index?.count ?? m.geometry.attributes.position.count) / 3 }); return n }
     if (l0) this.stats.tris0 = Math.max(this.stats.tris0, tri(l0)); this.stats.tris1 = Math.max(this.stats.tris1, tri(g1.scene)); this.stats.tris2 = Math.max(this.stats.tris2, tri(g2.scene))
     if (urlQ().get('aimerge') !== '0') {
-      const st = [l0, g1.scene, g2.scene].map(r => r ? mergeStatic(r) : null)
+      // v37 : téléphone → LOD2 fusionné à fond (roues, pneus et DRS compris : plus de rotation visible au-delà du budget LOD1) ≈ 13 → 5 appels par voiture
+      const st = [l0, g1.scene, g2.scene].map((r, k) => r ? mergeStatic(r, k === 2 && this.ren.mobile && urlQ().get('lod2merge') !== '0') : null)
       dlog(`fusion ${team} : ` + st.map(x => x ? x.before + '→' + x.after : '-').join(' · ') + ' maillages fixes')
     }
     this.protos.set(team, { l0, l1: g1.scene, l2: g2.scene })
@@ -374,6 +437,20 @@ export class FieldView {
       await Promise.all(batch.map(t => this.proto(t).catch(e => dlog('IA ' + t + ' : ' + (e as Error).message))))
       on?.(Math.min(todo.length, i + batch.length), todo.length, batch[batch.length - 1])
     }
+    await this.warmShaders()
+  }
+  /** v37 : programmes du plateau compilés PENDANT le chargement (écran de démarrage) et non plus au clic « course » :
+   *  les clones partagent les paramètres de shader des prototypes → cache de programmes three.js. Mesuré : ≈ 10 s de
+   *  compilation au départ sur iPhone (pas de KHR_parallel_shader_compile sur WebKit). */
+  private async warmShaders() {
+    const R = this.ren as unknown as { r: THREE.WebGLRenderer; cams?: { cam: THREE.Camera }; scene: THREE.Scene }
+    if (!R.cams || urlQ().get('warm') === '0') return
+    const t0 = performance.now(), g = new THREE.Group(); g.name = 'warm'
+    for (const p of this.protos.values()) for (const o of [p.l0, p.l1, p.l2]) if (o) g.add(o.clone())
+    g.position.set(0, -1e4, 0); g.visible = true; R.scene.add(g)
+    try { if (R.r.extensions.has('KHR_parallel_shader_compile')) await R.r.compileAsync(g, R.cams.cam, R.scene); else R.r.compile(g, R.cams.cam, R.scene) } catch { /* rendu normal */ }
+    g.removeFromParent()
+    dlog(`plateau : shaders précompilés au chargement en ${Math.round(performance.now() - t0)} ms`)
   }
   /** instances du plateau. Si preload a fini, c'est un clonage. */
   async load(sim: RaceSim) {
@@ -382,13 +459,22 @@ export class FieldView {
     const teams = TEAMS.filter(t => !this.protos.has(t) && sim.cars.some(r => !r.player && r.team === t))
     for (let i = 0; i < teams.length; i += 2) await Promise.all(teams.slice(i, i + 2).map(t => this.proto(t).catch(e => dlog('IA ' + t + ' : ' + (e as Error).message))))
     if (token !== this.circuitToken) return
+    const tP = performance.now()
     this.buildViews(sim)
-    await this.ensureSC(token)
+    const tB = performance.now()
+    // v37 : la safety car (≈ 23 s sous charge sur téléphone, mesuré) ne bloque plus le départ : chargée en arrière-plan, elle
+    // n'est utile qu'au premier déploiement (setSC attend this.sc)
+    void this.ensureSC(token)
+    const tS = performance.now()
     if (token !== this.circuitToken) return
     // v31 : shaders du plateau compilés hors image (sinon pic de compilation de toutes les variantes au premier rendu de la course)
-    try { const R = this.ren as unknown as { r: THREE.WebGLRenderer; cams?: { cam: THREE.Camera }; scene: THREE.Scene }; if (R.cams) await R.r.compileAsync(this.root, R.cams.cam, R.scene) } catch { /* rendu normal */ }
+    // v37 : sans KHR_parallel_shader_compile (WebKit/iPhone), compileAsync ne fait que sonder les programmes par setTimeout entre deux
+    // images (13 s mesurées au départ, image du jeu ≈ 2 s sous SwiftShader) → compilation synchrone directe, programmes déjà en cache (warmShaders)
+    try { const R = this.ren as unknown as { r: THREE.WebGLRenderer; cams?: { cam: THREE.Camera }; scene: THREE.Scene }
+      if (R.cams) { if (R.r.extensions.has('KHR_parallel_shader_compile')) await R.r.compileAsync(this.root, R.cams.cam, R.scene); else R.r.compile(this.root, R.cams.cam, R.scene) } } catch { /* rendu normal */ }
     if (token !== this.circuitToken) return
     this.ready = true
+    dlog(`plateau : modèles ${Math.round(tP - t0)} ms · instances ${Math.round(tB - tP)} ms · safety car ${Math.round(tS - tB)} ms · shaders ${Math.round(performance.now() - tS)} ms`)
     const gb = this.gpuBytes()
     dlog(`plateau : ${this.views.length} voitures, ${this.protos.size} équipes en ${Math.round(performance.now() - t0)} ms · HD ${this.stats.tris0 | 0} tris, LOD1 ${this.stats.tris1 | 0} tris, LOD2 ${this.stats.tris2 | 0} · GPU ≈ ${(gb.tex / 1048576).toFixed(1)} + ${(gb.geo / 1048576).toFixed(1)} Mo`)
   }
@@ -410,6 +496,7 @@ export class FieldView {
     this.marshalBoardFallback = true; this.pitExitLampFallback = true
   }
   private buildViews(sim: RaceSim) {
+    this.reveal = this.ren.mobile && urlQ().get('reveal') !== '0' ? 2 : 99; this.revealT = 0
     for (const v of this.views) { v.obj.removeFromParent(); v.blob.removeFromParent(); for (const m of v.tyreMaterials) m.dispose() }
     this.views = []
     const bt = blobTex(), bm = new THREE.MeshBasicMaterial({ map: bt, transparent: true, depthWrite: false })
@@ -440,13 +527,16 @@ export class FieldView {
         top.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && !Array.isArray(m.material) && tyreMaterials.includes(m.material as THREE.MeshStandardMaterial)) { hm.add(m.material as THREE.MeshStandardMaterial); ref ??= m } })
         if (ref) { tw = newWearUniforms(1, 1); const d = tyreDims(ref); tw.uRad.value = d.rad; tw.uHalfW.value = d.halfW; tw.uPaintC.value.set(tyreCompoundColor(r.tyre.c)); for (const m of hm) installTyreWear(m, tw) } }
       const blob = new THREE.Mesh(bg, bm); blob.matrixAutoUpdate = false; blob.renderOrder = 1
+      this.attachHelmet(top, r)
       this.root.add(lod, blob); this.views.push({ tw, brk: false, r, obj: lod, wheels, tyreMaterials, tyreCompound: r.tyre.c, blob, pitch: 0, roll: 0, spin: 0, steerVis: 0, hasHi: !!h, drsPivots, drsPos: 0, fw, rw, dmgK: -1, rl, harv: 0 })
     }
   }
   /** Remplace le modèle de safety car (GLB affiché + GLB haute définition pour les matériaux). */
   setSafetyCar(lodUrl: string, hiUrl?: string) { this.scLodUrl = lodUrl; this.scHiUrl = hiUrl ?? lodUrl; if (this.sc) { this.sc.removeFromParent(); this.sc = null; this.scLights = []; this.scBar = [] } }
+  private scBusy = false
   private async ensureSC(token = this.circuitToken) {
-    if (this.sc) return
+    if (this.sc || this.scBusy) return
+    this.scBusy = true
     try {
       const g = await loadGLB(this.scLodUrl, () => {})
       if (token !== this.circuitToken) { disposeTree(g.scene); return }
@@ -466,6 +556,7 @@ export class FieldView {
       }
       sc.visible = false; this.root.add(sc); this.sc = sc
     } catch (e) { dlog('safety car : ' + (e as Error).message) }
+    finally { this.scBusy = false }
   }
   /** panneaux + ancres. Les noms contractuels sont relevés, les alias Spa aussi. */
   async loadLamps(url: string, _sim: RaceSim) {
@@ -510,13 +601,26 @@ export class FieldView {
     const fov = Math.max(3, Math.min(120, (cam as THREE.PerspectiveCamera).fov || 60))
     const zoom = this.tvBoost ? Math.max(0.8, Math.min(8, Math.tan(Math.PI / 6) / Math.tan(fov * Math.PI / 360))) : 1
     const rank = this.rank; rank.length = 0
-    for (const v of this.views) if (v.hasHi) { const dx = v.r.wx - this.camPos.x, dy = v.r.wy - this.camPos.y, dz = v.r.wz - this.camPos.z; rank.push({ v, d: dx * dx + dy * dy + dz * dz }) }
+    for (const v of this.views) { const dx = v.r.wx - this.camPos.x, dy = v.r.wy - this.camPos.y, dz = v.r.wz - this.camPos.z; rank.push({ v, d: dx * dx + dy * dy + dz * dz }) }
     rank.sort((x, y) => x.d - y.d)
-    const hb = HI_BUDGET[this.ren.q.name] ?? 2, hiMax = this.tvBoost ? (this.ren.mobile ? Math.min(rank.length, hb + 2) : rank.length) : hb   // v31 : TV sur mobile → budget HD borné (mémoire / GPU iPhone)
-    for (let i = 0; i < rank.length; i++) rank[i].v.obj.levels[1].distance = i < hiMax ? LOD_HI * zoom : 0
-    for (const v of this.views) {
-      if (v.hasHi) { v.obj.levels[2].distance = LOD1 * zoom; v.obj.levels[3].distance = LOD2 * zoom }
-      else { v.obj.levels[1].distance = LOD1_NOHI * zoom; v.obj.levels[2].distance = LOD2 * zoom }
+    // v37 : budgets PAR RANG (les plus proches de la caméra) — HD puis LOD1, le reste en LOD2 quelle que soit la distance.
+    // Sur la grille, 19 voitures à < 120 m étaient toutes en LOD1 (≈ 21 k tris et ~30 maillages chacune) : c'était le premier coût
+    // du départ sur iPhone. perf (qualité adaptative) : 1 = budgets réduits, 2 = aucune HD, 1 LOD1, LOD2 coupé à 260 m.
+    const P = this.perf, mob = this.ren.mobile
+    const hb0 = HI_BUDGET[this.ren.q.name] ?? 2, hb = P >= 2 ? 0 : P === 1 ? Math.min(1, hb0) : hb0
+    const hiMax = this.tvBoost && P === 0 ? (mob ? Math.min(rank.length, hb + 2) : rank.length) : hb   // v31 : TV sur mobile → budget HD borné (mémoire / GPU iPhone)
+    const l1b0 = LOD1_BUDGET[this.ren.q.name] ?? 6, l1Max = P >= 2 ? 1 : P === 1 ? Math.max(2, l1b0 >> 1) : this.tvBoost && !mob ? rank.length : l1b0
+    const far = (P >= 2 ? 260 : mob ? 340 : LOD2) * zoom
+    let nh = 0, n1 = 0
+    // v38 : téléphone → plateau révélé progressivement (2 voitures toutes les 120 ms, les plus proches d'abord) : envois GPU étalés sur ~1 s
+    if (this.reveal < rank.length) { this.revealT += dt; if (this.revealT > 0.12) { this.revealT = 0; this.reveal += 2 } }
+    this.hidden.clear(); for (let i = this.reveal; i < rank.length; i++) this.hidden.add(rank[i].v)
+    for (const { v } of rank) {
+      const L = v.obj.levels
+      const hi = v.hasHi && nh < hiMax, l1 = !hi && n1 < l1Max
+      if (hi) nh++; else if (l1) n1++
+      if (v.hasHi) { L[1].distance = hi ? LOD_HI * zoom : 0; L[2].distance = hi || l1 ? LOD1 * zoom : 0; L[3].distance = far }
+      else { L[1].distance = l1 ? LOD1_NOHI * zoom : 0; L[2].distance = far }
     }
     for (const v of this.views) {
       const r = v.r
@@ -533,7 +637,7 @@ export class FieldView {
         const lim = r.mode === 'pit'
         setRearLights(v.rl, rainLightState(this.wet > 0.15, v.harv > 0, lim && r.v > 1, t, (r.i % 7) * 0.13), this.nightK) }
       const hide = r.mode === 'garage' || (!!r.out && r.mode === 'dnf' && r.v < 0.5 && gone)
-      v.obj.visible = !hide; v.blob.visible = !hide
+      v.obj.visible = !hide && !this.hidden.has(v); v.blob.visible = !hide
       if (hide) continue
       { const k = (r.dmg.fw > 0.6 ? 1 : 0) + (r.dmg.rw > 0.6 ? 2 : 0)   // aileron arraché : la pièce disparaît (les débris tombent sur la piste)
         if (k !== v.dmgK) { v.dmgK = k; for (const o of v.fw) o.visible = !(k & 1); for (const o of v.rw) o.visible = !(k & 2) } }

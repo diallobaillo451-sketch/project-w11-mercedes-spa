@@ -19,15 +19,15 @@ export async function loadKerbs(url: string): Promise<KerbData | null> {
 const LIFT = 0.045, SKIN = 0.004
 
 /** Matériau rouge/blanc autonome, avec une légère émission pour rester lisible à Marina de nuit. */
-export function kerbMaterial(): THREE.MeshStandardMaterial {
+export function kerbMaterial(ke = 0.55): THREE.MeshStandardMaterial {
   const p = urlQ()
-  const kc = p.get('kc') ?? 'c2121c'
-  const red = new THREE.Color(`#${/^[0-9a-f]{6}$/i.test(kc) ? kc : 'c2121c'}`)
-  const white = new THREE.Color('#e9e9e2')
+  const kc = p.get('kc') ?? (ke < 0.1 ? 'a3121a' : 'c2121c')
+  const red = new THREE.Color(`#${/^[0-9a-f]{6}$/i.test(kc) ? kc : ke < 0.1 ? 'a3121a' : 'c2121c'}`)
+  const white = new THREE.Color(ke < 0.1 ? '#b9b9b2' : '#e9e9e2')   // de jour (pas d'émission) : blanc cassé, comme les vibreurs du modèle
   const stripe = Number(p.get('kw'))
   const u = {
     uKW: { value: Number.isFinite(stripe) && stripe > 0.1 ? stripe : 0.8 },
-    uKA: { value: red }, uKB: { value: white }, uKE: { value: 0.55 },
+    uKA: { value: red }, uKB: { value: white }, uKE: { value: ke },
   }
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.58, metalness: 0 })
   mat.polygonOffset = true; mat.polygonOffsetFactor = -2; mat.polygonOffsetUnits = -2
@@ -42,11 +42,11 @@ export function kerbMaterial(): THREE.MeshStandardMaterial {
       .replace('#include <color_fragment>', '#include <color_fragment>\n float kb = mod(floor(vKS / uKW), 2.0); diffuseColor.rgb = mix(uKA, uKB, kb);')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance = diffuseColor.rgb * uKE;')
   }
-  mat.customProgramCacheKey = () => 'generated-marina-kerbs-v1'
+  mat.customProgramCacheKey = () => 'generated-kerbs-v1'
   return mat
 }
 
-export function buildKerbs(kd: KerbData, surf: TrackSurface): THREE.Mesh | null {
+export function buildKerbs(kd: KerbData, surf: TrackSurface, ke = 0.55): THREE.Mesh | null {
   if (kd.N !== surf.N || Math.abs(kd.ds - surf.ds) > 1e-3) return null
   const L = surf.length, ds = kd.ds, tmp = newSample()
   const pos: number[] = [], ks: number[] = [], idx: number[] = []
@@ -90,7 +90,7 @@ export function buildKerbs(kd: KerbData, surf: TrackSurface): THREE.Mesh | null 
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
   g.setAttribute('aKS', new THREE.Float32BufferAttribute(ks, 1))
   g.setIndex(idx); g.computeVertexNormals(); g.computeBoundingSphere()
-  const m = new THREE.Mesh(g, kerbMaterial())
+  const m = new THREE.Mesh(g, kerbMaterial(ke))
   m.name = 'kerbs_generes'; m.frustumCulled = false; m.castShadow = false; m.receiveShadow = true; m.renderOrder = 1
   return m
 }

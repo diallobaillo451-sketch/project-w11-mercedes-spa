@@ -97,6 +97,7 @@ function crowdTick(inside: boolean, dt: number) {
 }
 const menuMusic = new MenuMusic()
 const adapt = new AdaptiveResolution()
+let shadowTick = 0
 let hud: Hud
 /** lot 8 C : plateau IA (rendu), tour de chronométrage, postes des commissaires (marshals.json de New Bot) */
 let fview: FieldView | null = null, tower: Tower | null = null, marshals: unknown = null, ffPending = 0, crew: MarshalCrew | null = null
@@ -202,6 +203,9 @@ async function loadTrack(circuit: Circuit = activeCircuit): Promise<TrackSurface
   const t = new TrackSurface(meta, new Uint16Array(bin)); if (bar) t.barriers = new Barriers(bar)
   if (circuit.id === 'yas' && params.get('tunnel') !== '0') { const td = await fetch(circuit.trackDir + 'tunnel.json').then(r => r.ok ? r.json() : null).catch(() => null); if (td) t.tunnel = new Tunnel(td) }
   setBootMap(t)
+  // v38 : cases de grille PEINTES du circuit (détectées sur la vue de dessus : tools/circuits-fix/grid) — sinon grille générique
+  { const gj = await fetch(circuit.trackDir + 'grid.json').then(r => r.ok ? r.json() : null).catch(() => null) as { slots?: { s: number; d: number }[] } | null
+    if (gj?.slots?.length && params.get('grid0') !== '1') (t as TrackSurface & { gridSlots?: { s: number; d: number }[] }).gridSlots = gj.slots }
   pitData = circuit.optionalAssets.pitlane ? await fetch(circuit.trackDir + (circuit.id === 'yas' && params.get('pittun') === '0' ? 'pitlane_t1.json' : 'pitlane.json'))  // Yas : sortie des stands par le tunnel (phase 14) ; ?pittun=0 = ancien chemin
     .then(r => r.ok ? r.json() : null).catch(() => null) : null
   // murs invisibles : Barcelone garde son nettoyage signalé (par défaut). EN TEST (?bclean=1) : segments coupés par une trajectoire
@@ -263,7 +267,9 @@ function setupField(k: SessionKind | 'demo') {
     if (kind === 'race') { const g = startingGrid(wk, player); if (g.length) grid = g }
     if (run.id === 'Q2' || run.id === 'Q3') exclude = excludedFor(wk, run.id)
   }
+  const tf0 = performance.now()
   const F = game.startField({ kind, laps: run.laps, player, grid, exclude, sessionLen: kind === 'race' ? undefined : run.remaining, posts: marshals })
+  dlog(`plateau : startField ${Math.round(performance.now() - tf0)} ms`)
   F.difficulty = settings.profile.difficulty
   F.hullCollisions = new URLSearchParams(location.search).get('hull') !== '0' // SAT actif par défaut pour le test ; ?hull=0 pour le désactiver
   F.hybridOn = new URLSearchParams(location.search).get('hybrid') !== '0' // ?hybrid=0 : IA en 1D seule (comparer la fluidité)
@@ -326,16 +332,22 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   audio.wantGT(isGT(settings.profile.car))
   mode = k
   game.autopilot = k === 'demo'
+  const T0 = performance.now()
   game.start(k === 'demo' ? 'timetrial' : k)
+  const T1 = performance.now()
   setupField(k)
+  const T2 = performance.now()
   setupWeather(k)
   appliedTyres = ''
   game.paused = false
   applySettings()
+  const T3 = performance.now()
   setScreen('drive')
   setCam(k === 'demo' ? 'tv' : settings.camera)
+  dlog(`séance ${k} : game.start ${Math.round(T1 - T0)} ms · plateau ${Math.round(T2 - T1)} ms · météo+réglages ${Math.round(T3 - T2)} ms · écran ${Math.round(performance.now() - T3)} ms`)
   // essais et qualifs : la voiture sort de son garage (caméra à l'intérieur), puis le joueur reprend la main dans la voie des stands
-  if ((k === 'practice' || k === 'qualifying') && game.beginGarageExit()) setCam('garage')
+  // essais et qualifs : la voiture attend à sa case dans la voie des stands, le joueur sort en accélérant (pas d'animation de sortie)
+  if ((k === 'practice' || k === 'qualifying') && game.field) { game.placeAtBox(game.field.player.team) }
   $('hSess').hidden = !run
   if (run) { game.car.fuel = run.fuel; run.started = true; run.goT = game.time; run.pen0 = game.penalties; run.tel = newTelemetry() }
   radio.clearPrompt(); radioRedFlagActive = false; radioSectorBest = [...game.session.timing.bestSectors]
@@ -683,7 +695,9 @@ function frame(now: number) {
   if (fe.dataset.f !== fl) { fe.dataset.f = fl; fe.hidden = fl === 'none' || fl === 'green' && game.autopilot; fe.className = 'flagban ' + fl; fe.textContent = FLAG_LABEL[fl]; document.body.classList.toggle('flagOn', !fe.hidden) }
   const dl = game.session.timing.delta, de = $('hDelta'), dtxt = isNaN(dl) || game.autopilot ? '' : (dl >= 0 ? '+' : '−') + Math.abs(dl).toFixed(2)
   if (de.textContent !== dtxt) { de.textContent = dtxt; de.hidden = !dtxt || !fe.hidden; de.className = 'deltachip ' + (dl <= 0 ? 'neg' : 'pos') }
-  if (settings.adaptive && screen === 'drive' && adapt.sample(dtMs)) { if (ren.scale !== adapt.scale) ren.setScale(adapt.scale); ren.setFx(adapt.fx) }
+  if (settings.adaptive && screen === 'drive' && adapt.sample(dtMs)) { if (ren.scale !== adapt.scale) ren.setScale(adapt.scale); ren.setFx(adapt.fx); if (fview) fview.perf = Math.max(0, adapt.fx - 3) }
+  // v37 : plancher 30 i/s — au dernier palier, la carte d'ombre n'est recalculée qu'une image sur deux
+  { const half = settings.adaptive && adapt.fx >= 5; ren.r.shadowMap.autoUpdate = !half; if (half) ren.r.shadowMap.needsUpdate = (++shadowTick & 1) === 0 }
   fpsAcc += dtMs; fpsN++; adapt.track(dtMs); trackFrame(dtMs)
   if (fpsN >= 30) { diag.fps = 1000 * fpsN / fpsAcc; if (settings.perf) $('perf').textContent = `${(1000 * fpsN / fpsAcc).toFixed(0)}/${pacer.target} i/s (écran ${pacer.refreshHz} Hz) · ${ren.q.label} · ${ren.r.info.render.calls} appels · ${(ren.r.info.render.triangles / 1e6).toFixed(2)} M tri. · éch. ${adapt.scale.toFixed(2)} · fx ${adapt.fx} · piste ${ren.tiles?.loaded.size ?? 0}/${ren.tiles?.total ?? 0} · ${adapt.stats()} · ${frameStats()}`; fpsAcc = 0; fpsN = 0 }
   const ka = $('steerKnob'); ka.style.setProperty('--s', String(st.steer))
@@ -941,7 +955,7 @@ function makeGarage() {
     remaining: () => run!.remaining, spend: sec => { run!.remaining = Math.max(0, run!.remaining - sec); if (run!.started) ffPending += sec }, started: () => run!.started,
     goOut: () => {
       if (run!.id !== 'RACE' && run!.remaining <= 0) { endSession(); return }
-      if (!run!.started) { startSession(sessionKind(run!.id!), true) } else { applySettings(); game.car.fitTyres(settings.setup.compound, settings.blanketF, settings.blanketR); setScreen('drive'); if (game.beginGarageExit()) setCam('garage') }
+      if (!run!.started) { startSession(sessionKind(run!.id!), true) } else { applySettings(); game.car.fitTyres(settings.setup.compound, settings.blanketF, settings.blanketR); setScreen('drive'); if (game.field) game.placeAtBox(game.field.player.team); setCam(settings.camera) }
       run!.tel = newTelemetry(); saveRun()
     },
     endSession: () => endSession(), menu: () => menuFromSession(), save: () => { applySettings(); saveRun() },

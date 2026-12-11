@@ -300,6 +300,8 @@ export class Renderer {
     this.q = opt.safe ? { ...QUALITY.low, dprMax: 1 } : { ...QUALITY[quality] }
     // mobile : le GTAO écran (coûteux en pixels) n'est gardé qu'en 2K/30 i/s ; l'AO Cycles précalculée reste partout
     if (opt.mobile && !opt.safe && this.q.name !== 'ultra') this.q.gtao = false
+    // v37 : téléphone → 30 i/s CONSTANTES (cible demandée) : budget d'image 33 ms, la qualité adaptative ne vise plus 60 i/s
+    if (opt.mobile) this.q.fps = Math.min(30, this.q.fps)
     // réglage « Résolution » : 720p / 1080p / 2K remplacent le budget de pixels du préréglage (toujours plafonné au natif × dprMax)
     if (!opt.safe && opt.res && opt.res !== 'auto' && RES_PX[opt.res]) this.q.pxBudget = RES_PX[opt.res]
     // MSAA du canevas inutile quand le rendu passe par le composeur (sa cible a son propre MSAA) → mémoire économisée
@@ -486,10 +488,11 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     this.tilesAtStart = this.tiles.loaded.size
     this.scene.add(this.track)
     // Marina Bay : les vibreurs générés ont une géométrie séparée, mais partagent la grille physique surface.bin.
-    if (this.circuit.id === 'marina' && this.surf) {
+    // circuits-fix : Barcelone aussi (sorties de virage sans vibreur dans le modèle : virages 1, 2, 3 — fin du secteur 1 —, 4, 5, 6, 10, 14, 15)
+    if ((this.circuit.id === 'marina' || this.circuit.id === 'barcelona') && this.surf) {
       const kd = await loadKerbs(this.circuit.trackDir + 'kerbs.json')
       if (kd) {
-        this.kerbs = buildKerbs(kd, this.surf)
+        this.kerbs = buildKerbs(kd, this.surf, this.circuit.night ? 0.55 : 0.04)
         if (this.kerbs) { this.scene.add(this.kerbs); dlog(`vibreurs générés : ${kd.seg.length} segments`) }
         else dlog('vibreurs ignorés : kerbs.json ne correspond pas à surface.json')
       }
@@ -853,6 +856,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
   /** Lot 8 — voiture d'équipe : GLB public/cars/<id>_hi.glb (tools/team_cars_opt.mjs) + pilote W11 greffé (armature DRV_rig,
    *  volant, clip « steer ») à l'offset du siège mesuré dans Blender (t1_team_car.py → <id>.json). Le pilote n'existe qu'une fois :
    *  il est déplacé d'une voiture à l'autre (textures pilote conservées). La voiture précédente (hors W11) est libérée du GPU. */
+  /** casques des IA (fieldView) : maillages du casque de la W11 (géométrie partagée) */
+  helmetSource(): THREE.Object3D | null { return this.w11G?.scene ?? null }
   carId = 'w11'; private w11G: { scene: THREE.Object3D; animations: THREE.AnimationClip[] } | null = null; private w11Rig: CarRig | null = null
   private carSeq = 0; private inflight: string | null = null
   /** rigs déjà décodés (2 max) : le retour sur une voiture déjà vue est instantané, et un chargement périmé ne s'affiche pas */
@@ -1168,7 +1173,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     if (e.tex) return
     const E = e, gen = ++E.gen, url = this.circuit.sceneDir + 'lm/' + id + '_lm'
     ;(TKTX ? loadKtx(url + '.ktx2', { wrapS: 33071, wrapT: 33071 }).catch(() => null) : Promise.resolve(null))
-      .then(tx => tx ?? new THREE.TextureLoader().loadAsync(url + '.png').then(p => { p.flipY = false; p.wrapS = p.wrapT = THREE.ClampToEdgeWrapping; return p as THREE.Texture }).catch(() => null))
+      .then(tx => tx ?? new THREE.TextureLoader().loadAsync(url + '.webp').then(p => { p.flipY = false; p.wrapS = p.wrapT = THREE.ClampToEdgeWrapping; return p as THREE.Texture }).catch(() => null))
       .then(tx => { if (!tx) return; if (gen !== E.gen || this.disposed) { tx.dispose(); return }
         tx.colorSpace = THREE.NoColorSpace; const w = (tx.image as { width?: number })?.width ?? 1024
         const cmp = !!(tx as THREE.CompressedTexture).isCompressedTexture; E.bytes = w * w * (cmp ? 1 : 4) * 1.33

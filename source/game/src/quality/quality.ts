@@ -54,9 +54,11 @@ export function defaultQuality(d: DeviceInfo = detectDevice()): QualityName {
 /** échelle de résolution × niveau d'effets (0 tout, 1 sans GTAO, 2 sans bloom, 3 ombre ÷ 2) — du meilleur au plus léger */
 // Netteté d'abord : on retire les effets coûteux AVANT de toucher à la résolution, qui ne descend jamais sous 0,85.
 // Si 60 i/s restent hors d'atteinte, la cadence passe à 30 i/s régulières en pleine résolution (lock30) plutôt que de flouter.
-export const ADAPT_LADDER: [number, number][] = [[1, 0], [1, 1], [1, 2], [1, 3], [0.92, 3], [0.85, 3]]
+export const ADAPT_LADDER: [number, number][] = [[1, 0], [1, 1], [1, 2], [1, 3], [0.92, 3], [0.85, 3], [0.85, 4], [0.75, 4], [0.7, 5], [0.62, 5]]
+// v37 — plancher 30 i/s : au-delà de 0,85 (déjà à 30 i/s verrouillées), fx 4 = plateau délesté (budgets HD/LOD1 réduits),
+// fx 5 = plateau minimal (aucune HD, LOD2 coupé à 260 m) + ombre mise à jour une image sur deux ; la résolution descend jusqu'à 0,62.
 /** sans GTAO ni bloom (iPhone en Haute) : les paliers 1 et 2 coupent des effets absents et ne changent rien → on les saute, la réaction à une surcharge est 2 à 3× plus rapide */
-export const ADAPT_LADDER_NOPOST: [number, number][] = [[1, 0], [1, 3], [0.92, 3], [0.85, 3]]
+export const ADAPT_LADDER_NOPOST: [number, number][] = [[1, 0], [1, 3], [0.92, 3], [0.85, 3], [0.85, 4], [0.75, 4], [0.7, 5], [0.62, 5]]
 export class AdaptiveResolution {
   step = 0; private acc = 0; private n = 0; private hold = 0
   private ladder = ADAPT_LADDER
