@@ -13,32 +13,33 @@
 <link rel="apple-touch-icon" href="./icons/icon-180.png" />
 <link rel="icon" href="icons/icon-192.png" />
 <script src="./w11-look.js?v=12"></script>
-  <script type="module" crossorigin src="./assets/index-BaJwnhp_.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-CzNUtgmB.css">
+  <script type="module" crossorigin src="./assets/index-DJM9icm4.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-DFh9CfIX.css">
 </head>
 <body>
 <div id="app">
 <canvas id="c"></canvas>
 
 <div id="boot" class="screen boot-screen">
+  <img id="bootShot" class="boot-shot" alt="" aria-hidden="true" decoding="async">
   <canvas id="bootMap" class="boot-map" aria-hidden="true"></canvas>
   <div class="boot-shell">
     <header class="boot-head">
       <div class="boot-brand">
         <div class="logo">PROJECT W11</div>
-        <div class="boot-brandline">TRANSFERT DE CIRCUIT · RENDU EN TEMPS RÉEL</div>
+        <div class="boot-brandline">JEU DE COURSE · SAISON 2020</div>
       </div>
-      <div class="boot-maptype"><i></i><span id="bootCircuitCode">SPA</span><span>PLAN DE PISTE</span></div>
+      <div class="boot-maptype"><i></i><span id="bootCircuitCode">SPA</span><span>CIRCUIT</span></div>
     </header>
     <main id="bootLoadingZone" class="boot-main" aria-label="Chargement du circuit" aria-busy="true">
       <section class="boot-copy" aria-labelledby="bootCircuitName">
-        <p class="boot-kicker">PRÉPARATION DU CIRCUIT</p>
+        <p class="boot-kicker">CHARGEMENT</p>
         <h1 id="bootCircuitName">Spa-Francorchamps</h1>
-        <p id="bootCircuitSub" class="boot-subtitle">Carte du tracé issue des données du jeu</p>
+        <p id="bootCircuitSub" class="boot-subtitle">Le circuit arrive</p>
         <dl id="bootStats" class="boot-stats" hidden><div><dt>Longueur</dt><dd id="bsLen">—</dd></div><div><dt>Tours</dt><dd id="bsLaps">—</dd></div><div><dt>Grand Prix</dt><dd id="bsGp">—</dd></div></dl>
         <p id="bootTip" class="boot-tip"></p>
       </section>
-      <div class="boot-map-caption" aria-hidden="true"><i></i><span>GÉOMÉTRIE EXISTANTE</span></div>
+      <div class="boot-map-caption" aria-hidden="true"><i></i><span>TRACÉ</span></div>
     </main>
     <footer class="boot-footer">
       <div class="boot-progress-head">
@@ -47,7 +48,7 @@
       </div>
       <progress id="bootBar" class="boot-progress" value="0" max="100" aria-label="Progression du chargement" aria-describedby="bootCircuitName bootMsg">0%</progress>
       <div class="boot-footer-row">
-        <span class="boot-hint">Ressources de départ · le reste de la piste se charge en arrière-plan</span>
+        <span class="boot-hint">Chargement… le reste de la piste arrive pendant que tu roules</span>
         <button id="bootGo" class="btn primary" hidden>Toucher pour démarrer</button>
       </div>
     </footer>
