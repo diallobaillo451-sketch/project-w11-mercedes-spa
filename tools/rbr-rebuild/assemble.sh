@@ -39,3 +39,13 @@ json.dump(out, open(d + '/means.json', 'w')); print('means', len(out))
 PY
 for f in $O/*.gltf; do node /workspace/f1-game/rbr9/lm/nchk3.mjs $f | tail -1; done | awk '{b+=$3; n+=$5} END {print "normales nulles", b, "/", n}'
 du -sh $O
+# tiles.json : octets de géométrie réels (tuile _lm, celle qui est chargée de jour)
+python3 - <<'PY'
+import json, os
+O = '/workspace/f1-game/rbr9/assets/redbull/'; M = json.load(open(O + 'tiles.json'))
+for t in M['tiles']:
+    g = json.load(open(O + (t['file'].replace('.gltf', '_lm.gltf') if os.path.exists(O + t['file'].replace('.gltf', '_lm.gltf')) else t['file'])))
+    t['geoBytes'] = sum(os.path.getsize(O + b['uri']) for b in g['buffers'] if 'uri' in b)
+M['texSizes'] = {f'tex/{f}': os.path.getsize(O + 'tex/' + f) for f in sorted(os.listdir(O + 'tex')) if f.endswith('.webp')}
+json.dump(M, open(O + 'tiles.json', 'w')); print('texSizes', len(M['texSizes']), 'geoBytes', sum(t['geoBytes'] for t in M['tiles']))
+PY
