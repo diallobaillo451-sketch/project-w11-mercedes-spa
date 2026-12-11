@@ -25,7 +25,8 @@
 // v39 : v37 sans effet translucide (verre dépoli retiré des menus, boutons et HUD)
 // v40 : pneus — thermique 2 couches (surface/carcasse, inertie réelle), adhérence selon la température, fenêtres tendre/médium/dur, IA sur le même modèle, HUD pneus branché ; pneus gauches des IA = miroir des droits
 // v41 : départ de course iPhone sans perte de contexte WebGL — textures W11 HD de l'IA 4096→256, voiture joueur 1024, piste 2048, IA sans HD ni casques, plateau progressif, gpuLost une seule fois
-const V = 'w11-v41-course-20261211'
+// v42 : comportement v40 par défaut + option « Mode allégé (v41) » (réglages, ?leger=1)
+const V = 'w11-v42-option-20261211'
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(['./', './index.html', './manifest.webmanifest', './assets/spa/tiles.json']).catch(() => {}))) })
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())) })
 self.addEventListener('fetch', e => {
