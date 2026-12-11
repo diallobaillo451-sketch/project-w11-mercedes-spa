@@ -1078,7 +1078,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     // (seules les vraies sources : feux arrière, lampes, LED, soleil sur le vernis) ; ?bloom=0 pour comparer
     const night = !!this.circuit.night, PB = new URLSearchParams(location.search)
     if ((q.bloom || q.name === 'ultra' || (q.name === 'high' && night)) && PB.get('bloom') !== '0') {
-      this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), night ? 0.3 : 0.2, night ? 0.42 : 0.35, night ? 1.5 : 1.35)
+      // jour : seuil 2,2 / force 0,14 — le ciel HDR et le disque solaire ne voilent plus la voiture (cause du « glare » en Haute qualité) ; nuit inchangée
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), night ? 0.3 : 0.14, night ? 0.42 : 0.3, night ? 1.5 : 2.2)
       const bs = this.bloom.setSize.bind(this.bloom); this.bloom.setSize = (w: number, h: number) => bs(Math.max(64, w / 2), Math.max(64, h / 2))   // la passe divise déjà par 2 → ¼
       this.composer.addPass(this.bloom)
     }
