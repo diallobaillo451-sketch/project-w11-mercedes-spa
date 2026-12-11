@@ -10,7 +10,7 @@ float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }`
 
 /** matériau standard + motif procédural (aspect éclairé par la scène : soleil, IBL, nuit) */
-function patternMat(kind: 'marbles' | 'turf'): THREE.MeshStandardMaterial {
+function patternMat(kind: 'marbles'): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: kind === 'marbles' ? 0.95 : 0.85, metalness: 0, transparent: kind === 'marbles', depthWrite: kind !== 'marbles', side: THREE.DoubleSide })
   m.polygonOffset = true; m.polygonOffsetFactor = -3; m.polygonOffsetUnits = -3
   m.onBeforeCompile = sh => {
@@ -25,22 +25,8 @@ function patternMat(kind: 'marbles' | 'turf'): THREE.MeshStandardMaterial {
       float film = dens * (0.22 + 0.25 * fw) * vn(vec2(vE.x * 1.7, vE.y * 9.0));
       diffuseColor.rgb = vec3(0.035, 0.032, 0.03);
       diffuseColor.a = clamp(dot_ * 0.8 + film, 0.0, 0.85);`
-    const turf = `
-      // vE.x = s (m), vE.y = d dans la bande (0 côté piste … 1 extérieur), vE.z = côté (−1/+1) + nuance de circuit
-      float tone = step(0.5, fract(vE.x / 6.0));                       // bandes de tonte (6 m)
-      float fib = vn(vec2(vE.x * 60.0, vE.y * 70.0)) * 0.5 + vn(vec2(vE.x * 9.0, vE.y * 12.0)) * 0.5;
-      vec3 turfC = mix(vec3(0.07, 0.25, 0.09), vec3(0.09, 0.3, 0.12), tone) * (0.75 + 0.5 * fib);
-      if (vE.z > 1.5) turfC = mix(vec3(0.06, 0.16, 0.34), vec3(0.08, 0.19, 0.4), tone) * (0.75 + 0.5 * fib);   // zones peintes bleues (Yas, Bahreïn…)
-      // traces de pneus : bandes sombres usées qui coupent l'astroturf aux sorties de virage
-      float tr = smoothstep(0.75, 0.95, vn(vec2(vE.x * 0.08, vE.y * 3.0))) * smoothstep(0.55, 0.0, vE.y);
-      turfC *= 1.0 - 0.45 * tr;
-      // ligne blanche peinte (35 cm) côté piste, écaillée et salie par les roues
-      float lw = 0.35 / max(0.5, vE.y > -1.0 ? 1.0 : 1.0);
-      float line = 1.0 - step(0.08, vE.y);
-      float chip = step(0.38, vn(vec2(vE.x * 3.0, vE.y * 40.0))) * (1.0 - 0.6 * smoothstep(0.6, 0.9, vn(vec2(vE.x * 0.5, 1.0))));
-      diffuseColor.rgb = mix(turfC, vec3(0.82, 0.82, 0.78) * (0.8 + 0.2 * fib), line * chip);`
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vE;' + NOISE)
-      .replace('#include <color_fragment>', '#include <color_fragment>\n' + (kind === 'marbles' ? marbles : turf))
+      .replace('#include <color_fragment>', '#include <color_fragment>\n' + marbles)
   }
   m.customProgramCacheKey = () => 'w11-edge-' + kind
   return m

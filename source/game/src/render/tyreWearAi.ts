@@ -104,11 +104,12 @@ const FRAG_SIDE = /* glsl */`
   // peinture : moins saturée, mate, éraflée par la gomme et le frottement (atlas d'usure lu en coordonnées polaires du flanc)
   vec4 sS = texture2D(uWearTex, vec2(ang * 0.954930, r * 2.6));
   float scuff = smoothstep(0.45, 0.85, sS.a) * (0.18 + 0.55 * clamp(uWear, 0.0, 1.0)) + uDirt * 0.3;
-  vec3 paint = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 0.86) * 0.8;
+  vec3 paint = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 0.82) * 0.7;
   paint = mix(paint, vec3(0.045, 0.043, 0.04), clamp(scuff, 0.0, 0.75));
   c = mix(c, paint, tyPaint);
   // gomme moulée : nuance basse fréquence + creux près de la jante (occlusion du talon)
   c *= mix(1.0, 0.92 + 0.16 * sS.g, side * (1.0 - tyPaint) * fade);
+  c *= 1.0 - 0.14 * side * (1.0 - tyPaint);   // gomme du flanc un peu plus noire que la bande (pas de poussière de roulage)
   c *= mix(1.0, mix(0.55, 1.0, smoothstep(0.6, 0.75, r)), side);
   // bande : stries circonférentielles de frottement (plus marquées avec l'usure)
   float xw = clamp(vTyP.x * uRad / uHalfW, -1.0, 1.0), ln = fract(sin(floor(xw * 64.0) * 91.7) * 43758.5);
@@ -116,7 +117,7 @@ const FRAG_SIDE = /* glsl */`
   diffuseColor.rgb = c; }`
 const FRAG_ROUGH = /* glsl */`
 roughnessFactor = mix(roughnessFactor, mix(0.58, 0.93, smoothstep(0.0, 0.25, uWear)), tyTread);
-roughnessFactor = mix(roughnessFactor, mix(0.72, 0.5, tyPaint), 1.0 - tyTread);   // flanc : caoutchouc moulé satiné, peinture un peu plus lisse
+roughnessFactor = mix(roughnessFactor, mix(0.62, 0.5, tyPaint), 1.0 - tyTread);   // flanc : caoutchouc moulé satiné, peinture un peu plus lisse
 roughnessFactor = mix(roughnessFactor, 0.42, uFlat * tyTread * smoothstep(0.98, 1.0, dot(normalize(vTyP.yz), uFlatDir)));`
 const FRAG_NORMAL = /* glsl */`
 if (tyTread > 0.01 && uDetail > 0.0) normal = tyBump(-vViewPosition, normal, tyH * 0.012, faceDirection);
@@ -124,7 +125,7 @@ if (tyTread > 0.01 && uDetail > 0.0) normal = tyBump(-vViewPosition, normal, tyH
 // la jante au talon → le flanc prend le volume « ballon » d'un vrai pneu 18 pouces à la lumière
 { float r = length(vTyP.yz), sd = (1.0 - tyTread) * step(0.5, r);
   float prof = 0.8 * pow(smoothstep(0.8, 0.985, r), 1.5) + 0.25 * (r - 0.8) - 0.4 * (1.0 - smoothstep(0.6, 0.72, r));
-  if (sd > 0.0) normal = normalize(normal + normalize(vTyR) * prof * sd); }`
+  if (sd > 0.0) normal = normalize(normal + normalize(vTyR) * prof * sd * 1.4); }`
 
 /** rayon et demi-largeur d'un maillage de pneu (axe X) dans son espace objet */
 export function tyreDims(m: THREE.Mesh): { rad: number; halfW: number } {

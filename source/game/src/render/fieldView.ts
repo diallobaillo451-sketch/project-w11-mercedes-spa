@@ -377,12 +377,13 @@ export class FieldView {
       const fw: THREE.Object3D[] = [], rw: THREE.Object3D[] = []
       for (const q of parts) q.traverse(o => { if (o.name === 'dmg_fw') fw.push(o); else if (o.name === 'dmg_rw' || o.name === 'rear_light_endplates') rw.push(o) })
       const rl = makeRearLightMats(); for (const q of parts) bindRearLightMats(q, rl)
-      // pneus v2 (modèle HD seulement, hors Performance) : même shader que le joueur — profil du flanc, peinture mate éraflée, empreinte
+      // pneus v2 (modèle de premier niveau — HD, ou LOD1 pour l'équipier Mercedes —, hors Performance) : même shader que le joueur — profil du flanc, peinture mate éraflée, empreinte
       // écrasée et bombée sous la charge, usure selon l'âge du train, lettrage brouillé par la rotation. Aucun appel de rendu en plus.
       let tw: TyreWearUniforms | undefined
-      if (h && this.ren.q.name !== 'low' && new URLSearchParams(location.search).get('tyre2') !== '0') {
+      const top = h ?? a
+      if (this.ren.q.name !== 'low' && new URLSearchParams(location.search).get('tyre2') !== '0') {
         const hm = new Set<THREE.MeshStandardMaterial>(); let ref: THREE.Mesh | null = null
-        h.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && !Array.isArray(m.material) && tyreMaterials.includes(m.material as THREE.MeshStandardMaterial)) { hm.add(m.material as THREE.MeshStandardMaterial); ref ??= m } })
+        top.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && !Array.isArray(m.material) && tyreMaterials.includes(m.material as THREE.MeshStandardMaterial)) { hm.add(m.material as THREE.MeshStandardMaterial); ref ??= m } })
         if (ref) { tw = newWearUniforms(1, 1); const d = tyreDims(ref); tw.uRad.value = d.rad; tw.uHalfW.value = d.halfW; tw.uPaintC.value.set(tyreCompoundColor(r.tyre.c)); for (const m of hm) installTyreWear(m, tw) } }
       const blob = new THREE.Mesh(bg, bm); blob.matrixAutoUpdate = false; blob.renderOrder = 1
       this.root.add(lod, blob); this.views.push({ tw, brk: false, r, obj: lod, wheels, tyreMaterials, tyreCompound: r.tyre.c, blob, pitch: 0, roll: 0, spin: 0, steerVis: 0, hasHi: !!h, drsPivots, drsPos: 0, fw, rw, dmgK: -1, rl, harv: 0 })

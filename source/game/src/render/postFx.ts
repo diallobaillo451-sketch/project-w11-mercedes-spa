@@ -28,7 +28,7 @@ void main() {
   if (uSun.z > 0.0) {
     vec2 dl = (uSun.xy - vUv) / 16.0; vec2 p = vUv + dl * fract(sin(dot(vUv, vec2(12.9, 78.2))) * 43758.5); float acc = 0.0, w = 1.0;
     for (int i = 0; i < 16; i++) { vec3 s = texture2D(tDiffuse, p).rgb; acc += min(max(dot(s, vec3(0.2126, 0.7152, 0.0722)) - 2.5, 0.0), 1.5) * w * smoothstep(0.22, 0.04, length((p - uSun.xy) * vec2(uAsp, 1.0))); w *= 0.93; p += dl; }
-    float fall = 1.0 - smoothstep(0.0, 0.9, length((vUv - uSun.xy) * vec2(uAsp, 1.0)));
+    float fall = 1.0 - smoothstep(0.0, 0.6, length((vUv - uSun.xy) * vec2(uAsp, 1.0)));
     c.rgb += vec3(1.0, 0.86, 0.66) * acc / 16.0 * uSun.z * fall * 0.5;
   }
   if (uBc > 0.0) {

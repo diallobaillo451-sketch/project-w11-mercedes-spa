@@ -18,10 +18,11 @@ export class SunFlare {
   flare = new Lensflare()
   constructor() {
     const core = radial(128, [[0, 1], [0.08, 0.9], [0.3, 0.25], [1, 0]]), disc = radial(64, [[0, 0.5], [0.7, 0.35], [1, 0]]), ring = radial(128, [], 0.8)
-    this.flare.addElement(new LensflareElement(core, 520, 0, new THREE.Color(1.0, 0.95, 0.85)))
+    // éblouissement resserré (520 px → 300 px, ×0,5) : l'ancien halo délavait la voiture quand le soleil était juste au-dessus
+    this.flare.addElement(new LensflareElement(core, 300, 0, new THREE.Color(0.5, 0.47, 0.42)))
     this.flare.addElement(new LensflareElement(disc, 60, 0.45, new THREE.Color(0.6, 0.8, 1.0)))
     this.flare.addElement(new LensflareElement(disc, 90, 0.62, new THREE.Color(0.9, 0.7, 1.0)))
-    this.flare.addElement(new LensflareElement(ring, 240, 0.85, new THREE.Color(0.55, 0.75, 1.0)))
+    this.flare.addElement(new LensflareElement(ring, 240, 0.85, new THREE.Color(0.3, 0.42, 0.55)))
     this.flare.addElement(new LensflareElement(disc, 40, 1.0, new THREE.Color(1.0, 0.85, 0.6)))
     this.flare.name = 'sun_flare'; this.flare.renderOrder = 20
   }

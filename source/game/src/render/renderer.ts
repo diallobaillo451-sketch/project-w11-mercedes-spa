@@ -1268,7 +1268,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       // ultra #9 : rayons crépusculaires quand le soleil (bas) est dans le champ ou juste au bord
       { const sp = this.exQ.copy(cam.position).addScaledVector(this.sunDir, 2000).project(cam), sd = this.v3.set(0, 0, -1).applyQuaternion(cam.quaternion).dot(this.sunDir)
         const low = 1 - THREE.MathUtils.smoothstep(this.sunDir.y, 0.25, 0.75), vis = THREE.MathUtils.smoothstep(sd, 0.2, 0.7) * (1 - Math.min(1, game.env.cloud * 1.2))
-        this.postFx.sun(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5, this.circuit.night ? 0 : low * vis * 0.6) }
+        this.postFx.sun(sp.x * 0.5 + 0.5, sp.y * 0.5 + 0.5, this.circuit.night ? 0 : low * vis * 0.3) }
       this.postFx.frame(performance.now() / 1000, cam.aspect, this.hazeU.x > 0 && !inside ? this.hazeU.x * 0.9 * Math.min(1, c.speed / 25) : 0, tvm ? 1 : 0)
     }
     if (this.speedPass) { const k = this.cams.speedFx; this.speedPass.enabled = k > 0.03 && this.fxLevel < 2; this.speedPass.uniforms.uK.value = k; this.speedPass.uniforms.uAsp.value = this.cams.cam.aspect }
