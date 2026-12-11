@@ -2,6 +2,7 @@
  *  physique hybride (quaternion) pour les 3–4 voitures autour du joueur.
  *  Les prototypes d'équipe sont chargés pendant l'écran de démarrage (preload) : la grille est pleine
  *  avant les feux. Ancres Ty consommées si elles sont dans la scène, ignorées sinon. */
+import { urlQ } from '../urlq.ts'
 import * as THREE from 'three'
 import type { RearGlow } from './rearGlow.ts'
 import { blobTex } from './contactShadow.ts'
@@ -359,7 +360,7 @@ export class FieldView {
       dlog(`feux ${team} : centre z ${A.cz.toFixed(2)} y ${A.cy.toFixed(2)} · dérives x ±${A.ex.toFixed(2)} y ${A.ey.toFixed(2)} z ${A.ez.toFixed(2)} h ${A.eh.toFixed(2)}`) }
     const tri = (o: THREE.Object3D) => { let n = 0; o.traverse(x => { const m = x as THREE.Mesh; if (m.isMesh) n += (m.geometry.index?.count ?? m.geometry.attributes.position.count) / 3 }); return n }
     if (l0) this.stats.tris0 = Math.max(this.stats.tris0, tri(l0)); this.stats.tris1 = Math.max(this.stats.tris1, tri(g1.scene)); this.stats.tris2 = Math.max(this.stats.tris2, tri(g2.scene))
-    if (new URLSearchParams(location.search).get('aimerge') !== '0') {
+    if (urlQ().get('aimerge') !== '0') {
       const st = [l0, g1.scene, g2.scene].map(r => r ? mergeStatic(r) : null)
       dlog(`fusion ${team} : ` + st.map(x => x ? x.before + '→' + x.after : '-').join(' · ') + ' maillages fixes')
     }
@@ -434,7 +435,7 @@ export class FieldView {
       // écrasée et bombée sous la charge, usure selon l'âge du train, lettrage brouillé par la rotation. Aucun appel de rendu en plus.
       let tw: TyreWearUniforms | undefined
       const top = h ?? a
-      if (this.ren.q.name !== 'low' && new URLSearchParams(location.search).get('tyre2') !== '0') {
+      if (this.ren.q.name !== 'low' && urlQ().get('tyre2') !== '0') {
         const hm = new Set<THREE.MeshStandardMaterial>(); let ref: THREE.Mesh | null = null
         top.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && !Array.isArray(m.material) && tyreMaterials.includes(m.material as THREE.MeshStandardMaterial)) { hm.add(m.material as THREE.MeshStandardMaterial); ref ??= m } })
         if (ref) { tw = newWearUniforms(1, 1); const d = tyreDims(ref); tw.uRad.value = d.rad; tw.uHalfW.value = d.halfW; tw.uPaintC.value.set(tyreCompoundColor(r.tyre.c)); for (const m of hm) installTyreWear(m, tw) } }

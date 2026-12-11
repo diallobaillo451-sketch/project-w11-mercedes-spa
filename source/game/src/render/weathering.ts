@@ -1,6 +1,7 @@
 /** Bâtiments « trop blancs » : albédo ramené à une valeur de béton/peinture extérieure réelle et salissure procédurale
  *  en coordonnées monde (aucune texture, aucun mémoire GPU en plus) : variation de teinte basse fréquence, coulures
  *  verticales, encrassement plus marqué sur les surfaces horizontales tournées vers le haut. ?weather=0 pour comparer. */
+import { urlQ } from '../urlq.ts'
 import * as THREE from 'three'
 
 // matériaux clairs du modèle (moyenne sRGB des textures 0,64–0,90, cf. rapport) → facteur d'albédo
@@ -11,7 +12,7 @@ const BUILD: [RegExp, number][] = [
 export function weatherKind(name: string): number { const n = name.replace(/\.\d+$/, ''); for (const [re, f] of BUILD) if (re.test(n)) return f; return 0 }
 
 /** phase 9 · murs et rails : traces de gomme laissées par les roues (bandes horizontales sombres, par plaques) */
-const WSKIP = (() => { try { const v = new URLSearchParams(location.search).get('wskip'); return v ? new RegExp(v) : null } catch { return null } })()
+const WSKIP = (() => { try { const v = urlQ().get('wskip'); return v ? new RegExp(v) : null } catch { return null } })()
 const BARRIER_RE = /concrete-barrie|barrier|guard_?rail|armco|tecpro|wall_?(con|bar)/i
 
 /** factor : facteur d'albédo propre au circuit (trackFixes.ts BRIGHT_ALBEDO) quand le nom n'est pas dans BUILD */

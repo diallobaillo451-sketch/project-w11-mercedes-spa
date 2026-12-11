@@ -1,12 +1,13 @@
 /** Phase 9 · voiture qui se salit : poussière de freins / gomme / terre sur le bas de caisse, qui monte au fil de la course
  *  et d'un coup après un passage dans l'herbe ou le gravier (état « dirt » des pneus) ; mouillée = plus sombre.
  *  Aucune texture : bruit en espace objet, masque par hauteur au-dessus du sol (monde). ?cardirt=0 pour couper. */
+import { urlQ } from '../urlq.ts'
 import * as THREE from 'three'
 import type { Vehicle } from '../physics/vehicle.ts'
 export const carDirtU = { uCD: { value: new THREE.Vector3(0, 0, 0) } }   // x : saleté 0..1, y : mouillé 0..1, z : altitude du sol sous la voiture
 const st = { base: 0, acc: 0, force: -1 }
 export function applyCarDirt(root: THREE.Object3D) {
-  const qv = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('cardirt') : null
+  const qv = typeof location !== 'undefined' ? urlQ().get('cardirt') : null
   if (qv === '0') return
   if (qv && +qv > 0) st.force = +qv   // ?cardirt=0.6 : niveau imposé (captures)
   root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return

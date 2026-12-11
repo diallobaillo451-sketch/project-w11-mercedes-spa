@@ -8,6 +8,7 @@
  *  - les emplacements peints au sol devant chaque garage (cadre blanc, repères de roues, ligne d'arrêt, nom de l'équipe),
  *    celui du joueur en couleurs de son équipe avec son numéro.
  *  La position de chaque box suit `RaceSim.boxOf` (là où les voitures s'arrêtent vraiment). Sans voie des stands : rien. */
+import { urlQ } from '../urlq.ts'
 import * as THREE from 'three'
 import type { Game } from '../core/game.ts'
 import { pitBoxP, type Pitlane } from '../track/pitlane.ts'
@@ -119,7 +120,7 @@ export async function loadPitDress(game: Game, ren: Renderer, myTeam: string, my
   resetPitDress()
   if (!game.pit || !ren.track || game.circuit.spaPits) return
   const gen = generation
-  const qp = new URLSearchParams(location.search).get('pitdress')
+  const qp = urlQ().get('pitdress')
   const c: Ctx = { game, ren, myTeam, myNum, off: qp === '0', full: qp === 'full', stands: null, headers: null, area: null }
   if (!c.off && c.full) {
     const [st, hd] = await Promise.all([

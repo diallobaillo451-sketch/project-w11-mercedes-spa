@@ -4,10 +4,11 @@
  *    scintillement et sans arbres qui « fondent » au loin ;
  *  - translucidité en contre-jour, variation de teinte et vent léger (balancement croissant avec la hauteur).
  *  Tout est calculé au chargement de la tuile (union des sommets par arbre) : aucun fichier de piste modifié. */
+import { urlQ } from '../urlq.ts'
 import * as THREE from 'three'
 export const TREE_RE = /^(trees1|trees2|bushesB|trees_new(?!2)|tree\d|pines1)/
 /** gain d'albédo du kit (après correction : l'AO cuite ne remplace plus le shader des arbres) ; ?treek= pour régler */
-const TREE_K = (() => { try { const v = new URLSearchParams(location.search).get('treek'); return v !== null ? +v : 1.9 } catch { return 1.9 } })()
+const TREE_K = (() => { try { const v = urlQ().get('treek'); return v !== null ? +v : 1.9 } catch { return 1.9 } })()
 export const treeUniforms = { uTime: { value: 0 }, uSunV: { value: new THREE.Vector3(0, 1, 0) }, uTrans: { value: 0.7 }, uFill: { value: 0.1 }, uSpec: { value: 0.1 }, uDbg: { value: 0 } }
 /** prépare la géométrie : normales sphériques + attribut aTree (fraction de hauteur, graine, amplitude du vent) */
 export function prepTreeGeometry(g: THREE.BufferGeometry, bush: boolean, boxesOnly = false) {
@@ -167,7 +168,7 @@ export const isClassTree = (mt: THREE.Material, cid: string) => {
 /** teintes par essence, calées sur des photos réelles (verts naturels, ni laiteux ni fluo) : épicéa vert-bleu sombre, feuillu vert moyen,
  *  pin vert olive-gris, palmier vert-jaune. Le rouge relevé désature légèrement l'atlas (très saturé). */
 const SPECIES_TINT: Record<string, [number, number, number]> = { spruce: [0.92, 0.82, 0.84], broad: [1.04, 0.92, 0.74], pine: [1.06, 0.94, 0.82], palm: [1.14, 1.0, 0.74] }
-export const TREE3D_NEAR = (() => { try { const v = new URLSearchParams(location.search).get("treenear"); return v !== null ? +v : 150 } catch { return 150 } })()   // m : arbres 3D en deçà, imposteurs au-delà — budget iPhone 13
+export const TREE3D_NEAR = (() => { try { const v = urlQ().get("treenear"); return v !== null ? +v : 150 } catch { return 150 } })()   // m : arbres 3D en deçà, imposteurs au-delà — budget iPhone 13
 /** Lot d'arbres d'une tuile : UN InstancedMesh par essence pour le 3D proche et UN pour les imposteurs (au lieu d'un par
  *  maillage × cellule × essence) ; la répartition proche / loin est refaite sur le processeur quand la caméra a bougé de 8 m.
  *  → 2 appels de rendu par essence et par tuile au plus. */
@@ -273,5 +274,5 @@ export function updateTreeBatches(cam: THREE.Vector3) {
 /** tuile déchargée : retire son lot */
 export function dropTreeBatch(root: THREE.Object3D) { const i = batches.findIndex(b => b.root === root); if (i >= 0) batches.splice(i, 1) }
 // réglages de diagnostic par l'URL (?treespec, ?treetrans, ?treedbg), appliqués dès le chargement (indépendants de la boucle météo)
-try { const q = new URLSearchParams(location.search), sp = q.get('treespec'), tr = q.get('treetrans'), db = q.get('treedbg')
+try { const q = urlQ(), sp = q.get('treespec'), tr = q.get('treetrans'), db = q.get('treedbg')
   if (sp !== null) treeUniforms.uSpec.value = +sp; if (tr !== null) treeUniforms.uTrans.value = +tr; if (db !== null) treeUniforms.uDbg.value = +db } catch { /* hors navigateur */ }

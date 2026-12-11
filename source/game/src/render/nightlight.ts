@@ -7,6 +7,7 @@
  *     aucune lumière dynamique, donc le même rendu à tous les niveaux de qualité (mobile compris) ; les vraies lumières (night.ts) s'ajoutent ;
  *   - classe « kerb » (bandes orange du modèle = vibreurs) : bandes alternées orange / blanc le long de la piste (s par sommet, aKS).
  *  Réglages en direct : ?nl=0 (désactive) · ?nlk=1.2 (gain global) · ?nllo= ?nlhi= (bornes de la carte) · ?kw=0.8 (largeur des bandes, m). */
+import { urlQ } from '../urlq.ts'
 import * as THREE from 'three'
 import { newSample, type TrackSurface } from '../track/surface.ts'
 
@@ -36,7 +37,7 @@ const YAS_NIGHT_CLASS: Record<string, NightClassLook> = {
 
 export async function loadNightLM(trackDir: string): Promise<NightLM | null> {
   try {
-    if (new URLSearchParams(location.search).get('nl') === '0') return null
+    if (urlQ().get('nl') === '0') return null
     const r = await fetch(trackDir + 'lightmap.json'); if (!r.ok) return null
     const m = await r.json() as { x0: number; z0: number; w: number; h: number; res: number }
     const tex = await new THREE.TextureLoader().loadAsync(trackDir + 'lightmap.png')
@@ -46,7 +47,7 @@ export async function loadNightLM(trackDir: string): Promise<NightLM | null> {
   } catch { return null }
 }
 
-const P = () => new URLSearchParams(location.search)
+const P = () => urlQ()
 const num = (k: string, d: number) => { const v = P().get(k); return v !== null && v !== '' ? Number(v) : d }
 
 /** Yas fences, glass and overlays have no baked emissive factor; let their albedo respond gently to the same lightmap. */
