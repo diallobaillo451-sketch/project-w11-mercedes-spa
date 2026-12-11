@@ -15,7 +15,7 @@ interface PitFile {
   pit_exit_lights?: { pos?: number[] }
   player_garage?: { npc_spots?: NpcSpot[] }
   doors?: { action: string; aabb_min: number[]; aabb_max: number[] }[]
-  garages?: { team: string; frame?: { pos: number[]; yaw: number }; pit_stop?: { pos: number[]; heading?: number[] }; car_park?: number[][]; lod_node?: string }[]
+  garages?: { team: string; frame?: { pos: number[]; yaw: number }; pit_stop?: { pos: number[]; heading?: number[] }; car_park?: number[][]; lod_node?: string; pitwall?: { seats?: { pos: number[]; npc_yaw: number; clips?: string[] }[] } }[]
 }
 
 const mixers: THREE.AnimationMixer[] = []
@@ -85,6 +85,31 @@ export function openGarageDoors(root: THREE.Object3D, g: { x: number; z: number;
   return removed
 }
 
+/** DOK-7 : les garages simplifiés portent des cubes « mobilier » plats ; le kit instancié les remplace → on retire leurs triangles
+ *  (repère garage_local : intérieur |x| < 8,6 m, z ∈ ]-13,2 ; -0,8[, hauteur 0,08–1,9 m ; sol, cloisons et fond restent) */
+function clearLodInteriors(lod: THREE.Object3D, garages: NonNullable<PitFile['garages']>) {
+  lod.updateWorldMatrix(true, true)
+  const v = new THREE.Vector3(); let removed = 0
+  for (const g of garages) {
+    const node = lod.getObjectByName(g.lod_node || 'garage_lod_' + g.team); if (!node || !g.frame) continue
+    const [px, py, pz] = g.frame.pos, cy = Math.cos(g.frame.yaw), sy = Math.sin(g.frame.yaw)
+    node.traverse(o => {
+      const m = o as THREE.Mesh; if (!m.isMesh || /lights/.test(m.name) || /lights/.test(m.parent?.name ?? '')) return
+      const geo = m.geometry, pos = geo.getAttribute('position'), idx = geo.index; if (!pos) return
+      const n = idx ? idx.count : pos.count, keep: number[] = []
+      for (let t = 0; t + 2 < n; t += 3) {
+        let x = 0, y = 0, z = 0
+        for (let k = 0; k < 3; k++) { v.fromBufferAttribute(pos, idx ? idx.getX(t + k) : t + k).applyMatrix4(m.matrixWorld); x += v.x / 3; y += v.y / 3; z += v.z / 3 }
+        const dx = x - px, dz = z - pz, lx = dx * cy - dz * sy, lz = dx * sy + dz * cy, ly = y - py
+        if (Math.abs(lx) < 8.6 && lz > -13.2 && lz < -0.8 && ly > 0.08 && ly < 1.9) { removed++; continue }
+        for (let k = 0; k < 3; k++) keep.push(idx ? idx.getX(t + k) : t + k)
+      }
+      if (keep.length < n) { const g2 = geo.clone(); g2.setIndex(keep); m.geometry = g2 }
+    })
+  }
+  dlog('garages simplifiés : ' + removed + ' triangles de mobilier factice retirés')
+}
+
 export async function loadSpaPits(game: Game, ren: Renderer, fview: FieldView, team: string) {
   const generation = ++spaPitGeneration
   const res = await fetch('./assets/spa_pits/pits.json')
@@ -106,9 +131,10 @@ export async function loadSpaPits(game: Game, ren: Renderer, fview: FieldView, t
   if (generation !== spaPitGeneration) return
   if (lights) fview.adoptScene(lights)
   const mine = pits.garages?.find(g => g.team === team) ?? pits.garages?.[0]
+  if (lod && GarageDress.enabled()) clearLodInteriors(lod, pits.garages ?? [])
   // DOK-7 : intérieurs des garages d'équipe (kit instancié + ingénieurs), sans attendre le garage du joueur
   if (GarageDress.enabled()) { const d = new GarageDress(); dress = d; root.add(d.group)
-    const slots = (pits.garages ?? []).filter(g => g !== mine && g.frame).map(g => ({ team: g.team, pos: g.frame!.pos, yaw: g.frame!.yaw }))
+    const slots = (pits.garages ?? []).filter(g => g.frame).map(g => ({ team: g.team, pos: g.frame!.pos, yaw: g.frame!.yaw, seats: g.pitwall?.seats, kit: g !== mine }))
     void d.build(ren, slots, () => generation === spaPitGeneration).catch(e => dlog('garages d\'équipe : ' + (e as Error).message)) }
   const garage = await add('./assets/spa_pits/garage_player.glb')
   if (generation !== spaPitGeneration) return

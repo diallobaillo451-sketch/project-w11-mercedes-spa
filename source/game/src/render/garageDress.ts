@@ -14,7 +14,7 @@ import { loadGLB, type Renderer } from './renderer.ts'
 import { dlog } from '../diag.ts'
 import { urlQ } from '../urlq.ts'
 
-export interface GarageSlot { team: string; pos: number[]; yaw: number }
+export interface GarageSlot { team: string; pos: number[]; yaw: number; seats?: { pos: number[]; npc_yaw: number; clips?: string[] }[]; kit?: boolean }
 /** objets propres à une baie (copiés en miroir dans la baie de la voiture 2) */
 const PER_CAR = /car1|tyre_blanket/
 /** déjà portés par chaque case d'arrêt / inutiles dans un garage d'équipe */
@@ -34,7 +34,14 @@ function mirrored(g: THREE.BufferGeometry) {
 
 export class GarageDress {
   group = new THREE.Group()
-  private mixers: { mx: THREE.AnimationMixer; p: THREE.Vector3 }[] = []
+  private mixers: { mx: THREE.AnimationMixer; p: THREE.Vector3; o: THREE.Object3D }[] = []
+  private teamMats = new Map<string, THREE.Material>()
+  private teamMat(ktx: ReturnType<Renderer['ktxAny']>, src: THREE.Material, team: string) {
+    let m = this.teamMats.get(team)
+    if (!m) { const mm = src.clone() as THREE.MeshStandardMaterial; m = mm; this.teamMats.set(team, mm)
+      void ktx.loadAsync(`./assets/spa_pits/textures/team_${team}.ktx2`).then(t => { const o = (src as THREE.MeshStandardMaterial).map; t.flipY = o?.flipY ?? false; t.colorSpace = THREE.SRGBColorSpace; if (o) { t.wrapS = o.wrapS; t.wrapT = o.wrapT } mm.map = t; mm.needsUpdate = true }).catch(() => {}) }
+    return m
+  }
   calls = 0
   constructor() { this.group.name = 'garage_dress' }
   static enabled() { return urlQ().get('garagekit') !== '0' }
@@ -57,11 +64,15 @@ export class GarageDress {
       let top: THREE.Object3D = o; while (top.parent && top.parent !== root) top = top.parent
       if (SKIP.test(top.name)) return
       const per = PER_CAR.test(top.name), L = m.matrixWorld
-      const key = m.geometry.uuid + '|' + (m.material as THREE.Material).uuid
-      for (const f of F) {
-        push(key, m.geometry, m.material as THREE.Material, false, f.clone().multiply(L))
-        if (per) push(key + '|m', m.geometry, m.material as THREE.Material, true, f.clone().multiply(MX).multiply(L).multiply(MX))
-      }
+      const mat0 = m.material as THREE.Material, team = mat0.name === 'team_atlas'
+      const key = m.geometry.uuid + '|' + mat0.uuid
+      F.forEach((f, si) => {
+        if (slots[si].kit === false) return
+        // matériau aux couleurs de l'équipe (même atlas que le garage du joueur : textures/team_<id>.ktx2)
+        const mat = team ? this.teamMat(ktx, mat0, slots[si].team) : mat0, k = team ? key + '|' + slots[si].team : key
+        push(k, m.geometry, mat, false, f.clone().multiply(L))
+        if (per) push(k + '|m', m.geometry, mat, true, f.clone().multiply(MX).multiply(L).multiply(MX))
+      })
     })
     const mirGeo = new Map<THREE.BufferGeometry, THREE.BufferGeometry>()
     for (const b of buckets.values()) {
@@ -74,7 +85,7 @@ export class GarageDress {
       im.name = 'kit_' + (b.mir ? 'm_' : '') + this.calls
       this.group.add(im); this.calls++
     }
-    dlog(`garages d'équipe : ${slots.length} intérieurs, ${this.calls} appels (instanciés)`)
+    dlog(`garages d'équipe : ${slots.filter(q => q.kit !== false).length} intérieurs, ${this.calls} appels (instanciés)`)
     // ingénieurs
     try {
       const src = await loadGLB('./assets/spa_pits/npc_engineer.glb', () => {}, ktx)
@@ -83,25 +94,27 @@ export class GarageDress {
       slots.forEach((s, si) => {
         const tex = ktx.loadAsync(`./assets/spa_pits/npc_tex/npc_engineer_${s.team}_1024.ktx2`).then(t => { t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; return t as THREE.Texture }).catch(() => null)
         const mats = new Map<THREE.Material, THREE.Material>()
-        for (const e of ENG) {
+        // muret des stands : trois postes par équipe (directeur, ingénieurs de stratégie), assis face à la piste
+        const wall = (s.seats ?? []).slice(0, 3).map((q, k) => ({ x: 0, z: 0, yaw: q.npc_yaw, clip: q.clips?.[k % (q.clips?.length || 1)] ?? 'pitwall_watch', w: q.pos }))
+        for (const e of [...(s.kit === false ? [] : ENG.map(q => ({ ...q, w: null as number[] | null }))), ...wall]) {
           const npc = SkeletonUtils.clone(src.scene) as THREE.Object3D
           npc.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.castShadow = false
             const sm = m.material as THREE.MeshStandardMaterial; let mt = mats.get(sm)
             if (!mt) { mt = sm.clone(); mats.set(sm, mt); void tex.then(t => { if (t) { (mt as THREE.MeshStandardMaterial).map = t; mt!.needsUpdate = true } }) }
             m.material = mt })
-          const p = new THREE.Vector3(e.x, 0, e.z).applyMatrix4(F[si])
-          npc.position.copy(p); npc.rotation.y = s.yaw + e.yaw
+          const p = e.w ? new THREE.Vector3(e.w[0], e.w[1], e.w[2]) : new THREE.Vector3(e.x, 0, e.z).applyMatrix4(F[si])
+          npc.position.copy(p); npc.rotation.y = e.w ? e.yaw : s.yaw + e.yaw
           this.group.add(npc)
           const clip = THREE.AnimationClip.findByName(anims, e.clip) ?? THREE.AnimationClip.findByName(anims, 'idle')
           if (!clip) continue
           const mx = new THREE.AnimationMixer(npc), act = mx.clipAction(clip)
           act.time = (si * 1.7 + e.x) % clip.duration; act.timeScale = 0.9 + ((si * 7) % 5) * 0.05; act.play(); mx.update(0)
-          this.mixers.push({ mx, p })
+          this.mixers.push({ mx, p, o: npc })
         }
       })
     } catch (e) { dlog('ingénieurs des garages : ' + (e as Error).message) }
   }
   update(dt: number, cam: THREE.Vector3) {
-    for (const m of this.mixers) if (m.p.distanceToSquared(cam) < 150 * 150) m.mx.update(dt)
+    for (const m of this.mixers) { const d2 = m.p.distanceToSquared(cam); m.o.visible = d2 < 220 * 220; if (d2 < 150 * 150) m.mx.update(dt) }
   }
 }

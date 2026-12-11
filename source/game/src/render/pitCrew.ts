@@ -47,12 +47,14 @@ export function crewWheelsOff(r: Racer): number | undefined { return wheelsOffOf
 export interface CarPose { x: number; y: number; z: number; hx: number; hz: number; v: number }
 const poseOf = new WeakMap<Racer, CarPose>()
 export function crewCarPose(r: Racer): CarPose | undefined { return poseOf.get(r) }
-interface Push { r: Racer; g: GFrame; c: Crew | null; bay: number; st: 'meet' | 'grab' | 'push' | 'park' | 'out'; path: Path; s: number; v: number; t: number; mem: Mem[]; spots: { u: number; v: number; clip: string }[] }
+interface Push { r: Racer; g: GFrame; c: Crew | null; bay: number; ext?: CrewCtx['entry']; st: 'meet' | 'grab' | 'push' | 'park' | 'out'; path: Path; s: number; v: number; t: number; mem: Mem[]; spots: { u: number; v: number; clip: string }[] }
 /** prises : deux mécaniciens aux pneus avant (ils poussent), deux aux pneus arrière (ils guident) — repère voiture u avant, v gauche */
 const PUSH_SPOTS = [{ u: 2.2, v: 1.2, clip: 'jack_push' }, { u: 2.2, v: -1.2, clip: 'jack_push' }, { u: -1.75, v: 1.3, clip: 'walk' }, { u: -1.75, v: -1.3, clip: 'walk' }]
 const PUSH_V = 0.95, OUT_V = 3.2
 
-export interface CrewCtx { playerCar: THREE.Object3D | null; views: { r: Racer; obj: THREE.Object3D; wheels: { spin: THREE.Object3D }[] }[]; player: { stopT: number; total: number; committed: boolean; served: boolean; lift: { lift: number } } | null }
+export interface CrewCtx { playerCar: THREE.Object3D | null; views: { r: Racer; obj: THREE.Object3D; wheels: { spin: THREE.Object3D }[] }[]; player: { stopT: number; total: number; committed: boolean; served: boolean; lift: { lift: number } } | null
+  /** joueur poussé dans son garage (Game.garageEntry) */
+  entry?: { pts: number[][]; s: number; v: number; go: boolean; fx: number; fz: number } | null }
 interface Mem {
   role: Role; root: THREE.Object3D; mx: THREE.AnimationMixer; acts: Map<string, THREE.AnimationAction>; cur: string
   prop: THREE.Object3D | null; propOff: THREE.Matrix4 | null; track: Key[] | null
@@ -188,7 +190,7 @@ export class PitCrews {
     for (const r of sim.cars) {
       if (r.out) continue
       let coming = false
-      if (r.player) coming = !!ctx.player && (ctx.player.committed || ctx.player.stopT > 0) && !ctx.player.served
+      if (r.player) coming = sim.kind === 'race' && !!ctx.player && (ctx.player.committed || ctx.player.stopT > 0) && !ctx.player.served   // essais / qualifs : l'équipe pousse la voiture au garage (updatePushes)
       else coming = r.mode === 'pit' && r.boxP > 0 && !(sim.kind !== 'race' && r.prevMode === 'garage' && this.frames.get(r.team)?.park)
       if (!coming) continue
       const cur = want.get(r.team)
@@ -202,7 +204,7 @@ export class PitCrews {
       if (c.st === 'idle' || (c.st === 'back' && c.car !== r)) this.dispatch(c, r, ctx)
     }
     // 1 bis) essais / qualifs : voitures rentrées au garage (poussées par les mécaniciens)
-    if (sim.kind !== 'race') this.updatePushes(sim, dt, camP)
+    if (sim.kind !== 'race') this.updatePushes(sim, dt, camP, ctx)
     // 2) chaque équipe active
     for (const c of this.crews.values()) {
       if (c.st === 'idle') continue
@@ -213,7 +215,26 @@ export class PitCrews {
   }
 
   // ---------------------------------------------------------------- essais / qualifs : retour au garage
-  private updatePushes(sim: RaceSim, dt: number, camP: THREE.Vector3) {
+  private updatePushes(sim: RaceSim, dt: number, camP: THREE.Vector3, ctx: CrewCtx) {
+    // joueur : la voiture arrêtée devant le garage, quatre mécaniciens viennent la pousser (Game.garageEntry)
+    const pl = sim.cars.find(r => r.player)
+    if (pl && ctx.entry && !this.pushes.has(pl)) {
+      const g = this.frames.get(pl.team)
+      if (g) {
+        const c = this.crews.get(pl.team) ?? this.makeCrew(pl.team, g)
+        const E = ctx.entry, path = makePath(E.pts.map(q => ({ x: q[0], z: q[1] })), 0)
+        const P: Push = { r: pl, g, c, bay: 0, ext: E, st: 'meet', path, s: 0, v: 0, t: 0, mem: c.mem.filter(m => m.role.kind === 'off').slice(0, 4), spots: PUSH_SPOTS }
+        const f0: CarFrame = { x: E.pts[0][0], z: E.pts[0][1], fx: E.fx, fz: E.fz }
+        P.mem.forEach((m, i) => {
+          const h = HOME[m.role.id] ?? { x: 0, z: -2, yaw: 0 }, w = gToW(g, h.x, h.z)
+          m.x = w.x; m.z = w.z; m.y = g.y; m.yaw = gYaw(g, h.yaw); m.root.visible = true; m.st = 'out'; m.slide = null
+          const sp = this.spotW(f0, P.spots[i]), wait = { x: sp.x - g.ez.x * 1.2, z: sp.z - g.ez.z * 1.2 }, door = gToW(g, h.x, 0.8)
+          m.path = makePath([{ x: m.x, z: m.z }, door, wait], 2); m.s = 0; m.wait = 0.25 * i
+        })
+        P.st = 'grab'; this.pushes.set(pl, P)
+        dlog('essais : les mécaniciens poussent la voiture du joueur dans son garage')
+      }
+    }
     for (const r of sim.cars) {
       if (r.player || r.out || this.pushes.has(r)) continue
       const g = this.frames.get(r.team); if (!g?.park) continue
@@ -246,6 +267,21 @@ export class PitCrews {
     }
     for (const [r, P] of this.pushes) {
       const g = P.g
+      if (P.ext) {
+        const E = ctx.entry
+        if (P.st === 'grab' || P.st === 'push') {
+          if (!E || E !== P.ext) { P.st = 'park'; P.s = P.path.len; this.sendHome(P) }
+          else {
+            if (P.st === 'grab') { P.t += dt; if (P.t > 1.2 && P.mem.every(m => !m.path)) { P.st = 'push'; E.go = true } }
+            P.s = E.s; P.v = E.v
+          }
+        }
+        const car: CarFrame = E && E === P.ext ? (() => { const ps = sampleAt(P.path, P.s); return { x: ps.x, z: ps.z, fx: E.fx, fz: E.fz } })() : this.carAt(P)
+        const camD = Math.hypot(g.o.x - camP.x, g.o.z - camP.z)
+        for (let i = 0; i < P.mem.length; i++) this.stepPusher(P, P.mem[i], i, car, dt, camD)
+        if (P.st === 'park' && P.mem.every(m => m.st === 'home')) this.pushes.delete(r)
+        continue
+      }
       if (r.out || r.mode === 'dnf') { this.endPush(P); continue }
       const car = this.carAt(P)
       if (P.st === 'meet' && r.mode === 'pit' && r.boxP > 0 && r.pitP >= r.boxP - 0.01) { P.st = 'grab'; P.t = 0 }

@@ -365,7 +365,7 @@ function setScreen(s: Screen) {
   const g3d = s === 'garage' && !!game?.garage
   const studio = s === 'menu' || s === 'results' || (s === 'garage' && !g3d)
   if (studio && !ren.show.active) ren.enterShowroom(); else if (!studio && s !== 'boot' && ren.show.active) ren.exitShowroom()
-  if (g3d) { game.parkInGarage(); setCam('garage') }
+  if (g3d) { if (!(game.field && game.field.kind !== 'race' && run?.started && pitCrews && game.beginGarageEntry())) game.parkInGarage(); setCam('garage') }   // DOK-7 : poussée au garage
   else if (s === 'drive' && ren.cams.mode === 'garage' && !game.garageExit) setCam(settings.camera)
   if (s !== 'boot') audio.setMuted(studio || g3d || settings.muted)
   const bc = document.getElementById('bCircuit'); if (bc) bc.hidden = s !== 'menu'
@@ -544,7 +544,7 @@ function crewFrame(dt: number) {
   if (F !== crewSim) { crewSim = F; crewFrameT = 0; pitCrews.setFrames(computeFrames(F, game.pit, ren.track, spaGarages)) }
   else if (crewFrameT >= 0 && (crewFrameT += dt) > 8) { crewFrameT = -1; pitCrews.setFrames(computeFrames(F, game.pit, ren.track, spaGarages)) }   // tuiles des stands arrivées entre-temps
   pitCrews.setViews(fview.views)
-  pitCrews.update(F, dt, ren.cams.cam, { playerCar: ren.car, views: fview.views, player: { stopT: game.pitStopT, total: (PIT_CREW[F.player.team] ?? 2.6) + Math.max(0, game.holdT), committed: game.pitCommit, served: game.pitServed, lift: game.pitShow } })
+  pitCrews.update(F, dt, ren.cams.cam, { playerCar: ren.car, views: fview.views, player: { stopT: game.pitStopT, total: (PIT_CREW[F.player.team] ?? 2.6) + Math.max(0, game.holdT), committed: game.pitCommit, served: game.pitServed, lift: game.pitShow }, entry: game.garageEntry })
 }
 const pacer = new FramePacer()
 let skipAcc = 0
@@ -607,6 +607,7 @@ function frame(now: number) {
     if (playerWheelsOf !== ren.car.children[0]) { playerWheelsOf = ren.car.children[0] ?? null; playerWheels = collectWheels(ren.car).map(w => w.spin) }
     for (let i = 0; i < playerWheels.length; i++) playerWheels[i].visible = !(wo !== undefined && (wo >> i) & 1)
   }
+  game.tickGarageEntry(dt)
   ren.frame(game, dt, shake)
   tvChrome()
   { const ce = ren.cams.cineEnded; if (ce) { ren.cams.cineEnded = null; setCam(ce) } } // fin de cinématique : le bouton caméra retrouve son libellé
