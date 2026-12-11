@@ -77,7 +77,7 @@ def visible_walls(name, G):
     span = (yhi - ylo).reshape(G.H, G.W)
     return span, ylo.reshape(G.H, G.W), yhi.reshape(G.H, G.W)
 
-def analyse(cid, root, out, fix=None):
+def analyse(cid, root, out, fix=None, focus=None):
     tdir = f'{root}/{CIRCUITS[cid]}'
     m, T, Hh, cx, cz, tx, tz = load_surface(tdir); N, ND, D0, DS = m['N'], m['ND'], m['D0'], m['DSTEP']
     S, K = load_barriers(tdir + '/barriers.bin'); live = S[:, 0] < 1e6
@@ -231,6 +231,9 @@ def analyse(cid, root, out, fix=None):
         dr.text((8, 46), f"chemin des stands : {sm['pit_issues']} anomalies   murs visibles sans collision : {sm['walls_without_collision']}", fill=(255, 255, 255))
         dr.text((8, 66), "cercles : jaune=bloquant sans mur  cyan=chemin stands  orange=mur sans collision", fill=(255, 255, 255))
         im.save(path)
+    if focus:
+        fx, fz, fr, fo = focus; i0 = max(0, int((fz - fr - G.z0) / C)); j0 = max(0, int((fx - fr - G.x0) / C))
+        render(i0, min(G.H, i0 + int(2 * fr / C)), j0, min(G.W, j0 + int(2 * fr / C)), 4, fo, marks); return rep
     render_overview(f'{out}/{cid}.png')
     # zooms : amas d'alertes (rayon 40 m) — stands d'abord
     zs = []
@@ -269,3 +272,9 @@ if __name__ == '__main__':
         lines.append(f"{cid:12s} seg {s['segments']:6d}  sans mur {s['unbacked']:5d}  bloquants {s['blocking']:4d} (sans mur {s['blocking_unbacked']:4d}, stands {s['blocking_pit']:3d}, vibreurs {s['blocking_kerb']:3d})  stands-anomalies {s['pit_issues']:2d}  murs sans coll {s['walls_without_collision']:3d}" + (f"  corrigés {s['fixed']}" if 'fixed' in s else ''))
         print(lines[-1], flush=True)
     open(f'{A.out}/rapport.txt', 'a').write('\n'.join(lines) + '\n')
+
+def crop(cid, root, x, z, r=30, out='/tmp/crop.png'):
+    """vue de détail (m) d'un point : appel manuel, mêmes couleurs que les cartes"""
+    import types
+    rep = analyse(cid, root, '/tmp/_crop', None, focus=(x, z, r, out))
+    return out
