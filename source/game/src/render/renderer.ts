@@ -122,6 +122,9 @@ function clearSharedAssets(namespace: string) {
 }
 /** KTX2 UASTC (tools/make_ktx2.py) : transcodé en ASTC (iPhone) / BC7 / ETC2 → ~4× moins de mémoire GPU que le WebP
  *  décodé en RGBA, et pas de copie décodée côté CPU. Repli automatique sur le WebP si le transcodage échoue. */
+/** TKTX : chargeur KTX2 des tuiles de piste et des lightmaps, actif aussi sur ordinateur (le déploiement ne garde
+ *  qu'une copie WebP/PNG réduite de secours quand un jumeau .ktx2 existe) ; KTX reste réservé au mobile / ?ktx=1. */
+let TKTX: KTX2Loader | null = null
 let KTX: KTX2Loader | null = null, KTX_LIST: Record<string, [number, number]> = {}
 const GL_FILTER: Record<number, THREE.TextureFilter> = { 9728: THREE.NearestFilter, 9729: THREE.LinearFilter, 9984: THREE.NearestMipmapNearestFilter, 9985: THREE.LinearMipmapNearestFilter, 9986: THREE.NearestMipmapLinearFilter, 9987: THREE.LinearMipmapLinearFilter }
 const GL_WRAP: Record<number, THREE.Wrapping> = { 33071: THREE.ClampToEdgeWrapping, 33648: THREE.MirroredRepeatWrapping, 10497: THREE.RepeatWrapping }
@@ -138,7 +141,7 @@ function texBytes(t: THREE.Texture) {
 const KEEP_CPU = (() => { try { return new URLSearchParams(location.search).get('keepcpu') === '1' } catch { return false } })()
 export const cpuFreed = { bytes: 0, n: 0 }
 async function loadKtx(url: string, sampler: { magFilter?: number; minFilter?: number; wrapS?: number; wrapT?: number }): Promise<THREE.Texture> {
-  const t = await KTX!.loadAsync(url)
+  const t = await TKTX!.loadAsync(url)
   t.flipY = false
   t.magFilter = (GL_FILTER[sampler.magFilter ?? 9729] ?? THREE.LinearFilter) as THREE.MagnificationTextureFilter
   t.minFilter = t.mipmaps.length > 1 ? (GL_FILTER[sampler.minFilter ?? 9987] ?? THREE.LinearMipmapLinearFilter) : THREE.LinearFilter
@@ -178,7 +181,7 @@ function tileLoader(sceneDir: string, namespace: string): GLTFLoader {
       let p = SHARED_TEX.get(key)
       if (!p) {
         const m = /tex\/([0-9a-f]+)\.webp$/.exec(sd.uri)
-        if (m && KTX && KTX_LIST[m[1]] && LAZY) {
+        if (m && TKTX && KTX_LIST[m[1]] && LAZY) {
           const url = sceneDir + 'tex/' + m[1] + '.ktx2', smp = parser.json.samplers?.[td.sampler] ?? {}
           PH_WAIT.add(key)
           const job = LAZY_CHAIN.then(() => loadKtx(url, smp)); LAZY_CHAIN = job.catch(() => {})
@@ -190,7 +193,7 @@ function tileLoader(sceneDir: string, namespace: string): GLTFLoader {
           SHARED_TEX.set(key, p)
           return p
         }
-        p = (m && KTX && KTX_LIST[m[1]]) ? loadKtx(sceneDir + 'tex/' + m[1] + '.ktx2', parser.json.samplers?.[td.sampler] ?? {}).catch(e => { dlog('KTX2 → repli WebP ' + m[1] + ' : ' + (e as Error).message); return orig(ti, si, ld) }) : orig(ti, si, ld)
+        p = (m && TKTX && KTX_LIST[m[1]]) ? loadKtx(sceneDir + 'tex/' + m[1] + '.ktx2', parser.json.samplers?.[td.sampler] ?? {}).catch(e => { dlog('KTX2 → repli WebP ' + m[1] + ' : ' + (e as Error).message); return orig(ti, si, ld) }) : orig(ti, si, ld)
         p = p.then(t => { if (CANCELLED_CACHES.has(namespace)) { t.dispose(); return t } if (m) t.userData.texHash = m[1]; diag.texBytes += texBytes(t); return t })
         SHARED_TEX.set(key, p)
       }
@@ -310,6 +313,8 @@ export class Renderer {
     if (opt.ktx) {
       try { KTX = new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(opt.mobile ? 1 : 4); KTX.detectSupport(this.r) } catch (e) { KTX = null; dlog('KTX2 indisponible : ' + (e as Error).message) }
     }
+    TKTX = KTX ?? TKTX // réutilisé d'un rendu à l'autre (évite d'empiler des workers de transcodage)
+    if (!TKTX) { try { TKTX = new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(4); TKTX.detectSupport(this.r) } catch (e) { TKTX = null; dlog('KTX2 piste indisponible : ' + (e as Error).message) } }
     this.r.outputColorSpace = THREE.SRGBColorSpace
     this.r.info.autoReset = false // compteurs sur l'image complète (toutes les passes), remis à zéro dans frame()
     // réglages d'éclairage surchargeables par l'URL (?tm=aces|agx&exp=&sun=&env=&hemi=) pour les comparaisons
@@ -436,7 +441,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     this.tiles = { man, loaded: new Set(), total: man.tiles.length, bytes: 0 }
     // couleurs moyennes précalculées des textures (tools/tex_means.py) : teinte du sol sans lire les pixels (KTX2 / copie CPU libérée)
     try { const r = await fetch(sceneDir + 'tex/means.json'); if (r.ok) setTexMeans(await r.json()) } catch { /* absent : lecture directe */ }
-    if (KTX) {
+    if (TKTX) {
       try {
         KTX_LIST = await (await fetch(sceneDir + 'tex/ktx2.json')).json()
         diag.ktx = true; dlog('KTX2 actif (' + Object.keys(KTX_LIST).length + ' textures)')
@@ -600,7 +605,9 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     if (useLM0) { this.lmU ??= lmUniforms(); this.lmLoad(t.id) }
     const ld = tileLoader(this.circuit.sceneDir, this.cacheNamespace), base = this.circuit.sceneDir + (lod ? t.file.replace('.gltf', '_lod.gltf') : t.file)
     let useLM = useLM0
-    const g = useLM ? await ld.loadAsync(this.circuit.sceneDir + t.file.replace('.gltf', '_lm.gltf')).catch(() => { useLM = false; dlog('lightmap ' + t.id + ' absente : tuile d’origine'); return ld.loadAsync(base) }) : await ld.loadAsync(base)
+    const lmUrl = this.circuit.sceneDir + t.file.replace('.gltf', '_lm.gltf')
+    // 2 essais sur la géométrie _lm : le déploiement ne publie plus la tuile d'origine en double pour ces tuiles
+    const g = useLM ? await ld.loadAsync(lmUrl).catch(() => ld.loadAsync(lmUrl)).catch(() => { useLM = false; dlog('lightmap ' + t.id + ' absente : tuile d’origine'); return ld.loadAsync(base) }) : await ld.loadAsync(base)
     const root = g.scene, q = this.q, an = this.an, cid = this.circuit.id
     if (this.disposed) { disposeTree(root); return }
     const tsh = new URLSearchParams(location.search).get('tsh') !== '0'
@@ -838,7 +845,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
   private drvKtx: KTX2Loader | null = null
   /** textures pilote (KTX2 dans tous les cas : les fichiers PNG ne sont pas publiés) */
   loadDriverTex = (url: string): Promise<THREE.Texture> => {
-    const L = KTX ?? (this.drvKtx ??= new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(2).detectSupport(this.r))
+    const L = KTX ?? TKTX ?? (this.drvKtx ??= new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(2).detectSupport(this.r))
     return L.loadAsync(url) as Promise<THREE.Texture>
   }
   setDriver(id: string, hasSuit = true) { return this.rig?.setDriver(id, this.loadDriverTex, hasSuit) ?? Promise.resolve() }
@@ -854,7 +861,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
   carMeta: Record<string, unknown> | null = null
   /** nuit : applique la carte de lumière aux objets ajoutés hors tuiles (matériaux marqués userData.w11_class) */
   async applyNight(root: THREE.Object3D) { if (!this.nlmP) return; const nlm = await this.nlmP; if (nlm) applyNightTile(root, nlm, this.surf ?? null, this.circuit.id === 'yas') }
-  ktxAny() { return KTX ?? (this.drvKtx ??= new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(2).detectSupport(this.r)) }
+  ktxAny() { return KTX ?? TKTX ?? (this.drvKtx ??= new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(2).detectSupport(this.r)) }
   private moveDriver(dst: THREE.Object3D | null, seat: number[]) {
     const src = this.w11Rig!.root
     if (!this.drvHome.length) for (const n of ['DRV_rig', 'STEERING_WHEEL']) { const o = src.getObjectByName(n); if (o) this.drvHome.push({ o, parent: o.parent!, p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() }) }
@@ -951,7 +958,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
    *  service worker → les tuiles suivantes arrivent complètes sans attendre le réseau. Aucun envoi au GPU ici. */
   prefetched = 0
   private async prefetchTextures(signal: AbortSignal) {
-    if (!KTX || this.disposed) return
+    if (!TKTX || this.disposed) return
     const ids = Object.keys(KTX_LIST); let i = 0
     const one = async () => { while (i < ids.length && !signal.aborted && !this.disposed) { const id = ids[i++]; try { const r = await fetch(this.circuit.sceneDir + 'tex/' + id + '.ktx2', { signal }); await r.arrayBuffer(); this.prefetched++ } catch { if (!signal.aborted) dlog('préchargement texture interrompu; reprise au besoin') } } }
     await Promise.all([one(), one(), one()])
@@ -1153,7 +1160,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     if (!e) { e = { U: { uLM: { value: LM_NEUTRAL }, uLMSun: S.uLMSun, uLMk: S.uLMk }, tex: null, bytes: 0, ref: 0, gen: 0 }; this.lmTiles.set(id, e) }
     if (e.tex) return
     const E = e, gen = ++E.gen, url = this.circuit.sceneDir + 'lm/' + id + '_lm'
-    ;(KTX ? loadKtx(url + '.ktx2', { wrapS: 33071, wrapT: 33071 }).catch(() => null) : Promise.resolve(null))
+    ;(TKTX ? loadKtx(url + '.ktx2', { wrapS: 33071, wrapT: 33071 }).catch(() => null) : Promise.resolve(null))
       .then(tx => tx ?? new THREE.TextureLoader().loadAsync(url + '.png').then(p => { p.flipY = false; p.wrapS = p.wrapT = THREE.ClampToEdgeWrapping; return p as THREE.Texture }).catch(() => null))
       .then(tx => { if (!tx) return; if (gen !== E.gen || this.disposed) { tx.dispose(); return }
         tx.colorSpace = THREE.NoColorSpace; const w = (tx.image as { width?: number })?.width ?? 1024
