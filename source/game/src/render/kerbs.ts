@@ -21,9 +21,9 @@ const LIFT = 0.045, SKIN = 0.004
 /** Matériau rouge/blanc autonome, avec une légère émission pour rester lisible à Marina de nuit. */
 export function kerbMaterial(ke = 0.55): THREE.MeshStandardMaterial {
   const p = urlQ()
-  const kc = p.get('kc') ?? 'c2121c'
-  const red = new THREE.Color(`#${/^[0-9a-f]{6}$/i.test(kc) ? kc : 'c2121c'}`)
-  const white = new THREE.Color('#e9e9e2')
+  const kc = p.get('kc') ?? (ke < 0.1 ? 'a3121a' : 'c2121c')
+  const red = new THREE.Color(`#${/^[0-9a-f]{6}$/i.test(kc) ? kc : ke < 0.1 ? 'a3121a' : 'c2121c'}`)
+  const white = new THREE.Color(ke < 0.1 ? '#b9b9b2' : '#e9e9e2')   // de jour (pas d'émission) : blanc cassé, comme les vibreurs du modèle
   const stripe = Number(p.get('kw'))
   const u = {
     uKW: { value: Number.isFinite(stripe) && stripe > 0.1 ? stripe : 0.8 },
@@ -42,7 +42,7 @@ export function kerbMaterial(ke = 0.55): THREE.MeshStandardMaterial {
       .replace('#include <color_fragment>', '#include <color_fragment>\n float kb = mod(floor(vKS / uKW), 2.0); diffuseColor.rgb = mix(uKA, uKB, kb);')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance = diffuseColor.rgb * uKE;')
   }
-  mat.customProgramCacheKey = () => 'generated-marina-kerbs-v1'
+  mat.customProgramCacheKey = () => 'generated-kerbs-v1'
   return mat
 }
 
