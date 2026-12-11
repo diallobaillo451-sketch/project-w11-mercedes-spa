@@ -1,0 +1,13 @@
+/* v39 : plus de verre dépoli — backdrop-filter retiré, fonds « verre » rendus opaques (même couleur) */
+*{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+:root{--a-bg:#1c1c20;--glass:#16181c}
+@media (prefers-color-scheme:light){:root{--a-bg:#f6f6fa}}
+#tyrePick .tp-r{background:#1e1e22!important}
+#bCircuit{background:#141418!important}
+#perfHud{background:#141418!important}
+#boot .boot-maptype{background:#081012!important}
+#boot .boot-map-caption{background:#040a0c!important}
+.bc-card .bc-t{background:#0a0c12!important}
+.cr-next{background:#303034}
+
+@supports (backdrop-filter:none){*{backdrop-filter:none !important}}
