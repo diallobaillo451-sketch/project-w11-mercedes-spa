@@ -2,6 +2,7 @@
  *  Garage du joueur : PNJ animés (bureau, équipe), portes des tuiles retirées, repère de sortie pour game.garage.
  *  Absent du dépôt : on continue avec pitlane.json. */
 import * as THREE from 'three'
+import { GarageDress } from './garageDress.ts'
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
 import type { Game } from '../core/game.ts'
 import { disposeTree, loadGLB, type Renderer } from './renderer.ts'
@@ -20,11 +21,12 @@ interface PitFile {
 const mixers: THREE.AnimationMixer[] = []
 let spaPitRoot: THREE.Group | null = null, spaPitGeneration = 0
 /** PNJ du garage (clips Mixamo) : à appeler à chaque image */
-export function updateGarageAnims(dt: number) { for (const m of mixers) m.update(dt) }
+let dress: GarageDress | null = null
+export function updateGarageAnims(dt: number, cam?: THREE.Vector3) { for (const m of mixers) m.update(dt); if (dress && cam) dress.update(dt, cam) }
 export function resetSpaPits() {
   spaPitGeneration++; spaDoors = []
   for (const m of mixers) { m.stopAllAction(); m.uncacheRoot(m.getRoot()) }
-  mixers.length = 0
+  mixers.length = 0; dress = null
   if (spaPitRoot) { spaPitRoot.removeFromParent(); disposeTree(spaPitRoot); spaPitRoot = null }
 }
 
@@ -104,6 +106,10 @@ export async function loadSpaPits(game: Game, ren: Renderer, fview: FieldView, t
   if (generation !== spaPitGeneration) return
   if (lights) fview.adoptScene(lights)
   const mine = pits.garages?.find(g => g.team === team) ?? pits.garages?.[0]
+  // DOK-7 : intérieurs des garages d'équipe (kit instancié + ingénieurs), sans attendre le garage du joueur
+  if (GarageDress.enabled()) { const d = new GarageDress(); dress = d; root.add(d.group)
+    const slots = (pits.garages ?? []).filter(g => g !== mine && g.frame).map(g => ({ team: g.team, pos: g.frame!.pos, yaw: g.frame!.yaw }))
+    void d.build(ren, slots, () => generation === spaPitGeneration).catch(e => dlog('garages d\'équipe : ' + (e as Error).message)) }
   const garage = await add('./assets/spa_pits/garage_player.glb')
   if (generation !== spaPitGeneration) return
   if (garage && mine?.frame) {

@@ -562,7 +562,7 @@ function frame(now: number) {
   menuMusic.update(dt)
   if (rp) { replayFrame(dt); return }
   if (ren.show.active && (screen === 'menu' || screen === 'garage' || screen === 'results')) { ren.showroomFrame(Math.min(dt, 0.05)); garageTick(); if (screen === 'garage' && game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt); return }
-  updateGarageAnims(dt)
+  updateGarageAnims(dt, ren.cams.cam.position)
   if (screen === 'garage') { garageTick(); if (game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt) }
   const st = input.poll(dt, settings.setup.autoGear)
   const c = game.car

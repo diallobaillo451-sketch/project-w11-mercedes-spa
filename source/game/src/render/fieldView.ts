@@ -19,7 +19,7 @@ import { collectWheels, wheelSteerAngle, type WheelRef } from './wheelRig.ts'
 import type { CarSpray } from './carSpray.ts'
 import { paintLight, shouldCreateFallbackMarshalBoards } from './signals.ts'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { crewLift, crewWheelsOff } from './pitCrew.ts'
+import { crewLift, crewWheelsOff, crewCarPose } from './pitCrew.ts'
 import { matRole } from './livery.ts'
 
 type Mat = THREE.MeshStandardMaterial
@@ -533,14 +533,17 @@ export class FieldView {
         v.harv = dec > 2.5 && r.v > 25 ? 0.4 : Math.max(0, v.harv - dt)
         const lim = r.mode === 'pit'
         setRearLights(v.rl, rainLightState(this.wet > 0.15, v.harv > 0, lim && r.v > 1, t, (r.i % 7) * 0.13), this.nightK) }
-      const hide = r.mode === 'garage' || (!!r.out && r.mode === 'dnf' && r.v < 0.5 && gone)
+      const cp = crewCarPose(r)   // DOK-7 : essais / qualifs — voiture poussée au garage, garée, puis sortie
+      const hide = (r.mode === 'garage' && !cp) || (!!r.out && r.mode === 'dnf' && r.v < 0.5 && gone)
       v.obj.visible = !hide; v.blob.visible = !hide
       if (hide) continue
       { const k = (r.dmg.fw > 0.6 ? 1 : 0) + (r.dmg.rw > 0.6 ? 2 : 0)   // aileron arraché : la pièce disparaît (les débris tombent sur la piste)
         if (k !== v.dmgK) { v.dmgK = k; for (const o of v.fw) o.visible = !(k & 1); for (const o of v.rw) o.visible = !(k & 2) } }
       const phase = (r as Racer & { pitPhase?: string }).pitPhase ?? ''
       const jacked = phase === 'jack' || phase === 'guns' || phase === 'off' || phase === 'on' || phase === 'drop'
-      if (r.q) {
+      if (cp) {
+        vy.set(0, 1, 0); vz.set(-cp.hx, 0, -cp.hz).normalize(); vx.crossVectors(vy, vz); m4.makeBasis(vx, vy, vz); v.pitch = 0; v.roll = 0
+      } else if (r.q) {
         qT.set(r.q[0], r.q[1], r.q[2], r.q[3]); m4.makeRotationFromQuaternion(qT)
       } else {
         const prev = (r as Racer & { _pv?: number })._pv
@@ -555,11 +558,11 @@ export class FieldView {
         eT.set(v.pitch, 0, v.roll); mR.makeRotationFromEuler(eT); m4.multiply(mR)
       }
       const cl = crewLift(r)   // DOK-7 : levage réel des crics (pitPlan.liftAt) quand les mécaniciens servent la voiture
-      m4.setPosition(r.wx, r.wy + (cl ?? (jacked ? 0.09 : 0)), r.wz)
+      if (cp) m4.setPosition(cp.x, cp.y, cp.z); else m4.setPosition(r.wx, r.wy + (cl ?? (jacked ? 0.09 : 0)), r.wz)
       v.obj.matrix.copy(m4); v.obj.matrixWorldNeedsUpdate = true
-      v.blob.matrix.copy(m4); v.blob.matrix.elements[13] = r.wy + 0.03; v.blob.matrixWorldNeedsUpdate = true
+      v.blob.matrix.copy(m4); v.blob.matrix.elements[13] = (cp ? cp.y : r.wy) + 0.03; v.blob.matrixWorldNeedsUpdate = true
       v.obj.update(cam)
-      v.spin -= r.v / 0.33 * dt
+      v.spin -= (cp ? cp.v : r.v) / 0.33 * dt
       v.steerVis += (wheelSteerAngle(r) - v.steerVis) * Math.min(1, dt * 14)
       const steer = v.steerVis
       const wheelsOff = phase === 'off', wm = crewWheelsOff(r)

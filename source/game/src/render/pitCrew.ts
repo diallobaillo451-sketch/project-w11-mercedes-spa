@@ -18,7 +18,7 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js'
 import { loadGLB, type Renderer } from './renderer.ts'
 import type { RaceSim, Racer } from '../race/sim.ts'
 import type { Pitlane } from '../track/pitlane.ts'
-import { ROLES, HOME, stationOf, waitingOf, liftAt, T0, EV, makePath, sampleAt, angDiff, DEFAULT_GEOM, type Role, type CarFrame, type CarGeom, type Path, type V2 } from './pitPlan.ts'
+import { ROLES, HOME, stationOf, waitingOf, liftAt, T0, EV, makePath, sampleAt, angDiff, toWorld, yawTo, DEFAULT_GEOM, type Role, type CarFrame, type CarGeom, type Path, type V2 } from './pitPlan.ts'
 import { collectWheels } from './wheelRig.ts'
 import { dlog } from '../diag.ts'
 import { urlQ } from '../urlq.ts'
@@ -34,7 +34,7 @@ const PROP_OF: Record<string, string> = { gun: 'gun', wing: 'gun', on: 'wheel', 
 const DELAY: Record<string, number> = { jackF: 0, jackR: 0.2, gun: 0.4, on: 0.9, off: 0.6, stab: 1.2, wing: 1.0 }
 
 /** repère du garage : origine au milieu de la façade, ex vers l'entrée de la voie, ez vers la voie (base éventuellement miroir) */
-export interface GFrame { team: string; o: V2; y: number; ex: V2; ez: V2; stop: CarFrame; stopY: number; boxP: number }
+export interface GFrame { team: string; o: V2; y: number; ex: V2; ez: V2; stop: CarFrame; stopY: number; boxP: number; park?: V2[] }
 const gToW = (g: GFrame, x: number, z: number): V2 => ({ x: g.o.x + g.ex.x * x + g.ez.x * z, z: g.o.z + g.ex.z * x + g.ez.z * z })
 const gYaw = (g: GFrame, yaw: number) => { const dx = Math.sin(yaw), dz = Math.cos(yaw); return Math.atan2(g.ex.x * dx + g.ez.x * dz, g.ex.z * dx + g.ez.z * dz) }
 
@@ -43,6 +43,14 @@ const liftOf = new WeakMap<Racer, number>(), wheelsOffOf = new WeakMap<Racer, nu
 export function crewLift(r: Racer): number | undefined { return liftOf.get(r) }
 /** masque de roues retirées (bit 0 = FL … bit 3 = RR), undefined si aucun mécanicien ne sert la voiture */
 export function crewWheelsOff(r: Racer): number | undefined { return wheelsOffOf.get(r) }
+/** essais / qualifs : voiture poussée dans son garage par les mécaniciens, puis garée nez vers la voie, puis sortie (pose monde) */
+export interface CarPose { x: number; y: number; z: number; hx: number; hz: number; v: number }
+const poseOf = new WeakMap<Racer, CarPose>()
+export function crewCarPose(r: Racer): CarPose | undefined { return poseOf.get(r) }
+interface Push { r: Racer; g: GFrame; c: Crew | null; bay: number; st: 'meet' | 'grab' | 'push' | 'park' | 'out'; path: Path; s: number; v: number; t: number; mem: Mem[]; spots: { u: number; v: number; clip: string }[] }
+/** prises : deux mécaniciens aux pneus avant (ils poussent), deux aux pneus arrière (ils guident) — repère voiture u avant, v gauche */
+const PUSH_SPOTS = [{ u: 2.2, v: 1.2, clip: 'jack_push' }, { u: 2.2, v: -1.2, clip: 'jack_push' }, { u: -1.75, v: 1.3, clip: 'walk' }, { u: -1.75, v: -1.3, clip: 'walk' }]
+const PUSH_V = 0.95, OUT_V = 3.2
 
 export interface CrewCtx { playerCar: THREE.Object3D | null; views: { r: Racer; obj: THREE.Object3D; wheels: { spin: THREE.Object3D }[] }[]; player: { stopT: number; total: number; committed: boolean; served: boolean; lift: { lift: number } } | null }
 interface Mem {
@@ -62,6 +70,7 @@ export class PitCrews {
   private props = new Map<string, THREE.Object3D>()
   private frames = new Map<string, GFrame>()
   private crews = new Map<string, Crew>()
+  private pushes = new Map<Racer, Push>()
   private texCache = new Map<string, Promise<THREE.Texture | null>>()
   private ready = false
   private m4 = new THREE.Matrix4(); private m4b = new THREE.Matrix4(); private q = new THREE.Quaternion(); private v = new THREE.Vector3(); private s1 = new THREE.Vector3(1, 1, 1)
@@ -85,7 +94,9 @@ export class PitCrews {
       const n = propsG.scene.getObjectByName(name); if (!n) continue
       n.removeFromParent(); n.position.set(0, 0, 0); n.quaternion.identity(); n.updateMatrix()
       n.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = false; m.receiveShadow = false } })
-      this.props.set(name === 'jack_front' ? 'jackF' : name === 'jack_rear' ? 'jackR' : 'gun', n)
+      // conteneur : placeProp réécrit la matrice de l'accessoire, l'échelle propre du nœud (pistolet : 0,2) doit rester en dessous
+      const holder = new THREE.Group(); holder.name = 'prop_' + name; holder.add(n)
+      this.props.set(name === 'jack_front' ? 'jackF' : name === 'jack_rear' ? 'jackR' : 'gun', holder)
     }
     this.ready = true
     dlog(`mécaniciens : ${this.clips.size} clips, ${this.props.size} accessoires`)
@@ -178,7 +189,7 @@ export class PitCrews {
       if (r.out) continue
       let coming = false
       if (r.player) coming = !!ctx.player && (ctx.player.committed || ctx.player.stopT > 0) && !ctx.player.served
-      else coming = r.mode === 'pit' && r.boxP > 0
+      else coming = r.mode === 'pit' && r.boxP > 0 && !(sim.kind !== 'race' && r.prevMode === 'garage' && this.frames.get(r.team)?.park)
       if (!coming) continue
       const cur = want.get(r.team)
       if (!cur || (r.boxP - r.pitP) < (cur.boxP - cur.pitP)) want.set(r.team, r)
@@ -190,6 +201,8 @@ export class PitCrews {
       if (!c) { if ([...this.crews.values()].filter(k => k.st !== 'idle').length >= MAX_CREWS) continue; c = this.makeCrew(team, g) }
       if (c.st === 'idle' || (c.st === 'back' && c.car !== r)) this.dispatch(c, r, ctx)
     }
+    // 1 bis) essais / qualifs : voitures rentrées au garage (poussées par les mécaniciens)
+    if (sim.kind !== 'race') this.updatePushes(sim, dt, camP)
     // 2) chaque équipe active
     for (const c of this.crews.values()) {
       if (c.st === 'idle') continue
@@ -197,6 +210,104 @@ export class PitCrews {
       this.step(c, sim, dt, ctx, d)
       c.group.visible = d < SHOW_D
     }
+  }
+
+  // ---------------------------------------------------------------- essais / qualifs : retour au garage
+  private updatePushes(sim: RaceSim, dt: number, camP: THREE.Vector3) {
+    for (const r of sim.cars) {
+      if (r.player || r.out || this.pushes.has(r)) continue
+      const g = this.frames.get(r.team); if (!g?.park) continue
+      const parked = r.mode === 'garage'   // déjà au garage (début de séance) : garée à sa place, visible
+      if (!parked && (r.mode !== 'pit' || r.prevMode !== 'garage' || !(r.boxP > 0) || r.boxP - r.pitP > 90)) continue
+      const mates = sim.cars.filter(k => k.team === r.team).sort((a, b) => a.i - b.i)
+      const bay = Math.max(0, mates.indexOf(r)) % 2
+      if ([...this.pushes.values()].some(p => p.g === g && p.bay === bay)) continue
+      const c = parked ? null : this.crews.get(r.team) ?? this.makeCrew(r.team, g)
+      const kind = bay === 0 ? 'off' : 'on'
+      const mem = c ? c.mem.filter(m => m.role.kind === kind).slice(0, 4) : []
+      // trajet de la caisse : de la case (voie de travail) au fond de la baie, en marche arrière, nez vers la voie à l'arrivée
+      const P0 = { x: g.stop.x, z: g.stop.z }, P3 = g.park[bay]
+      const f = { x: g.stop.fx, z: g.stop.fz }, L1 = 3.2, L2 = 4.6
+      const P1 = { x: P0.x - f.x * L1, z: P0.z - f.z * L1 }, P2 = { x: P3.x + g.ez.x * L2, z: P3.z + g.ez.z * L2 }
+      const pts: V2[] = []
+      for (let i = 0; i <= 40; i++) { const t = i / 40, a = (1 - t) ** 3, b = 3 * (1 - t) ** 2 * t, cc = 3 * (1 - t) * t * t, d = t ** 3; pts.push({ x: a * P0.x + b * P1.x + cc * P2.x + d * P3.x, z: a * P0.z + b * P1.z + cc * P2.z + d * P3.z }) }
+      const P: Push = { r, g, c, bay, st: 'meet', path: makePath(pts, 0), s: 0, v: 0, t: 0, mem, spots: PUSH_SPOTS }
+      if (parked) { P.st = 'park'; P.s = P.path.len; P.mem = []; this.pushes.set(r, P); continue }
+      // les quatre sortent du garage et attendent à 1,6 m de la case, côté garage (la voiture ne leur passe pas dessus)
+      mem.forEach((m, i) => {
+        const h = HOME[m.role.id] ?? { x: 0, z: -2, yaw: 0 }, w = gToW(g, h.x, h.z)
+        m.x = w.x; m.z = w.z; m.y = g.y; m.yaw = gYaw(g, h.yaw); m.root.visible = true; m.st = 'out'; m.slide = null
+        const sp = this.spotW(g.stop, P.spots[i]), wait = { x: sp.x - g.ez.x * 1.6, z: sp.z - g.ez.z * 1.6 }, door = gToW(g, h.x, 0.8)
+        m.path = makePath([{ x: m.x, z: m.z }, door, wait], 2); m.s = 0; m.wait = 0.3 * i
+        if (m.prop) m.prop.visible = false
+      })
+      this.pushes.set(r, P)
+      dlog(`essais : ${r.code ?? r.team} rentre, ${mem.length} mécaniciens vont pousser la voiture au garage`)
+    }
+    for (const [r, P] of this.pushes) {
+      const g = P.g
+      if (r.out || r.mode === 'dnf') { this.endPush(P); continue }
+      const car = this.carAt(P)
+      if (P.st === 'meet' && r.mode === 'pit' && r.boxP > 0 && r.pitP >= r.boxP - 0.01) { P.st = 'grab'; P.t = 0 }
+      if (P.st === 'meet' && r.mode === 'garage') { P.st = 'grab'; P.t = 0 }
+      if (P.st === 'grab') { P.t += dt; if (P.t > 1.6 && P.mem.every(m => !m.path)) { P.st = 'push'; P.t = 0 } }
+      if (P.st === 'push') {
+        P.v = Math.min(PUSH_V, P.v + dt * 0.6, Math.sqrt(2 * 0.5 * Math.max(0, P.path.len - P.s)) + 0.05)
+        P.s += P.v * dt
+        if (P.s >= P.path.len) { P.s = P.path.len; P.v = 0; P.st = 'park'; this.sendHome(P) }
+      }
+      if (P.st === 'park' && r.mode === 'pit' && r.prevMode === 'out') { P.st = 'out'; P.v = 0 }
+      if (P.st === 'out') {
+        P.v = Math.min(OUT_V, P.v + dt * 1.4); P.s -= P.v * dt
+        if (P.s <= 0) { this.endPush(P); continue }
+      }
+      if (P.st === 'park' && r.mode !== 'garage' && r.mode !== 'pit') { this.endPush(P); continue }
+      // pose de la voiture : au départ, elle reste là où la simulation l'a arrêtée
+      if (P.st === 'meet') poseOf.delete(r)
+      else { const k = P.s / Math.max(0.1, P.path.len); poseOf.set(r, { x: car.x, y: g.stopY + (g.y - g.stopY) * Math.min(1, k * 1.4), z: car.z, hx: car.fx, hz: car.fz, v: P.st === 'out' ? P.v : -P.v }) }
+      const camD = Math.hypot(g.o.x - camP.x, g.o.z - camP.z)
+      for (let i = 0; i < P.mem.length; i++) this.stepPusher(P, P.mem[i], i, car, dt, camD)
+    }
+  }
+  /** repère voiture le long du trajet (avant = sens inverse du trajet : la voiture recule vers le garage) */
+  private carAt(P: Push): CarFrame {
+    const ps = sampleAt(P.path, P.s)
+    if (P.s <= 0.01) return P.g.stop
+    return { x: ps.x, z: ps.z, fx: -Math.sin(ps.yaw), fz: -Math.cos(ps.yaw) }
+  }
+  private spotW(f: CarFrame, sp: { u: number; v: number }) { return toWorld(f, sp.u, sp.v) }
+  private stepPusher(P: Push, m: Mem, i: number, car: CarFrame, dt: number, camD: number) {
+    const sp = P.spots[i], g = P.g
+    if (m.path) {
+      if (m.wait > 0) { m.wait -= dt } else {
+        this.play(m, 'walk'); const a = m.acts.get('walk'); if (a) a.timeScale = 1
+        m.s += WALK_SPEED * dt; const ps = sampleAt(m.path, m.s)
+        m.x = ps.x; m.z = ps.z; m.yaw += angDiff(m.yaw, ps.yaw) * Math.min(1, dt * 7)
+        const k = Math.min(1, m.s / Math.max(0.1, m.path.len))
+        m.y = m.st === 'back' ? g.stopY + (g.y - g.stopY) * k : g.y + (g.stopY - g.y) * k
+        if (m.s >= m.path.len) { m.path = null; if (m.st === 'back') { m.st = 'home'; this.play(m, 'idle') } else this.play(m, 'idle') }
+      }
+    } else if (P.st === 'grab' || P.st === 'push') {
+      const w = this.spotW(car, sp), face = yawTo(-car.fx, -car.fz)
+      const k = P.st === 'grab' ? Math.min(1, dt * 3) : 1
+      m.x += (w.x - m.x) * k; m.z += (w.z - m.z) * k; m.yaw += angDiff(m.yaw, face) * Math.min(1, dt * 6)
+      const kk = P.s / Math.max(0.1, P.path.len); m.y = g.stopY + (g.y - g.stopY) * Math.min(1, kk * 1.4)
+      const a = this.play(m, sp.clip)
+      if (a) a.timeScale = sp.clip === 'walk' ? Math.max(0.05, P.v / WALK_SPEED) : P.st === 'grab' ? 0.15 : 0.4 + P.v * 0.65
+    } else if (m.st === 'home') { /* au fond du garage */ }
+    if (camD < ANIM_D) m.mx.update(dt)
+    this.rootMatrix(m, m.root.matrix); m.root.matrixWorldNeedsUpdate = true
+  }
+  private sendHome(P: Push) {
+    const g = P.g
+    for (const m of P.mem) {
+      const h = HOME[m.role.id] ?? { x: 0, z: -2, yaw: 0 }, dst = gToW(g, h.x * 0.5, -7.5 - (P.mem.indexOf(m) % 2) * 1.2)
+      m.st = 'back'; m.path = makePath([{ x: m.x, z: m.z }, dst], 1); m.s = 0; m.wait = 0.4; m.tgtYaw = gYaw(g, 0)
+    }
+  }
+  private endPush(P: Push) {
+    poseOf.delete(P.r); this.pushes.delete(P.r)
+    for (const m of P.mem) if (m.st === 'home' || m.st === 'back' || m.st === 'out') { if (!P.c || P.c.st === 'idle') { m.st = 'home' } }
   }
 
   private dispatch(c: Crew, r: Racer, ctx: CrewCtx) {
@@ -405,13 +516,14 @@ export class PitCrews {
 
   dispose() {
     for (const c of this.crews.values()) { for (const m of c.mem) { m.mx.stopAllAction(); m.mx.uncacheRoot(m.root) } c.group.removeFromParent() }
-    this.crews.clear(); this.group.removeFromParent()
+    for (const P of this.pushes.values()) poseOf.delete(P.r)
+    this.pushes.clear(); this.crews.clear(); this.group.removeFromParent()
   }
 }
 
 /** repères des garages pour tous les circuits : Spa (pits.json → garages[].frame) ou façade trouvée par lancer de rayon
  *  depuis la case d'arrêt, perpendiculairement à la voie (porte box-door des tuiles, sinon premier mur vertical à 2–25 m). */
-export function computeFrames(sim: RaceSim, pit: Pitlane, track: THREE.Object3D | null, spa: { team: string; frame?: { pos: number[]; yaw: number }; pit_stop?: { pos: number[] } }[] | null): GFrame[] {
+export function computeFrames(sim: RaceSim, pit: Pitlane, track: THREE.Object3D | null, spa: { team: string; frame?: { pos: number[]; yaw: number }; pit_stop?: { pos: number[] }; car_park?: number[][] }[] | null): GFrame[] {
   const teams = [...new Set(sim.cars.map(r => r.team))]
   const out: GFrame[] = []
   const ray = new THREE.Raycaster(), smp = { h: 0, nx: 0, ny: 1, nz: 0, type: 0, s: 0, d: 0, i: 0 }
@@ -432,7 +544,8 @@ export function computeFrames(sim: RaceSim, pit: Pitlane, track: THREE.Object3D 
     const S = spa?.find(g => g.team === team)
     if (S?.frame) {
       const yaw = S.frame.yaw
-      out.push({ team, o: { x: S.frame.pos[0], z: S.frame.pos[2] }, y: S.frame.pos[1], ex: { x: Math.cos(yaw), z: -Math.sin(yaw) }, ez: { x: Math.sin(yaw), z: Math.cos(yaw) }, stop, stopY: sy, boxP: p })
+      const park = S.car_park?.length === 2 ? S.car_park.map(q => ({ x: q[0], z: q[2] })) : undefined
+      out.push({ team, o: { x: S.frame.pos[0], z: S.frame.pos[2] }, y: S.frame.pos[1], ex: { x: Math.cos(yaw), z: -Math.sin(yaw) }, ez: { x: Math.sin(yaw), z: Math.cos(yaw) }, stop, stopY: sy, boxP: p, park })
       continue
     }
     let dF = 4.5, floorY = sy
