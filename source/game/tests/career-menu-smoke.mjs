@@ -46,7 +46,7 @@ try {
   const homeText = await page.locator('#menu .ap-page').first().evaluate(el => el.textContent || '')
   assert.ok(homeText.includes('météo au choix') && !homeText.includes('la météo n’est pas choisie'), 'l’accueil présente la météo comme un choix disponible')
   const weatherButtons = careerPage.locator('.ap-seg').last().locator('button')
-  assert.deepEqual(await weatherButtons.allTextContents(), ['Dynamique', 'Sec', 'Humide', 'Pluie légère', 'Forte pluie'], 'la carrière propose météo dynamique et presets fixes')
+  assert.deepEqual(await weatherButtons.allTextContents(), ['Variable', 'Sec', 'Humide', 'Pluie légère', 'Forte pluie'], 'la carrière propose météo dynamique et presets fixes')
   assert.equal(await weatherButtons.first().evaluate(el => el.classList.contains('on')), true, 'la météo dynamique est sélectionnée par défaut')
   await weatherButtons.nth(1).click()
   assert.equal(await page.evaluate(() => window.__careerProfileForTest.careerWeather), 'dry', 'le choix fixe est enregistré dans le profil')

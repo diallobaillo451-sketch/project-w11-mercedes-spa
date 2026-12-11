@@ -160,12 +160,13 @@ function resetBootScreen(circuit: Circuit) {
   bootProgressValue = 0; lastLabel = ''
   $('bootCircuitName').textContent = circuit.name
   $('bootCircuitCode').textContent = circuit.id.replace(/-/g, ' ').toUpperCase()
-  $('bootCircuitSub').textContent = 'Carte du tracé issue des données du jeu'
+  $('bootCircuitSub').textContent = 'Le circuit arrive'
+  { const im = $('bootShot') as HTMLImageElement; im.classList.remove('on'); im.onload = () => im.classList.add('on'); im.onerror = () => im.classList.remove('on'); im.src = './shots/' + circuit.id + '.webp' }
   $('bootLoadingZone').setAttribute('aria-busy', 'true')
   const progress = $('bootBar') as HTMLProgressElement
   progress.value = 0; progress.setAttribute('aria-valuenow', '0')
   $('bootPercent').textContent = '0%'
-  setBootMessage('Préparation du circuit…')
+  setBootMessage('Chargement du circuit…')
   setBootMap(null)
   bootStats(circuit, null)
   if (!bootTipT) bootTipT = window.setInterval(() => { if ($('boot').hidden) { clearInterval(bootTipT); bootTipT = 0 } else bootTipCycle() }, 500)

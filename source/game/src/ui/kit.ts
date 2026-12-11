@@ -21,10 +21,11 @@ export function haptic() { try { (navigator as Navigator & { vibrate?: (n: numbe
 export function group(...rows: HTMLElement[]) { const g = h('div', 'ap-group'); g.append(...rows); return g }
 export function header(t: string, color?: string) { const e = h('div', 'ap-h'); if (color) { const i = h('i'); i.style.background = color; e.append(i) } e.append(t); return e }
 export function footnote(t: string) { return h('div', 'ap-f', t) }
-export interface RowOpt { icon?: string; color?: string; title: string; sub?: string; value?: string; chev?: boolean; check?: boolean; disabled?: boolean; badge?: string; act?: string; onTap?: () => void }
+export interface RowOpt { icon?: string; color?: string; title: string; sub?: string; value?: string; chev?: boolean; check?: boolean; disabled?: boolean; badge?: string; act?: string; img?: string; onTap?: () => void }
 export function row(o: RowOpt) {
   const r = h('button', 'ap-row' + (o.icon ? '' : ' noicon') + (o.disabled ? ' dis' : ''))
   if (o.icon) { const ic = h('span', 'ic', ICON[o.icon] ?? o.icon); ic.style.background = o.color ?? '#8e8e93'; r.append(ic) }
+  if (o.img) { const im = h('img', 'thumb'); im.alt = ''; im.loading = 'lazy'; im.decoding = 'async'; im.onerror = () => im.remove(); im.src = o.img; r.append(im) }
   const tx = h('span', 'tx'); const b = h('b'); b.textContent = o.title; tx.append(b); if (o.sub) { const s = h('small'); s.textContent = o.sub; tx.append(s) } r.append(tx)
   if (o.badge) { const bd = h('span', 'ap-badge'); bd.textContent = o.badge; r.append(bd) }
   if (o.value) { const v = h('span', 'val'); v.textContent = o.value; r.append(v) }
