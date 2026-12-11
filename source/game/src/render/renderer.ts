@@ -37,6 +37,7 @@ import { brightAlbedo, applyDecalOffset, applyLumaCutout, applyCatchFence, wants
 import { SkyDome, loadSky } from './skydome.ts'
 import { NightLamps, loadLamps, loadFloods } from './night.ts'
 import { loadNightLM, applyNightTile, type NightLM } from './nightlight.ts'
+import { mergeStatic } from './mergeStatic.ts'
 import { loadKerbs, buildKerbs } from './kerbs.ts'
 import { loadDetail, applyDetail, type DetailSet } from './detail.ts'
 import { classifyGround, tintGround, GROUND_KEEP, setTexMeans } from './groundRoles.ts'
@@ -700,6 +701,11 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyGlass(mt as THREE.MeshStandardMaterial, cid) })
     if (this.nlmP) { const nlm = await this.nlmP; if (nlm) applyNightTile(root, nlm, this.surf ?? null, this.circuit.id === 'yas') }   // nuit : lightmap d'émission; vibreurs rayés Marina uniquement
     if (useLM && this.lmU) { const e = this.lmTiles.get(t.id)!, r = applyLightmap(root, e.U); this.lmStat = { tiles: this.lmTiles.size, meshes: (this.lmStat?.meshes ?? 0) + r.meshes, materials: (this.lmStat?.materials ?? 0) + r.materials }; dlog(`lightmap ${t.id} : ${r.meshes} maillages, ${r.materials} matériaux`) }
+    // DOK-7 : petits maillages de décor d'un même matériau fusionnés (moins d'appels, rendu identique) — avant l'envoi au GPU
+    if (urlQ().get('tilemerge') !== '0') { const KEEP = /anchor|door|garage|pit|lamp|light|flag|screen|board|marshal|post|gate|shutter|sign|panel|tower|crowd|tree|grass/i
+      const r = mergeStatic(root, m => { const mt = m.material as THREE.Material; if (mt.transparent || mt.alphaTest > 0 || (m.geometry.getAttribute('position')?.count ?? 0) > 4000) return true
+        for (let q: THREE.Object3D | null = m; q && q !== root; q = q.parent) if (KEEP.test(q.name)) return true; return KEEP.test(mt.name) })
+      if (r.before) dlog(`tuile ${t.id}${lod ? ' (LOD)' : ''} : ${r.before} petits maillages fusionnés en ${r.after}`) }
     root.name = 'tile_' + t.id + (lod ? '_lod' : '')
     root.updateMatrixWorld(true)
     if (this.cams) { // streaming en jeu : shaders compilés et textures envoyées au GPU avant l'ajout (pas de saccade visible)
