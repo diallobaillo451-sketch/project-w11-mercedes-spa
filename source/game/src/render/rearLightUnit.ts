@@ -77,6 +77,8 @@ function ledTex(cols: number, rows: number, px = 8) {
   const t = new THREE.DataTexture(d, W, H, THREE.RGBAFormat); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true
   return t
 }
+/** sphère englobante élargie (le halo est agrandi dans le nuanceur) : le test de frustum reste sûr */
+function grow(g: THREE.BufferGeometry) { g.computeBoundingSphere(); g.boundingSphere!.radius *= 4; return g }
 function getShared() {
   if (shared) return shared
   const carbon = new THREE.MeshPhysicalMaterial({ color: 0x0b0b0c, roughness: 0.38, metalness: 0.0, clearcoat: 1, clearcoatRoughness: 0.08 })
@@ -84,7 +86,7 @@ function getShared() {
   shared = {
     housingC: bevelBox(0.118, 0.058, 0.05, 0.012), lensC: lens(0.098, 0.04, 0.003),
     housingE: bevelBox(0.024, 1, 0.03, 0.006), lensE: lens(0.015, 1, 0.0015),
-    glowC: new THREE.PlaneGeometry(0.62, 0.36), glowE: new THREE.PlaneGeometry(0.16, 1.5),
+    glowC: grow(new THREE.PlaneGeometry(0.62, 0.36)), glowE: grow(new THREE.PlaneGeometry(0.16, 1.5)),
     carbon, ledTexC: ledTex(12, 3), ledTexE: ledTex(1, 14),
   }
   return shared
@@ -125,24 +127,29 @@ export function setRearLights(m: RearLightMats, on: number, night = 0) {
   const I = on * (14 + night * 10)
   m.lensC.emissiveIntensity = I; m.lensE.emissiveIntensity = I
   ;(m.glow.uniforms.uOn as { value: number }).value = on * (0.55 + night * 0.45)
+  m.glow.visible = on > 0.004   // v37 : halo éteint → aucun appel de rendu (avant : quad additif dessiné à 0)
 }
 
 /** construit l'ensemble des 3 feux (groupe enfant de la racine du modèle). lite = LOD lointain (pas de halo de dérive) */
 export function buildRearLights(A: RearAnchors, mats: RearLightMats, lite = false) {
   const S = getShared(), g = new THREE.Group(); g.name = 'rear_lights'
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, sy = 1, order = 0) => {
-    const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.scale.y = sy; m.name = 'rear_light_part'; m.castShadow = false; m.receiveShadow = false; m.renderOrder = order; m.frustumCulled = false; g.add(m); return m }
+    const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.scale.y = sy; m.name = 'rear_light_part'; m.castShadow = false; m.receiveShadow = false; m.renderOrder = order; m.frustumCulled = true; g.add(m); return m }
+  // v37 : feux soumis au frustum (avant : frustumCulled = false → 19 voitures × 7 à 10 appels même hors champ / derrière la caméra)
+  // LOD lointain (lite) : lentille + halo central seulement (les LED de dérive et le boîtier ne se voient plus à cette distance)
   // central : collé à la pointe de la structure anti-crash, juste en dessous (règlement : sous la poutre d'aileron)
   const cz = A.cz + 0.018
-  add(S.housingC, S.carbon, A.cx, A.cy, cz); add(S.lensC, mats.lensC, A.cx, A.cy, cz)
+  if (!lite) add(S.housingC, S.carbon, A.cx, A.cy, cz)
+  add(S.lensC, mats.lensC, A.cx, A.cy, cz)
   add(S.glowC, mats.glow, A.cx, A.cy, cz + 0.02, 1, 12)
   const ep = new THREE.Group(); ep.name = 'rear_light_endplates'; g.add(ep)
+  if (lite) return g
   for (const sx of [-1, 1]) {
     const x = sx * A.ex, z = A.ez + 0.006
     const h = new THREE.Mesh(S.housingE, S.carbon); h.position.set(x, A.ey, z); h.scale.y = A.eh; ep.add(h)
     const l = new THREE.Mesh(S.lensE, mats.lensE); l.position.set(x, A.ey, z); l.scale.y = A.eh; ep.add(l)
     if (!lite) { const gl = new THREE.Mesh(S.glowE, mats.glow); gl.position.set(x, A.ey, z + 0.015); gl.scale.y = A.eh / 1.1; gl.renderOrder = 12; ep.add(gl) }
-    for (const m of [h, l]) { m.name = 'rear_light_part'; m.castShadow = false; m.frustumCulled = false }
+    for (const m of [h, l]) { m.name = 'rear_light_part'; m.castShadow = false; m.frustumCulled = true }
   }
   return g
 }
