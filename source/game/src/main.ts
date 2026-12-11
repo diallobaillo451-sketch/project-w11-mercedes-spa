@@ -141,9 +141,9 @@ function setBootMap(track: TrackSurface | null) {
   else clearTrackLoadingMap(canvas)
 }
 const BOOT_TIPS = [
-  'Astuce · sous la pluie, les inters ou les pneus pluie se choisissent à l’entrée des stands',
-  'Astuce · après la course, « Replay de la course » ouvre six caméras dont la caméra casque',
-  'Astuce · le DRS s’ouvre seul en ligne droite si l’option « DRS auto » est active',
+  'Astuce · sous la pluie, change de pneus en passant aux stands',
+  'Astuce · après la course, revois-la sous six angles, dont la vue casque',
+  'Astuce · avec « DRS auto », l’aileron s’ouvre tout seul en ligne droite',
   'Astuce · freine droit, relâche en entrant dans le virage : l’arrière reste en place',
 ]
 let bootTipT = 0
@@ -776,7 +776,7 @@ async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promi
   const graphics: RuntimeGraphics = { quality: ren.q.name, safe: diag.safe, mobile: ren.mobile, ktx: rendererKtx }
   const oldCareerRoute = wk?.st.plan.careerRound != null || params.has('careerCircuit')
   let oldDisposed = false
-  resetBootScreen(target); show('boot', true); $('bootGo').hidden = true; setBootMessage('Préparation du changement de piste…')
+  resetBootScreen(target); show('boot', true); $('bootGo').hidden = true; setBootMessage('Changement de circuit…')
   try {
     await oldRenderer.stopStreaming()
     const track = await loadTrack(target), targetPitData = pitData
@@ -1459,7 +1459,7 @@ async function main() {
     bootProgress('Prêt', 1)
     bootDone()
     $('bootGo').hidden = false
-    setBootMessage('Prêt · mode paysage recommandé')
+    setBootMessage('Prêt · tourne l’iPhone en paysage')
     const go = async (automatic = false) => {
       $('bootGo').removeEventListener('click', bootClick)
       // dans le geste, SANS attendre : déverrouillage audio iOS puis autorisation gyroscope (les deux appels partent

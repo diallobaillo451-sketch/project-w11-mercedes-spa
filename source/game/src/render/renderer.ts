@@ -481,7 +481,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       // qui affichent « Qualité réduite »), toutes en parallèle sur ordinateur
       (async () => { const lim = diag.mobile ? 2 : first.length, queue = first.slice()
         await Promise.all(Array.from({ length: Math.min(lim, queue.length) }, async () => { for (let t = queue.shift(); t; t = queue.shift()) { await this.loadTile(t); ft += w(t); upd() } })) })()])
-    prog('Préparation des matériaux', 1)
+    prog('Préparation des décors', 1)
     this.memLog('piste + voiture analysées')
     this.tilesAtStart = this.tiles.loaded.size
     this.scene.add(this.track)
@@ -547,7 +547,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     this.setupPost(); this.upgraded = true
     this.resize()
     // compile tous les shaders avant la première image (évite les saccades au premier virage)
-    prog('Compilation des shaders', 1)
+    prog('Préparation de l’image', 1)
     this.syncCar(game, 0)
     this.cams.update(this.car, this.rig.eye, this.rig.tcam, 0, 0.016, 0, 0)
     await this.r.compileAsync(this.scene, this.cams.cam)
