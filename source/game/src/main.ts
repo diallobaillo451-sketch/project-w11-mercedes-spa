@@ -10,13 +10,18 @@ import { CIRCUIT, switchCircuit } from './core/circuit.ts'
 import { Renderer } from './render/renderer.ts'
 import { CAM_LABEL, CAM_ORDER, type CamMode } from './render/cameras.ts'
 import { Input } from './controls/input.ts'
-import { AudioEngine, type AudioFrame } from './audio/audio.ts'
+import { AudioEngine, AI_VOICES, type AudioFrame, type AiCarAudio } from './audio/audio.ts'
+import type { Racer, RaceSim } from './race/sim.ts'
+import { Broadcast } from './ui/broadcast.ts'
+const broadcast = new Broadcast()
 import { MenuMusic } from './audio/menuMusic.ts'
-import { AdaptiveResolution } from './quality/quality.ts'
+import { AdaptiveResolution, detectDevice } from './quality/quality.ts'
+import { FramePacer } from './quality/pacer.ts'
 import { loadSettings, saveSettings } from './ui/settings.ts'
 import { aboutPanel, optionsPanel, setupPanel } from './ui/panels.ts'
 import { Hud } from './ui/hud.ts'
 import { WheelDisplay } from './ui/wheel.ts'
+import { TyreLife } from './race/tyreLife.ts'
 import { FLAG_LABEL } from './core/session.ts'
 import { fmt } from './timing/timing.ts'
 import { Radio } from './audio/radio.ts'
@@ -61,6 +66,16 @@ let careerEvents: string[] = []
 let careerFired = ''
 const specTarget = new THREE.Object3D()
 let wheel: WheelDisplay | null = null
+/** suivi du train de pneus du joueur, partagé HUD / volant / ingénieur */
+const tyreLife = new TyreLife()
+let lifeLapSeen = -1
+function makeWheel() {
+  wheel = ren.rig ? new WheelDisplay(ren.rig.root) : null
+  if (!wheel) return
+  wheel.life = tyreLife
+  wheel.mountMirror($('hud'), () => { if (!wheel) return; wheel.page = (wheel.page + 1) % wheel.pages; wheel.say(['COURSE', 'PNEUS', 'ÉNERGIE'][wheel.page], 0.8); audio.beep(1100) })
+  wheel.setMirror(settings.wheelMirror)
+}
 const ws = { pitLim: false, ot: false, otT: 0, prevErs: 'hotlap' as string }
 type Screen = 'boot' | 'menu' | 'drive' | 'pause' | 'garage' | 'results'
 let screen: Screen = 'boot'
@@ -101,6 +116,7 @@ let appliedTyres = '', lastPunct = '00000000'
 function applySettings() {
   const prevC = game.car.setup.compound
   Object.assign(game.car.setup, settings.setup)
+  wheel?.setMirror(settings.wheelMirror)
   // météo : la piste se mouille / s'assèche ; pneus : un changement de composé ou de couvertures monte un train neuf
   if (game.env.weather !== settings.weather) game.setWeather(settings.weather)
   const tk = settings.setup.compound + settings.blanketF + '/' + settings.blanketR
@@ -285,7 +301,7 @@ function wireUi() {
       case 'tc+': S.tc = cl(S.tc + 1, 0, 2); wheel?.say('TC ' + S.tc); break
       case 'strat': { const M = ['quali', 'race', 'save'] as const; S.engineMode = M[(M.indexOf(S.engineMode as typeof M[number]) + 1) % 3]; wheel?.say(S.engineMode === 'quali' ? 'STRAT 1 QUALI' : S.engineMode === 'race' ? 'STRAT 5 COURSE' : 'STRAT 9 ÉCO'); break }
       case 'ers': { const E = ['hotlap', 'balanced', 'charge'] as const; settings.ersMode = E[(E.indexOf(settings.ersMode as typeof E[number]) + 1) % 3]; if (!ws.ot) c.ers.mode = settings.ersMode; wheel?.say('ERS ' + settings.ersMode.toUpperCase()); break }
-      case 'page': if (wheel) { wheel.page = (wheel.page + 1) % wheel.pages; wheel.say(['COURSE', 'PNEUS / FREINS', 'RÉGLAGES'][wheel.page], 1) } break
+      case 'page': if (wheel) { wheel.page = (wheel.page + 1) % wheel.pages; wheel.say(['COURSE', 'PNEUS', 'ÉNERGIE'][wheel.page], 1) } break
       case 'drs': input.st.drs = true; break
       case 'pit': ws.pitLim = !ws.pitLim; wheel?.say(ws.pitLim ? 'LIMITEUR 80 km/h' : 'LIMITEUR OFF'); audio.beep(ws.pitLim ? 1320 : 880); break
       case 'ot': ws.ot = !ws.ot; if (ws.ot) { ws.prevErs = settings.ersMode; c.ers.mode = 'overtake'; ws.otT = 8 } else c.ers.mode = settings.ersMode; wheel?.say(ws.ot ? 'OVERTAKE' : 'OT OFF'); break
@@ -314,7 +330,7 @@ function wireUi() {
   cv.addEventListener('wheel', e => { ren.cams.orbitDist = THREE.MathUtils.clamp(ren.cams.orbitDist * (1 + e.deltaY * 0.001), 3.5, 30) }, { passive: true })
   addEventListener('resize', () => ren.resize())
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { audio.suspend(); if (screen === 'drive') setScreen('pause') } else audio.resume()
+    if (document.hidden) { audio.suspend(); if (screen === 'drive') setScreen('pause') } else { audio.resume(); pacer.reset() }
   })
   // iOS : empêcher le zoom / défilement par geste
   document.addEventListener('gesturestart', e => e.preventDefault())
@@ -333,15 +349,56 @@ const aFrame: AudioFrame = { rpm: 0, throttle: 0, speed: 0, slip: 0, kerb: 0, gr
   grass: 0, cam: 'chase', src: [0, 0, 0], fwd: [0, 0, -1], lis: [0, 0, 0], lisF: [0, 0, -1], lisU: [0, 1, 0] }
 const rightV = new THREE.Vector3(), camPrev = new THREE.Vector3(), carW = new THREE.Vector3(), tmp = new THREE.Vector3()
 let last = performance.now(), fpsAcc = 0, fpsN = 0, prevDist = 0
-let skipAcc = 0
+const nearPool: AiCarAudio[] = Array.from({ length: AI_VOICES }, () => ({ id: -1, pu: 'mercedes', rpm: 0, x: 0, y: 0, z: 0, throttle: 0, vx: 0, vz: 0 })), nearList: AiCarAudio[] = []
+const camVel: [number, number, number] = [0, 0, 0], aCamPrev = [0, 0, 0]
+const nearD = new Float64Array(AI_VOICES), nearR: (Racer | null)[] = new Array(AI_VOICES).fill(null)
+/** régime d'une IA « 1D » : boîte 8 rapports (vitesses de fin de rapport typiques 2020, km/h), passage à ≈ 11 800 tr/min */
+const GEAR_TOP = [85, 120, 150, 180, 215, 250, 290, 345].map(k => k / 3.6)
+const aiPrevV = new Float64Array(64), aiThr = new Float64Array(64), aiRpm = new Float64Array(64)
+let gridRev = false, aiClock = 0
+/** réactions d'ambiance : clameur au départ, aux dépassements du joueur, au safety car et à l'arrivée */
+const imm = { phase: '', pos: 0, posT: 0, sc: false, chq: false }
+function immersion(F: RaceSim, dt: number) {
+  const C = F.ctrl
+  if (imm.phase !== 'racing' && C.phase === 'racing' && imm.phase === 'lights') audio.crowd(1.0, 4.5)
+  imm.phase = C.phase
+  if (C.sc.active && !imm.sc) audio.crowd(0.55, 3)
+  imm.sc = C.sc.active
+  if (F.chequered && !imm.chq) audio.crowd(1.0, 6)
+  imm.chq = F.chequered
+  imm.posT += dt
+  if (imm.posT > 0.5 && C.phase === 'racing') {
+    imm.posT = 0; const p = F.ordered().indexOf(F.player) + 1
+    if (imm.pos && p !== imm.pos && Math.abs(p - imm.pos) <= 2) audio.crowd(p < imm.pos ? 0.6 : 0.3, 2.2)
+    imm.pos = p
+  }
+}
+function aiEngine(r: Racer, dt: number): void {
+  const i = r.i & 63, v = r.v, acc = (v - aiPrevV[i]) / Math.max(1e-3, dt); aiPrevV[i] = v
+  let g = 0; while (g < 7 && v > GEAR_TOP[g] * 0.985) g++
+  const lo = g ? GEAR_TOP[g - 1] : 0, top = GEAR_TOP[g]
+  let target = 11800 * Math.max(v, lo * 0.9, 6) / top
+  // départ : embrayage qui patine en 1re (≈ 10 500 tr/min tant que la voiture n'a pas pris de vitesse)
+  if (g === 0 && acc > 1) target = Math.max(target, 10200 + 600 * Math.min(1, v / 20))
+  let thr = acc > 0.6 ? 1 : acc > -1.5 ? 0.55 : 0
+  // en grille pendant les feux : le plateau fait chanter les moteurs (coups de gaz désynchronisés autour de 9–11 000 tr/min)
+  if (v < 0.5 && gridRev) { const ph = aiClock * (1.7 + (i % 5) * 0.23) + i * 1.9; const b = Math.max(0, Math.sin(ph)) ** 3; target = 7200 + 3800 * b; thr = 0.25 + 0.75 * b }
+  aiRpm[i] += (Math.min(12300, Math.max(4800, target)) - aiRpm[i]) * Math.min(1, dt * 14)
+  aiThr[i] += (thr - aiThr[i]) * Math.min(1, dt * 8)
+}
+const camArr: [number, number, number] = [0, 0, 0]
+/** cadence 60 / 50 / 40 / 30 i/s du préréglage (cf. quality/pacer.ts) ; menu et garage plafonnés à 30 i/s, pause à 20 i/s
+ *  (batterie et chauffe : un iPhone qui chauffe baisse sa fréquence GPU, mieux vaut ne pas brûler le budget dans les menus) */
+const pacer = new FramePacer()
 function frame(now: number) {
   requestAnimationFrame(frame)
-  // 2K · 30 i/s : une image sur deux sur un écran 60 Hz (cadence régulière, sans à-coups)
-  const fps30 = ren.q.fps <= 30 || adapt.lock30
-  if (fps30 && !(window as unknown as { __w11?: { fixedDt?: number } }).__w11?.fixedDt) { skipAcc += now - last; if (skipAcc < 30) { last = now; return } }
-  const dtMs = fps30 ? skipAcc + 0 : now - last; skipAcc = 0; last = now
   // tests : pas d'image imposé (rendu logiciel lent → simulation en temps « image par image »)
   const fixed = (window as unknown as { __w11?: { fixedDt?: number } }).__w11?.fixedDt
+  const menuScr = screen === 'menu' || screen === 'garage' || screen === 'results'
+  pacer.target = screen === 'pause' ? 20 : menuScr ? 30 : adapt.lock30 ? Math.min(30, ren.q.fps) : ren.q.fps
+  if (!fixed && !pacer.tick(now)) return
+  const dtMs = fixed ? now - last : pacer.dtMs; last = now
+  diag.pace = pacer.target; diag.hz = pacer.refreshHz
   const dt = fixed ?? Math.min(0.1, dtMs / 1000)
   menuMusic.update(dt)
   if (ren.show.active && (screen === 'menu' || screen === 'garage' || screen === 'results')) { ren.showroomFrame(Math.min(dt, 0.05)); garageTick(); if (screen === 'garage' && game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt); return }
@@ -362,6 +419,9 @@ function frame(now: number) {
   if (run && screen === 'drive') runPre(dt)
   game.advance(screen === 'drive' ? dt : 0)
   const ev = game.events
+  // tours sur le train : chrono de la séance, ou compteur de tours de la course (le chrono ne tourne pas en course)
+  { const fl = game.field?.kind === 'race' ? game.field.player.laps : -1, lapDone = fl >= 0 ? fl !== lifeLapSeen && lifeLapSeen >= 0 : !!ev.lap
+    lifeLapSeen = fl; tyreLife.update(c, lapDone) }
   if (ev.garageOut && !game.autopilot) setCam(settings.camera)
   if (run && screen === 'drive') runPost(dt)
   if (ev.lap) hud.toast((ev.lap.best ? 'Meilleur tour ! ' : 'Tour ') + fmt(ev.lap.time) + (ev.lap.valid ? '' : ' (invalide)'), 3200)
@@ -397,14 +457,47 @@ function frame(now: number) {
   aFrame.lis![0] = cam.position.x; aFrame.lis![1] = cam.position.y; aFrame.lis![2] = cam.position.z
   aFrame.lisF![0] = camF.x; aFrame.lisF![1] = camF.y; aFrame.lisF![2] = camF.z; aFrame.lisU![0] = camU.x; aFrame.lisU![1] = camU.y; aFrame.lisU![2] = camU.z
   { const e = game.env, cw = game.car.wheels; aFrame.rain = e.rainRate; aFrame.wet = e.water[e.idx(game.car.s, game.car.d)]
-    aFrame.lock = game.car.brakeApplied > 0.1 && game.car.speed > 6 ? Math.max(0, ...cw.map(w => w.contact && Math.abs(w.omega * w.r) < game.car.speed * 0.5 ? 1 : 0)) : 0 }
+    let lk = 0; if (game.car.brakeApplied > 0.1 && game.car.speed > 6) for (const w of cw) if (w.contact && Math.abs(w.omega * w.r) < game.car.speed * 0.5) lk = 1
+    aFrame.lock = lk }
   audio.update(aFrame, dt)
   if (game.field && screen === 'drive') {
-    const near = game.field.cars.filter(r => game.field!.near.has(r.i) && !r.player).slice(0, 3).map(r => ({
-      pu: CARS2020[r.car]?.pu ?? 'mercedes', rpm: 4200 + r.v * 68, x: r.wx, y: r.wy + 0.4, z: r.wz, throttle: Math.min(1, r.v / 70),
-    }))
-    void audio.updateNearby(near, [cam.position.x, cam.position.y, cam.position.z])
-    const note = engineer?.tick(game.field, dt)
+    // voitures proches pour l'audio : tampons réutilisés (aucune allocation par image → pas de pics du ramasse-miettes)
+    // les AI_VOICES voitures les plus proches de la caméra (tri par insertion, tampons réutilisés : aucune allocation)
+    nearList.length = 0; let nn = 0; aiClock += Math.min(0.1, dt)
+    gridRev = game.field.ctrl.phase === 'lights' || game.field.ctrl.phase === 'gridding'
+    immersion(game.field, dt)
+    const cx = cam.position.x, cy = cam.position.y, cz = cam.position.z, adt = Math.min(0.1, dt)
+    for (const r of game.field.cars) {
+      if (r.player || r.out || r.mode === 'garage') continue
+      aiEngine(r, adt)
+      const d2 = (r.wx - cx) ** 2 + (r.wy - cy) ** 2 + (r.wz - cz) ** 2
+      if (d2 > 320 * 320 || (nn === AI_VOICES && d2 >= nearD[nn - 1])) continue
+      let k = Math.min(nn, AI_VOICES - 1); while (k > 0 && nearD[k - 1] > d2) { nearD[k] = nearD[k - 1]; nearR[k] = nearR[k - 1]; k-- }
+      nearD[k] = d2; nearR[k] = r; if (nn < AI_VOICES) nn++
+    }
+    // safety car audible (V8 de route : mêmes boucles Mercedes, régime de voiture de série → timbre plus grave)
+    const SC = game.field.ctrl.sc
+    if (SC.active && SC.mode !== 'park') {
+      const d2 = (SC.wx - cx) ** 2 + (SC.wy - cy) ** 2 + (SC.wz - cz) ** 2
+      if (d2 < 260 * 260 && (nn < AI_VOICES || d2 < nearD[nn - 1])) {
+        const k = nn < AI_VOICES ? nn++ : nn - 1; nearD[k] = d2; nearR[k] = null
+        const o = nearPool[k], top = [16, 28, 39, 50, 61, 72, 89], sv = Math.max(0, SC.v); let g = 0; while (g < 6 && sv > top[g] * 0.98) g++
+        o.id = 999; o.pu = 'mercedes'; o.rpm = 4600 + 4200 * Math.min(1, Math.max(sv, 4) / top[g]); o.throttle = 0.7; o.x = SC.wx; o.y = SC.wy + 0.5; o.z = SC.wz; o.vx = SC.hx * sv; o.vz = SC.hz * sv
+      }
+    }
+    for (let k = 0; k < nn; k++) {
+      if (!nearR[k]) { nearList.push(nearPool[k]); continue }
+      const r = nearR[k]!, o = nearPool[k], veh = game.field.vehicleOf(r), i = r.i & 63
+      o.id = r.i; o.pu = CARS2020[r.car]?.pu ?? 'mercedes'; o.x = r.wx; o.y = r.wy + 0.4; o.z = r.wz
+      // voitures en physique complète : vrai régime / vraie charge ; sinon modèle de boîte
+      o.rpm = veh ? veh.rpmVis : aiRpm[i]; o.throttle = veh ? veh.throttleApplied : aiThr[i]
+      o.vx = veh ? veh.vel[0] : r.hx * r.v; o.vz = veh ? veh.vel[2] : r.hz * r.v
+      nearList.push(o)
+    }
+    camArr[0] = cx; camArr[1] = cy; camArr[2] = cz
+    camVel[0] = (cx - aCamPrev[0]) / Math.max(1e-3, dt); camVel[2] = (cz - aCamPrev[2]) / Math.max(1e-3, dt); aCamPrev[0] = cx; aCamPrev[2] = cz; if (Math.hypot(camVel[0], camVel[2]) > 120) camVel[0] = camVel[2] = 0 // coupure de caméra
+    audio.updateNearby(nearList, camArr, camVel, dt)
+    const note = engineer?.tick(game.field, dt, game.autopilot ? null : { life: tyreLife, car: c })
     if (note?.say) radio.say(note.say, note.critical ? 4 : 12)
     if (note?.text) { hud.toast(note.text, note.critical ? 4200 : 2800); if (!note.say) audio.radio() }
     screens?.update(game.field, c, game.env.weather)
@@ -443,16 +536,18 @@ function frame(now: number) {
   radioTelemetry(dt)
   camPrev.copy(cam.position)
   hud.update(game)
+  broadcast.update(ren.cams.mode, game.car.speed, game.field ?? null, screen === 'drive', dt)
+  audio.heli(screen === 'drive' && ren.cams.mode === 'tv')
   const ckMode = ren.cams.mode === 'cockpit'
   if (ckMode !== document.body.classList.contains('ck')) document.body.classList.toggle('ck', ckMode)
   wheel?.update(game, dt, ckMode || ren.cams.mode === 'free')
   const fl = game.session.flag, fe = $('hFlag')
-  if (fe.dataset.f !== fl) { fe.dataset.f = fl; fe.hidden = fl === 'none' || fl === 'green' && game.autopilot; fe.className = 'flagban ' + fl; fe.textContent = FLAG_LABEL[fl] }
+  if (fe.dataset.f !== fl) { fe.dataset.f = fl; fe.hidden = fl === 'none' || fl === 'green' && game.autopilot; fe.className = 'flagban ' + fl; fe.textContent = FLAG_LABEL[fl]; document.body.classList.toggle('flagOn', !fe.hidden) }
   const dl = game.session.timing.delta, de = $('hDelta'), dtxt = isNaN(dl) || game.autopilot ? '' : (dl >= 0 ? '+' : '−') + Math.abs(dl).toFixed(2)
   if (de.textContent !== dtxt) { de.textContent = dtxt; de.hidden = !dtxt || !fe.hidden; de.className = 'deltachip ' + (dl <= 0 ? 'neg' : 'pos') }
-  if (settings.adaptive && adapt.sample(dtMs)) { if (ren.scale !== adapt.scale) ren.setScale(adapt.scale); ren.setFx(adapt.fx) }
+  if (settings.adaptive && screen === 'drive' && adapt.sample(dtMs)) { if (ren.scale !== adapt.scale) ren.setScale(adapt.scale); ren.setFx(adapt.fx) }
   fpsAcc += dtMs; fpsN++; adapt.track(dtMs)
-  if (fpsN >= 30) { diag.fps = 1000 * fpsN / fpsAcc; if (settings.perf) $('perf').textContent = `${(1000 * fpsN / fpsAcc).toFixed(0)} i/s · ${ren.r.info.render.calls} appels · éch. ${adapt.scale.toFixed(2)} · fx ${adapt.fx} · piste ${ren.tiles?.loaded.size ?? 0}/${ren.tiles?.total ?? 0} · ${adapt.stats()}`; fpsAcc = 0; fpsN = 0 }
+  if (fpsN >= 30) { diag.fps = 1000 * fpsN / fpsAcc; if (settings.perf) $('perf').textContent = `${(1000 * fpsN / fpsAcc).toFixed(0)}/${pacer.target} i/s (écran ${pacer.refreshHz} Hz) · ${ren.q.label} · ${ren.r.info.render.calls} appels · ${(ren.r.info.render.triangles / 1e6).toFixed(2)} M tri. · éch. ${adapt.scale.toFixed(2)} · fx ${adapt.fx} · piste ${ren.tiles?.loaded.size ?? 0}/${ren.tiles?.total ?? 0} · ${adapt.stats()}`; fpsAcc = 0; fpsN = 0 }
   const ka = $('steerKnob'); ka.style.setProperty('--s', String(st.steer))
 }
 
@@ -725,7 +820,7 @@ async function main() {
     ren = new Renderer(canvas as HTMLCanvasElement, qn, { safe: diag.safe, mobile: diag.mobile, ktx, onLost: () => gpuLost() })
     ren.onTile = root => bindPit(root)
     adapt.setNoPost(!ren.q.gtao && !ren.q.bloom)
-    diag.preset = (diag.safe ? 'sans échec (' + ren.q.name + ')' : ren.q.name) + ' · DPR max ' + ren.q.dprMax + (ktx ? ' · KTX2' : ' · WebP')
+    diag.preset = (diag.safe ? 'sans échec (' + ren.q.name + ')' : ren.q.label) + ' · ' + detectDevice().model + ' · DPR max ' + ren.q.dprMax + (ktx ? ' · KTX2' : ' · WebP')
     dlog('préréglage ' + diag.preset)
     await ren.load(game, track, bootProgress)
     void ren.streamTiles(game) // reste de la piste en arrière-plan (tuiles proches d'abord)
@@ -737,19 +832,19 @@ async function main() {
     career = loadCareer()
     bootProgress('Plateau 2020…', 0.9)
     await fview.preload((done, total, team) => bootProgress('Voitures · ' + team, 0.9 + 0.08 * done / Math.max(1, total)))
-    hud = new Hud()
+    hud = new Hud(); hud.life = tyreLife; hud.buildTyreCard($('hud'))
     tower = new Tower()
     marshals = CIRCUIT.marshals ? await fetch(CIRCUIT.marshals).then(r => r.ok ? r.json() : null).catch(() => null) : null
     wireSkipButton(() => game.field, skipFormation, (message, duration) => hud.toast(message, duration), () => setScreen('drive'))
     void radio.load().then(() => dlog('radio : banque chargée')).catch(e => dlog('radio indisponible : ' + (e as Error).message))
     wireRadio()
-    if (ren.rig) wheel = new WheelDisplay(ren.rig.root)
+    makeWheel()
     applySettings()
     wireUi(); syncWheelPad()
     // menu Apple (vitrine 3D) : pilote choisi appliqué dès le démarrage
     if (settings.profile.driver !== 'ham') applyDriver(settings.profile.driver); else radio.driver = 'ham'
     // lot 8 : la voiture suit l'équipe du pilote ; le volant affiché (écran) est recréé à chaque changement de voiture
-    ren.onCarChanged = () => { wheel = ren.rig ? new WheelDisplay(ren.rig.root) : null }
+    ren.onCarChanged = () => { makeWheel() }
     settings.profile.car = carOfTeam(driverById(settings.profile.driver).team); saveSettings(settings)
     applyCarPhysics(settings.profile.car)
     if (settings.profile.car !== 'w11') void ren.setCar(settings.profile.car).catch(e => dlog('voiture ' + settings.profile.car + ' : ' + (e as Error).message))
@@ -793,7 +888,7 @@ async function main() {
     $('bootGo').addEventListener('click', go)
     last = performance.now(); requestAnimationFrame(frame)
     if (params.has('auto')) { await go(); const k = params.get('auto') as SessionKind | 'demo'; if (k) startSession(k) }
-    ;(window as unknown as { __w11: unknown }).__w11 = { game, ren, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, wheel, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get tower() { return tower }, skipFormation, get screen() { return screen }, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
+    ;(window as unknown as { __w11: unknown }).__w11 = { game, ren, input, audio, settings, setCam, startSession, setScreen, openPanel, AudioEngine, get wheel() { return wheel }, tyreLife, pacer, menu, startQuick, startWeekend, endSession, openGarage, get run() { return run }, get wk() { return wk }, get fview() { return fview }, get tower() { return tower }, skipFormation, get screen() { return screen }, wAct: (a: string) => document.querySelector<HTMLElement>(`[data-w="${a}"]`)?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) }
     ;(window as unknown as { __w11diag: unknown }).__w11diag = diag
   } catch (e) {
     console.error(e)

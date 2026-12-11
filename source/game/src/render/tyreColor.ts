@@ -7,7 +7,7 @@ import { matRole } from './livery.ts'
 type TyreCompound = Compound | Comp
 interface ShaderState { color: THREE.Color; uniform: THREE.IUniform<THREE.Color> | null }
 
-const PHYSICS_TO_RACE: Record<Compound, Comp> = {
+export const PHYSICS_TO_RACE: Record<Compound, Comp> = {
   C1: 'H', C2: 'H', C3: 'M', C4: 'S', C5: 'S', I: 'I', W: 'W',
 }
 const TYRE_NAME = /tyre|tire|pneu/i

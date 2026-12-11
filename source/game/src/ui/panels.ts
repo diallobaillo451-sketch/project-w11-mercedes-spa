@@ -1,6 +1,6 @@
 /** Panneaux « Réglages voiture », « Options », « À propos » : construits à partir de descripteurs. */
 import type { Settings } from './settings.ts'
-import { QUALITY, type QualityName } from '../quality/quality.ts'
+import { QUALITY, detectDevice, defaultQuality, type QualityName } from '../quality/quality.ts'
 import { CAM_LABEL, CAM_ORDER } from '../render/cameras.ts'
 
 type Field =
@@ -60,6 +60,10 @@ export function setupPanel(body: HTMLElement, s: Settings, onChange: () => void)
 export function optionsPanel(body: HTMLElement, s: Settings, onChange: () => void, h: { calibrate: () => void; enableGyro: () => Promise<boolean>; gyroState: () => string; diag: () => void }) {
   const S = s.setup, I = s.input
   render(body, [
+    { kind: 'seg', label: 'Graphismes · cadence (rechargement)', hint: `Appareil détecté : ${detectDevice().model} · conseillé : ${QUALITY[defaultQuality()].label}. Sur écran 60 Hz, 50 et 40 i/s alternent des images de 17 et 33 ms ; 60 et 30 i/s sont parfaitement réguliers.`, full: true, opts: (Object.keys(QUALITY) as QualityName[]).map(k => [k, QUALITY[k].label] as [string, string]), get: () => s.quality, set: v => { s.quality = v as QualityName } },
+    { kind: 'seg', label: 'Qualité adaptative', hint: 'Baisse les effets puis la résolution (jamais sous 85 %) si la cadence n’est pas tenue ; 30 i/s régulières en dernier recours', opts: yesNo, get: () => s.adaptive ? '1' : '0', set: v => { s.adaptive = v === '1' } },
+    { kind: 'seg', label: 'Compteur de performances', opts: yesNo, get: () => s.perf ? '1' : '0', set: v => { s.perf = v === '1' } },
+    { kind: 'seg', label: 'Écran du volant agrandi (cockpit)', hint: 'Copie nette de l’écran du volant en bas de l’écran ; touche-la pour changer de page', opts: yesNo, get: () => s.wheelMirror ? '1' : '0', set: v => { s.wheelMirror = v === '1' } },
     { kind: 'seg', label: 'Direction', hint: h.gyroState(), opts: [['touch', 'Tactile (glisser)'], ['gyro', 'Gyroscope']], get: () => I.steerMode, set: v => { I.steerMode = v as typeof I.steerMode; if (v === 'gyro') void h.enableGyro().then(ok => { if (!ok) { I.steerMode = 'touch'; onChange() } }) } },
     { kind: 'button', label: 'Gyroscope — neutre', hint: 'Tiens l’iPhone droit puis touche', text: 'Calibrer', act: h.calibrate },
     { kind: 'range', label: 'Gyroscope — angle de butée', min: 15, max: 60, step: 1, fmt: v => v + '°', get: () => I.gyroRange, set: v => { I.gyroRange = v } },
@@ -72,15 +76,12 @@ export function optionsPanel(body: HTMLElement, s: Settings, onChange: () => voi
     { kind: 'seg', label: 'Aide direction', opts: [['0', 'Off'], ['1', 'Moyenne'], ['2', 'Forte']], get: () => String(S.steerAssist), set: v => { S.steerAssist = Number(v) } },
     { kind: 'range', label: 'Aide stabilité', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => S.stability, set: v => { S.stability = v } },
     { kind: 'seg', label: 'Caméra par défaut', opts: CAM_ORDER.map(c => [c, CAM_LABEL[c]] as [string, string]), get: () => s.camera, set: v => { s.camera = v as typeof s.camera }, full: true },
-    { kind: 'seg', label: 'Qualité graphique (rechargement)', opts: (Object.keys(QUALITY) as QualityName[]).map(k => [k, QUALITY[k].label] as [string, string]), get: () => s.quality, set: v => { s.quality = v as QualityName } },
-    { kind: 'seg', label: 'Résolution adaptative', opts: yesNo, get: () => s.adaptive ? '1' : '0', set: v => { s.adaptive = v === '1' } },
     { kind: 'seg', label: 'Dégâts', hint: 'Une voiture cassée le reste : réparée seulement à l’arrêt aux stands ou en relançant la session', opts: [['off', 'Désactivés'], ['visual', 'Visuels'], ['real', 'Réalistes']], get: () => s.damage, set: v => { s.damage = v as typeof s.damage } },
     { kind: 'seg', label: 'Radio de l’ingénieur', opts: yesNo, get: () => s.radio ? '1' : '0', set: v => { s.radio = v === '1' } },
     { kind: 'range', label: 'Volume radio', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => s.radioVol, set: v => { s.radioVol = v } },
     { kind: 'range', label: 'Volume moteur', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => s.volume, set: v => { s.volume = v } },
     { kind: 'seg', label: 'Musique du menu', opts: yesNo, get: () => s.music ? '1' : '0', set: v => { s.music = v === '1' } },
     { kind: 'range', label: 'Volume musique', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => s.musicVol, set: v => { s.musicVol = v } },
-    { kind: 'seg', label: 'Compteur de performances', opts: yesNo, get: () => s.perf ? '1' : '0', set: v => { s.perf = v === '1' } },
     { kind: 'button', label: 'Diagnostic', hint: 'i/s, mémoire estimée, préréglage, dernière erreur', text: 'Ouvrir', act: () => h.diag() },
   ], onChange)
 }

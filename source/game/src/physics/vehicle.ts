@@ -6,7 +6,7 @@
  * Pas fixe (240 Hz par défaut). Aucune dépendance à three.js → testable sous Node.
  */
 import { W11, SURFACE, type Compound } from './params.ts'
-import { mf, muPeak, newTyre, tyreThermal, kindOf, type TyreState } from './tyre.ts'
+import { mf, muPeak, newTyre, tyreThermal, kindOf, type TyreState, type WearCtx } from './tyre.ts'
 import { TrackEnv, type GripSample } from './env.ts'
 import { ERS, GEAR_RATIOS, REVERSE_RATIO, icePower, engineBrakeTorque, type EngineMode } from './powertrain.ts'
 import { newSample, type Surface, type SurfaceSample } from '../track/surface.ts'
@@ -105,6 +105,9 @@ export class Vehicle {
   }
 
   /** Monte un train de pneus neufs du composé choisi (couvertures chauffantes réglables, E/P). */
+  /** multiplicateur d'usure de la séance (course courte compressée comme pour les IA : RaceSim.wearScale), 1 hors course */
+  wearMul = 1
+  private wearCtx: WearCtx = { mul: 1, kerb: false, off: false, kappa: 0 }
   fitTyres(c = this.setup.compound, blanketF?: number, blanketR?: number) {
     this.setup.compound = c
     for (const w of this.wheels) w.tyre = newTyre(w.front, c, kindOf(c) === 'slick' ? (w.front ? blanketF : blanketR) : undefined)
@@ -536,7 +539,8 @@ export class Vehicle {
       // thermique pneus & freins
       const slipP = Math.abs(Fx * (w.omega * w.r - vx)) + Math.abs(Fy * vy)
       const locked = brake > 0.2 && Math.abs(w.omega) < 0.5 && Math.abs(vx) > 8
-      tyreThermal(w.tyre, slipP, speed, this.airT, this.trackT, dt, S.compound, w.front, w.fz * Math.abs(vx) * 0.002, (w.left ? -1 : 1) * Fy, w.front ? -0.06 : -0.035, locked, wet)
+      const wc = this.wearCtx; wc.mul = this.wearMul; wc.kerb = w.type === 2; wc.off = w.type >= 4; wc.kappa = brake > 0.1 ? w.kappa : 0
+      tyreThermal(w.tyre, slipP, speed, this.airT, this.trackT, dt, S.compound, w.front, w.fz * Math.abs(vx) * 0.002, (w.left ? -1 : 1) * Fy, w.front ? -0.06 : -0.035, locked, wet, wc)
       if (this.env) this.env.pass(w.sample.s, w.sample.d, slipP, Math.abs(vx), dt, w.tyre.wear)
       // crevaison en cours : la pression chute en ~4 s
       if (w.tyre.puncture > 0 && w.tyre.puncture < 1) w.tyre.puncture = Math.min(1, w.tyre.puncture + dt * 0.25)

@@ -13,6 +13,14 @@
  *    passage de rapport, vent. Déverrouillage iOS au premier geste, reprise auto après interruption (appel, Siri). */
 interface Sample { id: string; load: 'on' | 'off'; rpm_measured: number; file: string }
 interface Loop { rpm: number; src: AudioBufferSourceNode; g: GainNode }
+/** voiture IA entendue : id stable, unité de puissance, régime, charge, position monde, vitesse (facultative) */
+export interface AiCarAudio { id: number; pu: string; rpm: number; throttle: number; x: number; y: number; z: number; vx?: number; vz?: number }
+interface AiBank { on: { rpm: number; buf: AudioBuffer }[]; off: { rpm: number; buf: AudioBuffer } | null }
+interface AiVoice { id: number; pu: string; srcs: AudioBufferSourceNode[]; gs: GainNode[]; rpms: number[]; offRpm: number
+  lp: BiquadFilterNode; out: GainNode; pan: PannerNode | StereoPannerNode; dop: number; px: number; py: number; pz: number; has: boolean; seen: number
+  lastRpm: number; lastD: number; whT: number; shT: number }
+/** nombre de moteurs IA audibles simultanément (4 voix × 4 boucles = 16 sources : raisonnable sur iPhone 13) */
+export const AI_VOICES = 4
 export type AudioCam = 'cockpit' | 'tcam' | 'close' | 'chase' | 'tv' | 'free'
 export interface AudioFrame {
   rpm: number; throttle: number; speed: number; slip: number; kerb: number; gravel: number; scrape: number; impact: number
@@ -177,41 +185,152 @@ export class AudioEngine {
     if (!this.ctx || !this.ready) return
     await this.loadBank(base)
   }
-  private aiNodes: { src: AudioBufferSourceNode; g: GainNode; buf: AudioBuffer }[] = []
-  private aiBuf = new Map<string, AudioBuffer>()
-  /** 3–4 moteurs proches : une couche, le bank de LEUR unité, Doppler par le taux de lecture. */
-  async updateNearby(cars: { pu: string; rpm: number; x: number; y: number; z: number; throttle: number }[], cam: [number, number, number]) {
+  // ——— moteurs des voitures IA : banque complète de LEUR unité de puissance (Mercedes, Ferrari, Honda, Renault) ———
+  // Chaque voix = 3 boucles « charge » (bas / milieu / haut régime, fondu à puissance constante + varispeed) + 1 boucle
+  // « décharge » (lever de pied), passe-bas d'absorption de l'air selon la distance, PannerNode (spatialisation 3D),
+  // Doppler calculé sur la vitesse radiale relative voiture ↔ caméra. Attribution stable des voix (pas de clics quand
+  // l'ordre de proximité change) ; aucune allocation par image.
+  private aiBanks = new Map<string, AiBank | null>()
+  private aiVoices: AiVoice[] = []
+  private aiBus: GainNode | null = null
+  private aiBank(pu: string): AiBank | null {
+    if (this.aiBanks.has(pu)) return this.aiBanks.get(pu) ?? null
+    this.aiBanks.set(pu, null)
+    const ctx = this.ctx!, base = pu === 'mercedes' ? './audio/engine/' : `./audio/engine/${pu}/`
+    void fetch(base + 'engine-map.json').then(r => r.ok ? r.json() : null).then(async (map: { samples: Sample[] } | null) => {
+      if (!map?.samples?.length) return
+      const on = map.samples.filter(x => x.load === 'on').sort((x, y) => x.rpm_measured - y.rpm_measured)
+      const off = map.samples.filter(x => x.load === 'off').sort((x, y) => x.rpm_measured - y.rpm_measured)
+      if (!on.length) return
+      // 3 ancres : ~9 000, ~10 500, ~12 000 tr/min (les plus proches disponibles) ; décharge ~9 500
+      const pick = (set: Sample[], r: number) => set.reduce((m, x) => Math.abs(x.rpm_measured - r) < Math.abs(m.rpm_measured - r) ? x : m)
+      const want = [pick(on, 9000), pick(on, 10500), pick(on, 12000)], wo = off.length ? pick(off, 9500) : null
+      const dec = async (smp: Sample) => { const ab = await (await fetch(base + smp.file)).arrayBuffer(); return await ctx.decodeAudioData(ab.slice(0)) }
+      const bufs = await Promise.all(want.map(dec)), ob = wo ? await dec(wo) : null
+      this.aiBanks.set(pu, { on: want.map((x, i) => ({ rpm: x.rpm_measured, buf: bufs[i] })), off: ob && wo ? { rpm: wo.rpm_measured, buf: ob } : null })
+    }).catch(() => {})
+    return null
+  }
+  private aiVoice(): AiVoice {
+    const ctx = this.ctx!
+    if (!this.aiBus) { this.aiBus = ctx.createGain(); this.aiBus.gain.value = 0.85; this.aiBus.connect(this.master); this.aiBus.connect(this.wet) }
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 9000; lp.Q.value = 0.5
+    const out = ctx.createGain(); out.gain.value = 0
+    let pan: PannerNode | StereoPannerNode
+    if (typeof ctx.createPanner === 'function') {
+      const P = ctx.createPanner(); P.panningModel = 'equalpower'; P.distanceModel = 'inverse'; P.refDistance = 7; P.rolloffFactor = 1.1; P.maxDistance = 4000
+      pan = P
+    } else pan = ctx.createStereoPanner()
+    lp.connect(out); out.connect(pan); pan.connect(this.aiBus)
+    return { id: -1, pu: '', srcs: [], gs: [], rpms: [], offRpm: 0, lp, out, pan, dop: 1, px: 0, py: 0, pz: 0, has: false, seen: 0, lastRpm: 0, lastD: 1e9, whT: 0, shT: 0 }
+  }
+  private aiArm(v: AiVoice, bank: AiBank) {
+    const ctx = this.ctx!
+    for (const s of v.srcs) { try { s.stop() } catch { /* */ } s.disconnect() }
+    v.srcs = []; v.gs = []; v.rpms = []
+    const add = (buf: AudioBuffer, rpm: number) => {
+      const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; const g = ctx.createGain(); g.gain.value = 0
+      s.connect(g); g.connect(v.lp); s.start(ctx.currentTime + 0.01, Math.random() * buf.duration * 0.9); v.srcs.push(s); v.gs.push(g); v.rpms.push(rpm)
+    }
+    for (const l of bank.on) add(l.buf, l.rpm)
+    if (bank.off) { add(bank.off.buf, bank.off.rpm); v.offRpm = bank.off.rpm } else v.offRpm = 0
+  }
+  /** voitures proches (les plus proches de la caméra, tri fait par l'appelant) ; cam = position caméra, camV = sa vitesse */
+  updateNearby(cars: AiCarAudio[], cam: [number, number, number], camV?: [number, number, number], dt = 1 / 60) {
+    if (!this.ready || !this.ctx) return
+    const ctx = this.ctx, t = ctx.currentTime
+    while (this.aiVoices.length < AI_VOICES) this.aiVoices.push(this.aiVoice())
+    // attribution stable : une voiture garde sa voix tant qu'elle reste dans la liste
+    for (const v of this.aiVoices) v.seen = 0
+    for (const c of cars) { const v = this.aiVoices.find(x => x.id === c.id); if (v) v.seen = 1 }
+    for (const c of cars) {
+      if (this.aiVoices.some(x => x.id === c.id)) continue
+      const v = this.aiVoices.find(x => !x.seen); if (!v) break
+      v.id = c.id; v.seen = 1; v.has = false; v.dop = 1; v.lastRpm = 0; v.lastD = 1e9
+    }
+    for (const v of this.aiVoices) {
+      const c = v.seen ? cars.find(x => x.id === v.id) : undefined
+      if (!c) { v.out.gain.setTargetAtTime(0, t, 0.12); v.id = v.seen ? v.id : -1; continue }
+      const bank = this.aiBank(c.pu)
+      if (!bank) { v.out.gain.setTargetAtTime(0, t, 0.05); continue }
+      if (v.pu !== c.pu || !v.srcs.length) { v.pu = c.pu; this.aiArm(v, bank) }
+      // Doppler : vitesse radiale relative (source − auditeur) le long de l'axe auditeur → source
+      const dx = c.x - cam[0], dy = c.y - cam[1], dz = c.z - cam[2], dist = Math.max(0.5, Math.hypot(dx, dy, dz))
+      let vx = c.vx ?? 0, vz = c.vz ?? 0
+      if (c.vx === undefined && v.has) { vx = (c.x - v.px) / Math.max(1e-3, dt); vz = (c.z - v.pz) / Math.max(1e-3, dt) }
+      const lx = camV?.[0] ?? 0, lz = camV?.[2] ?? 0
+      const vr = ((vx - lx) * dx + (vz - lz) * dz) / dist   // > 0 : la voiture s'éloigne
+      const dT = clamp(343 / (343 + clamp(vr, -150, 150)), 0.72, 1.35)
+      v.dop += (dT - v.dop) * Math.min(1, dt * 5)
+      v.px = c.x; v.py = c.y; v.pz = c.z; v.has = true
+      const P = v.pan as PannerNode
+      if ('positionX' in P && P.positionX) { P.positionX.setTargetAtTime(c.x, t, 0.03); P.positionY.setTargetAtTime(c.y, t, 0.03); P.positionZ.setTargetAtTime(c.z, t, 0.03) }
+      else if ('setPosition' in P) (P as unknown as { setPosition(a: number, b: number, c: number): void }).setPosition(c.x, c.y, c.z)
+      else (v.pan as StereoPannerNode).pan.setTargetAtTime(0, t, 0.05)
+      // absorption de l'air : aigus atténués avec la distance ; lever de pied un peu plus sourd
+      v.lp.frequency.setTargetAtTime(clamp(15000 / (1 + dist / 45), 900, 15000) * (0.75 + 0.25 * c.throttle), t, 0.06)
+      const rpm = clamp(c.rpm, 4500, 12600), thr = clamp(c.throttle, 0, 1), nOn = v.offRpm ? v.srcs.length - 1 : v.srcs.length
+      // fondu à puissance constante entre les deux ancres qui encadrent le régime
+      let i = 0; while (i < nOn - 1 && v.rpms[i + 1] < rpm) i++
+      const lo = i, hi = Math.min(nOn - 1, i + 1)
+      const f = lo === hi ? 0 : clamp(Math.log(rpm / v.rpms[lo]) / Math.log(v.rpms[hi] / v.rpms[lo]), 0, 1)
+      const onLvl = v.offRpm ? 0.25 + 0.75 * thr : 0.45 + 0.55 * thr
+      for (let k = 0; k < nOn; k++) {
+        const g = k === lo ? Math.cos(f * Math.PI / 2) : k === hi ? Math.sin(f * Math.PI / 2) : 0
+        v.gs[k].gain.setTargetAtTime(g * onLvl, t, 0.03)
+        v.srcs[k].playbackRate.setTargetAtTime(clamp(rpm / v.rpms[k], 0.5, 1.7) * v.dop, t, 0.03)
+      }
+      if (v.offRpm) {
+        v.gs[nOn].gain.setTargetAtTime((1 - thr) * 0.6, t, 0.04)
+        v.srcs[nOn].playbackRate.setTargetAtTime(clamp(rpm / v.offRpm, 0.5, 1.7) * v.dop, t, 0.03)
+      }
+      // passage de rapport : coupure d'allumage ≈ 45 ms à la montée ; crépitement d'échappement au rétrogradage
+      v.shT -= dt
+      const base = c.id === 999 ? 0.42 : 0.5
+      if (v.lastRpm && v.shT <= 0 && rpm < v.lastRpm - 900 && thr > 0.5) {
+        v.shT = 0.15; const g = v.out.gain; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(base * 0.18, t + 0.012); g.linearRampToValueAtTime(base, t + 0.06)
+      } else {
+        if (v.lastRpm && v.shT <= 0 && rpm > v.lastRpm + 700 && thr < 0.35) { v.shT = 0.12; for (let k = 0; k < 2; k++) this.burst(0.022, 600 + Math.random() * 700, 'bandpass', 0.22, v.pan) }
+        v.out.gain.setTargetAtTime(base, t, 0.1)
+      }
+      v.lastRpm = rpm
+      // souffle d'air au passage tout proche (point de plus courte distance, vitesse relative élevée)
+      v.whT -= dt
+      const closing = v.lastD - dist
+      if (v.whT <= 0 && dist < 9 && v.lastD < 1e8 && closing <= 0 && v.lastD <= dist && Math.abs(vr) + Math.hypot(vx - lx, vz - lz) > 25) {
+        v.whT = 1.2; const k = clamp((Math.hypot(vx - lx, vz - lz) - 20) / 60, 0.15, 1)
+        this.burst(0.42, 700 + 500 * k, 'bandpass', 0.35 * k, v.pan); this.burst(0.3, 240, 'lowpass', 0.25 * k, v.pan)
+      }
+      v.lastD = dist
+    }
+  }
+  /** clameur de la foule (départ, dépassement, safety car, arrivée) : bruit filtré « voix » avec montée/descente lentes */
+  crowd(k: number, dur = 2.6) {
+    if (!this.ready || !this.ctx) return
+    const ctx = this.ctx, t = ctx.currentTime, s = ctx.createBufferSource(); s.buffer = this.noise; s.loop = true
+    const b1 = ctx.createBiquadFilter(); b1.type = 'bandpass'; b1.frequency.value = 900; b1.Q.value = 0.6
+    const b2 = ctx.createBiquadFilter(); b2.type = 'peaking'; b2.frequency.value = 2400; b2.gain.value = 5
+    const g = ctx.createGain(); g.gain.setValueAtTime(1e-4, t); g.gain.exponentialRampToValueAtTime(Math.max(2e-4, 0.11 * k), t + 0.45); g.gain.exponentialRampToValueAtTime(1e-4, t + dur)
+    // trémolo léger : une foule n'est pas un bruit stationnaire
+    const lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.frequency.value = 3.3; lg.gain.value = 0.25 * k * 0.11; lfo.connect(lg); lg.connect(g.gain)
+    s.connect(b1); b1.connect(b2); b2.connect(g); g.connect(this.master); g.connect(this.wet)
+    s.start(t, Math.random()); s.stop(t + dur + 0.05); lfo.start(t); lfo.stop(t + dur + 0.05)
+  }
+  private heliG: GainNode | null = null
+  /** hélicoptère de la réalisation TV : battement de rotor sourd (≈ 5,5 Hz) quand la caméra TV est active */
+  heli(on: boolean) {
     if (!this.ready || !this.ctx) return
     const ctx = this.ctx
-    while (this.aiNodes.length < 3) {
-      const src = ctx.createBufferSource(); const g = ctx.createGain(); g.gain.value = 0
-      src.connect(g); g.connect(this.air); src.loop = true; src.start()
-      this.aiNodes.push({ src, g, buf: ctx.createBuffer(1, 1, ctx.sampleRate) })
+    if (!this.heliG) {
+      const s = ctx.createBufferSource(); s.buffer = this.noise; s.loop = true
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 160
+      const am = ctx.createGain(); am.gain.value = 0.5
+      const lfo = ctx.createOscillator(); lfo.type = 'sawtooth'; lfo.frequency.value = 5.6; const lg = ctx.createGain(); lg.gain.value = 0.5
+      lfo.connect(lg); lg.connect(am.gain)
+      this.heliG = ctx.createGain(); this.heliG.gain.value = 0
+      s.connect(lp); lp.connect(am); am.connect(this.heliG); this.heliG.connect(this.master); s.start(); lfo.start()
     }
-    const used = cars.slice(0, 3)
-    for (let i = 0; i < this.aiNodes.length; i++) {
-      const n = this.aiNodes[i], c = used[i]
-      if (!c) { n.g.gain.setTargetAtTime(0, ctx.currentTime, 0.05); continue }
-      let buf = c.pu === this.pu ? this.ref : this.aiBuf.get(c.pu)
-      if (!buf && c.pu !== this.pu && !this.aiBuf.has(c.pu)) {
-        this.aiBuf.set(c.pu, n.buf)
-        const base = `./audio/engine/${c.pu}/`
-        void fetch(base + 'engine-map.json').then(r => r.ok ? r.json() : null).then(async (map: { samples: Sample[] } | null) => {
-          const s = map?.samples?.find(x => x.load === 'on' && x.rpm_measured > 9000) ?? map?.samples?.find(x => x.load === 'on')
-          if (!s) return
-          const ab = await (await fetch(base + s.file)).arrayBuffer()
-          const b = await ctx.decodeAudioData(ab.slice(0))
-          this.aiBuf.set(c.pu, b)
-        }).catch(() => {})
-      }
-      buf = c.pu === this.pu ? this.ref : this.aiBuf.get(c.pu)
-      if (!buf || buf.length < 10) { n.g.gain.setTargetAtTime(0, ctx.currentTime, 0.05); continue }
-      if (n.buf !== buf) { try { n.src.stop() } catch { /* */ } n.src.disconnect(); const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(n.g); src.start(); n.src = src; n.buf = buf }
-      const dx = c.x - cam[0], dy = c.y - cam[1], dz = c.z - cam[2]
-      const dist = Math.hypot(dx, dy, dz)
-      n.g.gain.setTargetAtTime(Math.min(0.35, 8 / Math.max(6, dist)) * (0.35 + 0.65 * c.throttle), ctx.currentTime, 0.08)
-      n.src.playbackRate.setTargetAtTime(Math.max(0.5, Math.min(1.6, c.rpm / (n.buf === this.ref ? 10500 : 10000))), ctx.currentTime, 0.05)
-    }
+    this.heliG.gain.setTargetAtTime(on ? 0.07 : 0, ctx.currentTime, 0.6)
   }
   setVolume(v: number) { this.volume = v; if (this.master && this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : v, this.ctx.currentTime, 0.05) }
   setMuted(m: boolean) { this.muted = m; this.setVolume(this.volume) }

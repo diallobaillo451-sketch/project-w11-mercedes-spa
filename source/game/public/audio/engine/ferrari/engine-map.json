@@ -1,135 +1,216 @@
 {
- "version": 1,
+ "version": 2,
  "pu": "ferrari",
- "method": "autocorrélation, varispeed ±10 %, fondu de boucle 120 ms, RMS 0,12",
- "rpm_model": "rpm = 120 × f0 (ordre 0,5 ; allumage V6 = 6 × f0) — même hypothèse que Mercedes, revalidée par l'octave médiane",
+ "method": "build_pu_banks.py : suivi par contraste harmonique, segment continu unique aplati par varispeed variable, masque en peigne harmonique (résidu −12 dB), boucle = multiple du cycle moteur, fondu 90 ms, RMS 0,12",
+ "rpm_model": "rpm = 120 × f0 (cycle 4 temps) — même hypothèse que la banque Mercedes",
  "rights": "enregistrement fourni par l'auteur du projet, droits à confirmer",
+ "stats": {
+  "frames": 5643,
+  "harmonic_frames": 2992,
+  "excluded_s": 61.6
+ },
  "samples": [
+  {
+   "id": "on_08000",
+   "load": "on",
+   "source": "ferrari_pu.mp3",
+   "src_t": [
+    75.98,
+    77.23
+   ],
+   "rpm_target": 8000,
+   "rpm_measured": 8000,
+   "rpm_source_range": [
+    9384,
+    9972
+   ],
+   "file": "on_08000.m4a",
+   "duration_s": 1.155,
+   "harmonicity_raw": 0.276,
+   "harmonicity": 0.414,
+   "codec": "aac-64k"
+  },
+  {
+   "id": "on_09000",
+   "load": "on",
+   "source": "ferrari_pu.mp3",
+   "src_t": [
+    75.98,
+    77.69
+   ],
+   "rpm_target": 9000,
+   "rpm_measured": 9000,
+   "rpm_source_range": [
+    9384,
+    10476
+   ],
+   "file": "on_09000.m4a",
+   "duration_s": 1.6,
+   "harmonicity_raw": 0.323,
+   "harmonicity": 0.465,
+   "codec": "aac-64k"
+  },
   {
    "id": "on_09500",
    "load": "on",
    "source": "ferrari_pu.mp3",
+   "src_t": [
+    75.98,
+    77.69
+   ],
    "rpm_target": 9500,
    "rpm_measured": 9500,
+   "rpm_source_range": [
+    9384,
+    10476
+   ],
    "file": "on_09500.m4a",
-   "duration_s": 1.6,
-   "seam": 0.0896,
-   "frames": 7,
+   "duration_s": 1.592,
+   "harmonicity_raw": 0.326,
+   "harmonicity": 0.464,
    "codec": "aac-64k"
   },
   {
    "id": "on_10000",
    "load": "on",
    "source": "ferrari_pu.mp3",
+   "src_t": [
+    67.34,
+    71.87
+   ],
    "rpm_target": 10000,
    "rpm_measured": 10000,
+   "rpm_source_range": [
+    10596,
+    11352
+   ],
    "file": "on_10000.m4a",
-   "duration_s": 1.6,
-   "seam": 0.0553,
-   "frames": 15,
+   "duration_s": 1.596,
+   "harmonicity_raw": 0.472,
+   "harmonicity": 0.582,
    "codec": "aac-64k"
   },
   {
    "id": "on_10500",
    "load": "on",
    "source": "ferrari_pu.mp3",
+   "src_t": [
+    67.34,
+    71.87
+   ],
    "rpm_target": 10500,
    "rpm_measured": 10500,
+   "rpm_source_range": [
+    10596,
+    11352
+   ],
    "file": "on_10500.m4a",
    "duration_s": 1.6,
-   "seam": 0.0989,
-   "frames": 15,
+   "harmonicity_raw": 0.437,
+   "harmonicity": 0.559,
    "codec": "aac-64k"
   },
   {
    "id": "on_11000",
    "load": "on",
    "source": "ferrari_pu.mp3",
+   "src_t": [
+    67.34,
+    71.87
+   ],
    "rpm_target": 11000,
-   "rpm_measured": 10925,
+   "rpm_measured": 11000,
+   "rpm_source_range": [
+    10596,
+    11352
+   ],
    "file": "on_11000.m4a",
-   "duration_s": 1.6,
-   "seam": 0.1369,
-   "frames": 8,
+   "duration_s": 1.593,
+   "harmonicity_raw": 0.438,
+   "harmonicity": 0.562,
    "codec": "aac-64k"
   },
   {
    "id": "on_11500",
    "load": "on",
    "source": "ferrari_pu.mp3",
+   "src_t": [
+    65.34,
+    67.01
+   ],
    "rpm_target": 11500,
    "rpm_measured": 11500,
+   "rpm_source_range": [
+    11628,
+    11832
+   ],
    "file": "on_11500.m4a",
-   "duration_s": 1.6,
-   "seam": 0.0274,
-   "frames": 9,
+   "duration_s": 1.576,
+   "harmonicity_raw": 0.396,
+   "harmonicity": 0.583,
    "codec": "aac-64k"
   },
   {
    "id": "on_12000",
    "load": "on",
    "source": "ferrari_pu.mp3",
+   "src_t": [
+    28.79,
+    39.82
+   ],
    "rpm_target": 12000,
    "rpm_measured": 12000,
+   "rpm_source_range": [
+    11196,
+    12372
+   ],
    "file": "on_12000.m4a",
    "duration_s": 1.6,
-   "seam": 0.0903,
-   "frames": 10,
+   "harmonicity_raw": 0.521,
+   "harmonicity": 0.639,
    "codec": "aac-64k"
   },
   {
    "id": "on_12500",
    "load": "on",
    "source": "ferrari_pu.mp3",
+   "src_t": [
+    60.81,
+    64.11
+   ],
    "rpm_target": 12500,
-   "rpm_measured": 12388,
+   "rpm_measured": 12500,
+   "rpm_source_range": [
+    10920,
+    12648
+   ],
    "file": "on_12500.m4a",
-   "duration_s": 1.6,
-   "seam": 0.1149,
-   "frames": 12,
+   "duration_s": 1.594,
+   "harmonicity_raw": 0.556,
+   "harmonicity": 0.686,
    "codec": "aac-64k"
   },
   {
    "id": "off_07500",
    "load": "off",
-   "source": "ferrari_pu.mp3",
+   "derived_from": "on_08000",
    "rpm_target": 7500,
    "rpm_measured": 7500,
    "file": "off_07500.m4a",
-   "duration_s": 1.6,
-   "seam": 0.0823,
-   "frames": 8,
+   "duration_s": 1.232,
+   "harmonicity": 0.386,
    "codec": "aac-64k"
   },
   {
    "id": "off_09500",
    "load": "off",
-   "source": "ferrari_pu.mp3",
+   "derived_from": "on_09500",
    "rpm_target": 9500,
    "rpm_measured": 9500,
    "file": "off_09500.m4a",
-   "duration_s": 1.6,
-   "seam": 0.0555,
-   "frames": 6,
+   "duration_s": 1.592,
+   "harmonicity": 0.466,
    "codec": "aac-64k"
-  }
- ],
- "rejected": [
-  {
-   "id": "on_07000",
-   "reason": "pas assez de matière stable à ce régime"
-  },
-  {
-   "id": "on_08000",
-   "reason": "pas assez de matière stable à ce régime"
-  },
-  {
-   "id": "on_09000",
-   "reason": "pas assez de matière stable à ce régime"
-  },
-  {
-   "id": "off_10500",
-   "reason": "pas assez de matière stable à ce régime"
   }
  ]
 }
