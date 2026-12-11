@@ -1173,7 +1173,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     if (e.tex) return
     const E = e, gen = ++E.gen, url = this.circuit.sceneDir + 'lm/' + id + '_lm'
     ;(TKTX ? loadKtx(url + '.ktx2', { wrapS: 33071, wrapT: 33071 }).catch(() => null) : Promise.resolve(null))
-      .then(tx => tx ?? new THREE.TextureLoader().loadAsync(url + '.png').then(p => { p.flipY = false; p.wrapS = p.wrapT = THREE.ClampToEdgeWrapping; return p as THREE.Texture }).catch(() => null))
+      .then(tx => tx ?? new THREE.TextureLoader().loadAsync(url + '.webp').then(p => { p.flipY = false; p.wrapS = p.wrapT = THREE.ClampToEdgeWrapping; return p as THREE.Texture }).catch(() => null))
       .then(tx => { if (!tx) return; if (gen !== E.gen || this.disposed) { tx.dispose(); return }
         tx.colorSpace = THREE.NoColorSpace; const w = (tx.image as { width?: number })?.width ?? 1024
         const cmp = !!(tx as THREE.CompressedTexture).isCompressedTexture; E.bytes = w * w * (cmp ? 1 : 4) * 1.33
