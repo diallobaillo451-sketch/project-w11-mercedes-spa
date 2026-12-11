@@ -4,6 +4,7 @@
  *    G = rebond du soleil (E/π × 16) → ajouté à l'éclairage indirect, teinté par la couleur du soleil du jeu
  *    B = lumière directe du soleil cuite (visibilité × N·L, disque de 4°) → ombre douce = B / N·L, multiplie la lumière directe
  *  Le soleil, les voitures et leurs ombres restent dynamiques. ?lm=0 pour comparer ; lmk / lms / lmb règlent les 3 termes. */
+import { urlQ } from '../urlq.ts'
 import * as THREE from 'three'
 
 export interface LMUniforms { uLM: { value: THREE.Texture | null }; uLMSun: { value: THREE.Color }; uLMk: { value: THREE.Vector3 } }
@@ -19,14 +20,14 @@ export const LM_TILES: Record<string, string[]> = {
   albertpark: ['t00', 't01', 't02', 't03', 't04', 't05', 't06', 't07', 't08', 't09', 't10', 't11', 't12', 't13']
 }
 /** anti « effet cuit noir » (retour de Baillo) : planchers de la lumière cuite, jamais de noir — ?lmfloor= (ciel/AO) ?lmshf= (ombre directe) ?lmao= (force de l'AO) pour comparer */
-const LMP = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams()
+const LMP = typeof location !== 'undefined' ? urlQ() : new URLSearchParams()
 const lmn = (k: string, d: number) => LMP.has(k) ? Number(LMP.get(k)) : d
 export const LM_SKY_FLOOR = lmn('lmfloor', 0.55), LM_SHADOW_FLOOR = lmn('lmshf', 0.4), LM_AO_K = lmn('lmao', 0.7)
 /** texel neutre (ciel 1, rebond 0, soleil 1) : tuile garée, lightmap pas encore là */
 export const LM_NEUTRAL = (() => { const t = new THREE.DataTexture(new Uint8Array([255, 0, 255, 255]), 1, 1); t.needsUpdate = true; return t })()
 
 export function lmUniforms(): LMUniforms {
-  const P = new URLSearchParams(location.search), n = (k: string, d: number) => P.has(k) ? Number(P.get(k)) : d
+  const P = urlQ(), n = (k: string, d: number) => P.has(k) ? Number(P.get(k)) : d
   return { uLM: { value: LM_NEUTRAL }, uLMSun: { value: new THREE.Color(1, 1, 1) }, uLMk: { value: new THREE.Vector3(n('lmk', 1), n('lmb', 1), n('lms', 1)) } }
 }
 
@@ -48,7 +49,7 @@ export function applyLightmap(root: THREE.Object3D, U: LMUniforms): { meshes: nu
       if (!s0.isMeshStandardMaterial) return mt0
       if (done.has(mt0) || s0.userData.lm) return mt0
       // arbres d'origine (cartes du GLB) : aspect de la version d'origine, pas de lightmap (elle les noircissait à Monza) ; ?lmtrees=1 pour comparer
-      if (s0.userData.treeOrig && new URLSearchParams(location.search).get('lmtrees') !== '1') return mt0
+      if (s0.userData.treeOrig && urlQ().get('lmtrees') !== '1') return mt0
       // pas de clone (les textures différées sont échangées dans les matériaux d'origine) ; un maillage sans lmUv qui partage
       // ce matériau lit l'attribut par défaut (0,0) exactement : le shader le reconnaît et reste neutre (ciel 1, rebond 0, soleil 1)
       const s = s0; s.userData.lm = true

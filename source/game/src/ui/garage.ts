@@ -68,7 +68,7 @@ export class Garage {
         b.addEventListener('click', () => { haptic(); if (this.busy) return; for (const p of this.props) if (p.on) applyProposal(this.draft, p, kg => { this.draftFuel = kg }); this.props = this.props.filter(p => !p.on); this.prepare(() => this.render()) })
         B.append(b)
       } else B.append(footnote('Pas de changement proposé pour l’instant.'))
-      B.append(footnote('Les règles de l’ingénieur sont des approximations : elles lisent l’équilibre en courbe, la vitesse de pointe, les frottements du fond, la température des pneus et les blocages de roue.'))
+      B.append(footnote('L’ingénieur regarde ton équilibre en virage, ta vitesse, tes pneus et tes freinages.'))
     } else if (this.tab === 'setup') this.setupForm(B)
     else this.lapsTab(B)
     this.footer()
@@ -76,7 +76,7 @@ export class Garage {
   private footer() {
     const F = this.foot; F.innerHTML = ''; const n = this.pending().length
     if (!n) return
-    const s = h('div', 'sum'), over = this.G.wk.cur !== 'RACE' && this.workMin() * 60 > this.G.remaining(); s.textContent = `${n} modification${n > 1 ? 's' : ''} · ≈ ${this.workMin()} min de travail` + (over ? ' · plus que le temps restant : la séance se terminera au garage' : '')
+    const s = h('div', 'sum'), over = this.G.wk.cur !== 'RACE' && this.workMin() * 60 > this.G.remaining(); s.textContent = `${n} modification${n > 1 ? 's' : ''} · ≈ ${this.workMin()} min de travail` + (over ? ' · plus long que le temps restant : la séance finira au garage' : '')
     const b = h('button', 'ap-btn', 'Préparer la voiture'); b.addEventListener('click', () => { haptic(); this.prepare(() => this.render()) })
     F.append(s, b)
   }
@@ -86,13 +86,13 @@ export class Garage {
     B.append(header('Aérodynamique'), group(
       ctl('Aileron AV', st(D.wingF, { min: 1, max: 11, step: 1 }, v => String(v), v => { D.wingF = v })),
       ctl('Aileron AR', st(D.wingR, { min: 1, max: 11, step: 1 }, v => String(v), v => { D.wingR = v }))))
-    B.append(footnote('5 = niveau Spa 2020 de Mercedes. Un cran ≈ 1 % d’appui ; l’aileron AR coûte plus en ligne droite.'))
+    B.append(footnote('5 : réglage de base. Plus haut : plus d’appui en virage, moins de vitesse en ligne droite.'))
     B.append(header('Suspension'), group(
       ctl('Hauteur AV', st(D.rideF, { min: -4, max: 10, step: 1 }, v => (v > 0 ? '+' : '') + v + ' mm', v => { D.rideF = v })),
       ctl('Hauteur AR', st(D.rideR, { min: -4, max: 10, step: 1 }, v => (v > 0 ? '+' : '') + v + ' mm', v => { D.rideR = v }))))
     B.append(header('Transmission · freins'), group(
-      ctl('Diff. entrée', st(Math.round(D.diffOff * 10), { min: 0, max: 10, step: 1 }, v => String(v), v => { D.diffOff = v / 10 })),
-      ctl('Diff. sortie', st(Math.round(D.diffOn * 10), { min: 0, max: 10, step: 1 }, v => String(v), v => { D.diffOn = v / 10 })),
+      ctl('Diff. au freinage', st(Math.round(D.diffOff * 10), { min: 0, max: 10, step: 1 }, v => String(v), v => { D.diffOff = v / 10 })),
+      ctl('Diff. à l’accélération', st(Math.round(D.diffOn * 10), { min: 0, max: 10, step: 1 }, v => String(v), v => { D.diffOn = v / 10 })),
       ctl('Répartition', st(+(D.brakeBias * 100).toFixed(1), { min: 50, max: 65, step: 0.5 }, v => v.toFixed(1).replace('.', ',') + ' %', v => { D.brakeBias = v / 100 }))))
     const wet = this.G.weather === 'rain' || this.G.weather === 'wet' || this.G.weather === 'deluge'
     B.append(header('Pneus · Pirelli Spa 2020 (C2 · C3 · C4)'), group(
@@ -100,7 +100,7 @@ export class Garage {
       ctl('Pression AV', st(D.pressF, { min: 0, max: 3, step: 0.5 }, v => '+' + v.toFixed(1).replace('.', ',') + ' psi', v => { D.pressF = v }), '24,5 min.'),
       ctl('Pression AR', st(D.pressR, { min: 0, max: 3, step: 0.5 }, v => '+' + v.toFixed(1).replace('.', ',') + ' psi', v => { D.pressR = v }), '21,0 min.')))
     if (id !== 'RACE') B.append(header('Carburant'), group(ctl('Essence à bord', st(Math.round(this.draftFuel), { min: 5, max: 110, step: 5 }, v => v + ' kg', v => { this.draftFuel = v }), `≈ ${Math.floor(this.draftFuel / 2.45)} tours`)))
-    B.append(footnote('Les changements ne sont montés qu’après « Préparer la voiture ». Hauteur de caisse : ≈ 12 min (planche et cales à refaire), aileron AR ≈ 6 min, AV ≈ 2 min.'))
+    B.append(footnote('Rien ne change avant « Préparer la voiture ». Durée : hauteur ≈ 12 min, aileron arrière ≈ 6 min, avant ≈ 2 min.'))
   }
   private lapsTab(B: HTMLElement) {
     const L = this.G.laps(), best = this.G.best()

@@ -1,4 +1,5 @@
 /** Vibreurs générés de Marina Bay (source/marina/marina_kerbgen.py → kerbs.json). */
+import { urlQ } from '../urlq.ts'
 import * as THREE from 'three'
 import { newSample, type TrackSurface } from '../track/surface.ts'
 
@@ -7,7 +8,7 @@ export interface KerbData { v: number; N: number; ds: number; seg: KerbSeg[] }
 
 export async function loadKerbs(url: string): Promise<KerbData | null> {
   try {
-    if (new URLSearchParams(location.search).get('kerbs') === '0') return null
+    if (urlQ().get('kerbs') === '0') return null
     const r = await fetch(url)
     if (!r.ok) return null
     const d = await r.json() as KerbData
@@ -19,7 +20,7 @@ const LIFT = 0.045, SKIN = 0.004
 
 /** Matériau rouge/blanc autonome, avec une légère émission pour rester lisible à Marina de nuit. */
 export function kerbMaterial(): THREE.MeshStandardMaterial {
-  const p = new URLSearchParams(location.search)
+  const p = urlQ()
   const kc = p.get('kc') ?? 'c2121c'
   const red = new THREE.Color(`#${/^[0-9a-f]{6}$/i.test(kc) ? kc : 'c2121c'}`)
   const white = new THREE.Color('#e9e9e2')

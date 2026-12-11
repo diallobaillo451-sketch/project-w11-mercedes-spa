@@ -4,7 +4,21 @@
 // v16 : vibreurs Marina (surface.bin + kerbs.json) — recharger les données physiques et visuelles de la piste
 // v3 : piste pleine qualité en tuiles (assets/spa/*) mises en cache à mesure qu'elles arrivent → jeu complet hors ligne
 // après une première session ; tiles.json en réseau d'abord (mise à jour), le reste en cache d'abord.
-const V = 'w11-v19-tunnel-yas-20261209'
+// v20 : traces noires (asphalte), arbres hors piste, murs invisibles Barcelone, lightmaps Monza
+// v21 : tour de chronométrage Nürburgring en direct, allées hors piste RBR, plafond lightmaps
+// v22 : RBR allées et muret éclaircis, touffes d'herbe plus naturelles
+// v23 : portique de départ ajouté retiré, vibreurs RBR nets (1024²)
+// v24 : arbres d'origine remis (comme la version d'origine) sur tous les circuits
+// v26 : retour au build v24 (lightmaps cuites NON publiées, demande de Baillo) ; v25 annulée par git revert
+// v27 : lightmaps cuites (planchers anti-noir), IA par écurie (vitesse de pointe du joueur, scénarios rares), murs invisibles Barcelone/Interlagos corrigés, cube Interlagos retiré
+// v28 : nuit Yas/Marina (projecteurs, fenêtres, stands éclairés, tunnel de sortie des stands de Yas), retardataires plus propres, écarts IA de Barcelone
+// v29 : météo dynamique (soleil → nuages → bruine → averse → déluge → séchage), IA et ingénieur météo, correctif tour de formation Marina
+// v30 : 70 améliorations Doki (préréglages iPhone 13 60/50/40/30, cadence, usure visible, banques moteur Ferrari/Honda/Renault, safety car physique, feux arrière, HUD pneus)
+// v31 : correctif iPhone — intro supprimée (départ direct en grille), physique complète bornée sur mobile, budget HD TV borné, shaders du plateau précompilés
+// v32 : perf globale iPhone — petites pièces de la voiture sans ombre portée (−60 appels de rendu / image) + correctifs v31
+// v33 : ultra-réalisme — pneus v2 (IA + joueur), préréglage Moyenne 720p 30 i/s + choix de résolution, feux arrière modélisés, nuit Yas/Marina, foules, plan PBR, ciel en couches, étalonnage TV, bloom de jour resserré
+// v34 : optimisation globale — voitures IA fusionnées (moins d'appels de rendu), voile solaire corrigé (bloom de jour sur l'excès seulement), géométrie compressée (meshopt), lightmaps allégées, Montréal et Magny-Cours, écran de démarrage avec captures réelles, textes simplifiés
+const V = 'w11-v34-opt-20261211'
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(['./', './index.html', './manifest.webmanifest', './assets/spa/tiles.json']).catch(() => {}))) })
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())) })
 self.addEventListener('fetch', e => {

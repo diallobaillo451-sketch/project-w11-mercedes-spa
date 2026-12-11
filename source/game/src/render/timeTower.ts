@@ -1,6 +1,7 @@
 /** Tours de chronométrage du décor rendues vivantes : la texture d'origine est redessinée dans un canvas et les cases
  *  (n° des 10 premiers, tour en cours) reçoivent les chiffres du classement réel, façon afficheur à LED jaunes.
  *  Seulement là où le circuit en possède une (Nürburgring « timetower ») ; coût : un canvas 512², redessiné quand l'ordre change. */
+import { urlQ } from '../urlq.ts'
 import * as THREE from 'three'
 import type { RaceSim } from '../race/sim.ts'
 type Box = [number, number, number, number]   // x0, y0, x1, y1 (pixels de la texture d'origine)
@@ -47,7 +48,7 @@ class Live {
 const live = new Map<string, Live>()
 /** à appeler sur chaque tuile chargée : remplace la texture des tours de chronométrage du circuit */
 export function hookTimeTower(root: THREE.Object3D, cid: string, sceneDir: string) {
-  const spec = TOWERS[cid]; if (!spec || new URLSearchParams(location.search).get('ttower') === '0') return
+  const spec = TOWERS[cid]; if (!spec || urlQ().get('ttower') === '0') return
   root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
     for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) {
       if (!spec.mat.test(mt.name || '') || mt.userData.ttower) continue

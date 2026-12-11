@@ -43,7 +43,7 @@ export function wireSkipButton(
     if (!F || !C) return
     if (hasActiveNeutralisation(C)) {
       if (C.skipSafety()) {
-        toast('Neutralisation passée · la course reprend', 2200)
+        toast('Fin de la neutralisation, la course reprend', 2200)
         resumeDrive()
       }
     } else skipFormation()

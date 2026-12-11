@@ -1,6 +1,7 @@
 /** Animation du modèle W11 pilotée par la physique : roues (rotation, braquage, débattement), volant,
  *  bras du pilote (clip « steer » échantillonné), tête (forces G, regard vers la corde), DAS (volant tiré), volet DRS,
  *  disques incandescents (température de frein), matériaux (vernis carrosserie, carbone anisotrope). */
+import { urlQ } from '../urlq.ts'
 import * as THREE from 'three'
 import { measureRear, buildRearLights, makeRearLightMats, setRearLights, rainLightState } from './rearLightUnit.ts'
 const IDENT = new THREE.Matrix4()
@@ -44,7 +45,7 @@ export class CarRig {
   /** gants : main tournée de 18° vers l'extérieur autour de l'axe du volant, doigts enroulés derrière la poignée
    *  (direction mesurée, repère voiture Blender) au lieu de traverser la face du volant */
   grip: { h: THREE.Object3D; f: THREE.Object3D; sg: number }[] = []
-  gripOn = typeof location === 'undefined' || new URLSearchParams(location.search).get('grip') !== '0'
+  gripOn = typeof location === 'undefined' || urlQ().get('grip') !== '0'
   swRel0 = new THREE.Quaternion(); gripHA = 18 * Math.PI / 180; gripFD = new THREE.Vector3(-0.6, 0.75, -0.1)
   private gq = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()]
   private gv = [new THREE.Vector3(), new THREE.Vector3()]
@@ -157,7 +158,7 @@ export class CarRig {
         const s = mt as THREE.MeshPhysicalMaterial
         // WebKit : le filtrage anisotrope des textures de la voiture (atlas WebP) produisait des points noirs (diagnostic 2026-11-09 :
         // disparaissent avec anisotropie 1, réapparaissent dès 2 sur la seule carte de couleur) → 1 sur Safari, réglable ?caran=N ; piste inchangée (16)
-        { const P = new URLSearchParams(location.search), ua = navigator.userAgent, wk = /AppleWebKit/.test(ua) && !/Chrome|Chromium|Firefox|Edg\//.test(ua)
+        { const P = urlQ(), ua = navigator.userAgent, wk = /AppleWebKit/.test(ua) && !/Chrome|Chromium|Firefox|Edg\//.test(ua)
           const an = P.has('caran') ? Number(P.get('caran')) : wk ? 1 : anisotropy
           // plan PBR 15 : les points noirs venaient des atlas WebP ; les textures KTX2 (ASTC sur iPhone) gardent l'anisotropie 4 sur Safari
           for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap'] as const) { const t = s[k]; if (t) t.anisotropy = wk && !P.has('caran') && (t as THREE.CompressedTexture).isCompressedTexture ? Math.min(4, anisotropy) : an } }
@@ -172,7 +173,7 @@ export class CarRig {
     })
     // v32 (perf globale) : les petites pièces (< 25 cm : visserie, ailettes, capteurs — 62 des 111 maillages du W11) ne projettent plus
     // d'ombre : invisibles dans une carte d'ombre à ~5 cm/texel, elles coûtaient ~60 appels de rendu par image. ?carsh=all pour comparer.
-    if (new URLSearchParams(location.search).get('carsh') !== 'all') {
+    if (urlQ().get('carsh') !== 'all') {
       this.root.updateMatrixWorld(true); const ws = new THREE.Vector3()
       this.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || !m.castShadow) return
         if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere()

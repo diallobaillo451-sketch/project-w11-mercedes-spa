@@ -2,6 +2,7 @@
  *  physique hybride (quaternion) pour les 3–4 voitures autour du joueur.
  *  Les prototypes d'équipe sont chargés pendant l'écran de démarrage (preload) : la grille est pleine
  *  avant les feux. Ancres Ty consommées si elles sont dans la scène, ignorées sinon. */
+import { urlQ } from '../urlq.ts'
 import * as THREE from 'three'
 import type { RearGlow } from './rearGlow.ts'
 import { blobTex } from './contactShadow.ts'
@@ -17,6 +18,8 @@ import { installTyreWear, newWearUniforms, tyreDims, type TyreWearUniforms } fro
 import { collectWheels, wheelSteerAngle, type WheelRef } from './wheelRig.ts'
 import type { CarSpray } from './carSpray.ts'
 import { paintLight, shouldCreateFallbackMarshalBoards } from './signals.ts'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { matRole } from './livery.ts'
 
 type Mat = THREE.MeshStandardMaterial
 interface CarView { tw?: TyreWearUniforms; brk: boolean; r: Racer; obj: THREE.LOD; wheels: WheelRef[]; tyreMaterials: THREE.MeshStandardMaterial[]; tyreCompound: Racer['tyre']['c']; blob: THREE.Mesh; pitch: number; roll: number; spin: number; steerVis: number; hasHi: boolean; drsPivots: THREE.Object3D[]; drsPos: number ; fw: THREE.Object3D[]; rw: THREE.Object3D[]; dmgK: number; rl: RearLightMats; harv: number }
@@ -73,6 +76,53 @@ function splitWings(root: THREE.Object3D) {
 }
 /** Volet DRS : le nœud « DRS_pivot » (bord de fuite du volet, vérifié sur les 9 voitures) tourne autour de X ; +25° = volet à plat, comme le W11 du joueur. */
 const DRS_RAD = 25 * Math.PI / 180
+/** DOK-6 · appels de rendu : les pièces FIXES d'un prototype (carrosserie, fond, suspensions, casque…) sont fusionnées par matériau,
+ *  dans le repère de la voiture, avant le clonage. Restent à part tout ce qui bouge ou change par voiture : roues (pivots W_*),
+ *  DRS, ailerons détachables (dmg_*), feux arrière, pneus, matériaux transparents ou à ordre de rendu forcé, maillages masqués.
+ *  Même géométrie, mêmes matériaux → image identique, ≈ 3× moins d'appels par voiture. ?aimerge=0 pour comparer. */
+const KEEP_SUB = /^(W_(FL|FR|RL|RR)|DRS_pivot|dmg_fw|dmg_rw|rear_light)/
+function mergeStatic(root: THREE.Object3D) {
+  root.updateMatrixWorld(true)
+  const inv = root.matrixWorld.clone().invert(), skip = new Set<THREE.Object3D>()
+  root.traverse(o => { const un = (o.userData as { name?: unknown })?.name; if (o !== root && (KEEP_SUB.test(o.name) || (typeof un === 'string' && KEEP_SUB.test(un)))) o.traverse(c => skip.add(c)) })
+  const groups = new Map<string, { mat: THREE.Material; geos: THREE.BufferGeometry[]; meshes: THREE.Mesh[] }>()
+  const vis = (o: THREE.Object3D) => { for (let q: THREE.Object3D | null = o; q && q !== root; q = q.parent) if (!q.visible) return false; return true }
+  const m4 = new THREE.Matrix4()
+  root.traverse(o => {
+    const m = o as THREE.Mesh
+    if (!m.isMesh || skip.has(m) || (m as THREE.SkinnedMesh).isSkinnedMesh || (m as unknown as THREE.InstancedMesh).isInstancedMesh || Array.isArray(m.material) || !vis(m) || m.renderOrder !== 0) return
+    const mat = m.material as THREE.Material, g = m.geometry
+    if (!mat || mat.transparent || matRole(mat.name || '') === 'tyre' || /tyre|tire|pneu/i.test(m.name) || /rear_light|2020_light/.test(mat.name || '')) return
+    if (Object.keys(g.morphAttributes).length || g.groups.length > 1 || !g.attributes.position) return
+    m4.multiplyMatrices(inv, m.matrixWorld); const flip = m4.determinant() < 0
+    if (flip && !g.index) return
+    const sig = Object.keys(g.attributes).sort().map(k => { const a = g.attributes[k] as THREE.BufferAttribute; if (k === 'position' || k === 'normal' || k === 'tangent') return k + a.itemSize + 'f'; return k + a.itemSize + (a.normalized ? 'n' : '') + ((a as unknown as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as unknown as THREE.InterleavedBufferAttribute).data.array.constructor.name : a.array.constructor.name) }).join(',')
+    const key = mat.uuid + '|' + sig + '|' + (g.index ? 'i' : 'n') + (flip ? 'f' : '')
+    let e = groups.get(key); if (!e) { e = { mat, geos: [], meshes: [] }; groups.set(key, e) }
+    const c = new THREE.BufferGeometry()
+    for (const k of Object.keys(g.attributes)) {
+      const a = g.attributes[k] as THREE.BufferAttribute | THREE.InterleavedBufferAttribute
+      if (k === 'position' || k === 'normal' || k === 'tangent') {   // quantifiés (KHR_mesh_quantization) → flottants avant la transformation
+        const n = a.count, sz = a.itemSize, f = new Float32Array(n * sz)
+        for (let i = 0; i < n; i++) for (let j = 0; j < sz; j++) f[i * sz + j] = a.getComponent(i, j)
+        c.setAttribute(k, new THREE.BufferAttribute(f, sz))
+      } else c.setAttribute(k, (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).clone() as unknown as THREE.BufferAttribute : (a as THREE.BufferAttribute).clone())
+    }
+    if (g.index) { const ix = g.index.clone(); if (flip) { const A = ix.array; for (let i = 0; i + 2 < A.length; i += 3) { const t = A[i + 1]; A[i + 1] = A[i + 2]; A[i + 2] = t } } c.setIndex(ix) }
+    c.applyMatrix4(m4); e.geos.push(c); e.meshes.push(m)
+  })
+  let before = 0, after = 0
+  for (const e of groups.values()) {
+    before += e.meshes.length
+    if (e.meshes.length < 2) { after += e.meshes.length; continue }
+    const geo = mergeGeometries(e.geos, false)
+    if (!geo) { after += e.meshes.length; continue }
+    const mm = new THREE.Mesh(geo, e.mat); mm.name = 'merged_' + (e.mat.name || 'mat'); mm.castShadow = false; mm.receiveShadow = false; mm.frustumCulled = true
+    root.add(mm); after++
+    for (const m of e.meshes) m.removeFromParent()
+  }
+  return { before, after }
+}
 function collectDrs(root: THREE.Object3D): THREE.Object3D[] { const out: THREE.Object3D[] = []; root.traverse(n => { if (n.name.startsWith('DRS_pivot')) out.push(n) }); return out }
 /** maillages dont la quantification a explosé (un logo de jante à 8 m, lu comme une roue qui flotte) */
 function hideExploded(root: THREE.Object3D) {
@@ -310,6 +360,10 @@ export class FieldView {
       dlog(`feux ${team} : centre z ${A.cz.toFixed(2)} y ${A.cy.toFixed(2)} · dérives x ±${A.ex.toFixed(2)} y ${A.ey.toFixed(2)} z ${A.ez.toFixed(2)} h ${A.eh.toFixed(2)}`) }
     const tri = (o: THREE.Object3D) => { let n = 0; o.traverse(x => { const m = x as THREE.Mesh; if (m.isMesh) n += (m.geometry.index?.count ?? m.geometry.attributes.position.count) / 3 }); return n }
     if (l0) this.stats.tris0 = Math.max(this.stats.tris0, tri(l0)); this.stats.tris1 = Math.max(this.stats.tris1, tri(g1.scene)); this.stats.tris2 = Math.max(this.stats.tris2, tri(g2.scene))
+    if (urlQ().get('aimerge') !== '0') {
+      const st = [l0, g1.scene, g2.scene].map(r => r ? mergeStatic(r) : null)
+      dlog(`fusion ${team} : ` + st.map(x => x ? x.before + '→' + x.after : '-').join(' · ') + ' maillages fixes')
+    }
     this.protos.set(team, { l0, l1: g1.scene, l2: g2.scene })
   }
   /** pendant l'écran de chargement : toutes les équipes, avant les feux */
@@ -381,7 +435,7 @@ export class FieldView {
       // écrasée et bombée sous la charge, usure selon l'âge du train, lettrage brouillé par la rotation. Aucun appel de rendu en plus.
       let tw: TyreWearUniforms | undefined
       const top = h ?? a
-      if (this.ren.q.name !== 'low' && new URLSearchParams(location.search).get('tyre2') !== '0') {
+      if (this.ren.q.name !== 'low' && urlQ().get('tyre2') !== '0') {
         const hm = new Set<THREE.MeshStandardMaterial>(); let ref: THREE.Mesh | null = null
         top.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && !Array.isArray(m.material) && tyreMaterials.includes(m.material as THREE.MeshStandardMaterial)) { hm.add(m.material as THREE.MeshStandardMaterial); ref ??= m } })
         if (ref) { tw = newWearUniforms(1, 1); const d = tyreDims(ref); tw.uRad.value = d.rad; tw.uHalfW.value = d.halfW; tw.uPaintC.value.set(tyreCompoundColor(r.tyre.c)); for (const m of hm) installTyreWear(m, tw) } }

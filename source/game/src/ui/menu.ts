@@ -6,7 +6,7 @@ import { BACK, CHEV, alertBox, ctl, ctlCol, footnote, fmtTime, group, h, haptic,
 import { REAL_MIN, WK_LABEL, WK_SHORT, type Weather } from '../core/weekend.ts'
 import { loadCareer, playerPos, table, leaders, careerCalendar, type CareerWeather } from '../core/career.ts'
 import type { ShowShot } from '../render/showroom.ts'
-import { isGrandPrixSelectable } from '../core/circuit.ts'
+import { isGrandPrixSelectable, trackForGrandPrix } from '../core/circuit.ts'
 
 export interface Profile {
   driver: string; circuit: string; car: string; mode: 'quick' | 'weekend'; laps: number
@@ -50,7 +50,7 @@ export class Menu {
     this.panel = h('div', 'ap-panel'); this.nav = h('div', 'ap-nav'); this.stack = h('div', 'ap-stack'); this.foot = h('div', 'ap-foot')
     this.panel.append(this.nav, this.stack, this.foot)
     this.hero = h('div', 'ap-hero'); this.top = h('div', 'ap-top')
-    root.append(this.panel, this.hero, this.top, h('div', 'ap-hint', 'Glisser pour tourner autour de la voiture'))
+    root.append(this.panel, this.hero, this.top, h('div', 'ap-hint', 'Glisse pour faire tourner la voiture'))
     this.reset()
   }
   /** retour à l'accueil (sans animation) */
@@ -90,7 +90,7 @@ export class Menu {
         b.addEventListener('click', () => {
           haptic()
           const start = () => this.H.startCareer(true)
-          if (loadCareer()) alertBox('Nouvelle carrière ?', 'La progression actuelle sera remplacée. Cette saison repartira avec 0 point pour les pilotes et les constructeurs.', [{ label: 'Annuler' }, { label: 'Repartir à zéro', red: true, on: start }])
+          if (loadCareer()) alertBox('Nouvelle carrière ?', 'Ta saison actuelle sera effacée. Tout repart à zéro.', [{ label: 'Annuler' }, { label: 'Repartir à zéro', red: true, on: start }])
           else start()
         })
         F.append(s, b); return
@@ -104,7 +104,7 @@ export class Menu {
   }
   private startWk() {
     const cur = this.H.weekendInProgress()
-    if (cur) alertBox('Remplacer le week-end ?', `Un week-end est en cours (${cur}). Le nouveau effacera sa progression.`, [{ label: 'Annuler' }, { label: 'Remplacer', red: true, on: () => this.H.startWeekend(true) }])
+    if (cur) alertBox('Remplacer le week-end ?', `Un week-end est en cours (${cur}). Il sera effacé.`, [{ label: 'Annuler' }, { label: 'Remplacer', red: true, on: () => this.H.startWeekend(true) }])
     else this.H.startWeekend(true)
   }
   push(id: PageId, anim = true) {
@@ -142,14 +142,14 @@ export class Menu {
         t1.addEventListener('click', () => { haptic(); P.mode = 'quick'; save(); this.flow = ['driver', 'circuit', 'car', 'quick']; this.push('driver') })
         t2.addEventListener('click', () => { haptic(); if (wk) H.startWeekend(false); else { P.mode = 'weekend'; save(); this.flow = ['driver', 'circuit', 'car', 'weekend']; this.push('driver') } })
         const gtSel = isGT(P.car) // GT : essais et chrono seulement (le plateau d’adversaires est F1)
-        if (gtSel) for (const t of [t1, t2]) { (t as HTMLButtonElement).disabled = true; t.style.opacity = '0.4'; const d = t.querySelector('.d'); if (d) d.textContent = 'Pas encore avec la GT · essais et chrono dans « Autres modes »' }
+        if (gtSel) for (const t of [t1, t2]) { (t as HTMLButtonElement).disabled = true; t.style.opacity = '0.4'; const d = t.querySelector('.d'); if (d) d.textContent = 'Pas encore en GT. Essais et chrono : « Autres modes »' }
         tiles.append(t1, t2); el.append(tiles)
         el.append(header('Championnat'), group(row({
           icon: 'flag', color: '#00d2be', title: 'Carrière 2020',
-          sub: gtSel ? 'Monoplaces 2020 uniquement' : H.careerLabel() ?? 'Pilotes et constructeurs · météo au choix',
+          sub: gtSel ? 'Monoplaces 2020 uniquement' : H.careerLabel() ?? 'Toute la saison · météo au choix',
           chev: !gtSel, disabled: gtSel, onTap: () => { this.flow = null; this.push('career') },
         })))
-        if (wk && !gtSel) el.append(group(row({ icon: 'cal', color: '#5e5ce6', title: 'Nouveau week-end', sub: 'Repartir de l’EL1', chev: true, onTap: () => { P.mode = 'weekend'; save(); this.flow = ['driver', 'circuit', 'car', 'weekend']; this.push('driver') } })))
+        if (wk && !gtSel) el.append(group(row({ icon: 'cal', color: '#5e5ce6', title: 'Nouveau week-end', sub: 'Recommencer au début', chev: true, onTap: () => { P.mode = 'weekend'; save(); this.flow = ['driver', 'circuit', 'car', 'weekend']; this.push('driver') } })))
         const d = driverById(P.driver), c = CIRCUITS.find(x => x.id === P.circuit)!, car = CARS.find(x => x.id === P.car)
         const carLabel = isGT(P.car) ? GT_CARS[P.car]?.name ?? 'Ferrari 296 GT3' : car!.name.split(' ').slice(-3).join(' ').replace('EQ Performance', 'W11')
         el.append(header('Ta sélection'), group(
@@ -157,9 +157,9 @@ export class Menu {
           row({ icon: 'pin', color: '#ff9f0a', title: 'Circuit', value: c.name, chev: true, onTap: () => this.push('circuit') }),
           row({ icon: 'car', color: '#30b0c7', title: 'Voiture', value: carLabel, chev: true, onTap: () => this.push('car') })))
         el.append(header('Autres modes'), group(
-          row({ icon: 'timer', color: '#ff375f', act: 'timetrial', title: 'Contre-la-montre', sub: 'Tour lancé, piste gommée', chev: true, onTap: () => H.startLegacy('timetrial') }),
-          row({ icon: 'road', color: '#34c759', act: 'practice', title: 'Essais libres', sub: 'Départ des stands, sans chrono de séance', chev: true, onTap: () => H.startLegacy('practice') }),
-          row({ icon: 'eye', color: '#8e8e93', act: 'demo', title: 'Tour de démonstration', sub: 'Pilote automatique, caméras TV', chev: true, onTap: () => H.startLegacy('demo') })))
+          row({ icon: 'timer', color: '#ff375f', act: 'timetrial', title: 'Contre-la-montre', sub: 'Un tour, le plus vite possible', chev: true, onTap: () => H.startLegacy('timetrial') }),
+          row({ icon: 'road', color: '#34c759', act: 'practice', title: 'Essais libres', sub: 'Roule librement, sans limite de temps', chev: true, onTap: () => H.startLegacy('practice') }),
+          row({ icon: 'eye', color: '#8e8e93', act: 'demo', title: 'Tour de démonstration', sub: 'La voiture roule seule, vue TV', chev: true, onTap: () => H.startLegacy('demo') })))
         el.append(header('Réglages'), group(
           row({ icon: 'wrench', color: '#636366', act: 'setup', title: 'Réglages voiture', chev: true, onTap: () => H.openPanel('setup') }),
           row({ icon: 'gear', color: '#636366', act: 'options', title: 'Options', sub: 'Commandes, qualité, son, aides', chev: true, onTap: () => H.openPanel('options') }),
@@ -187,7 +187,7 @@ export class Menu {
           }
           el.append(g)
         }
-        el.append(footnote('Casques, combinaisons et gants recréés d’après les photos publiques de la saison 2020 (couleurs et motifs approximatifs, sponsors en simples marques texte). Le modèle 3D du pilote est commun.'))
+        el.append(footnote('Casques et combinaisons inspirés de la saison 2020. Couleurs approchées.'))
         return { id, el, title: 'Pilote', shot: 'driver' }
       }
       case 'circuit': {
@@ -195,6 +195,7 @@ export class Menu {
         const g = group(...CIRCUITS.map(c => {
           const selectable = isGrandPrixSelectable(c.id)
           return row({ title: c.gp === c.name ? c.name : `${c.name}`, sub: `M${c.round} · GP ${c.gp === '70e anniversaire' ? 'du 70e anniversaire' : 'de ' + c.gp} · ${c.km.toFixed(3).replace('.', ',')} km · ${c.laps} tours`,
+            img: selectable ? './shots/' + trackForGrandPrix(c.id) + '.webp' : undefined,
             check: c.id === P.circuit, disabled: !selectable, badge: selectable ? undefined : 'Piste à venir', onTap: () => {
               if (!selectable) return
               P.circuit = c.id; save()
@@ -202,19 +203,19 @@ export class Menu {
             } })
         }))
         const playable = [...new Set(CIRCUITS.filter(c => isGrandPrixSelectable(c.id)).map(c => c.name))].join(', ')
-        el.append(g, footnote(`${playable} : pistes jouables. Les autres manches de carrière restent simulées tant que leur piste n’est pas livrée.`))
+        el.append(g, footnote(`${playable} : pistes jouables. Les autres courses sont simulées pour l’instant.`))
         return { id, el, title: 'Circuit', shot: 'side' }
       }
       case 'car': {
         title(this.flow ? 'Étape 3 sur 4' : 'Garage', 'Voiture', 'Monoplaces 2020')
         el.append(group(...CARS.map(c => row({ title: c.name, sub: TEAMS[c.team].name, check: c.id === P.car, disabled: !c.available, badge: c.available ? undefined : 'Bientôt', onTap: () => { P.car = c.id; if (driverById(P.driver).team !== c.team) { P.driver = DRIVERS.find(d => d.team === c.team)!.id; H.setDriver(P.driver) } save(); H.setCar(c.id); this.refresh() } }))))
         if (!this.flow) el.append(header('GT3'), group(...Object.values(GT_CARS).map(g => row({ title: g.name, sub: g.chassis, check: g.id === P.car, onTap: () => { P.car = g.id; save(); H.setCar(g.id); this.refresh() } }))),
-          footnote('GT3 : essais libres, contre-la-montre et tour de démonstration (pas encore d’adversaires). Choisir un pilote ou une monoplace redonne la voiture de son équipe.'))
-        el.append(footnote('Choisir un pilote installe la voiture de son équipe, et inversement. Williams : modèle FW42 (2019) utilisé pour la FW43 de 2020. Modèles 3D : crédits dans « À propos ».'))
+          footnote('GT3 : essais, chrono et démo, sans adversaires pour l’instant.'))
+        el.append(footnote('Chaque pilote a la voiture de son équipe. Crédits des modèles 3D : « À propos ».'))
         return { id, el, title: 'Voiture', shot: 'rear' }
       }
       case 'quick': {
-        title('Étape 4 sur 4', 'Course rapide', 'Départ arrêté depuis la pole, feux rouges')
+        title('Étape 4 sur 4', 'Course rapide', 'Tu pars en tête, aux feux')
         const presets = h('div'); presets.style.cssText = 'display:flex;gap:6px'
         const circuit = CIRCUITS.find(x => x.id === P.circuit)
         let st: HTMLElement & { set?: (x: number) => void }
@@ -223,10 +224,10 @@ export class Menu {
         el.append(header('Course'), group(ctl('Tours', st), ctlCol('Distance', seg<number>([[3, 'Sprint'], [11, '25 %'], [22, '50 %'], [44, '100 %']], P.laps, setLaps), `${(P.laps * (circuit?.km ?? 7.004)).toFixed(1).replace('.', ',')} km`)))
         this.conditions(el)
         el.append(header('Adversaires'), group(
-          row({ title: 'Plateau', sub: '19 monoplaces 2020 · course, essais et qualifications', value: '20 voitures' }),
-          ctl('Difficulté IA', stepper(P.difficulty, { min: 40, max: 110, step: 5 }, v => `${v} %`, v => { P.difficulty = v; save() }), '40 novice · 85 rapide · 100 très rapide · 110 légende'),
+          row({ title: 'Plateau', sub: '19 adversaires', value: '20 voitures' }),
+          ctl('Niveau des adversaires', stepper(P.difficulty, { min: 40, max: 110, step: 5 }, v => `${v} %`, v => { P.difficulty = v; save() }), '40 facile · 85 rapide · 100 très rapide · 110 légende'),
         ))
-        el.append(footnote('Aides au pilotage et commandes : Accueil → Options.'))
+        el.append(footnote('Aides et commandes : Accueil → Options.'))
         return { id, el, title: 'Course rapide', shot: 'rear' }
       }
       case 'weekend': {
@@ -234,7 +235,7 @@ export class Menu {
         const fp = (i: 0 | 1 | 2) => ctl(WK_LABEL[(['FP1', 'FP2', 'FP3'] as const)[i]], stepper(P.fpMin[i], MIN_STEPS, v => v + ' min', v => { P.fpMin[i] = v; save() }), `réel ${REAL_MIN[(['FP1', 'FP2', 'FP3'] as const)[i]]}`)
         const fpg = group(...(P.shortWeekend ? [fp(2)] : [fp(0), fp(1), fp(2)]))
         el.append(header('Vendredi · Samedi — Essais libres'), fpg)
-        el.append(group(ctl('Week-end court (EL3 seulement)', toggle(P.shortWeekend, v => { P.shortWeekend = v; save(); this.refresh() }))))
+        el.append(group(ctl('Week-end court (une séance d’essais)', toggle(P.shortWeekend, v => { P.shortWeekend = v; save(); this.refresh() }))))
         const qs = [0, 1, 2].map(i => stepper(P.qMin[i], MIN_STEPS, v => v + ' min', v => { P.qMin[i] = v; save() }) as HTMLElement & { set?: (x: number) => void })
         const qFmt = P.qMin.join('/') === '18/15/12' ? 'real' : P.qMin.join('/') === '6/5/4' ? 'short' : P.qMin.join('/') === '12/10/8' ? 'mid' : 'custom'
         el.append(header('Samedi — Qualifications'), group(
@@ -244,12 +245,12 @@ export class Menu {
         rs = stepper(P.raceLaps, LAP_STEPS, v => `${v} tour${v > 1 ? 's' : ''}`, v => { P.raceLaps = v; save(); this.footer('weekend') })
         el.append(header('Dimanche — Course'), group(ctl('Tours', rs), ctlCol('Distance', seg<number>([[5, 'Courte'], [11, '25 %'], [22, '50 %'], [44, '100 %']], P.raceLaps, v => { P.raceLaps = v; save(); rs.set?.(v); this.footer('weekend') }), 'réel 44 tours')))
         this.conditions(el)
-        el.append(footnote('Entre chaque séance tu rentres au garage : l’ingénieur analyse la télémétrie et propose des réglages (ailerons, hauteur de caisse, différentiel, freins, pressions, pneus) que les mécaniciens préparent. Le chrono de séance continue pendant le travail des mécaniciens.'))
+        el.append(footnote('Entre les séances, tu rentres au garage. L’ingénieur te propose des réglages, les mécaniciens les montent. Le temps de séance continue de tourner.'))
         void WK_SHORT
         return { id, el, title: 'Week-end', shot: 'rear' }
       }
       case 'careerTeam': {
-        title('Étape 1 sur 2', 'Choisis ton équipe', 'Les deux pilotes et la voiture de l’écurie seront disponibles.')
+        title('Étape 1 sur 2', 'Choisis ton équipe', 'Tu auras ses deux pilotes et sa voiture.')
         const teams = Object.entries(TEAMS).map(([team, T]) => {
           const drivers = DRIVERS.filter(d => d.team === team).map(d => `${d.first} ${d.last}`).join(' · ')
           const car = CARS.find(c => c.team === team)
@@ -278,12 +279,12 @@ export class Menu {
           })
           g.append(b)
         }
-        el.append(g, footnote('Tu piloteras cette voiture pendant toute la saison. Les points de ses deux pilotes compteront pour le même constructeur.'))
+        el.append(g, footnote('Tu gardes cette voiture toute la saison.'))
         return { id, el, title: 'Pilote', shot: 'driver' }
       }
       case 'career': {
         const cal = careerCalendar()
-        title('Championnat 2020', 'Carrière', `${cal.length} Grands Prix jouables · points FIA 2020 · météo selon le climat du circuit`)
+        title('Championnat 2020', 'Carrière', `${cal.length} Grands Prix · points 2020 · météo selon le circuit`)
         // carte de saison : pilote, position, points, progression, prochaine manche
         {
           const sv = loadCareer(), me = driverById(sv?.driver ?? P.driver), tc = teamAccent(me.team)
@@ -309,8 +310,8 @@ export class Menu {
           requestAnimationFrame(() => { const n = strip.children[done] as HTMLElement | undefined; if (n) strip.scrollLeft = Math.max(0, n.offsetLeft - 40) })
         }
         el.append(header('Météo du championnat'), group(ctlCol('Conditions', seg<CareerWeather>([
-          ['dynamic', 'Dynamique'], ['dry', 'Sec'], ['damp', 'Humide'], ['wet', 'Pluie légère'], ['rain', 'Forte pluie'], ['deluge', 'Déluge'],
-        ], P.careerWeather, v => { P.careerWeather = v; save() }))), footnote('Dynamique : météo tirée selon le climat du circuit, avec averses possibles. Un preset fixe s’applique à tout le week-end.'))
+          ['dynamic', 'Variable'], ['dry', 'Sec'], ['damp', 'Humide'], ['wet', 'Pluie légère'], ['rain', 'Forte pluie'], ['deluge', 'Déluge'],
+        ], P.careerWeather, v => { P.careerWeather = v; save() }))), footnote('Variable : la météo change comme sur place, averses comprises. Sinon, la même tout le week-end.'))
         const saved = loadCareer()
         if (saved) {
           const pilots = table(saved.points)
@@ -354,7 +355,7 @@ export class Menu {
     const H = this.H
     el.append(header('Conditions'), group(
       ctlCol('Météo', seg<Weather>([['dry', 'Sec'], ['damp', 'Humide'], ['wet', 'Mouillé'], ['rain', 'Pluie'], ['deluge', 'Déluge']], H.weather, v => { H.weather = v; H.save() })),
-      ctlCol('Évolution', seg<'dynamic' | 'fixed'>([['dynamic', 'Dynamique'], ['fixed', 'Fixe']], H.weatherMode, v => { H.weatherMode = v; H.save() })),
+      ctlCol('Météo qui change', seg<'dynamic' | 'fixed'>([['dynamic', 'Variable'], ['fixed', 'Fixe']], H.weatherMode, v => { H.weatherMode = v; H.save() })),
       ctlCol('Dégâts', seg<'off' | 'visual' | 'real'>([['off', 'Aucun'], ['visual', 'Visuels'], ['real', 'Réalistes']], H.damage, v => { H.damage = v; H.save() }))))
   }
 }

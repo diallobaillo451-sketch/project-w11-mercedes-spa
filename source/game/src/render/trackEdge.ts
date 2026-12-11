@@ -1,6 +1,7 @@
 /** Gomme « marbles » hors trajectoire, générée depuis la grille physique (s, d) du circuit : granulés sombres sur les 2,4 m d'asphalte
  *  au bord, plus denses en virage (côté extérieur), fondus en voile au loin (pas de moiré). 1 appel de rendu, motif procédural.
  *  (Astroturf et « saucisses » essayés puis retirés : ils recouvraient les zones peintes réelles des circuits.) ?edge=0 pour comparer. */
+import { urlQ } from '../urlq.ts'
 import * as THREE from 'three'
 import type { TrackSurface } from '../track/surface.ts'
 
@@ -33,7 +34,7 @@ function patternMat(kind: 'marbles'): THREE.MeshStandardMaterial {
 }
 
 export function buildTrackEdge(S: TrackSurface, circuitId: string): THREE.Group | null {
-  if (new URLSearchParams(location.search).get('edge') === '0') return null
+  if (urlQ().get('edge') === '0') return null
   const N = S.N, ND = S.ND, jc = (ND - 1) >> 1
   const g = new THREE.Group(); g.name = 'track_edge'
   const tAt = (i: number, j: number) => S.T[i * ND + j]
