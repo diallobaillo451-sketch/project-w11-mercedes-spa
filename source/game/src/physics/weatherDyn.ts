@@ -23,6 +23,7 @@ export const CLIMATE: Record<string, Climate> = {
   spa: { rainP: 0.45, storm: 0.15, heat: 0, air: -2, drizzle: 0.35 }, silverstone: { rainP: 0.35, storm: 0.08, heat: 2, air: 0, drizzle: 0.45 },
   interlagos: { rainP: 0.4, storm: 0.3, heat: 6, air: 2, drizzle: 0.25 }, nurburgring: { rainP: 0.4, storm: 0.1, heat: 0, air: -5, drizzle: 0.45 },
   sepang: { rainP: 0.45, storm: 0.45, heat: 13, air: 0, drizzle: 0.1 }, shanghai: { rainP: 0.3, storm: 0.1, heat: 2, air: 0, drizzle: 0.4 },
+  montreal: { rainP: 0.3, storm: 0.35, heat: 6, air: 2, drizzle: 0.3 }, magnycours: { rainP: 0.3, storm: 0.2, heat: 5, air: 0, drizzle: 0.45 },   // Canada : averses orageuses de juin ; Nièvre : pluie fine
   hungaroring: { rainP: 0.25, storm: 0.25, heat: 10, air: 0, drizzle: 0.3 }, marina: { rainP: 0.35, storm: 0.75, heat: 12, air: 0, drizzle: 0.05 },
 }
 const RARE: Climate = { rainP: 0.07, storm: 0.1, heat: 5, air: 0, drizzle: 0.5 }

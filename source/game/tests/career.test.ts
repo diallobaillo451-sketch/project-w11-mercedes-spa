@@ -9,7 +9,8 @@ const mem = new Map<string, string>()
 g.localStorage = { getItem: key => mem.get(key) ?? null, setItem: (key, value) => mem.set(key, value), removeItem: key => { mem.delete(key) } } as Storage
 
 check('mapping Spa vers la manche de Belgique', careerTrack('bel', () => true) === 'spa', String(careerTrack('bel', () => true)))
-check('mapping circuit hors assets reste indisponible', careerTrack('can', () => true) === null, String(careerTrack('can', () => true)))
+check('mapping circuit hors assets reste indisponible', careerTrack('tur', () => true) === null, String(careerTrack('tur', () => true)))   // Yas (abu) est maintenant jouable : Istanbul sert d'exemple
+check('Montréal (can) et Magny-Cours (mgc) sont jouables en carrière', careerTrack('can', () => true) === 'montreal' && careerTrack('mgc', () => true) === 'magnycours', `${careerTrack('can', () => true)} / ${careerTrack('mgc', () => true)}`)
 check('mapping de la 2e manche Styrie vers Red Bull Ring', careerTrack('sty', () => true) === 'redbull', String(careerTrack('sty', () => true)))
 check('le mode dynamique suit le tirage climatique et garde les événements météo', resolveCareerConditions('dynamic', 'wet', ['averse', 'safety car']).weather === 'wet' && resolveCareerConditions('dynamic', 'wet', ['averse', 'safety car']).events.includes('averse'))
 check('un preset fixe impose la météo du week-end et neutralise les averses aléatoires', resolveCareerConditions('rain', 'dry', ['averse', 'safety car']).weather === 'rain' && resolveCareerConditions('rain', 'dry', ['averse', 'safety car']).events.join(',') === 'safety car')

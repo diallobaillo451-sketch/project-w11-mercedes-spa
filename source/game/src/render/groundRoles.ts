@@ -27,7 +27,7 @@ export const GROUND_TINT: Record<string, Partial<Record<'grass' | 'terrain' | 'g
   // tropical : vert dense et chaud (Sepang, Interlagos — herbe grise corrigée), Shanghai plus terne
   sepang: { grass: T(0x566d34, 0.5), gravel: T(0xa8916c, 0.3) },
   interlagos: { grass: T(0x587035, 0.85), terrain: T(0x5d6a3c, 0.7) },
-  shanghai: { grass: T(0x5a6838, 0.45) }, marina: { grass: T(0x4f6234, 0.4) },
+  shanghai: { grass: T(0x5a6838, 0.45) }, montreal: { grass: T(0x54683a, 0.45) }, magnycours: { grass: T(0x57693a, 0.45), gravel: T(0x9c968a, 0.3) }, marina: { grass: T(0x4f6234, 0.4) },
   // méditerranéen / continental sec : vert jaunâtre
   hungaroring: { grass: T(0x66693c, 0.5), gravel: T(0xa39a86, 0.3) }, albertpark: { grass: T(0x646b3c, 0.5) },
   // désert : pelouse irriguée, sable beige pâle (Bahreïn), dégagements « Yas blue » Pantone 321
