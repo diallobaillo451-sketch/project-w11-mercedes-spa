@@ -35,7 +35,9 @@ export class RearGlow {
     const dx = cam.x - x, dz = cam.z - z, d = Math.hypot(dx, dz) || 1
     const cosT = (dx * fx + dz * fz) / d                       // −1 : caméra pile derrière la voiture
     const vis = THREE.MathUtils.smoothstep(-cosT, 0.0, 0.55) * (1 - THREE.MathUtils.smoothstep(d, 60, 140))
-    const I = k * vis
+    // plan PBR 12 · Fresnel de la pellicule d'eau : reflet bien plus fort en regard rasant (caméra basse / lointaine) qu'en vue plongeante
+    const sinE = THREE.MathUtils.clamp((cam.y - y) / Math.hypot(d, cam.y - y), 0, 1), fres = 0.04 + 0.96 * Math.pow(1 - sinE, 5)
+    const I = k * vis * (0.35 + 1.4 * fres)
     if (I < 0.02) { mesh.visible = false; return }
     this.u[i].value = I
     mesh.visible = true; mesh.position.set(x, y, z); mesh.rotation.y = Math.atan2(dx, dz)

@@ -62,11 +62,14 @@ export const asphaltU = {
   uAF: { value: new THREE.Vector4(22, 75, 1, 1) },
   /** pluie 0..1, temps (s), « full » (1) ou « lite » (0), — */
   uAR: { value: new THREE.Vector4(0, 0, 1, 0) },
+  /** plan PBR 16 · reflet plan de la chaussée mouillée (Ultra) : texture, matrice de projection, poids */
+  uPlR: { value: null as THREE.Texture | null }, uPlM: { value: new THREE.Matrix4() }, uPlW: { value: 0 },
 }
 let dummy: THREE.DataTexture | null = null
 const dummyTex = () => dummy ??= (() => { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true; return t })()
 asphaltU.uATrk.value = dummyTex()
 asphaltU.uABrk.value = dummyTex()
+asphaltU.uPlR.value = dummyTex()
 
 export interface AsphaltSet { mic: THREE.Texture; format: 'ktx2' | 'webp' }
 export async function loadAsphalt(base: string, ktx: KTX2Loader | null, an: number, quality: string): Promise<AsphaltSet> {
@@ -169,7 +172,7 @@ export function annotateSD(root: THREE.Object3D, surf: TrackSurface, circuitId?:
 const FRAG_COMMON = (trk: boolean) => /* glsl */`
 varying vec3 vAW; varying float vAUp;
 ${trk ? 'varying vec3 vASD;' : ''}
-uniform sampler2D uAMic; uniform sampler2D uATrk; uniform sampler2D uABrk; uniform vec4 uATP; uniform vec4 uAF; uniform vec4 uAR; uniform float uWet;
+uniform sampler2D uAMic; uniform sampler2D uATrk; uniform sampler2D uABrk; uniform vec4 uATP; uniform vec4 uAF; uniform vec4 uAR; uniform float uWet; uniform sampler2D uPlR; uniform mat4 uPlM; uniform float uPlW;
 float aH(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float aN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(aH(i), aH(i + vec2(1.0, 0.0)), f.x), mix(aH(i + vec2(0.0, 1.0)), aH(i + vec2(1.0, 1.0)), f.x), f.y); }
@@ -192,7 +195,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
   mt.onBeforeCompile = (sh, r) => {
     prev.call(mt, sh, r)
     sh.uniforms.uAMic = asphaltU.uAMic; sh.uniforms.uATrk = asphaltU.uATrk; sh.uniforms.uABrk = asphaltU.uABrk; sh.uniforms.uATP = asphaltU.uATP
-    sh.uniforms.uAF = asphaltU.uAF; sh.uniforms.uAR = asphaltU.uAR; sh.uniforms.uWet = wetU.uWet
+    sh.uniforms.uAF = asphaltU.uAF; sh.uniforms.uAR = asphaltU.uAR; sh.uniforms.uWet = wetU.uWet; sh.uniforms.uPlR = asphaltU.uPlR; sh.uniforms.uPlM = asphaltU.uPlM; sh.uniforms.uPlW = asphaltU.uPlW
     sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
       varying vec3 vAW; varying float vAUp;
       ${trk ? 'attribute vec3 aSD; varying vec3 vASD;' : ''}`)
@@ -284,6 +287,17 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         float wr = mix(0.5, 0.2, smoothstep(0.3, 1.8, aWmm)); wr = mix(wr, 0.045, aPud);                  // film mince → rugueux, flaque → miroir
         roughnessFactor = clamp(mix(rb, wr, aWetM), 0.04, 1.0);
       }`)
+      .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
+      #if defined( RE_IndirectSpecular )
+      if (uPlW > 0.001 && aWetM > 0.05 && aDist < 160.0) {
+        // reflet plan : projection de la position monde dans la vue miroir, légère distorsion par la normale (ondulations, grain)
+        vec4 pc = uPlM * vec4(vAW, 1.0); vec3 nW = inverseTransformDirection(normal, viewMatrix);
+        vec2 puv = pc.xy / pc.w + nW.xz * (0.012 + 0.03 * (1.0 - aPud));
+        vec3 refl = texture2D(uPlR, puv).rgb;
+        float wk = uPlW * clamp(aWetM * 0.55 + aPud * 0.9, 0.0, 1.0) * (1.0 - smoothstep(90.0, 160.0, aDist));
+        radiance = mix(radiance, refl, wk);
+      }
+      #endif`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       {
         float k = uAF.z * A_KN * aFade * (1.0 - clamp(aWetM * 0.78 + aPud * 0.2 + aRub * 0.25, 0.0, 0.96));
@@ -296,7 +310,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       }`)
   }
   const circuitVariant = circuitId === 'nurburgring' && kind === 'track' ? '|nurburgring-natural' : ''
-  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|asph' + kind + circuitVariant
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|asph2' + kind + circuitVariant
   mt.needsUpdate = true
 }
 

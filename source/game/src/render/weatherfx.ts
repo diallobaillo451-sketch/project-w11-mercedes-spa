@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import type { Game } from '../core/game.ts'
 
-export const wetU = { uWet: { value: 0 } }
+export const wetU = { uWet: { value: 0 }, uRainT: { value: 0 }, uRain: { value: 0 } }
 const ROAD = /^(road|asph|groove|Parking|kerb|curb|rumble|pit|line|white|paint|concrete-fl|tarmac)/i
 /** chaussée : branche le mouillé sur un matériau de piste (une fois) */
 export function applyWet(mt: THREE.MeshStandardMaterial) {
@@ -15,11 +15,11 @@ export function applyWet(mt: THREE.MeshStandardMaterial) {
   const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
   mt.onBeforeCompile = (sh, r) => {
     prev.call(mt, sh, r)
-    sh.uniforms.uWet = wetU.uWet
+    sh.uniforms.uWet = wetU.uWet; sh.uniforms.uRainT = wetU.uRainT; sh.uniforms.uRain = wetU.uRain
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRW; varying float vRUp;')
       .replace('#include <project_vertex>', '#include <project_vertex>\n{ vec4 ww = modelMatrix * vec4(transformed, 1.0); vRW = ww.xyz; vRUp = normalize(mat3(modelMatrix) * objectNormal).y; }')
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vRW; varying float vRUp; uniform float uWet;
+      varying vec3 vRW; varying float vRUp; uniform float uWet, uRainT, uRain;
       float rH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float rN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(rH(i), rH(i + vec2(1, 0)), f.x), mix(rH(i + vec2(0, 1)), rH(i + vec2(1, 1)), f.x), f.y); }`)
       .replace('#include <map_fragment>', `#include <map_fragment>
@@ -28,8 +28,42 @@ export function applyWet(mt: THREE.MeshStandardMaterial) {
       diffuseColor.rgb *= mix(1.0, 0.5, wetM) * mix(1.0, 0.8, pud * wetM);`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
       roughnessFactor = mix(roughnessFactor, mix(0.42, 0.12, pud), wetM);`)
+      // plan PBR 11 · gouttes qui tombent dans les flaques : anneaux concentriques animés (cellules de 0,6 m, phase aléatoire), perturbation
+      // de la normale (les reflets du ciel et des feux ondulent), seulement sous la pluie et dans les flaques
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      if (uRain > 0.01 && wetM * pud > 0.02) {
+        vec2 rp = vRW.xz / 0.6, ci = floor(rp), cf = fract(rp) - 0.5; float ph = rH(ci);
+        float t = fract(uRainT * (0.9 + ph * 0.6) + ph), rr = length(cf - (vec2(rH(ci + 3.1), rH(ci + 7.7)) - 0.5) * 0.4);
+        float ring = sin((rr - t * 0.5) * 60.0) * smoothstep(0.0, 0.08, t * 0.5 - rr + 0.06) * smoothstep(0.5, 0.0, rr) * (1.0 - t);
+        vec2 dir = normalize(cf + 1e-4) * ring * 0.35 * uRain * pud * wetM;
+        normal = normalize(normal + (viewMatrix * vec4(dir.x, 0.0, dir.y, 0.0)).xyz);
+      }`)
   }
-  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|wet'
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|wet2'
+  mt.needsUpdate = true
+}
+
+/** plan PBR 11 · mouillé physique sur TOUT le reste du décor (murs, rails, tribunes, bâtiments, herbe, panneaux) : pellicule d'eau =
+ *  albédo assombri (surfaces horizontales ×0,62, verticales ×0,82 avec coulures), rugosité abaissée, plus de reflets — sans flaques
+ *  (réservées à la chaussée). Une variante de programme par matériau (|wetg), aucun coût hors pluie (uWet = 0 → branche sautée). */
+export function applyWetGeneric(mt: THREE.MeshStandardMaterial) {
+  if (ROAD.test(mt.name || '') || mt.userData.wet || mt.userData.asph || mt.transparent || mt.userData.wetg) return
+  mt.userData.wetg = true
+  const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
+  mt.onBeforeCompile = (sh, r) => {
+    prev.call(mt, sh, r)
+    sh.uniforms.uWet = wetU.uWet
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW; varying float vGUp;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\n{ vec4 gw = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\n gw = instanceMatrix * gw;\n#endif\n gw = modelMatrix * gw; vGW = gw.xyz; vGUp = normalize(mat3(modelMatrix) * objectNormal).y; }')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW; varying float vGUp; uniform float uWet;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+      float gwet = uWet > 0.01 ? uWet * mix(0.55, 1.0, smoothstep(0.3, 0.85, vGUp)) : 0.0;
+      float streak = gwet > 0.0 ? (0.7 + 0.3 * sin(vGW.x * 9.0 + sin(vGW.z * 3.0) * 2.0)) * (1.0 - smoothstep(0.3, 0.85, vGUp)) : 0.0;
+      diffuseColor.rgb *= mix(1.0, mix(0.82 - 0.08 * streak, 0.62, smoothstep(0.3, 0.85, vGUp)), gwet);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      roughnessFactor = mix(roughnessFactor, min(roughnessFactor, 0.35), gwet);`)
+  }
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|wetg'
   mt.needsUpdate = true
 }
 

@@ -15,7 +15,7 @@ export interface NightLM { tex: THREE.Texture; box: THREE.Vector4 }
 /** k : facteur sur l'émission cuite dans le glTF (marina_tables.NIGHT_EMISSIVE) ; lo/hi : multiplicateur là où la carte vaut 0 / 1 */
 export interface NightClassLook { k: number; lo: number; hi: number; d?: number }
 export const NIGHT_CLASS: Record<string, NightClassLook> = {
-  road: { k: 2.0, lo: 0.62, hi: 1.55, d: 0.55 }, kerb: { k: 3.3, lo: 0.7, hi: 1.5 }, paint: { k: 3.4, lo: 0.7, hi: 1.5 },
+  road: { k: 2.0, lo: 0.4, hi: 1.95, d: 0.5 }, kerb: { k: 3.3, lo: 0.7, hi: 1.5 }, paint: { k: 3.4, lo: 0.7, hi: 1.5 },
   barrier: { k: 3.0, lo: 0.6, hi: 1.6 }, banner: { k: 1.5, lo: 0.7, hi: 1.45 }, grass: { k: 2.3, lo: 0.5, hi: 1.5 }, gravel: { k: 2.3, lo: 0.5, hi: 1.5 },
   building: { k: 1.5, lo: 0.7, hi: 1.5 }, cutout: { k: 1.9, lo: 0.7, hi: 1.5 }, stand: { k: 2.0, lo: 0.7, hi: 1.5 }, crowd: { k: 1.5, lo: 0.8, hi: 1.4 },
   other: { k: 1.9, lo: 0.7, hi: 1.5 }, tree: { k: 2.0, lo: 0.5, hi: 1.4 }, bush: { k: 2.0, lo: 0.5, hi: 1.4 },
@@ -26,7 +26,7 @@ const YAS_NIGHT_CLASS: Record<string, NightClassLook> = {
   ...NIGHT_CLASS,
   // asphalte / vibreurs / dégagements : émission du modèle (facteurs 1,5–1,9 × texture) ramenée à un asphalte éclairé par projecteurs ;
   // à k = 1 la piste saturait en blanc moucheté (« des trucs sur la piste »)
-  road: { k: 0.38, lo: 1.0, hi: 1.9 }, kerb: { k: 0.6, lo: 1.0, hi: 1.8 }, paint: { k: 0.8, lo: 1.0, hi: 1.8 },
+  road: { k: 0.34, lo: 0.42, hi: 2.3 }, kerb: { k: 0.6, lo: 0.6, hi: 2.0 }, paint: { k: 0.8, lo: 1.0, hi: 1.8 },
   barrier: { k: 1.0, lo: 1.0, hi: 1.8 }, banner: { k: 1.0, lo: 1.0, hi: 1.55 }, grass: { k: 1.0, lo: 1.0, hi: 1.5 }, gravel: { k: 1.0, lo: 1.0, hi: 1.5 },
   building: { k: 1.0, lo: 1.0, hi: 1.5 }, cutout: { k: 1.0, lo: 1.0, hi: 1.5 }, stand: { k: 1.0, lo: 1.0, hi: 1.4 }, crowd: { k: 1.0, lo: 1.0, hi: 1.35 },
   other: { k: 1.0, lo: 1.0, hi: 1.5 }, tree: { k: 1.0, lo: 1.0, hi: 1.35 }, bush: { k: 1.0, lo: 1.0, hi: 1.35 },
@@ -58,7 +58,12 @@ function prepareYasEmission(mt: THREE.MeshStandardMaterial) {
   mt.needsUpdate = true
 }
 
-function patch(mt: THREE.MeshStandardMaterial, lm: NightLM, L: NightClassLook, kerb: boolean, win = false) {
+/** surcouche nuit (ultra-réalisme) : façades / tribunes jamais noires (éclairage d'ambiance des projecteurs, relevé par la carte),
+ *  asphalte plus lisse la nuit → les tribunes et façades éclairées se reflètent dans la piste (sondes de reflets) */
+const FACADE: Record<string, number> = { building: 0.2, stand: 0.16, other: 0.1, cutout: 0.12, barrier: 0.06, banner: 0.08, glass: 0.06 }
+function patch(mt: THREE.MeshStandardMaterial, lm: NightLM, L: NightClassLook, kerb: boolean, win = false, cls = '') {
+  const fac = P().get('facade') === '0' ? 0 : (FACADE[cls] ?? 0)
+  if ((cls === 'road' || cls === 'paint' || cls === 'kerb') && !mt.userData.nlSheen) { mt.userData.nlSheen = true; mt.roughness = Math.min(mt.roughness, cls === 'road' ? 0.62 : 0.5); const ph = mt as THREE.MeshPhysicalMaterial; if ('specularIntensity' in ph) ph.specularIntensity = Math.max(ph.specularIntensity ?? 1, 0.85) }
   const gk = num('nlk', 1), lo = num('nllo', L.lo), hi = num('nlhi', L.hi)
   mt.emissiveIntensity = L.k * gk
   if (L.d && !mt.userData.nld) { mt.userData.nld = true; mt.color.multiplyScalar(num('nld', 1) * L.d) }   // asphalte plus sombre : les lignes blanches et les vibreurs ressortent
@@ -88,6 +93,8 @@ function patch(mt: THREE.MeshStandardMaterial, lm: NightLM, L: NightClassLook, k
         totalEmissiveRadiance = mix(totalEmissiveRadiance, vec3(el * 1.9), kb);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.62, 0.6), kb);` : ''}
         totalEmissiveRadiance *= mix(vec3(uNLG.x), vec3(uNLG.y), nl);
+        ${fac > 0 ? `{ float nlum = dot(nl, vec3(0.33)); float hgt = clamp(1.0 - (vNLW.y - 2.0) / 60.0, 0.25, 1.0);
+          totalEmissiveRadiance += diffuseColor.rgb * mix(vec3(0.55, 0.62, 0.85), vec3(1.0, 0.86, 0.66), nlum) * ${fac.toFixed(3)} * (0.45 + 1.6 * nlum) * hgt; }` : ''}
         ${win ? `{
           // phase 14 : fenêtres éclairées des façades (bureaux, hôtels, tours) : grille d'étages 3,4 m × baies 2,6 m sur les faces verticales
           // au-dessus de 6 m, ~55 % allumées au hasard (graine = case), teintes 2 700 K / 4 000 K / 6 000 K, quelques étages entiers éteints ;
@@ -109,7 +116,7 @@ function patch(mt: THREE.MeshStandardMaterial, lm: NightLM, L: NightClassLook, k
         }` : ''}
       }`)
   }
-  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + (kerb ? '|nlk3' : '|nl3') + (win ? 'w' : '')
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + (kerb ? '|nlk3' : '|nl3') + (win ? 'w' : '') + (fac > 0 ? 'f' + fac : '')
   mt.needsUpdate = true
 }
 
@@ -185,7 +192,7 @@ export function applyNightTile(root: THREE.Object3D, lm: NightLM, surf: TrackSur
       if (!L || !mt.isMeshStandardMaterial) continue
       const kerb = cls === 'kerb' && !yas
       if (kerb) { if (!surf) continue; annotateKerbS(m, surf) }
-      if (!mt.userData.nlU) { if (yas) prepareYasEmission(mt); patch(mt, lm, L, kerb, (cls === 'building' || (yas && cls === 'glass')) && P().get('win') !== '0'); n++ }   // Yas : les verrières de l'hôtel W (classe glass) reçoivent aussi les chambres éclairées
+      if (!mt.userData.nlU) { if (yas) prepareYasEmission(mt); patch(mt, lm, L, kerb, (cls === 'building' || (yas && cls === 'glass')) && P().get('win') !== '0', cls); n++ }   // Yas : les verrières de l'hôtel W (classe glass) reçoivent aussi les chambres éclairées
     }
   })
   return n

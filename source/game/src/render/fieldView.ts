@@ -4,6 +4,8 @@
  *  avant les feux. Ancres Ty consommées si elles sont dans la scène, ignorées sinon. */
 import * as THREE from 'three'
 import type { RearGlow } from './rearGlow.ts'
+import { blobTex } from './contactShadow.ts'
+import { measureRear, buildRearLights, makeRearLightMats, bindRearLightMats, setRearLights, rainLightState, type RearLightMats } from './rearLightUnit.ts'
 import type { RaceSim, Racer } from '../race/sim.ts'
 import { disposeTree, loadGLB, type Renderer } from './renderer.ts'
 import { carOfTeam, teamAccent } from '../data/drivers.ts'
@@ -16,7 +18,7 @@ import type { CarSpray } from './carSpray.ts'
 import { paintLight, shouldCreateFallbackMarshalBoards } from './signals.ts'
 
 type Mat = THREE.MeshStandardMaterial
-interface CarView { brk: boolean; r: Racer; obj: THREE.LOD; wheels: WheelRef[]; tyreMaterials: THREE.MeshStandardMaterial[]; tyreCompound: Racer['tyre']['c']; blob: THREE.Mesh; pitch: number; roll: number; spin: number; steerVis: number; hasHi: boolean; drsPivots: THREE.Object3D[]; drsPos: number ; fw: THREE.Object3D[]; rw: THREE.Object3D[]; dmgK: number }
+interface CarView { brk: boolean; r: Racer; obj: THREE.LOD; wheels: WheelRef[]; tyreMaterials: THREE.MeshStandardMaterial[]; tyreCompound: Racer['tyre']['c']; blob: THREE.Mesh; pitch: number; roll: number; spin: number; steerVis: number; hasHi: boolean; drsPivots: THREE.Object3D[]; drsPos: number ; fw: THREE.Object3D[]; rw: THREE.Object3D[]; dmgK: number; rl: RearLightMats; harv: number }
 const TEAMS = ['mercedes', 'ferrari', 'redbull', 'mclaren', 'renault', 'alphatauri', 'racingpoint', 'alfaromeo', 'haas', 'williams']
 /** Distances (m). Les voitures les plus proches de la caméra utilisent le modèle HD (≈ 47 k tris, UV et textures d'origine,
  *  livrée complète) ; ensuite LOD1 (≈ 21 k) puis LOD2 (≈ 6 k). Le LOD1/LOD2 n'a pas d'UV propres : sa livrée est approximée,
@@ -30,11 +32,6 @@ export const SAFETY_CAR_HI = './cars/safetycar_hi.glb'
 const m4 = new THREE.Matrix4(), qT = new THREE.Quaternion(), eT = new THREE.Euler(), mR = new THREE.Matrix4()
 const vx = new THREE.Vector3(), vy = new THREE.Vector3(), vz = new THREE.Vector3()
 
-function blobTex() {
-  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d')!
-  const gr = g.createRadialGradient(32, 32, 4, 32, 32, 32); gr.addColorStop(0, 'rgba(0,0,0,0.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)')
-  g.fillStyle = gr; g.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t
-}
 function dropTopMip(t: THREE.Texture, keep = 256) {
   const ct = t as THREE.CompressedTexture
   if (!ct.isCompressedTexture || !ct.mipmaps || ct.mipmaps.length < 2 || t.userData.cpuFreed) return   // copie CPU libérée (déjà sur le GPU) : on n'y touche plus
@@ -246,11 +243,14 @@ export class FieldView {
     }
   }
   private lampState = new Map<number, string>()
+  private protoRL: RearLightMats | null = null
   private protos = new Map<string, { l0: THREE.Object3D | null; l1: THREE.Object3D; l2: THREE.Object3D }>()
   private camPos = new THREE.Vector3()
   private rank: { v: CarView; d: number }[] = []
   /** En mode TV, garde les modèles détaillés plus loin pour compenser le zoom de caméra. */
   tvBoost = false
+  /** piste mouillée (0..1) et nuit (0..1) : état des feux de pluie, posés par le renderer */
+  wet = 0; nightK = 0
   ready = false
   private ren: Renderer
   private circuitToken = 0
@@ -300,6 +300,13 @@ export class FieldView {
       const h = new THREE.Mesh(new THREE.SphereGeometry(0.14, seg, Math.max(4, seg - 2)), hm)
       h.scale.set(1, 0.92, 1.12); h.position.set(seat[0], 0.83 + seat[1], -0.2 + seat[2]); h.name = 'helmet'; h.castShadow = false; root.add(h)
     }
+    // feux arrière modélisés (identiques sur toutes les voitures) : mesurés sur le modèle le plus fin, ajoutés à chaque LOD
+    // AVANT le clonage → présents à toutes les distances ; matériaux remplacés par voiture dans buildViews
+    { const A = measureRear(l0 ?? g1.scene), pm = this.protoRL ??= makeRearLightMats()
+      for (const [root, lite] of [[l0, false], [g1.scene, false], [g2.scene, true]] as [THREE.Object3D | null, boolean][]) { if (!root) continue
+        root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && ([m.material].flat() as THREE.Material[]).some(x => x?.name === '2020_light')) m.visible = false })
+        root.add(buildRearLights(A, pm, lite)) }
+      dlog(`feux ${team} : centre z ${A.cz.toFixed(2)} y ${A.cy.toFixed(2)} · dérives x ±${A.ex.toFixed(2)} y ${A.ey.toFixed(2)} z ${A.ez.toFixed(2)} h ${A.eh.toFixed(2)}`) }
     const tri = (o: THREE.Object3D) => { let n = 0; o.traverse(x => { const m = x as THREE.Mesh; if (m.isMesh) n += (m.geometry.index?.count ?? m.geometry.attributes.position.count) / 3 }); return n }
     if (l0) this.stats.tris0 = Math.max(this.stats.tris0, tri(l0)); this.stats.tris1 = Math.max(this.stats.tris1, tri(g1.scene)); this.stats.tris2 = Math.max(this.stats.tris2, tri(g2.scene))
     this.protos.set(team, { l0, l1: g1.scene, l2: g2.scene })
@@ -364,9 +371,10 @@ export class FieldView {
       const wheels = parts.flatMap(collectWheels), drsPivots = parts.flatMap(collectDrs)
       const tyreMaterials = cloneTyreMaterials(parts); setTyreCompoundColor(tyreMaterials, r.tyre.c)
       const fw: THREE.Object3D[] = [], rw: THREE.Object3D[] = []
-      for (const q of parts) q.traverse(o => { if (o.name === 'dmg_fw') fw.push(o); else if (o.name === 'dmg_rw') rw.push(o) })
+      for (const q of parts) q.traverse(o => { if (o.name === 'dmg_fw') fw.push(o); else if (o.name === 'dmg_rw' || o.name === 'rear_light_endplates') rw.push(o) })
+      const rl = makeRearLightMats(); for (const q of parts) bindRearLightMats(q, rl)
       const blob = new THREE.Mesh(bg, bm); blob.matrixAutoUpdate = false; blob.renderOrder = 1
-      this.root.add(lod, blob); this.views.push({ brk: false, r, obj: lod, wheels, tyreMaterials, tyreCompound: r.tyre.c, blob, pitch: 0, roll: 0, spin: 0, steerVis: 0, hasHi: !!h, drsPivots, drsPos: 0, fw, rw, dmgK: -1 })
+      this.root.add(lod, blob); this.views.push({ brk: false, r, obj: lod, wheels, tyreMaterials, tyreCompound: r.tyre.c, blob, pitch: 0, roll: 0, spin: 0, steerVis: 0, hasHi: !!h, drsPivots, drsPos: 0, fw, rw, dmgK: -1, rl, harv: 0 })
     }
   }
   /** Remplace le modèle de safety car (GLB affiché + GLB haute définition pour les matériaux). */
@@ -450,8 +458,13 @@ export class FieldView {
       const goneAt = (r as Racer & { _goneAt?: number })._goneAt
       const gone = !!(r as Racer & { _gone?: boolean })._gone || (goneAt !== undefined && sim.t > goneAt)
       { const pv = (r as Racer & { _bv?: number })._bv; v.brk = pv != null && (pv - r.v) / Math.max(0.016, dt) > 3; (r as Racer & { _bv?: number })._bv = r.v } // décélération > 3 m/s² = freinage (feux plus vifs)
+      { // feu de pluie : fixe sur piste mouillée, clignote en récupération (décélération) et au limiteur des stands
+        const pv2 = (r as Racer & { _hv?: number })._hv, dec = pv2 != null ? (pv2 - r.v) / Math.max(0.016, dt) : 0; (r as Racer & { _hv?: number })._hv = r.v
+        v.harv = dec > 2.5 && r.v > 25 ? 0.4 : Math.max(0, v.harv - dt)
+        const lim = r.mode === 'pit'
+        setRearLights(v.rl, rainLightState(this.wet > 0.15, v.harv > 0, lim && r.v > 1, t, (r.i % 7) * 0.13), this.nightK) }
       const hide = r.mode === 'garage' || (!!r.out && r.mode === 'dnf' && r.v < 0.5 && gone)
-      v.obj.visible = !hide; v.blob.visible = !hide && r.v > 2
+      v.obj.visible = !hide; v.blob.visible = !hide
       if (hide) continue
       { const k = (r.dmg.fw > 0.6 ? 1 : 0) + (r.dmg.rw > 0.6 ? 2 : 0)   // aileron arraché : la pièce disparaît (les débris tombent sur la piste)
         if (k !== v.dmgK) { v.dmgK = k; for (const o of v.fw) o.visible = !(k & 1); for (const o of v.rw) o.visible = !(k & 2) } }
