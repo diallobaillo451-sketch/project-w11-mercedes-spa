@@ -220,10 +220,16 @@ export class RaceSim {
   /** écart route (m) de a vers b, dans ]-L/2, L/2] */
   road(a: number, b: number) { let g = b - a; g -= Math.round(g / this.L) * this.L; return g }
   // ───────────── grille, garages, plans de séance
-  gridPos(k: number) { return { s: this.wrapS(-12 - 8 * k), d: k % 2 === 0 ? -2.2 : 2.2 } }
+  gridPos(k: number) {
+    // v38 : cases peintes du circuit (s = centre de la voiture dans sa case, d = centre de la case) ; au-delà, on prolonge au pas de la grille
+    const G = (this.track as TrackSurface & { gridSlots?: { s: number; d: number }[] }).gridSlots
+    if (G && G.length >= 4) { const n = G.length; if (k < n) return { s: this.wrapS(G[k].s), d: G[k].d }
+      const q = G[n - 2 + ((k - n) & 1)], step = Math.abs(this.road(G[n - 2].s, G[n - 4].s)) || 16
+      return { s: this.wrapS(q.s - (Math.floor((k - n) / 2) + 1) * step), d: q.d } }
+    return { s: this.wrapS(-12 - 8 * k), d: k % 2 === 0 ? -2.2 : 2.2 } }
   placeOnGrid(r: Racer) {
     const g = this.gridPos(r.slot); r.s = g.s; r.d = g.d; r.v = 0; r.dist = -this.road(g.s, 0); r.lastS = r.s; r.mode = r.player ? 'race' : 'grid'; r.idx = this.idxOf(r.s)
-    r.dist = -(this.L - r.s) // derrière la ligne : distance négative
+    r.dist = -this.road(r.s, 0) // v38 : signé — derrière la ligne : négatif ; case peinte au-delà de la ligne de chronométrage : positif (1er tour plus court, comme en F1)
     this.pose(r)
   }
   /** essais / qualif : 1 à 3 relais (sortie, 1–2 tours rapides, retour), le dernier calé avant le drapeau */

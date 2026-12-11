@@ -203,6 +203,9 @@ async function loadTrack(circuit: Circuit = activeCircuit): Promise<TrackSurface
   const t = new TrackSurface(meta, new Uint16Array(bin)); if (bar) t.barriers = new Barriers(bar)
   if (circuit.id === 'yas' && params.get('tunnel') !== '0') { const td = await fetch(circuit.trackDir + 'tunnel.json').then(r => r.ok ? r.json() : null).catch(() => null); if (td) t.tunnel = new Tunnel(td) }
   setBootMap(t)
+  // v38 : cases de grille PEINTES du circuit (détectées sur la vue de dessus : tools/circuits-fix/grid) — sinon grille générique
+  { const gj = await fetch(circuit.trackDir + 'grid.json').then(r => r.ok ? r.json() : null).catch(() => null) as { slots?: { s: number; d: number }[] } | null
+    if (gj?.slots?.length && params.get('grid0') !== '1') (t as TrackSurface & { gridSlots?: { s: number; d: number }[] }).gridSlots = gj.slots }
   pitData = circuit.optionalAssets.pitlane ? await fetch(circuit.trackDir + (circuit.id === 'yas' && params.get('pittun') === '0' ? 'pitlane_t1.json' : 'pitlane.json'))  // Yas : sortie des stands par le tunnel (phase 14) ; ?pittun=0 = ancien chemin
     .then(r => r.ok ? r.json() : null).catch(() => null) : null
   // murs invisibles : Barcelone garde son nettoyage signalé (par défaut). EN TEST (?bclean=1) : segments coupés par une trajectoire
