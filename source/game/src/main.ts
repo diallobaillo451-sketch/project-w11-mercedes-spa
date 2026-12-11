@@ -1144,7 +1144,7 @@ function runPost(dt: number) {
     const F = game.field, p = F.player
     syncRaceSkipButton(F, show)
     if (r.lightsDone) r.raceT += dt
-    const txt = !r.lightsDone ? 'Tour de formation' : `P${p.pos} · Tour ${Math.min(p.laps + 1, r.laps)}/${r.laps}`; if (sc.textContent !== txt) sc.textContent = txt; sc.hidden = false
+    const txt = !r.lightsDone ? 'Départ · feux' : `P${p.pos} · Tour ${Math.min(p.laps + 1, r.laps)}/${r.laps}`; if (sc.textContent !== txt) sc.textContent = txt; sc.hidden = false
     if (p.laps !== r.lapsSeen) { r.lapsSeen = p.laps; if (p.laps === r.laps - 1 && r.laps > 1 && !F.chequered) hud.toast('Dernier tour !', 2000) }
     if (F.chequered && !r.chequered && (p.finished || p.laps >= r.laps)) { r.chequered = true; game.session.setFlag('chequered', 999); hud.toast(`Drapeau à damier · P${p.pos}`, 3000); setCam('cine'); ren.cams.startCine('finish', 7, settings.camera); finishOverlay(); setTimeout(endSession, 7000) }
   } else if (k === 'race') {
