@@ -486,10 +486,11 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     this.tilesAtStart = this.tiles.loaded.size
     this.scene.add(this.track)
     // Marina Bay : les vibreurs générés ont une géométrie séparée, mais partagent la grille physique surface.bin.
-    if (this.circuit.id === 'marina' && this.surf) {
+    // circuits-fix : Barcelone aussi (sorties de virage sans vibreur dans le modèle : virages 1, 2, 3 — fin du secteur 1 —, 4, 5, 6, 10, 14, 15)
+    if ((this.circuit.id === 'marina' || this.circuit.id === 'barcelona') && this.surf) {
       const kd = await loadKerbs(this.circuit.trackDir + 'kerbs.json')
       if (kd) {
-        this.kerbs = buildKerbs(kd, this.surf)
+        this.kerbs = buildKerbs(kd, this.surf, this.circuit.night ? 0.55 : 0.04)
         if (this.kerbs) { this.scene.add(this.kerbs); dlog(`vibreurs générés : ${kd.seg.length} segments`) }
         else dlog('vibreurs ignorés : kerbs.json ne correspond pas à surface.json')
       }
