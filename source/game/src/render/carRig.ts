@@ -163,6 +163,14 @@ export class CarRig {
         if (/GLASS|Visor|Clear/i.test(s.name)) { m.castShadow = false }
       }
     })
+    // v32 (perf globale) : les petites pièces (< 25 cm : visserie, ailettes, capteurs — 62 des 111 maillages du W11) ne projettent plus
+    // d'ombre : invisibles dans une carte d'ombre à ~5 cm/texel, elles coûtaient ~60 appels de rendu par image. ?carsh=all pour comparer.
+    if (new URLSearchParams(location.search).get('carsh') !== 'all') {
+      this.root.updateMatrixWorld(true); const ws = new THREE.Vector3()
+      this.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || !m.castShadow) return
+        if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere()
+        m.getWorldScale(ws); if ((m.geometry.boundingSphere?.radius ?? 1) * Math.max(ws.x, ws.y, ws.z) < 0.25) m.castShadow = false })
+    }
   }
   /** sépare l'aileron avant et l'aileron arrière du maillage commun (triangles devant l'essieu AV / derrière l'essieu AR) */
   private splitWings(wing: THREE.Mesh | null, fl: THREE.Object3D | null, rl: THREE.Object3D | null) {
