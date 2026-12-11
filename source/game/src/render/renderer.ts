@@ -414,8 +414,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
         // phase 9 · perspective atmosphérique par circuit (jour) : brume chaude et poussiéreuse à Bahreïn, humide à Sepang,
         // pollution à Shanghai, brume de forêt à Spa et au Nürburgring ; densité × et teinte mêlée à la couleur du ciel
         const HZ: Record<string, [number, number, number, number, number]> = { bahrain: [1.9, 0.86, 0.74, 0.56, 0.35], sepang: [1.7, 0.80, 0.84, 0.82, 0.3], shanghai: [2.0, 0.74, 0.74, 0.72, 0.35],
-          spa: [1.3, 0.78, 0.82, 0.86, 0.2], nurburgring: [1.3, 0.78, 0.82, 0.86, 0.2], hungaroring: [1.25, 0.86, 0.82, 0.72, 0.2], interlagos: [1.3, 0.8, 0.8, 0.78, 0.2],
-          montreal: [1.15, 0.8, 0.83, 0.87, 0.15], magnycours: [1.2, 0.8, 0.82, 0.84, 0.18] }   // île Notre-Dame (fleuve) ; campagne nivernaise
+          spa: [1.3, 0.78, 0.82, 0.86, 0.2], nurburgring: [1.3, 0.78, 0.82, 0.86, 0.2], hungaroring: [1.25, 0.86, 0.82, 0.72, 0.2], interlagos: [1.3, 0.8, 0.8, 0.78, 0.2] }
         const hz = !NT && P0.get('haze') !== '0' ? HZ[this.circuit.id] : undefined
         const fogC = this.dome.fogColor(); if (hz) fogC.lerp(new THREE.Color(hz[1], hz[2], hz[3]), hz[4])
         this.scene.fog = new THREE.FogExp2(fogC, n0('fog', (NT?.fog ?? 0.00032) * (hz ? hz[0] : 1)))
@@ -771,8 +770,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     if (fog && this.q.name !== 'low' && !this.circuit.night && new URLSearchParams(location.search).get('aerial') !== '0') {
       const md = this.v3.set(0, 0, -1).applyQuaternion(this.cams.cam.quaternion).dot(this.sunDir), g = 0.75
       const hg = (1 - g * g) / Math.pow(1 + g * g - 2 * g * md, 1.5) / ((1 - g * g) / Math.pow((1 - g) * (1 - g), 1.5))   // 0…1 (1 = plein soleil)
-      const low = 0.45 + 0.55 * (1 - THREE.MathUtils.smoothstep(this.sunDir.y, 0.15, 0.8)), k = Math.min(0.5, hg * 3.2) * low * (1 - co)
-      fog.color.lerp(this.aerialC.setRGB(1.0, 0.86, 0.66).multiplyScalar(Math.max(fog.color.r, fog.color.g, fog.color.b) * 1.25), k)
+      const low = 0.45 + 0.55 * (1 - THREE.MathUtils.smoothstep(this.sunDir.y, 0.15, 0.8)), k = Math.min(0.3, hg * 2.4) * low * (1 - co)
+      fog.color.lerp(this.aerialC.setRGB(1.0, 0.86, 0.66).multiplyScalar(Math.max(fog.color.r, fog.color.g, fog.color.b) * 1.05), k)
     }
     this.sun.intensity = B.sun * (1 - 0.9 * co); this.scene.environmentIntensity = B.env * (1 - 0.5 * co); this.hemi.intensity = B.hemi * (1 + 1.1 * co) * (1 - 0.2 * dl)
     { const q = new URLSearchParams(location.search), f = q.get('treefill'), sp = q.get('treespec')
