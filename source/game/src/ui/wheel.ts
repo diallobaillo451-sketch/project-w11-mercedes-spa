@@ -12,6 +12,7 @@ import { FLAG_LABEL, type Flag } from '../core/session.ts'
 import { fmt } from '../timing/timing.ts'
 import { tyreCompoundColor } from '../render/tyreColor.ts'
 import { W11 } from '../physics/params.ts'
+import { effTemp } from '../physics/tyre.ts'
 import { CLIFF, type TyreLife } from '../race/tyreLife.ts'
 
 const FLAG_COL: Record<Flag, string> = { none: '#000', green: '#18d24a', yellow: '#ffd400', double: '#ffd400', red: '#ff2a1f', blue: '#2f7bff', chequered: '#ffffff', blackwhite: '#ffffff', sc: '#ffd400', vsc: '#ffd400' }
@@ -25,7 +26,8 @@ const WN = ['AVG', 'AVD', 'ARG', 'ARD']
 export function tyreTempColour(T: number, lo = 90, hi = 120) { return T < lo - 15 ? '#2f7bff' : T < lo ? '#4fc3ff' : T <= hi ? '#19e04f' : T < hi + 15 ? '#ffd23f' : '#ff3b30' }
 /** usure → couleur (vert neuf, jaune à mi-vie, orange avant la falaise, rouge au-delà) */
 export function tyreWearColour(w: number) { return w < 0.35 ? '#19e04f' : w < 0.55 ? '#ffd23f' : w < CLIFF ? '#ff9f0a' : '#ff3b30' }
-const WIN: Record<string, [number, number]> = { C1: [110, 140], C2: [110, 135], C3: [105, 135], C4: [90, 120], C5: [85, 115], I: [55, 90], W: [45, 80] }
+/** fenêtre de température du composé (source unique : params.ts ; GT ≈ 22 °C plus bas) */
+export function tyreWin(cmp: string): [number, number] { const w = (W11.tyre.window as Record<string, [number, number]>)[cmp] ?? [90, 112], o = W11.isGT ? 22 : 0; return [w[0] - o, w[1] - o] }
 export class WheelDisplay {
   page = 0; pages = 3
   private cv = document.createElement('canvas'); private g: CanvasRenderingContext2D; tex: THREE.CanvasTexture
@@ -100,7 +102,7 @@ export class WheelDisplay {
     }
     const kmh = Math.max(0, Math.round(c.forwardSpeed() * 3.6)), gear = c.gear === -1 ? 'R' : c.gear === 0 ? 'N' : String(c.gear)
     const d = tm.delta, dS = isNaN(d) ? '±-.--' : (d >= 0 ? '+' : '−') + Math.abs(d).toFixed(2), dC = isNaN(d) ? '#8a9aa6' : d <= 0 ? '#19e04f' : '#ff3b30'
-    const cmp = c.setup.compound, win = WIN[cmp] ?? [90, 120]
+    const cmp = c.setup.compound, win = tyreWin(cmp)
     const life = this.life, F = gm.field
     if (this.page === 0) {
       // COURSE : rapport géant, vitesse ; gauche : delta, chrono, meilleur ; droite : position, mini-pneus
@@ -121,7 +123,7 @@ export class WheelDisplay {
       const tw = (cw - 42) / 2, tH = (th - 66) / 2
       for (let i = 0; i < 4; i++) {
         const t = c.wheels[i].tyre, xx = x2 + 14 + (i % 2) * (tw + 14), yy = ty + 50 + Math.floor(i / 2) * (tH + 8)
-        g.fillStyle = tyreTempColour(t.temp, win[0], win[1]); g.fillRect(xx, yy, tw, tH)
+        g.fillStyle = tyreTempColour(effTemp(t), win[0], win[1]); g.fillRect(xx, yy, tw, tH)
         g.fillStyle = '#000'; this.font(900, Math.min(56, tH * 0.72), true); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(Math.min(100, Math.round(t.wear * 100)) + "%", xx + tw / 2, yy + tH / 2 + 2)
         if (t.flatSpot > 0.05 || t.puncture > 0) { g.strokeStyle = '#ff3b30'; g.lineWidth = 6; g.strokeRect(xx + 3, yy + 3, tw - 6, tH - 6) }
       }

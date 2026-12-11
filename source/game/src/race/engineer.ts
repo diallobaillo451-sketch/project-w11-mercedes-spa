@@ -4,6 +4,8 @@ import type { RaceSim, Racer } from './sim.ts'
 import { driverById } from '../data/drivers.ts'
 import type { Vehicle } from '../physics/vehicle.ts'
 import { CLIFF, type TyreLife } from './tyreLife.ts'
+import { effTemp } from '../physics/tyre.ts'
+import { W11 } from '../physics/params.ts'
 const WHEEL = ['avant gauche', 'avant droit', 'arrière gauche', 'arrière droit']
 
 export interface EngineerOut { say?: string; text?: string; critical?: boolean }
@@ -30,7 +32,7 @@ export class Engineer {
     if (this.wearTold < 2 && !isNaN(ltc) && ltc < 2.2 && left > ltc + 0.5) { this.wearTold = 2; return { text: `Falaise des pneus dans ${ltc < 1 ? 'moins d’un tour' : 'environ ' + Math.round(ltc) + ' tours'}. Prépare l’arrêt.`, critical: true } }
     if (w >= 0.5 && this.wearTold < 1) { this.wearTold = 1; return { text: `Pneus à ${Math.round(w * 100)} %, ${WHEEL[life.worst]} le plus touché.${isNaN(ltc) ? '' : ' Encore ' + Math.max(1, Math.round(ltc)) + ' tours avant la falaise.'}` } }
     let gr = 0, hot = 0
-    for (const wh of car.wheels) { gr = Math.max(gr, wh.tyre.graining); if (wh.tyre.temp > 135) hot++ }
+    for (const wh of car.wheels) { gr = Math.max(gr, wh.tyre.graining); if (effTemp(wh.tyre) > W11.tyre.window[car.setup.compound][1] + 12) hot++ }
     if (gr > 0.25 && !this.grainTold) { this.grainTold = true; return { text: 'Graining sur les pneus. Doux sur le volant pendant un tour, ça va se nettoyer.' } }
     if (hot >= 2 && cool('hot', 45)) return { text: 'Pneus trop chauds. Moins de glisse en sortie de virage.' }
     return null

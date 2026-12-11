@@ -55,7 +55,7 @@ export const W11 = {
     relax: 0.28, heatGain: 0.0105, coolBase: 2.6, coolSpeed: 0.11, heatCap: 1.0,
     frontHeat: 1.35, // E : pneu AV plus étroit (305 mm) → plus de chaleur par unité de surface ; calé pour AV ≈ 90–100 °C en tour de qualif
     // P : fenêtres Pirelli 2020 (motorsport.com, « Pirelli could widen working range ») ; I/W : E (gomme tendre, 45–90 °C)
-    window: { C1: [110, 140], C2: [110, 135], C3: [105, 135], C4: [90, 120], C5: [85, 115], I: [55, 90], W: [45, 80] } as Record<Compound, [number, number]>,
+    window: { C1: [105, 127], C2: [100, 122], C3: [95, 117], C4: [90, 112], C5: [85, 107], I: [55, 85], W: [45, 75] } as Record<Compound, [number, number]>,
     gripC: { C1: 0.955, C2: 0.97, C3: 0.985, C4: 1.0, C5: 1.01, I: 1.0, W: 1.0 } as Record<Compound, number>, // E : ≈ 0,4–0,6 s/tour entre composés voisins
     wearC: { C1: 0.4, C2: 0.55, C3: 0.75, C4: 1.1, C5: 1.5, I: 1.3, W: 1.5 } as Record<Compound, number>,   // E
     grainC: { C1: 0.6, C2: 0.8, C3: 1.0, C4: 1.2, C5: 1.0, I: 1.5, W: 1.2 } as Record<Compound, number>, // E : C5 grène moins que l'ex-hyper (Pirelli 2019)

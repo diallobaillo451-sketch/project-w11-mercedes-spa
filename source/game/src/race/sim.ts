@@ -20,7 +20,8 @@ import { drsZones, type SessionKind } from '../core/session.ts'
 import { SPA_Q, POLE_2020, SKILL, PIT_CREW, RELIAB, GARAGE_ORDER, TYRE, type Comp, type Skill } from './data.ts'
 import { RaceControl } from './control.ts'
 import { boxHit, solveImpulse, type Hit } from './contact.ts'
-import { HybridBank, type DriveCmd } from './hybrid.ts'
+import { HybridBank, COMP, type DriveCmd } from './hybrid.ts'
+import { tempFactor } from '../physics/tyre.ts'
 import { AI_GRIP, AI_SPREAD, AI_BOOST_T, AI_TEAM_SPREAD, physKFor } from './tuning.ts'
 import { aiDifficultyTuning } from './ai-difficulty.ts'
 import { type Scenarios, type ScnPlan, planScenarios, scenariosFromEnv } from './scenarios.ts'
@@ -326,7 +327,7 @@ export class RaceSim {
   private paceK(r: Racer) {
     const T = r.prof.T, ty = TYRE[r.tyre.c], age = r.tyre.age * this.wearScale
     let dl = ty.delta + ty.deg * age * (1.05 - r.sk.tyre * 0.1) + Math.max(0, age - ty.cliff) ** 2 * 0.02 + (r.manage ? 0.35 : 0)
-    dl += (1 - r.tyre.temp) * 2.2 + r.tyre.flat * 0.6 + r.dmg.fw * 2.5 + r.dmg.rw * 1.8 + r.dmg.floor * 1.5 + (r.tyre.punct ? 20 : 0)
+    dl += this.tyreTempLoss(r) + r.tyre.flat * 0.6 + r.dmg.fw * 2.5 + r.dmg.rw * 1.8 + r.dmg.floor * 1.5 + (r.tyre.punct ? 20 : 0)
     const wet = this.wetness()
     if (wet > 0.15) { const slick = r.tyre.c === 'S' || r.tyre.c === 'M' || r.tyre.c === 'H'; dl += slick ? wet * 28 : r.tyre.c === 'W' && wet < 0.6 ? (0.6 - wet) * 10 : 0; dl += wet * (1.1 - r.sk.wet) * 8 - (r.tyre.c === 'I' || r.tyre.c === 'W' ? ty.delta * Math.min(1, wet * 1.6) : 0) }
     if (this.kind === 'race') dl += r.fuel * 0.008 * this.L / 7004 // IA : même rythme en course qu'en qualif (plus de pénalité mode moteur / gestion de pneus, carburant ÷ 4) ; ancien réglage : // mode moteur course + gestion pneus (≈2 s vs Q, Spa 2020 : tours de course 1:47,5–1:49 vs pole 1:41,25), carburant (E : 0,035 s/kg)
@@ -445,9 +446,15 @@ export class RaceSim {
     this.lastE.set(r.i, ln.e[this.idxOf(r.s)])
     r.steer = Math.max(-1, Math.min(1, ln.k[i] * 9 + r.lat * 0.05)); r.steerRad = undefined; r.spin += r.v * dt / 0.33
     // ─ pneus : chauffe (tour de sortie ≈ 1 tour pour atteindre la fenêtre), usure, carburant
+    // même modèle que la physique (tyre.ts) en version 1 nœud : 1 = bas de la fenêtre du composé, 40 °C par unité.
+    // Chauffe ∝ distance vers un équilibre qui dépend du rythme (attaque > course > voiture de sécurité/formation > stands),
+    // refroidissement lent (inertie carcasse ≈ 80 s) : un pneu chaud ne redevient pas froid d'un coup.
     const ty = TYRE[r.tyre.c], warmRate = ty.warm * (0.5 + r.v / 80) / this.L * 1.4
-    r.tyre.temp = Math.min(1, r.tyre.temp + ds * warmRate * (r.mode === 'formation' || r.mode === 'sc' ? 1.6 : 1)) - (r.v < 30 ? dt * 0.004 : 0)
-    r.tyre.temp = Math.max(0.3, r.tyre.temp)
+    const slow = r.mode === 'formation' || r.mode === 'sc'
+    const eq = r.v < 22 ? 0.45 : slow ? 1.0 : r.mode === 'cool' || r.manage ? 1.12 : r.mode === 'push' ? 1.38 : 1.25
+    if (r.tyre.temp < eq) r.tyre.temp = Math.min(eq, r.tyre.temp + ds * warmRate * (slow ? 1.6 : 1) * (1 + Math.max(0, eq - r.tyre.temp) * 0.6))
+    else r.tyre.temp -= (r.tyre.temp - eq) * 0.0125 * dt
+    r.tyre.temp = Math.max(0.3, Math.min(1.5, r.tyre.temp))
     r.tyre.age += ds / this.L * this.wearStyle(r, ahead, gA, gB, k)
     if (this.kind === 'race') r.fuel = Math.max(0, r.fuel - ds / this.L * 2.45 * this.L / 7004)
     if (this.kind === 'race' && r.fuel <= 0 && (r.mode === 'race' || r.mode === 'sc') && r.laps > 0) {
@@ -494,6 +501,8 @@ export class RaceSim {
   private kCache = new Map<number, { t: number; k: number }>()
   /** usure de la bande de roulement (0 neuf → 1 fini) d'une voiture du modèle 1D, sur la même échelle que le modèle physique :
    *  la falaise de la gomme (TYRE.cliff) tombe à ≈ 66 % d'usure, là où wearGrip() plonge */
+  /** perte de temps (s/tour) due à la température : courbe d'adhérence du modèle physique (tempFactor) ; ≈ 0,35 % du tour par % d'adhérence */
+  tyreTempLoss(r: Racer) { const comp = COMP[r.tyre.c] ?? 'C3', T = W11.tyre.window[comp][0] + (r.tyre.temp - 1) * 40; return (1 - tempFactor(T, comp)) * r.prof.T * 0.35 }
   wearOf(r: Racer) { return Math.min(1.1, r.tyre.age * this.wearScale / (TYRE[r.tyre.c].cliff / 0.66)) }
   private paceKCache(r: Racer) { const c = this.kCache.get(r.i); if (c && this.t - c.t < 0.5) return c.k; const k = this.paceK(r); this.kCache.set(r.i, { t: this.t, k }); return k }
   inZone(s: number) { return this.zones.some(([a, b]) => s >= a && s <= b) }
