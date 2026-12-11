@@ -3,6 +3,7 @@
  *  sonde de réflexion cube dynamique pour la voiture (src/render/probe.ts), AO précalculée Cycles sur la piste
  *  (src/render/bakedAO.ts), tone mapping ACES, GTAO (occlusion ambiante écran), bloom léger, niveaux de qualité. */
 import { urlQ } from '../urlq.ts'
+import { capModelTextures, dropTopMip } from './texCap.ts'
 import { applyLedShow } from './ledshow.ts'
 import * as THREE from 'three'
 import { hookTimeTower } from './timeTower.ts'
@@ -483,6 +484,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       // qui affichent « Qualité réduite »), toutes en parallèle sur ordinateur
       (async () => { const lim = diag.mobile ? 2 : first.length, queue = first.slice()
         await Promise.all(Array.from({ length: Math.min(lim, queue.length) }, async () => { for (let t = queue.shift(); t; t = queue.shift()) { await this.loadTile(t); ft += w(t); upd() } })) })()])
+    // v41 : téléphone → textures de la voiture du joueur plafonnées à 1024 px (4 × 2048² compressées = 21 Mo → 5 Mo ; casque idem)
+    if (this.mobile && urlQ().get('carcap') !== '0') await capModelTextures(cg.scene, 1024)
     prog('Préparation des décors', 1)
     this.memLog('piste + voiture analysées')
     this.tilesAtStart = this.tiles.loaded.size
@@ -614,6 +617,9 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     const g = useLM ? await ld.loadAsync(lmUrl).catch(() => ld.loadAsync(lmUrl)).catch(() => { useLM = false; dlog('lightmap ' + t.id + ' absente : tuile d’origine'); return ld.loadAsync(base) }) : await ld.loadAsync(base)
     const root = g.scene, q = this.q, an = this.an, cid = this.circuit.id
     if (this.disposed) { disposeTree(root); return }
+    // v41 : téléphone → textures de piste plafonnées à 2048 px (asphalte 4096² = 21 Mo → 5 Mo)
+    if (this.mobile && urlQ().get('trackcap') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || !m.material) return
+      for (const mt of [m.material].flat() as unknown as Record<string, unknown>[]) for (const v of Object.values(mt)) { const t = v as THREE.Texture; if (t && t.isTexture) dropTopMip(t, 2048, true) } })
     const tsh = urlQ().get('tsh') !== '0'
     root.traverse(o => {
       const m = o as THREE.Mesh

@@ -58,7 +58,10 @@ export function setSafe(on: boolean) { if (on) ls.set(SAFE, '1'); else { ls.del(
 /** plantage GPU : on baisse d'UN cran seulement (haute → moyenne → basse → sans échec) */
 function bumpDrop(why: string) { const n = Math.min(3, (Number(ls.get(DROP) || 0) | 0) + 1); ls.set(DROP, String(n)); ls.set(DROP + '.why', why + ' · ' + new Date().toISOString()); dlog('plantage → qualité −1 cran (' + n + ') : ' + why) }
 /** contexte WebGL perdu : journal, −1 cran, rechargement automatique */
+let lostOnce = false
 export function gpuLost() {
+  if (lostOnce) return   // v38 : l'événement arrive parfois 2× (journal iPhone v37) → une seule réaction, sinon 2 crans perdus d'un coup
+  lostOnce = true
   // 1re perte : rechargement à la MÊME qualité (souvent un pic passager) ; 2e perte en moins de 10 min : −1 cran
   const prev = Number(ls.get('w11.lost') || 0), now = Date.now(); ls.set('w11.lost', String(now))
   if (now - prev < 600000) { dlog('contexte WebGL perdu (2e fois) → un cran de qualité en moins'); bumpDrop('contexte WebGL perdu · ' + diag.log.slice(-3).join(' | ')) }

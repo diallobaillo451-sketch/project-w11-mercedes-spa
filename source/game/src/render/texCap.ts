@@ -1,0 +1,32 @@
+import * as THREE from 'three'
+
+export function dropTopMip(t: THREE.Texture, keep = 256, all = true) {
+  const ct = t as THREE.CompressedTexture
+  if (!ct.isCompressedTexture || !ct.mipmaps || ct.mipmaps.length < 2 || t.userData.cpuFreed) return   // copie CPU libérée (déjà sur le GPU) : on n'y touche plus
+  const m0 = ct.mipmaps[0] as { width: number; height: number }; if (m0.width <= keep) return
+  // v38 : retire TOUS les niveaux au-dessus de keep (avant : un seul → livrées 2048 restaient à 1024 sur téléphone)
+  let k = all ? 0 : 1; if (all) while (k < ct.mipmaps.length - 1 && Math.max((ct.mipmaps[k] as { width: number }).width, (ct.mipmaps[k] as { height: number }).height) > keep) k++
+  ct.mipmaps = ct.mipmaps.slice(k); const m1 = ct.mipmaps[0] as { width: number; height: number }
+  ;(ct.image as { width: number; height: number }) = { width: m1.width, height: m1.height } as never; ct.needsUpdate = true
+}
+
+/** v41 : texture NON compressée (PNG/WebP décodé → ImageBitmap RGBA, ex. W11 haute définition 4096² = 22 Mo) ramenée à `keep` px ; remplace l'image avant l'envoi au GPU */
+export async function shrinkUncompressed(t: THREE.Texture, keep: number) {
+  const im = t.image as (ImageBitmap & { close?: () => void }) | undefined
+  if ((t as THREE.CompressedTexture).isCompressedTexture || (t as THREE.DataTexture).isDataTexture || !im || !im.width || t.userData.cpuFreed || t.userData.shrunk) return
+  const w = im.width, h = im.height, k = Math.max(w, h); if (k <= keep || typeof createImageBitmap === 'undefined') return
+  const f = keep / k
+  try {
+    const nb = await createImageBitmap(im as ImageBitmapSource, { resizeWidth: Math.max(1, Math.round(w * f)), resizeHeight: Math.max(1, Math.round(h * f)), resizeQuality: 'medium' })
+    t.image = nb; t.userData.shrunk = true; t.needsUpdate = true; im.close?.()
+  } catch { /* texture gardée telle quelle */ }
+}
+/** applique le plafond de résolution à toutes les textures d'un modèle (compressées : niveaux de mip retirés ; sinon : réduction d'image) */
+export async function capModelTextures(root: THREE.Object3D, keep: number) {
+  const seen = new Set<THREE.Texture>(), jobs: Promise<void>[] = []
+  root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || !m.material) return
+    for (const mt of [m.material].flat() as unknown as Record<string, unknown>[]) for (const v of Object.values(mt)) {
+      const t = v as THREE.Texture; if (!t || !t.isTexture || seen.has(t)) continue; seen.add(t)
+      dropTopMip(t, keep, true); jobs.push(shrinkUncompressed(t, keep)) } })
+  await Promise.all(jobs)
+}
