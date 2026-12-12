@@ -1,5 +1,5 @@
 /** Panneau Diagnostic (Options → Diagnostic) : i/s, mémoire estimée, préréglage actif, dernière erreur, journal. */
-import { diag } from '../diag.ts'
+import { diag, prevCrumbs, leger } from '../diag.ts'
 import type { Renderer } from '../render/renderer.ts'
 import type { AdaptiveResolution } from '../quality/quality.ts'
 const esc = (s: string) => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!))
@@ -9,7 +9,7 @@ export function diagPanel(body: HTMLElement, ren: () => Renderer | undefined, ad
     `<button class="btn small" id="dSafe">${diag.safe ? 'Quitter le mode sans échec' : 'Relancer en mode sans échec'}</button>` +
     '<button class="btn small" id="dCopy">Copier le journal</button></div><pre id="dLog"></pre></div>'
   body.querySelector<HTMLElement>('#dSafe')!.onclick = () => reloadSafe(!diag.safe)
-  body.querySelector<HTMLElement>('#dCopy')!.onclick = () => { void navigator.clipboard?.writeText(diag.log.join('\n') + '\n' + diag.lastError).catch(() => {}) }
+  body.querySelector<HTMLElement>('#dCopy')!.onclick = () => { void navigator.clipboard?.writeText(diag.log.join('\n') + '\n' + diag.lastError + (prevCrumbs().length ? '\n--- étapes de la session précédente ---\n' + prevCrumbs().join('\n') : '')).catch(() => {}) }
   const tick = () => {
     if (!body.isConnected || !body.querySelector('#dT') || (body.closest('[hidden]'))) { clearInterval(id); return }
     const r = ren(), a = adapt(), info = r?.r.info
@@ -28,7 +28,9 @@ export function diagPanel(body: HTMLElement, ren: () => Renderer | undefined, ad
       ['Appels de dessin', info ? `${info.render.calls} · ${(info.render.triangles / 1e3).toFixed(0)} k triangles · ${info.memory.textures} textures` : '—'],
       ['Piste', r?.tiles ? `${r.tiles.loaded.size}/${r.tiles.total} tuiles` : '—'],
       ['Démarrage', diag.bootMs ? (diag.bootMs / 1000).toFixed(1) + ' s' : '—'],
+      ['Mode allégé', leger() ? 'oui' : 'non'],
       ['Dernière erreur', diag.lastError || 'aucune'],
+      ['Étapes de la session précédente', prevCrumbs().length ? prevCrumbs().slice(-6).join('  ▸  ') : '—'],
     ]
     body.querySelector('#dT')!.innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${esc(v)}</td></tr>`).join('')
     body.querySelector('#dLog')!.textContent = diag.log.slice(-40).join('\n')

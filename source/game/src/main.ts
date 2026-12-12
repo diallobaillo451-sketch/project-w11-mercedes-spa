@@ -34,7 +34,7 @@ import { FLAG_LABEL } from './core/session.ts'
 import { fmt } from './timing/timing.ts'
 import { Radio } from './audio/radio.ts'
 import { assessLap, assessSector, punctureGuidance, redFlagGuidance, wheelLocation } from './audio/radio-intelligence.ts'
-import { diag, dlog, derr, decideSafe, watchdog, bootDone, fatal, reloadSafe, gpuLost } from './diag.ts'
+import { diag, dlog, derr, decideSafe, watchdog, bootDone, fatal, reloadSafe, gpuLost, crumb, markSession } from './diag.ts'
 import { diagPanel } from './ui/diagPanel.ts'
 import type { SessionKind } from './core/session.ts'
 import { Menu } from './ui/menu.ts'
@@ -256,6 +256,9 @@ let backLatched = false, backDown = 0
 function setBack(on: boolean) { if (ren) ren.cams.lookBack = on; $('bBack').classList.toggle('on', on) }
 function setCam(m: CamMode) { ren.cams.setMode(m); backLatched = false; backDown = 0; setBack(false); $('bBack').hidden = !BACK_MODES.includes(m); $('bCam').textContent = CAM_SHORT[m]; $('bCam').title = CAM_LABEL[m] }
 /** lot 8 C : plateau de 19 IA + direction de course pour la séance (course rapide, séances du week-end) */
+/** résumé mémoire bon marché (pas de parcours de scène) pour la boîte noire */
+function memBrief() { try { const m = ren.r.info.memory, g = diag.gpu; return `géo ${m.geometries} tex ${m.textures}` + (g ? ` · GPU≈${Math.round(g.total / 1048576)} Mo` : '') } catch { return '' } }
+let sessFrames = 0
 function setupField(k: SessionKind | 'demo') {
   game.field = null; tower?.bind(null); show('bSkipF', false)
   if (!run || k === 'demo' || k === 'timetrial') { if (fview) fview.root.visible = false; return }
@@ -266,6 +269,7 @@ function setupField(k: SessionKind | 'demo') {
     if (run.id === 'Q2' || run.id === 'Q3') exclude = excludedFor(wk, run.id)
   }
   const tf0 = performance.now()
+  crumb('plateau : startField', memBrief())
   const F = game.startField({ kind, laps: run.laps, player, grid, exclude, sessionLen: kind === 'race' ? undefined : run.remaining, posts: marshals })
   dlog(`plateau : startField ${Math.round(performance.now() - tf0)} ms`)
   F.difficulty = settings.profile.difficulty
@@ -282,13 +286,14 @@ function setupField(k: SessionKind | 'demo') {
   fview ??= new FieldView(ren); fview.root.visible = true
   const fv = fview
   const pu = CARS2020[settings.profile.car]?.pu ?? 'mercedes'
+  crumb('plateau : audio + chargement des voitures IA', memBrief())
   void audio.usePU(pu).catch(e => dlog('audio PU : ' + (e as Error).message))
   ren.releaseCarCache()
   void fv.load(F).then(async () => {
     if (game.circuit.spaPits && !fv.lamps.size) await fv.loadLamps('./assets/spa_pits/marshal_lamps.glb', F)
     screens?.bind(fv.anchors)
-    ren.memLog('plateau IA chargé')
-  }).catch(e => dlog('plateau IA : ' + (e as Error).message))
+    ren.memLog('plateau IA chargé'); crumb('plateau IA chargé', memBrief())
+  }).catch(e => { dlog('plateau IA : ' + (e as Error).message); crumb('plateau IA : ERREUR ' + (e as Error).message) })
 }
 let rumbleT = 0
 function rumble(k: number, impact: number) {
@@ -327,6 +332,8 @@ function setupWeather(k: SessionKind | 'demo') {
 function startSession(k: SessionKind | 'demo', keepRun = false) {
   if (isGT(settings.profile.car) && k !== 'timetrial' && k !== 'practice' && k !== 'demo') { dlog('mode indisponible pour la GT : pas de plateau GT'); return }
   if (!keepRun) run = null
+  markSession(); sessFrames = 0; ren.fastFreeUntil = performance.now() + 25000
+  crumb('séance ' + k + ' : début', memBrief())
   audio.wantGT(isGT(settings.profile.car))
   mode = k
   game.autopilot = k === 'demo'
@@ -335,12 +342,15 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   const T1 = performance.now()
   setupField(k)
   const T2 = performance.now()
+  crumb('séance : plateau lancé, météo')
   setupWeather(k)
   appliedTyres = ''
-  if (diag.mobile && ren && game) void ren.streamTiles(game)   // v42b : tuiles restantes chargées à la séance
+  // v42b : tuiles restantes chargées à la séance ; v43 : 1,5 s plus tard, après les premiers envois GPU du plateau (pas de pic cumulé)
+  if (diag.mobile && ren && game) setTimeout(() => { crumb('tuiles : streaming démarré', memBrief()); void ren.streamTiles(game) }, 1500)
   game.paused = false
   applySettings()
   const T3 = performance.now()
+  crumb('séance : écran de conduite')
   setScreen('drive')
   setCam(k === 'demo' ? 'tv' : settings.camera)
   dlog(`séance ${k} : game.start ${Math.round(T1 - T0)} ms · plateau ${Math.round(T2 - T1)} ms · météo+réglages ${Math.round(T3 - T2)} ms · écran ${Math.round(performance.now() - T3)} ms`)
@@ -547,6 +557,7 @@ function frame(now: number) {
   const dtMs = fixed ? now - last : pacer.dtMs; last = now
   diag.pace = pacer.target; diag.hz = pacer.refreshHz
   const dt = fixed ?? Math.min(0.1, dtMs / 1000)
+  if (screen === 'drive' && sessFrames < 400) { sessFrames++; if (sessFrames === 1 || sessFrames === 10 || sessFrames === 60 || sessFrames === 300) crumb('image ' + sessFrames, memBrief()) }
   menuMusic.update(dt)
   if (rp) { replayFrame(dt); return }
   if (ren.show.active && (screen === 'menu' || screen === 'garage' || screen === 'results')) { ren.showroomFrame(Math.min(dt, 0.05)); garageTick(); if (screen === 'garage' && game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt); return }
@@ -1393,7 +1404,9 @@ async function main() {
     adapt.setNoPost(!ren.q.gtao && !ren.q.bloom)
     diag.preset = (diag.safe ? 'sans échec (' + ren.q.name + ')' : ren.q.label) + ' · ' + detectDevice().model + ' · DPR max ' + ren.q.dprMax + (ktx ? ' · KTX2' : ' · WebP')
     dlog('préréglage ' + diag.preset)
+    crumb('démarrage : rendu créé', memBrief())
     await ren.load(game, track, (label, f) => bootProgress(label, 0.05 + 0.80 * f))
+    crumb('démarrage : piste chargée', memBrief())
     // v42b : téléphone → le reste de la piste n'est chargé qu'au lancement d'une séance (démarrage = menu/vitrine seulement)
     if (!diag.mobile) void ren.streamTiles(game)
     fview = new FieldView(ren)
@@ -1471,6 +1484,7 @@ async function main() {
     }
     mountCircuitButton()
     bootProgress('Prêt', 1)
+    crumb('démarrage : prêt', memBrief())
     bootDone()
     $('bootGo').hidden = false
     setBootMessage('Prêt · tourne l’iPhone en paysage')

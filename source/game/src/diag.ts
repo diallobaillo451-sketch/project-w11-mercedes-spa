@@ -14,17 +14,34 @@ export function derr(e: unknown, where = '') {
   const m = (where ? where + ' : ' : '') + (e instanceof Error ? e.message : String(e))
   diag.lastError = m; dlog('ERREUR ' + m)
 }
-/** v42 : mode allégé (réductions mémoire v41) — option, désactivée par défaut (= comportement v40). ?leger=1 / ?leger=0 ou réglage « Mode allégé (v41) » */
+/** Mode allégé (réductions mémoire fortes). Réglage explicite (?leger=1/0 ou option « Mode allégé ») prioritaire ;
+ *  sinon, sur téléphone, il s'active TOUT SEUL et reste actif après un plantage mémoire détecté (v43). */
 export function leger(): boolean {
   try { const q = new URLSearchParams(location.search).get('leger'); if (q === '1') { try { localStorage.setItem('w11.leger', '1') } catch {} return true }
-    if (q === '0') { try { localStorage.setItem('w11.leger', '0') } catch {} return false }
-    return localStorage.getItem('w11.leger') === '1' } catch { return false }
+    if (q === '0') { try { localStorage.setItem('w11.leger', '0'); localStorage.removeItem('w11.leger.auto') } catch {} return false }
+    const v = localStorage.getItem('w11.leger'); if (v === '1') return true; if (v === '0') return false
+    return isMobile() && localStorage.getItem('w11.leger.auto') === '1' } catch { return false }
+}
+/** v43 : profil « téléphone » toujours actif sur mobile (économies invisibles à l'écran : Mercedes IA compressée, IA sans modèle HD,
+ *  plafond de surface des textures de piste, plateau révélé progressivement). ?lite=0 pour comparer. */
+export function lite(): boolean {
+  try { if (new URLSearchParams(location.search).get('lite') === '0') return false } catch { /* */ }
+  return isMobile()
 }
 export function setLeger(on: boolean) { try { localStorage.setItem('w11.leger', on ? '1' : '0') } catch { /* privé */ } }
-const ALIVE = 'w11.alive', SAFE = 'w11.safe', DROP = 'w11.drop'
+const ALIVE = 'w11.alive', SAFE = 'w11.safe', DROP = 'w11.drop', BB = 'w11.bb', BBP = 'w11.bb.prev', SESS = 'w11.sess'
 const ls = { get: (k: string) => { try { return localStorage.getItem(k) } catch { return null } },
   set: (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* privé */ } },
   del: (k: string) => { try { localStorage.removeItem(k) } catch { /* privé */ } } }
+/** Boîte noire : dernières étapes importantes, écrites TOUT DE SUITE dans localStorage (survivent à un onglet tué par iOS).
+ *  Au démarrage suivant, elles sont recopiées dans le journal (« étapes avant plantage ») et dans le panneau Diagnostic. */
+const bb: string[] = []
+export function crumb(msg: string, mem?: string) {
+  const line = `${((performance.now() - T0) / 1000).toFixed(1)}s ${msg}${mem ? ' · ' + mem : ''}`
+  bb.push(line); if (bb.length > 28) bb.shift()
+  ls.set(BB, bb.join('\n')); dlog('◆ ' + msg + (mem ? ' · ' + mem : ''))
+}
+export function prevCrumbs(): string[] { const v = ls.get(BBP); return v ? v.split('\n') : [] }
 export const isMobile = () => /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (navigator.userAgent.includes('Mac') && navigator.maxTouchPoints > 1)
 /** Décide du mode sans échec AVANT de créer le rendu : ?safe=1 forcé, ?safe=0 désactivé, sinon session précédente
  *  morte alors que la page était visible (onglet tué par manque de mémoire iOS) ou choix enregistré. */
@@ -32,6 +49,9 @@ export const isMobile = () => /iPhone|iPad|iPod|Android/.test(navigator.userAgen
  *  (qui comptaient la simple fermeture de Safari comme un plantage → qualité réduite à tort, de façon permanente). */
 const VER = 'w11.ver', CUR = '2026-12-09'   // phase 3 : textures KTX2 sur tous les circuits + détection corrigée → anciennes baisses effacées
 function crashedEarly() {
+  // v43 : un plantage au LANCEMENT D'UNE COURSE (plus de 30 s après le démarrage de la page) était invisible : la phase « run » était déjà posée
+  const ss = ls.get(STAGE)
+  if (ss === 'sess') { const a = Number(ls.get(ALIVE) || 0), hb = Number(ls.get(HB) || 0), s0 = Number(ls.get(SESS) || 0); return a > 1 && s0 > 1 && hb >= s0 && hb - s0 < 45000 }
   // fermer l'onglet / tuer Safari ne déclenche pas toujours « pagehide » sur iOS : seule une mort PEU après le
   // démarrage (dernier battement < 45 s après le boot) est comptée comme un plantage mémoire.
   // et seulement si la page était encore en CHARGEMENT (téléchargement + envoi des textures au GPU = pic de mémoire) :
@@ -40,14 +60,17 @@ function crashedEarly() {
   return a > 1 && hb >= a && hb - a < 45000 && st !== 'run'
 }
 const HB = 'w11.hb', STAGE = 'w11.stage'
+let crashedFlag = false
 export function decideSafe(params: URLSearchParams) {
   diag.mobile = isMobile()
   if (ls.get(VER) !== CUR) { for (const k of [SAFE, DROP, DROP + '.why', ALIVE, HB]) ls.del(k); ls.set(VER, CUR); dlog('nouvelle version : baisses de qualité mémorisées effacées') }
   if (params.get('safe') === '0') { ls.del(SAFE); diag.safe = false }
   else if (params.get('safe') === '1') { diag.safe = true; diag.safeReason = 'demandé (?safe=1)' }
-  else if (ls.get(ALIVE) && crashedEarly()) { bumpDrop('la session précédente s’est arrêtée brutalement < 45 s après le démarrage (mémoire ?)') }
+  else if (ls.get(ALIVE) && crashedEarly()) { crashedFlag = true; bumpDrop('la session précédente s’est arrêtée brutalement < 45 s après le démarrage (mémoire ?)') }
   else if (ls.get(SAFE) === '1') { diag.safe = true; diag.safeReason = 'mode sans échec conservé (plantage antérieur)' }
   diag.drop = Math.min(3, Number(ls.get(DROP) || 0) | 0)
+  { const old = ls.get(BB); if (old) { ls.set(BBP, old); ls.del(BB) } }
+  { const pv = prevCrumbs(); if (pv.length && (diag.drop || crashedFlag)) dlog('étapes avant le plantage : ' + pv.slice(-8).join(' ▸ ')) }
   // plus de bascule automatique en mode sans échec (basse qualité, DPR 1) : les plantages répétés réduisent la mémoire, pas l'image
   if (diag.drop) dlog('économie mémoire ' + diag.drop + ' cran(s) après plantage (image inchangée) · ' + (ls.get(DROP + '.why') || ''))
   const boot = Date.now(); ls.set(ALIVE, String(boot)); ls.set(HB, String(boot)); ls.set(STAGE, 'load')
@@ -63,7 +86,7 @@ export function decideSafe(params: URLSearchParams) {
 }
 export function setSafe(on: boolean) { if (on) ls.set(SAFE, '1'); else { ls.del(SAFE); ls.del(DROP) } }
 /** plantage GPU : on baisse d'UN cran seulement (haute → moyenne → basse → sans échec) */
-function bumpDrop(why: string) { const n = Math.min(3, (Number(ls.get(DROP) || 0) | 0) + 1); ls.set(DROP, String(n)); ls.set(DROP + '.why', why + ' · ' + new Date().toISOString()); dlog('plantage → qualité −1 cran (' + n + ') : ' + why) }
+function bumpDrop(why: string) { if (isMobile()) { ls.set('w11.leger.auto', '1'); dlog('mode allégé activé automatiquement (téléphone après plantage)') }; const n = Math.min(3, (Number(ls.get(DROP) || 0) | 0) + 1); ls.set(DROP, String(n)); ls.set(DROP + '.why', why + ' · ' + new Date().toISOString()); dlog('plantage → qualité −1 cran (' + n + ') : ' + why) }
 /** contexte WebGL perdu : journal, −1 cran, rechargement automatique */
 let lostOnce = false
 export function gpuLost() {
@@ -109,4 +132,7 @@ export function watchdog(stallS = 30, maxS = 120) {
 }
 /** chargement terminé et textures différées envoyées (≈ 20 s après « Prêt ») : une mort de la page n'est plus comptée comme plantage mémoire */
 export function markRunning() { ls.set(STAGE, 'run') }
+/** v43 : début d'une séance (course, essais…) = nouvelle phase de chargement lourde ; 30 s sans mort → « run » */
+let sessTimer = 0
+export function markSession() { ls.set(SESS, String(Date.now())); ls.set(STAGE, 'sess'); clearTimeout(sessTimer); sessTimer = window.setTimeout(markRunning, 30000) }
 export function bootDone() { diag.ready = true; setTimeout(markRunning, 20000); try { sessionStorage.removeItem('w11.wd') } catch { /* */ } diag.bootMs = Math.round(performance.now() - T0); dlog('prêt en ' + (diag.bootMs / 1000).toFixed(1) + ' s') }

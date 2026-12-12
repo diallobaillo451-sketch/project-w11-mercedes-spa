@@ -3,7 +3,7 @@
  *  sonde de réflexion cube dynamique pour la voiture (src/render/probe.ts), AO précalculée Cycles sur la piste
  *  (src/render/bakedAO.ts), tone mapping ACES, GTAO (occlusion ambiante écran), bloom léger, niveaux de qualité. */
 import { urlQ } from '../urlq.ts'
-import { capModelTextures, dropTopMip } from './texCap.ts'
+import { capMips, capModelTextures, dropTopMip } from './texCap.ts'
 import { applyLedShow } from './ledshow.ts'
 import * as THREE from 'three'
 import { hookTimeTower } from './timeTower.ts'
@@ -13,7 +13,7 @@ const OFFPAVE: Record<string, number> = { redbull: 1.7 }
 const WALLK: Record<string, [RegExp, number][]> = { redbull: [[/_44$/, 1.35]] }
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
-import { diag, dlog, leger } from '../diag.ts'
+import { diag, dlog, leger, lite } from '../diag.ts'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { Sky } from 'three/addons/objects/Sky.js'
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
@@ -618,8 +618,10 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     const root = g.scene, q = this.q, an = this.an, cid = this.circuit.id
     if (this.disposed) { disposeTree(root); return }
     // v41 : téléphone → textures de piste plafonnées à 2048 px (asphalte 4096² = 21 Mo → 5 Mo)
-    if (this.mobile && leger() && urlQ().get('trackcap') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || !m.material) return
-      for (const mt of [m.material].flat() as unknown as Record<string, unknown>[]) for (const v of Object.values(mt)) { const t = v as THREE.Texture; if (t && t.isTexture) dropTopMip(t, 2048, true) } })
+    // v43 : téléphone → toujours un plafond de SURFACE (2048² px : 4096² → 2048², bandes 8192×1024 → 4096×512, pas de flou sur les bandes) ;
+    // mode allégé → plafond sur la plus grande dimension (2048)
+    if (this.mobile && lite() && urlQ().get('trackcap') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || !m.material) return
+      for (const mt of [m.material].flat() as unknown as Record<string, unknown>[]) for (const v of Object.values(mt)) { const t = v as THREE.Texture; if (t && t.isTexture) { if (leger()) dropTopMip(t, 2048, true); else capMips(t, 2048, true) } } })
     const tsh = urlQ().get('tsh') !== '0'
     root.traverse(o => {
       const m = o as THREE.Mesh
@@ -746,6 +748,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       } })
   }
   private freeT = 0
+  /** v43 : après le lancement d'une séance, les copies CPU des textures envoyées au GPU sont libérées toutes les 1,2 s (au lieu de 8 s) pendant 25 s : le pic CPU+GPU du départ est plus court */
+  fastFreeUntil = 0
   lodIn = new Map<string, THREE.Object3D>(); dbgDone = false
   skK = [0, 0, 0, 0]
   skid!: SkidMarks; rain!: RainStreaks; drops!: LensDrops; debrisV!: DebrisView
@@ -1118,7 +1122,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     const P = this.lookP ??= urlQ(), cam = this.cams.cam, night = !!this.circuit.night
     this.perfFrame(dt)
     // copies CPU des textures déjà sur le GPU : balayage toutes les 8 s (tuiles du départ, voiture, plateau, arbres)
-    { const now = performance.now(); if (now - this.freeT > 8000) { this.freeT = now; this.freeUploaded() } }   // horloge réelle (dt = 0 en pause)
+    { const now = performance.now(); if (now - this.freeT > (now < this.fastFreeUntil ? 1200 : 8000)) { this.freeT = now; this.freeUploaded() } }   // horloge réelle (dt = 0 en pause)
     const fw = this.v3.set(0, 0, -1).applyQuaternion(cam.quaternion)
     const HOT: Record<string, number> = { bahrain: 1, sepang: 0.8, hungaroring: 0.6, barcelona: 0.6, interlagos: 0.5, albertpark: 0.5, monza: 0.5, imola: 0.4, shanghai: 0.4, montreal: 0.4, magnycours: 0.45 }
     // phase 16 : brume de chaleur selon la température de piste et le soleil (nulle sous les nuages / la pluie) ; ombres des nuages selon la

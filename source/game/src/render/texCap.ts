@@ -12,15 +12,34 @@ export function dropTopMip(t: THREE.Texture, keep = 256, all = true) {
   ;(ct.image as { width: number; height: number }) = { width: m1.width, height: m1.height } as never; ct.needsUpdate = true
 }
 
+/** v43 : plafonne une texture COMPRESSÉE (KTX2) : retire les niveaux de mip du haut jusqu'à ce que la plus grande dimension
+ *  (ou, avec byArea, la surface) tienne dans `keep`. Sans effet sur une texture déjà envoyée au GPU (copie CPU libérée). */
+export function capMips(t: THREE.Texture, keep: number, byArea = false): boolean {
+  const ct = t as THREE.CompressedTexture
+  if (!ct.isCompressedTexture || !ct.mipmaps || ct.mipmaps.length < 2 || t.userData.cpuFreed) return false
+  const over = (m: { width: number; height: number }) => byArea ? m.width * m.height > keep * keep : Math.max(m.width, m.height) > keep
+  let k = 0; while (k < ct.mipmaps.length - 1 && over(ct.mipmaps[k] as { width: number; height: number })) k++
+  if (!k) return false
+  ct.mipmaps = ct.mipmaps.slice(k); const m1 = ct.mipmaps[0] as { width: number; height: number }
+  ;(ct.image as { width: number; height: number }) = { width: m1.width, height: m1.height } as never; ct.needsUpdate = true
+  return true
+}
+
 /** v41 : texture NON compressée (PNG/WebP décodé → ImageBitmap RGBA, ex. W11 haute définition 4096² = 22 Mo) ramenée à `keep` px ; remplace l'image avant l'envoi au GPU */
 export async function shrinkUncompressed(t: THREE.Texture, keep: number) {
   const im = t.image as (ImageBitmap & { close?: () => void }) | undefined
   if ((t as THREE.CompressedTexture).isCompressedTexture || (t as THREE.DataTexture).isDataTexture || !im || !im.width || t.userData.cpuFreed || t.userData.shrunk) return
   const w = im.width, h = im.height, k = Math.max(w, h); if (k <= keep || typeof createImageBitmap === 'undefined') return
-  const f = keep / k
+  const f = keep / k, nw = Math.max(1, Math.round(w * f)), nh = Math.max(1, Math.round(h * f))
   try {
-    const nb = await createImageBitmap(im as ImageBitmapSource, { resizeWidth: Math.max(1, Math.round(w * f)), resizeHeight: Math.max(1, Math.round(h * f)), resizeQuality: 'medium' })
-    t.image = nb; t.userData.shrunk = true; t.needsUpdate = true; im.close?.()
+    // v43 : les options de redimensionnement de createImageBitmap sont ignorées par certains Safari → on vérifie la taille obtenue
+    // et on retombe sur un canvas 2D (partout disponible) si l'image n'a pas été réduite
+    let out: ImageBitmap | HTMLCanvasElement | null = null
+    if (typeof createImageBitmap !== 'undefined') {
+      try { const nb = await createImageBitmap(im as ImageBitmapSource, { resizeWidth: nw, resizeHeight: nh, resizeQuality: 'medium' }); if (nb.width <= keep && nb.height <= keep) out = nb; else nb.close?.() } catch { /* canvas ci-dessous */ } }
+    if (!out) { const cv = document.createElement('canvas'); cv.width = nw; cv.height = nh; const g = cv.getContext('2d'); if (!g) return
+      g.imageSmoothingQuality = 'high'; g.drawImage(im as unknown as CanvasImageSource, 0, 0, nw, nh); out = cv }
+    t.image = out; t.userData.shrunk = true; t.needsUpdate = true; im.close?.()
   } catch { /* texture gardée telle quelle */ }
 }
 /** applique le plafond de résolution à toutes les textures d'un modèle (compressées : niveaux de mip retirés ; sinon : réduction d'image) */

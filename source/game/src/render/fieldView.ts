@@ -2,7 +2,7 @@
  *  physique hybride (quaternion) pour les 3–4 voitures autour du joueur.
  *  Les prototypes d'équipe sont chargés pendant l'écran de démarrage (preload) : la grille est pleine
  *  avant les feux. Ancres Ty consommées si elles sont dans la scène, ignorées sinon. */
-import { dropTopMip, shrinkUncompressed } from './texCap.ts'
+import { capMips, dropTopMip, shrinkUncompressed } from './texCap.ts'
 import { urlQ } from '../urlq.ts'
 import * as THREE from 'three'
 import type { RearGlow } from './rearGlow.ts'
@@ -11,7 +11,7 @@ import { measureRear, buildRearLights, makeRearLightMats, bindRearLightMats, set
 import type { RaceSim, Racer } from '../race/sim.ts'
 import { disposeTree, loadGLB, type Renderer } from './renderer.ts'
 import { carOfTeam, teamAccent } from '../data/drivers.ts'
-import { dlog, leger } from '../diag.ts'
+import { dlog, leger, lite } from '../diag.ts'
 import { bindLivery, readableLivery } from './livery.ts'
 import { collectAnchors, type Anchor } from './anchors.ts'
 import { cloneTyreMaterials, setTyreCompoundColor, tyreCompoundColor } from './tyreColor.ts'
@@ -392,8 +392,12 @@ export class FieldView {
 
   /** modèle HD au repos (pas la voiture du joueur, qui a déjà bougé) : sert d'atlas d'UV puis sa géométrie est jetée */
   private async teamHi(team: string): Promise<THREE.Object3D> {
-    const url = team === 'mercedes' ? './assets/w11_lh2020_high.glb' : `./cars/${carOfTeam(team)}_hi.glb`
-    const g = await loadGLB(url, () => {}, this.ren.ktxAny())
+    // v43 : W11 de l'IA = variante KTX2 (textures compressées GPU, 1 octet/pixel). La variante WebP se décode en RGBA8 non compressé :
+    // 4 × 2048² + 17 × 1024² + … ≈ 128 Mo de mémoire GPU, plus autant de copies CPU, pour UNE seule voiture IA (la 2e Mercedes) au moment
+    // où la grille devient visible = pic mémoire du départ de course (onglet iPhone tué). ?aiw11=webp pour comparer.
+    const kt = this.ren.ktxAny()
+    const url = team === 'mercedes' ? (kt && urlQ().get('aiw11') !== 'webp' ? './assets/w11_lh2020_high_ktx2.glb' : './assets/w11_lh2020_high.glb') : `./cars/${carOfTeam(team)}_hi.glb`
+    const g = await loadGLB(url, () => {}, kt)
     return g.scene
   }
   private async proto(team: string) {
@@ -401,13 +405,17 @@ export class FieldView {
     mirrorLeftTyres(hi)
     // résolution des textures d'équipe : Basse = comme avant (−1 mip), Moyenne = 512 px conservés, Haute/Ultra = pleine résolution.
     // Mercedes (modèle W11 à 59 textures) garde −1 mip partout : la mémoire GPU reste sous contrôle.
-    const tier = this.ren.q.name, keep = team === 'mercedes' ? 256 : tier === 'low' || (this.ren.mobile && leger()) ? 256 : tier === 'medium' ? 1024 : 8192
+    const tier = this.ren.q.name, mob = this.ren.mobile
+    // W11 IA (59 textures) : plafond de résolution réel (avant : « −1 mip » sans effet sur les textures non compressées). 512 px sur téléphone / Basse.
+    const keepM = leger() ? 256 : mob || tier === 'low' ? 512 : tier === 'medium' ? 1024 : 2048
+    const keep = team === 'mercedes' ? keepM : tier === 'low' || (mob && leger()) ? 256 : tier === 'medium' ? 1024 : 8192
     const mats: Mat[] = [], shrinks: Promise<void>[] = []
     hi.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of [m.material].flat() as Mat[]) {
         if (mats.includes(mt)) continue
-        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const) { const t = mt[k]; if (t) dropTopMip(t, keep, team !== 'mercedes') }
-        if (leger() && (this.ren.mobile || tier === 'low')) for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const) { const t = mt[k]; if (t) shrinks.push(shrinkUncompressed(t, 256)) }   // v41 : W11 HD non compressé 4096² → 256
+        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const) { const t = mt[k]; if (!t) continue
+          if (team === 'mercedes') { capMips(t, keepM); shrinks.push(shrinkUncompressed(t, keepM)) } else dropTopMip(t, keep, true) }
+        if (leger() && (this.ren.mobile || tier === 'low') && team !== 'mercedes') for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const) { const t = mt[k]; if (t) shrinks.push(shrinkUncompressed(t, 256)) }   // v41 : W11 HD non compressé 4096² → 256
         readableLivery(mt); mats.push(mt)
       } })
     await Promise.all(shrinks)
@@ -426,7 +434,7 @@ export class FieldView {
     let l0: THREE.Object3D | null = null
     // v38 : téléphone → aucun modèle HD pour l'IA (comme Mercedes) : géométrie HD jetée (≈ 30 Mo de tampons pour 10 équipes, envoyés
     // au GPU au départ de course = pic mémoire → contexte WebGL perdu sur iPhone, journal utilisateur v37 Silverstone)
-    const noHi = team === 'mercedes' || (this.ren.mobile && leger() && urlQ().get('aihi') !== '1')
+    const noHi = team === 'mercedes' || (this.ren.mobile && lite() && urlQ().get('aihi') !== '1')
     if (noHi) hi.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose() })
     else { l0 = hi; hi.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.frustumCulled = true; m.castShadow = false; m.receiveShadow = false }) }
     let seat = [0, 0, 0]
@@ -521,7 +529,7 @@ export class FieldView {
     this.marshalBoardFallback = true; this.pitExitLampFallback = true
   }
   private buildViews(sim: RaceSim) {
-    this.reveal = this.ren.mobile && leger() && urlQ().get('reveal') !== '0' ? 2 : 99; this.revealT = 0
+    this.reveal = this.ren.mobile && lite() && urlQ().get('reveal') !== '0' ? 2 : 99; this.revealT = 0
     for (const v of this.views) { v.obj.removeFromParent(); v.blob.removeFromParent(); for (const m of v.tyreMaterials) m.dispose() }
     this.views = []
     const bt = blobTex(), bm = new THREE.MeshBasicMaterial({ map: bt, transparent: true, depthWrite: false })
