@@ -337,6 +337,7 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   const T2 = performance.now()
   setupWeather(k)
   appliedTyres = ''
+  if (diag.mobile && ren && game) void ren.streamTiles(game)   // v42b : tuiles restantes chargées à la séance
   game.paused = false
   applySettings()
   const T3 = performance.now()
@@ -1393,7 +1394,8 @@ async function main() {
     diag.preset = (diag.safe ? 'sans échec (' + ren.q.name + ')' : ren.q.label) + ' · ' + detectDevice().model + ' · DPR max ' + ren.q.dprMax + (ktx ? ' · KTX2' : ' · WebP')
     dlog('préréglage ' + diag.preset)
     await ren.load(game, track, (label, f) => bootProgress(label, 0.05 + 0.80 * f))
-    void ren.streamTiles(game) // reste de la piste en arrière-plan (tuiles proches d'abord)
+    // v42b : téléphone → le reste de la piste n'est chargé qu'au lancement d'une séance (démarrage = menu/vitrine seulement)
+    if (!diag.mobile) void ren.streamTiles(game)
     fview = new FieldView(ren)
     if (ren.track) { bindPit(ren.track); fview.adoptScene(ren.track) }
     if (activeCircuit.spaPits) void loadSpaPits(game, ren, fview, carOfTeam(driverById(settings.profile.driver).team)).catch(e => dlog('stands : ' + (e as Error).message))
