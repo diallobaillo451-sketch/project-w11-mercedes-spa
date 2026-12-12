@@ -1222,8 +1222,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     if (this.fx) this.fx.setScale(this.fxH)
     this.carSpray?.setScale(this.fxH)
   }
-  /** densité de pixels : natif plafonné par le budget de pixels du préréglage (1080p ou 2K) et par dprMax */
-  basePR() { const n = window.devicePixelRatio || 1, px = innerWidth * innerHeight; return Math.max(1, Math.min(n, this.q.dprMax, Math.sqrt(this.q.pxBudget / Math.max(1, px)))) }
+  /** densité de pixels : préréglage plafonné à 1,5 MP en mode allégé mobile pour réduire les cibles GPU. */
+  basePR() { const n = window.devicePixelRatio || 1, px = innerWidth * innerHeight, budget = this.mobile && leger() ? Math.min(this.q.pxBudget, 1_500_000) : this.q.pxBudget; return Math.max(1, Math.min(n, this.q.dprMax, Math.sqrt(budget / Math.max(1, px)))) }
   setScale(s: number) { this.scale = s; this.resize() }
   /** Pose interpolée : physique (CG) → origine du modèle (sol, milieu d'empattement). */
   syncCar(game: Game, _dt: number) {
