@@ -1,3 +1,4 @@
+import { gravelDrag } from './gravel.ts'
 /**
  * Dynamique du véhicule W11 : corps rigide 6 DDL + 4 suspensions à rayon + pneus Pacejka (glissement combiné),
  * groupe propulseur hybride (V6 + MGU-K/MGU-H + batterie), boîte 8 rapports, différentiel autobloquant,
@@ -548,10 +549,15 @@ export class Vehicle {
       // différentiel traité après la boucle
       w.kappa = fxy[2]
       let Fx = fxy[0], Fy = fxy[1]
-      // résistance au roulement
-      // résistance au roulement : gravier et herbe croissent avec la vitesse (labourage du lit de gravier ≈ 0,6–1 g à 200 km/h)
-      const rrv = w.type === 5 ? sf.rr * (1 + Math.abs(vx) / 35) + (w.sink ?? 0) * 4 : w.type === 4 ? sf.rr * (1 + Math.abs(vx) / 60) : sf.rr
-      Fx -= Math.sign(vx) * Math.min(Math.abs(vx) * 50, rrv * w.fz)
+      // Le gravier déplacé résiste aussi au glissement transversal.
+      if (w.type === 5) {
+        const k = gravelDrag(vx, vy, w.fz, w.sink ?? 0, w.r, sf.rr)
+        Fx -= k * vx
+        Fy -= k * vy
+      } else {
+        const rrv = w.type === 4 ? sf.rr * (1 + Math.abs(vx) / 60) : sf.rr
+        Fx -= Math.sign(vx) * Math.min(Math.abs(vx) * 50, rrv * w.fz)
+      }
       // maintien basse vitesse (évite la dérive à l'arrêt, stable car < 1/2 de l'annulation par pas)
       if (latHold > 0) {
         const mq = this.mass / 4
