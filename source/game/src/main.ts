@@ -25,7 +25,7 @@ const tvOverlay = new TvOverlay()
 import { MenuMusic } from './audio/menuMusic.ts'
 import { AdaptiveResolution, detectDevice, type QualityName } from './quality/quality.ts'
 import { FramePacer } from './quality/pacer.ts'
-import { loadSettings, saveSettings } from './ui/settings.ts'
+import { loadSettings, saveSettings, type Settings } from './ui/settings.ts'
 import { aboutPanel, optionsPanel, setupPanel } from './ui/panels.ts'
 import { Hud } from './ui/hud.ts'
 import { WheelDisplay } from './ui/wheel.ts'
@@ -98,6 +98,7 @@ function crowdTick(inside: boolean, dt: number) {
 }
 const menuMusic = new MenuMusic()
 const adapt = new AdaptiveResolution()
+let requestedCadence: Settings['frameRate'] = 'auto'
 let shadowTick = 0
 let hud: Hud
 /** lot 8 C : plateau IA (rendu), tour de chronométrage, postes des commissaires (marshals.json de New Bot) */
@@ -199,7 +200,13 @@ function mountCircuitButton() {
 async function loadTrack(circuit: Circuit = activeCircuit): Promise<TrackSurface> {
   audio.setCrowdTrack(circuit.trackDir)
   bootProgress('Surface de piste…', 0.02)
-  const [meta, bin, bar] = await Promise.all([fetch(circuit.trackDir + 'surface.json').then(r => r.json()), fetch(circuit.trackDir + 'surface.bin').then(r => r.arrayBuffer()),
+  async function required(file: string) {
+    const response = await fetch(circuit.trackDir + file)
+    if (!response.ok) throw new Error(`${circuit.name} · ${file} (HTTP ${response.status})`)
+    return response
+  }
+  const [meta, bin, bar] = await Promise.all([
+    required('surface.json').then(r => r.json()), required('surface.bin').then(r => r.arrayBuffer()),
     circuit.optionalAssets.barriers ? fetch(circuit.trackDir + 'barriers.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null) : Promise.resolve(null)])
   const t = new TrackSurface(meta, new Uint16Array(bin)); if (bar) t.barriers = new Barriers(bar)
   if (circuit.id === 'yas' && params.get('tunnel') !== '0') { const td = await fetch(circuit.trackDir + 'tunnel.json').then(r => r.ok ? r.json() : null).catch(() => null); if (td) t.tunnel = new Tunnel(td) }
@@ -238,7 +245,11 @@ function applySettings() {
   show('bDas', settings.setup.dasEnabled)
   show('perf', settings.perf)
   adapt.enabled = settings.adaptive
-  if (!settings.adaptive && adapt.step !== 0) { adapt.reset(); ren.setScale(1); ren.setFx(0) }
+  if (requestedCadence !== settings.frameRate || (!settings.adaptive && (adapt.step !== 0 || adapt.lock30))) {
+    requestedCadence = settings.frameRate
+    adapt.reset(); ren.setScale(1); ren.setFx(0)
+    if (fview) fview.perf = 0
+  }
   audio.setVolume(settings.volume)
   // rétroviseurs rendus en direct retirés (phase 8) : deux rendus de scène en plus par image, trop chers sur iPhone ; ?mirrors=1 pour les essais
   // plan PBR 18 : rétroviseurs réels 256 × 112, un miroir par image (30 Hz chacun), en Haute qualité 30 seulement (vue cockpit) ; ?mirrors=0/1
@@ -513,17 +524,7 @@ const camF = new THREE.Vector3(), camU = new THREE.Vector3(), carF = new THREE.V
 const aFrame: AudioFrame = { rpm: 0, throttle: 0, speed: 0, slip: 0, kerb: 0, gravel: 0, scrape: 0, impact: 0, shift: 0, gear: 0, limiter: false, ers: 0, inside: false, pan: 0, dist: 1, radialV: 0,
   grass: 0, cam: 'chase', src: [0, 0, 0], fwd: [0, 0, -1], lis: [0, 0, 0], lisF: [0, 0, -1], lisU: [0, 1, 0] }
 const rightV = new THREE.Vector3(), camPrev = new THREE.Vector3(), carW = new THREE.Vector3(), tmp = new THREE.Vector3()
-let last = performance.now(), fpsAcc = 0, fpsN = 0, prevDist = 0
-const frameTimes = new Float32Array(120)
-let frameTimeN = 0
-function trackFrame(ms: number) { frameTimes[frameTimeN++ % frameTimes.length] = Math.min(ms, 1000) }
-function frameStats() {
-  const n = Math.min(frameTimeN, frameTimes.length)
-  if (n < 10) return ''
-  const a = Array.from(frameTimes.subarray(0, n)).sort((x, y) => x - y)
-  let spikes = 0; for (const v of a) if (v > 25) spikes++
-  return `p95 ${a[Math.floor(n * 0.95)].toFixed(0)} ms · pire ${a[n - 1].toFixed(0)} · >25 ms ×${spikes}`
-}
+let last = performance.now(), fpsAcc = 0, fpsN = 0, cpuSum = 0, prevDist = 0
 let gridRev = false, aiClock = 0
 /** réactions d'ambiance : clameur au départ, aux dépassements du joueur, au safety car et à l'arrivée */
 const imm = { phase: '', pos: 0, posT: 0, sc: false, chq: false }
@@ -552,8 +553,12 @@ function frame(now: number) {
   // tests : pas d'image imposé (rendu logiciel lent → simulation en temps « image par image »)
   const fixed = (window as unknown as { __w11?: { fixedDt?: number } }).__w11?.fixedDt
   const menuScr = screen === 'menu' || screen === 'garage' || screen === 'results'
-  pacer.target = screen === 'pause' ? 20 : menuScr ? 30 : adapt.lock30 ? Math.min(30, ren.q.fps) : ren.q.fps
+  const raceHz = pacer.raceTarget(settings.frameRate, ren.q.fps, diag.safe)
+  adapt.baseMs = 1000 / raceHz
+  if (!adapt.lock30) adapt.targetMs = adapt.baseMs
+  pacer.target = screen === 'pause' ? 20 : menuScr ? 30 : adapt.lock30 ? Math.min(30, raceHz) : raceHz
   if (!fixed && !pacer.tick(now)) return
+  const workStart = performance.now()
   const dtMs = fixed ? now - last : pacer.dtMs; last = now
   diag.pace = pacer.target; diag.hz = pacer.refreshHz
   const dt = fixed ?? Math.min(0.1, dtMs / 1000)
@@ -708,8 +713,17 @@ function frame(now: number) {
   if (settings.adaptive && screen === 'drive' && adapt.sample(dtMs)) { if (ren.scale !== adapt.scale) ren.setScale(adapt.scale); ren.setFx(adapt.fx); if (fview) fview.perf = Math.max(0, adapt.fx - 3) }
   // v37 : plancher 30 i/s — au dernier palier, la carte d'ombre n'est recalculée qu'une image sur deux
   { const half = settings.adaptive && adapt.fx >= 5; ren.r.shadowMap.autoUpdate = !half; if (half) ren.r.shadowMap.needsUpdate = (++shadowTick & 1) === 0 }
-  fpsAcc += dtMs; fpsN++; adapt.track(dtMs); trackFrame(dtMs)
-  if (fpsN >= 30) { diag.fps = 1000 * fpsN / fpsAcc; if (settings.perf) $('perf').textContent = `${(1000 * fpsN / fpsAcc).toFixed(0)}/${pacer.target} i/s (écran ${pacer.refreshHz} Hz) · ${ren.q.label} · ${ren.r.info.render.calls} appels · ${(ren.r.info.render.triangles / 1e6).toFixed(2)} M tri. · éch. ${adapt.scale.toFixed(2)} · fx ${adapt.fx} · piste ${ren.tiles?.loaded.size ?? 0}/${ren.tiles?.total ?? 0} · ${adapt.stats()} · ${frameStats()}`; fpsAcc = 0; fpsN = 0 }
+  fpsAcc += dtMs; fpsN++; adapt.track(dtMs)
+  if (settings.perf) cpuSum += performance.now() - workStart
+  if (fpsN >= 30) {
+    diag.fps = 1000 * fpsN / fpsAcc
+    if (settings.perf) {
+      const ft = adapt.stats()!, info = ren.r.info
+      const request = settings.frameRate === 'auto' ? 'auto' : settings.frameRate + ' i/s'
+      $('perf').textContent = `${diag.fps.toFixed(1)} i/s · demandé ${request} · cible ${pacer.target} · rAF ≈ ${pacer.refreshHz} Hz · 1 % bas ${ft.low1Fps.toFixed(1)} · min ${ft.minFps.toFixed(1)} · p95 ${ft.p95Ms.toFixed(1)} ms · JS ${(cpuSum / fpsN).toFixed(1)} ms · ${info.render.calls} appels · ${(info.render.triangles / 1e6).toFixed(2)} M tri. · ${info.memory.textures} textures · éch. ${adapt.scale.toFixed(2)} · piste ${ren.tiles?.loaded.size ?? 0}/${ren.tiles?.total ?? 0}`
+    }
+    fpsAcc = 0; fpsN = 0; cpuSum = 0
+  }
   const ka = $('steerKnob'); ka.style.setProperty('--s', String(st.steer))
 }
 
@@ -765,7 +779,9 @@ async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: G
   game.garage = null
   const canvas = document.getElementById('c') ?? document.getElementById('gl')
   if (!canvas) throw new Error('Canvas de rendu introuvable')
-  ren = new Renderer(canvas as HTMLCanvasElement, graphics.quality, graphics, circuit)
+  ren = new Renderer(canvas as HTMLCanvasElement, graphics.quality, { ...graphics, onLost: gpuLost,
+    memTier: diag.drop, res: (params.get('res') as Settings['res'] | null) ?? settings.res }, circuit)
+  adapt.reset(); adapt.setNoPost(!ren.q.gtao && !ren.q.bloom); pacer.reset()
   ren.onTile = bindPit
   ren.onCarChanged = () => { wheel = ren.rig ? new WheelDisplay(ren.rig.root) : null }
   fview?.rebindRenderer(ren)
@@ -1393,7 +1409,7 @@ async function main() {
     const QL = ['low', 'medium', 'high', 'ultra'] as const, q0 = (params.get('q') as typeof settings.quality) || settings.quality
     // un plantage précédent ne baisse PLUS la qualité d'image (résolution, textures, préréglage) : il réduit seulement la mémoire
     // résidente (fenêtre de tuiles, ombre) via memTier — avant, haute → moyenne → basse → sans échec rendait le jeu flou (9 déc.)
-    void QL; const qn = q0 as typeof settings.quality
+    const qn = QL.includes(q0) ? q0 : 'low'
     // KTX2 (textures compressées GPU) sur mobile, ou forcé par ?ktx=1 ; ?ktx=0 pour le désactiver
     const ktx = params.has('ktx') ? params.get('ktx') !== '0' : diag.mobile
     rendererKtx = ktx

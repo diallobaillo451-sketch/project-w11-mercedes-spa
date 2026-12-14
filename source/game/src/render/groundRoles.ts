@@ -44,6 +44,7 @@ let cv: HTMLCanvasElement | null = null
 /** moyennes sRGB précalculées par texture (tex/means.json, tools/tex_means.py) : seules lisibles avec KTX2 sur iPhone */
 let MEANS: Record<string, [number, number, number]> = {}
 export function setTexMeans(m: Record<string, [number, number, number]>) { MEANS = m || {} }
+export function resetGround(cid: string) { VOTES.delete(cid); setTexMeans({}) }
 function meanColor(mt: THREE.MeshStandardMaterial): THREE.Color | null {
   const c = mt.color.clone(), im = mt.map?.image as CanvasImageSource & { width?: number } | undefined
   if (!mt.map) return c

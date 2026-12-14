@@ -1,15 +1,13 @@
 /** Couleurs de composés et recoloration de la bande Pirelli (peinture colorée) déjà présente sur les textures des voitures. */
 import * as THREE from 'three'
 import type { Compound } from '../physics/params.ts'
-import { COMP_COLOR, type Comp } from '../race/data.ts'
+import { PHYSICS_TO_RACE, COMP_COLOR, type Comp } from '../race/data.ts'
 import { matRole } from './livery.ts'
 
 type TyreCompound = Compound | Comp
 interface ShaderState { color: THREE.Color; uniform: THREE.IUniform<THREE.Color> | null }
 
-export const PHYSICS_TO_RACE: Record<Compound, Comp> = {
-  C1: 'H', C2: 'H', C3: 'M', C4: 'S', C5: 'S', I: 'I', W: 'W',
-}
+export { PHYSICS_TO_RACE } from '../race/data.ts'
 const TYRE_NAME = /tyre|tire|pneu/i
 const shaderStates = new WeakMap<THREE.MeshStandardMaterial, ShaderState>()
 

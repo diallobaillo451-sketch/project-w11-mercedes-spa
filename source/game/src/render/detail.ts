@@ -95,9 +95,11 @@ export function applyDetail(mt: THREE.MeshStandardMaterial, set: DetailSet, cid?
       }` : ''))
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       if (dW > 0.0) {
-        vec3 tn = 0.6 * (texture2D(dNrm, dUV1).xyz * 2.0 - 1.0) + 0.4 * (texture2D(dNrm, dUV2).xyz * 2.0 - 1.0);
+        vec2 slope1 = texture2D(dNrm, dUV1).rg * 2.0 - 1.0;
+        vec2 slope2 = texture2D(dNrm, dUV2).rg * 2.0 - 1.0;
+        vec2 slope = 0.6 * slope1 + 0.4 * (mat2(0.8, 0.6, -0.6, 0.8) * slope2);
         // repère tangent du sol projeté : u = +x monde, v = +z monde (normale OpenGL : vert = +v)
-        vec3 pert = (viewMatrix * vec4(tn.x, 0.0, tn.y, 0.0)).xyz;
+        vec3 pert = (viewMatrix * vec4(slope.x, 0.0, slope.y, 0.0)).xyz;
         normal = normalize(normal + pert * dW * dP.z);
       }`)
   }

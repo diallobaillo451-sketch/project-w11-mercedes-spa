@@ -1,3 +1,5 @@
+import type { Compound } from '../physics/params.ts'
+
 /** Lot 8 C — données du plateau 2020 pour l'IA. P = publié · E = estimation argumentée (docs/RESEARCH_RACE_2020.md). */
 
 /** meilleur temps de qualification de chaque pilote à Spa 2020 (toutes parties Q1–Q3 confondues) — P (formula1.com) ; ÉCHELLE DE RYTHME de l'IA :
@@ -32,6 +34,9 @@ export const GARAGE_ORDER = ['mercedes', 'ferrari', 'redbull', 'mclaren', 'renau
 /** Pirelli Spa 2020 : C2 dur / C3 medium / C4 tendre — P. Rythme et usure : E (ordres de grandeur Pirelli/presse :
  *  ≈ 0,5 s par cran de gomme à Spa, 1 arrêt prévu). `cliff` : tour à partir duquel la perte s'accélère. */
 export type Comp = 'S' | 'M' | 'H' | 'I' | 'W'
+export const PHYSICS_TO_RACE: Record<Compound, Comp> = {
+  C1: 'H', C2: 'H', C3: 'M', C4: 'S', C5: 'S', I: 'I', W: 'W',
+}
 export const COMP_NAME: Record<Comp, string> = { S: 'C4', M: 'C3', H: 'C2', I: 'INTER', W: 'PLUIE' }
 export const COMP_COLOR: Record<Comp, string> = { S: '#ff3b30', M: '#ffd60a', H: '#f2f2f7', I: '#30d158', W: '#0a84ff' }
 export const TYRE: Record<Comp, { delta: number; deg: number; cliff: number; warm: number }> = {

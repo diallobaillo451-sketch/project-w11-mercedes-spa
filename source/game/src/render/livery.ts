@@ -104,12 +104,27 @@ function carbon(mt: Pbr) {
 }
 /** voitures mouillées (point 11, toutes les équipes) : la pellicule d'eau lisse la base (rugosité ↓) et le vernis */
 const wetMats = new Set<Pbr>()
-export function trackWetMaterial(mt: Pbr) { if (mt.userData.w11Paint) wetMats.add(mt) }
 let lastWet = -1
+function applyWetness(mt: Pbr, w: number) {
+  const dry = mt.userData.w11Paint as { r: number; cr: number }
+  mt.roughness = dry.r * (1 - 0.55 * w)
+  const p = mt as THREE.MeshPhysicalMaterial
+  if (p.isMeshPhysicalMaterial) p.clearcoatRoughness = dry.cr * (1 - 0.6 * w)
+}
+function forgetWetMaterial(event: { target: THREE.Material }) {
+  wetMats.delete(event.target as Pbr)
+  event.target.removeEventListener('dispose', forgetWetMaterial)
+}
+export function trackWetMaterial(mt: Pbr) {
+  if (!mt.userData.w11Paint || wetMats.has(mt)) return
+  wetMats.add(mt)
+  mt.addEventListener('dispose', forgetWetMaterial)
+  if (lastWet >= 0) applyWetness(mt, lastWet)
+}
 export function setCarWetness(w: number) {
   if (Math.abs(w - lastWet) < 0.02) return
   lastWet = w
-  for (const mt of wetMats) { const b = mt.userData.w11Paint as { r: number; cr: number }; mt.roughness = b.r * (1 - 0.55 * w); const p = mt as THREE.MeshPhysicalMaterial; if (p.isMeshPhysicalMaterial) p.clearcoatRoughness = b.cr * (1 - 0.6 * w) }
+  for (const mt of wetMats) applyWetness(mt, w)
 }
 export function readableLivery(mt: Pbr) { glossPaint(mt); trackWetMaterial(mt) }
 

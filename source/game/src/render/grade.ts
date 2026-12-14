@@ -37,6 +37,7 @@ export class WeatherGrade {
     this.tex.minFilter = this.tex.magFilter = THREE.LinearFilter; this.tex.wrapS = this.tex.wrapT = this.tex.wrapR = THREE.ClampToEdgeWrapping; this.tex.unpackAlignment = 1
     this.pass = new LUTPass({ lut: this.tex, intensity })
   }
+  disposeTexture() { this.tex.dispose() }
   static mood(env: { rainRate: number; cloud: number }, night: boolean): Mood {
     if (night) return { sun: 0, cloud: 0, rain: Math.min(1, env.rainRate / 4) * 0.5, night: 1 }
     const rain = Math.min(1, env.rainRate / 3), cloud = Math.max(0, Math.min(1, (env.cloud - 0.3) / 0.6)) * (1 - rain)

@@ -39,7 +39,8 @@ export function asphaltKind(name: string, circuitId?: string): AsphaltKind | nul
     const r = groundRole(circuitId, name)
     if (r === 'track') return 'track'
     if (r === 'kerb') return 'kerb'
-    if (r === 'runoff' || r === 'paint') return 'pit'
+    if (r === 'paint') return 'paint'
+    if (r === 'runoff') return 'pit'
   }
   return null
 }
@@ -135,6 +136,11 @@ export class TrackState {
   }
   /** 4 Hz suffisent : la gomme, l'eau et les gravillons évoluent sur des dizaines de secondes */
   update(env: TrackEnv, dt: number) { this.acc += dt; if (this.acc < 0.25) return; this.acc = 0; this.sync(env) }
+  dispose() {
+    if (asphaltU.uATrk.value === this.tex) asphaltU.uATrk.value = null
+    if (asphaltU.uABrk.value === this.brakeTex) asphaltU.uABrk.value = null
+    this.tex.dispose(); this.brakeTex?.dispose()
+  }
   sync(env: TrackEnv) {
     const d = this.data, n = this.NS * TRACK_GRID.NB, R = env.rubber, M = env.marbles, W = env.water, D = env.dirt
     for (let k = 0, o = 0; k < n; k++, o += 4) {
@@ -247,7 +253,10 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         aDist = length(vAW - cameraPosition);
         aFade = 1.0 - smoothstep(uAF.x, uAF.y, aDist);
         vec2 p = vAW.xz;
-        aMic = mix(texture2D(uAMic, p * 0.667), texture2D(uAMic, vec2(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y) * 0.231 + 0.37), 0.33);
+        mat2 turn = mat2(0.8, 0.6, -0.6, 0.8);
+        vec4 secondary = texture2D(uAMic, turn * p * 0.231 + 0.37);
+        secondary.rg = 0.5 + transpose(turn) * (secondary.rg - 0.5);
+        aMic = mix(texture2D(uAMic, p * 0.667), secondary, 0.33);
         float big = aN(p * 0.045) * 0.6 + aN(p * 0.21) * 0.4;
         float up = smoothstep(0.7, 0.95, vAUp);
         // eau : repli global (flaques en coordonnées monde) hors du couloir de la piste ; état simulé dedans

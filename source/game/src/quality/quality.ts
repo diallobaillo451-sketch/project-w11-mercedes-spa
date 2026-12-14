@@ -19,11 +19,11 @@ export interface QualityPreset {
  *  = 844 × 390 points × DPR 3 = 2,96 MP natifs ; Performance rend ≈ 1,0 MP (DPR ≈ 1,74), Qualité HD ≈ 3,0 MP (natif).
  *  lodScale : distances de bascule des niveaux de détail des voitures IA (× 55 m / 170 m). */
 export const QUALITY: Record<QualityName, QualityPreset> = {
-  low:    { name: 'low', label: 'Performance · 60 i/s', dprMax: 2.0, car: 'high', shadowMap: 1024, shadowRange: 24, softShadows: false, bloom: false, gtao: false, gtaoScale: 0.5, msaa: true, anisotropy: 4, envIntensity: 0.95, particles: 160, drawDistance: 2200, probe: 64, probeEvery: 3, pxBudget: 1.0e6, fps: 60, lodScale: 0.8 },
+  low:    { name: 'low', label: 'Performance', dprMax: 2.0, car: 'high', shadowMap: 1024, shadowRange: 24, softShadows: false, bloom: false, gtao: false, gtaoScale: 0.5, msaa: true, anisotropy: 4, envIntensity: 0.95, particles: 160, drawDistance: 2200, probe: 64, probeEvery: 3, pxBudget: 1.0e6, fps: 60, lodScale: 0.8 },
   // ultra-réalisme : « Moyenne » = la cible iPhone 720p à 30 i/s régulières, avec les effets qui comptent (ombres douces 2048, reflets 128, décor complet)
-  medium: { name: 'medium', label: 'Moyenne · 720p 30 i/s', dprMax: 3.0, car: 'high', shadowMap: 2048, shadowRange: 32, softShadows: true, bloom: false, gtao: false, gtaoScale: 0.5, msaa: true, anisotropy: 8, envIntensity: 1.0, particles: 500, drawDistance: 3800, probe: 128, probeEvery: 2, pxBudget: 1280 * 720, fps: 30, lodScale: 1.1 },
-  high:   { name: 'high', label: 'Qualité · 40 i/s', dprMax: 3.0, car: 'high', shadowMap: 2048, shadowRange: 34, softShadows: true, bloom: false, gtao: true, gtaoScale: 0.5, msaa: true, anisotropy: 16, envIntensity: 1.0, particles: 600, drawDistance: 3800, probe: 128, probeEvery: 1, pxBudget: 2.08e6, fps: 40, lodScale: 1.0 },
-  ultra:  { name: 'ultra', label: 'Haute qualité · 30 i/s', dprMax: 3.0, car: 'high', shadowMap: 4096, shadowRange: 40, softShadows: true, bloom: false, gtao: true, gtaoScale: 1.0, msaa: true, anisotropy: 16, envIntensity: 1.05, particles: 1000, drawDistance: 5000, probe: 256, probeEvery: 1, pxBudget: 3.0e6, fps: 30, lodScale: 1.3 },
+  medium: { name: 'medium', label: 'Équilibré · 720p', dprMax: 3.0, car: 'high', shadowMap: 2048, shadowRange: 32, softShadows: true, bloom: false, gtao: false, gtaoScale: 0.5, msaa: true, anisotropy: 8, envIntensity: 1.0, particles: 500, drawDistance: 3800, probe: 128, probeEvery: 2, pxBudget: 1280 * 720, fps: 30, lodScale: 1.1 },
+  high:   { name: 'high', label: 'Qualité', dprMax: 3.0, car: 'high', shadowMap: 2048, shadowRange: 34, softShadows: true, bloom: false, gtao: true, gtaoScale: 0.5, msaa: true, anisotropy: 16, envIntensity: 1.0, particles: 600, drawDistance: 3800, probe: 128, probeEvery: 1, pxBudget: 2.08e6, fps: 40, lodScale: 1.0 },
+  ultra:  { name: 'ultra', label: 'Ultra', dprMax: 3.0, car: 'high', shadowMap: 4096, shadowRange: 40, softShadows: true, bloom: false, gtao: true, gtaoScale: 1.0, msaa: true, anisotropy: 16, envIntensity: 1.05, particles: 1000, drawDistance: 5000, probe: 256, probeEvery: 1, pxBudget: 3.0e6, fps: 30, lodScale: 1.3 },
 }
 /** résolution de rendu imposée (réglage « Résolution ») : budget de pixels remplaçant celui du préréglage, plafonné à la définition native */
 export type ResName = 'auto' | '720' | '1080' | '1440'
@@ -73,13 +73,15 @@ export class AdaptiveResolution {
   /** à appeler une fois le moteur de rendu créé : échelle sans paliers inutiles (n'agit que tant que rien n'a été dégradé) */
   setNoPost(on: boolean) { const want = on ? ADAPT_LADDER_NOPOST : ADAPT_LADDER; if (want !== this.ladder && this.step === 0 && !this.lock30) this.ladder = want }
   /** enregistre la durée d'une image (anneau de 120) pour l'overlay de performances */
-  track(ms: number) { this.ft[this.fti++ % 120] = Math.min(ms, 1000) }
-  /** p95 / pire image / images > 25 ms sur les ~2 dernières secondes : la moyenne cache les saccades */
+  track(ms: number) { this.ft[this.fti++ % 120] = ms }
   stats() {
-    const n = Math.min(this.fti, 120); if (n < 10) return ''
-    const a = Array.from(this.ft.subarray(0, n)).sort((x, y) => x - y)
-    let spikes = 0; for (const v of a) if (v > 25) spikes++
-    return `p95 ${a[Math.floor(n * 0.95)].toFixed(0)} ms · pire ${a[n - 1].toFixed(0)} · >25 ms ×${spikes}`
+    const n = Math.min(this.fti, this.ft.length)
+    if (!n) return null
+    const sorted = Array.from(this.ft.subarray(0, n)).sort((a, b) => a - b)
+    const tail = sorted.slice(n - Math.ceil(n / 100))
+    const mean = (v: number[]) => v.reduce((sum, t) => sum + t, 0) / v.length
+    return { frames: n, meanMs: mean(sorted), p95Ms: sorted[Math.ceil(n * 0.95) - 1],
+      minFps: 1000 / sorted[n - 1], low1Fps: 1000 / mean(tail) }
   }
   reset() { this.step = 0; this.acc = 0; this.n = 0; this.hold = 0; this.lock30 = false; this.targetMs = this.baseMs }
   baseMs = 1000 / 60

@@ -99,10 +99,15 @@ export class SkyDome {
   fogColor(): THREE.Color { const v = this.mat.uniforms.uFog.value as THREE.Vector3; return new THREE.Color(v.x, v.y, v.z) }
   /** IBL : cube préfiltré depuis le même ciel, sans soleil, avec un sol neutre */
   private pm: THREE.PMREMGenerator | null = null; private envRT: THREE.WebGLRenderTarget | null = null
+  dispose() {
+    this.mesh.removeFromParent()
+    this.mesh.geometry.dispose(); this.mat.dispose(); this.tex.dispose()
+    this.envRT?.dispose(); this.pm?.dispose()
+  }
   envMap(r: THREE.WebGLRenderer, groundColor: number, size = 256): THREE.Texture {
     const pm = this.pm ??= new THREE.PMREMGenerator(r), sc = new THREE.Scene()
-    const m2 = this.mat.clone(); m2.uniforms.uSunI.value = 0; m2.uniforms.uHaze.value = 0.2
-    sc.add(new THREE.Mesh(new THREE.SphereGeometry(50, 48, 24), m2))
+    const m2 = this.mat.clone(); m2.uniforms.tSky.value = this.tex; m2.uniforms.uSunI.value = 0; m2.uniforms.uHaze.value = 0.2
+    sc.add(new THREE.Mesh(this.mesh.geometry, m2))
     const g = new THREE.Mesh(new THREE.CircleGeometry(90, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: groundColor })); g.position.y = -2; sc.add(g)
     const old = this.envRT; this.envRT = pm.fromScene(sc, 0.02, 0.1, 100, { size })
     m2.dispose(); g.geometry.dispose(); (g.material as THREE.Material).dispose(); old?.dispose()

@@ -40,7 +40,7 @@ import { NightLamps, loadLamps, loadFloods } from './night.ts'
 import { loadNightLM, applyNightTile, type NightLM } from './nightlight.ts'
 import { loadKerbs, buildKerbs } from './kerbs.ts'
 import { loadDetail, applyDetail, type DetailSet } from './detail.ts'
-import { classifyGround, tintGround, GROUND_KEEP, setTexMeans } from './groundRoles.ts'
+import { classifyGround, resetGround, tintGround, GROUND_KEEP, setTexMeans } from './groundRoles.ts'
 import { RearGlow } from './rearGlow.ts'
 import { setPaintTier } from './livery.ts'
 import { makeSkylineGlow } from './skyline.ts'
@@ -106,6 +106,7 @@ const NURBURGRING_ALBEDO_FIX: Record<string, [number, number]> = {
 /** plan PBR 4 · intensité spéculaire minimale de l'asphalte (l'ancien plafond 0,3 éteignait le reflet rasant du ciel) */
 const FRESNEL_FLOOR: Record<string, number> = { low: 0.45, medium: 0.75, high: 0.75, ultra: 0.85 }
 const q0Name = (n: string) => n === 'high' || n === 'ultra'
+const BASE_TONEMAPPING = THREE.ShaderChunk.tonemapping_fragment
 let rendererSerial = 0
 const CANCELLED_CACHES = new Set<string>()
 /** tuiles chargées avant le départ : décor global + celles dont la sphère englobante passe à moins de NEAR_M m de la voiture (au moins 3) ; E */
@@ -314,11 +315,15 @@ export class Renderer {
     onLazyReady = () => { if (this.track) this.swapPlaceholders(this.track) }
     this.contextLostHandler = e => { e.preventDefault(); dlog('contexte WebGL perdu'); opt.onLost?.() }
     canvas.addEventListener('webglcontextlost', this.contextLostHandler)
-    if (opt.ktx) {
-      try { KTX = new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(opt.mobile ? 1 : 4); KTX.detectSupport(this.r) } catch (e) { KTX = null; dlog('KTX2 indisponible : ' + (e as Error).message) }
+    // Un pool de transcodage par page, y compris après un changement de circuit.
+    try {
+      TKTX ??= new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(opt.mobile ? 1 : 4)
+      TKTX.detectSupport(this.r)
+    } catch (e) {
+      TKTX?.dispose(); TKTX = null
+      dlog('KTX2 indisponible : ' + (e as Error).message)
     }
-    TKTX = KTX ?? TKTX // réutilisé d'un rendu à l'autre (évite d'empiler des workers de transcodage)
-    if (!TKTX) { try { TKTX = new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(4); TKTX.detectSupport(this.r) } catch (e) { TKTX = null; dlog('KTX2 piste indisponible : ' + (e as Error).message) } }
+    KTX = opt.ktx ? TKTX : null
     this.r.outputColorSpace = THREE.SRGBColorSpace
     this.r.info.autoReset = false // compteurs sur l'image complète (toutes les passes), remis à zéro dans frame()
     // réglages d'éclairage surchargeables par l'URL (?tm=aces|agx&exp=&sun=&env=&hemi=) pour les comparaisons
@@ -332,7 +337,7 @@ export class Renderer {
       // humeur jour / nuit (plan PBR 7, version analytique sans composeur) : ombres froides / hautes lumières chaudes la nuit, soleil doré le jour
       const split = P.get('lut') === '0' ? '' : NT ? '{ float sl = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722)); gl_FragColor.rgb *= mix(vec3(0.86, 0.95, 1.16), vec3(1.1, 1.0, 0.86), smoothstep(0.02, 0.6, sl)); }'
         : '{ float sl = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722)); gl_FragColor.rgb *= mix(vec3(0.97, 1.0, 1.04), vec3(1.035, 1.01, 0.965), smoothstep(0.05, 0.8, sl)); }'
-      if (!C.tonemapping_fragment.includes('w11grade')) C.tonemapping_fragment = C.tonemapping_fragment.replace('gl_FragColor.rgb = toneMapping( gl_FragColor.rgb );',
+      C.tonemapping_fragment = BASE_TONEMAPPING.replace('gl_FragColor.rgb = toneMapping( gl_FragColor.rgb );',
         `/*w11grade*/ { vec3 gc = max(gl_FragColor.rgb, 0.0); float gl = dot(gc, vec3(0.2126, 0.7152, 0.0722)); gc = max(mix(vec3(gl), gc, ${f(this.look.sat)}), 0.0); gl_FragColor.rgb = 0.22 * pow(gc / 0.22, vec3(${f(this.look.con)})); ${split} }\n\tgl_FragColor.rgb = toneMapping( gl_FragColor.rgb );`) }
     // photoréalisme 1 · courbe de tons « GT » (Uchimura, Gran Turismo Sport / GT7) à la place d'ACES : section linéaire autour du gris moyen,
     // pied et épaule doux ; appliquée à la luminance (la teinte est gardée : plus de rouges qui virent à l'orange ni de bleus cyan) puis
@@ -387,12 +392,14 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     // sol neutre pour l'IBL (sinon l'hémisphère bas est noir → reflets du dessous de caisse irréalistes)
     const ground = new THREE.Mesh(new THREE.CircleGeometry(900, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x2c2e26 }))
     ground.position.y = -2; envScene.add(ground)
-    const env = pm.fromScene(envScene, 0.02).texture
-    this.scene.environment = env; this.scene.environmentIntensity = this.look.env * this.q.envIntensity
+    this.fallbackEnv = pm.fromScene(envScene, 0.02)
+    disposeTree(envScene)
+    this.scene.environment = this.fallbackEnv.texture; this.scene.environmentIntensity = this.look.env * this.q.envIntensity
     this.scene.add(sky); sky.frustumCulled = false
     pm.dispose()
     this.setupSun()
   }
+  private fallbackEnv: THREE.WebGLRenderTarget | null = null
   dome: SkyDome | null = null
   /** nuit : halos et lumières des lampadaires (circuits de nuit seulement) */
   night: NightLamps | null = null
@@ -419,7 +426,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
         if (NT) this.dome.mat.uniforms.uSunI.value = n0('moonDisk', NT.moonDisk) // disque lunaire (même direction que la lumière directionnelle)
         this.sunDir.copy(this.dome.sunDir)
         this.scene.add(this.dome.mesh)
-        this.scene.environment = this.dome.envMap(this.r, NT || P0.get('envg') === '0' ? 0x2c2e26 : 0x4a5240)   // plan PBR 2 : sol de l'IBL éclairé (rebond herbe/asphalte au soleil) au lieu d'un sol presque noir; this.scene.environmentIntensity = n0('envH', NT?.env ?? 0.65) * this.q.envIntensity
+        this.scene.environment = this.dome.envMap(this.r, NT || P0.get('envg') === '0' ? 0x2c2e26 : 0x4a5240)
+        this.scene.environmentIntensity = n0('envH', NT?.env ?? 0.65) * this.q.envIntensity
         // phase 9 · perspective atmosphérique par circuit (jour) : brume chaude et poussiéreuse à Bahreïn, humide à Sepang,
         // pollution à Shanghai, brume de forêt à Spa et au Nürburgring ; densité × et teinte mêlée à la couleur du ciel
         const HZ: Record<string, [number, number, number, number, number]> = { bahrain: [1.9, 0.86, 0.74, 0.56, 0.35], sepang: [1.7, 0.80, 0.84, 0.82, 0.3], shanghai: [2.0, 0.74, 0.74, 0.72, 0.35],
@@ -444,6 +452,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     const man = await (await fetch(sceneDir + 'tiles.json')).json() as TileManifest
     this.tiles = { man, loaded: new Set(), total: man.tiles.length, bytes: 0 }
     // couleurs moyennes précalculées des textures (tools/tex_means.py) : teinte du sol sans lire les pixels (KTX2 / copie CPU libérée)
+    resetGround(this.circuit.id)
     try { const r = await fetch(sceneDir + 'tex/means.json'); if (r.ok) setTexMeans(await r.json()) } catch { /* absent : lecture directe */ }
     if (TKTX) {
       try {
@@ -1346,7 +1355,17 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     this.parked.clear(); this.lodIn.clear()
     this.probe?.dispose(); this.probe = null
     this.tprobes?.dispose(); this.tprobes = null
-    this.scene.environment?.dispose(); this.scene.environment = null
+    this.scene.environment = null
+    this.dome?.dispose(); this.dome = null
+    this.fallbackEnv?.dispose(); this.fallbackEnv = null
+    this.planar?.dispose(); this.planar = null
+    this.grade?.disposeTexture(); this.grade = null
+    this.trkState?.dispose(); this.trkState = null
+    if (this.asph) { this.asph.mic.dispose(); asphaltU.uAMic.value = null; this.asph = null }
+    if (this.detail) {
+      for (const pair of Object.values(this.detail.tex)) { pair.col.dispose(); pair.nrm.dispose() }
+      this.detail = null
+    }
     this.scene.overrideMaterial?.dispose(); this.scene.overrideMaterial = null
     if (this.composer) {
       for (const pass of this.composer.passes) (pass as unknown as { dispose?: () => void }).dispose?.()

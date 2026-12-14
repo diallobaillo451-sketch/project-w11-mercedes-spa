@@ -29,5 +29,10 @@ export class PlanarWet {
     // la matrice du Reflector projette des positions LOCALES du plan : on retire sa matrice monde pour lire des positions monde
     asphaltU.uPlM.value.copy((this.refl.material as THREE.ShaderMaterial).uniforms.textureMatrix.value as THREE.Matrix4).multiply(this.inv.copy(this.refl.matrixWorld).invert())
   }
-  dispose() { this.refl.dispose() }
+  dispose() {
+    asphaltU.uPlW.value = 0
+    asphaltU.uPlR.value = null
+    this.refl.geometry.dispose()
+    this.refl.dispose()
+  }
 }
