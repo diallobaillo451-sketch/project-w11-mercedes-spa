@@ -2,13 +2,14 @@
  *  projection monde (x, z), deux échelles mélangées contre la répétition, multiplication normalisée de l'albédo d'origine
  *  (la couleur d'ensemble du circuit est conservée) + normale de détail ; fondu avec la distance (au-delà : rendu d'origine).
  *  Coût : 4 lectures de texture sur ces seuls matériaux. */
+import { landscape, patina } from './finish.ts'
 import * as THREE from 'three'
 import { groundRole, GROUND_KEEP } from './groundRoles.ts'
 import type { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
 export type DetailKind = 'gravel' | 'grass'
 const KIND: [RegExp, DetailKind][] = [
-  [/^(sand|sand_new|construction_dirt)(\.\d+)?$/, 'gravel'],
-  [/^(GRASS|grass-side1|grass-side1B|grass-side2|grass-side4|grass-ext-shad|sbancamento_D)(\.\d+)?$/, 'grass'],
+  [/^(sand|sand_new|construction_dirt|GravelMat|gravel_ext)(\.\d+)?$/, 'gravel'],
+  [/^(GRASS|grass|GrassMat|grass-side1|grass-side1B|grass-side2|grass-side4|grass-ext-shad|sbancamento_D)(\.\d+)?$/, 'grass'],
 ]
 /** taille d'un motif (m), force albédo, force normale, couleur moyenne du motif (linéaire, mesurée), distance de fondu */
 const P: Record<DetailKind, { size: number; alb: number; nrm: number; fade: number }> = {
@@ -44,11 +45,12 @@ export function detailKind(name: string, cid?: string): DetailKind | null {
 }
 /** branche le détail sur un matériau (chaîné avec les autres modifications de shader, ex. AO cuite) */
 export function applyDetail(mt: THREE.MeshStandardMaterial, set: DetailSet, cid?: string, enh = false) {
-  const k = detailKind(mt.name, cid); if (!k || mt.userData.detail) return false
+  const k = detailKind(mt.name, cid); if (!mt.isMeshStandardMaterial || !k || mt.userData.detail || mt.userData.asph) return false
   mt.userData.detail = k
   const d = set.tex[k], p = P[k], prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
   mt.onBeforeCompile = (sh, r) => {
     prev.call(mt, sh, r)
+    sh.uniforms.dLand = { value: new THREE.Vector3(...landscape(cid)) }
     sh.uniforms.dCol = { value: d.col }; sh.uniforms.dNrm = { value: d.nrm }; sh.uniforms.dMean = { value: d.mean }
     sh.uniforms.dP = { value: new THREE.Vector4(1 / p.size, p.alb, k === 'gravel' && !enh ? 0.9 : p.nrm, k === 'gravel' && !enh ? 45 : p.fade) }
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vDW;')
@@ -60,28 +62,32 @@ export function applyDetail(mt: THREE.MeshStandardMaterial, set: DetailSet, cid?
         vDW = (modelMatrix * dw).xyz; }`)
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
       varying vec3 vDW; uniform sampler2D dCol; uniform sampler2D dNrm; uniform vec3 dMean; uniform vec4 dP;
-      float dW; vec2 dUV1; vec2 dUV2;`)
+      ${patina}
+      uniform vec3 dLand; float dBlend, dRelief; float dW; vec2 dUV1; vec2 dUV2;`)
       .replace('#include <map_fragment>', `#include <map_fragment>
       {
         float dist = length(vDW - cameraPosition);
         dW = 1.0 - smoothstep(dP.w * 0.35, dP.w, dist);
         dUV1 = vDW.xz * dP.x; dUV2 = mat2(0.8, -0.6, 0.6, 0.8) * vDW.xz * dP.x * 0.37 + 0.17;
+        dRelief = 0.0;
+        dBlend = w11patch(vDW.xz / dLand.x);
+        float blend = mix(0.38, 0.82, dBlend);
         if (dW > 0.0) {
-          vec3 c = 0.6 * texture2D(dCol, dUV1).rgb + 0.4 * texture2D(dCol, dUV2).rgb;
+          vec3 c = mix(texture2D(dCol, dUV2).rgb, texture2D(dCol, dUV1).rgb, blend);
           vec3 m = c / max(dMean, vec3(0.005));
+          dRelief = clamp(dot(m, vec3(0.2126,0.7152,0.0722)) - 1.0, -0.8, 0.75) * dW;
           diffuseColor.rgb *= mix(vec3(1.0), clamp(m, 0.0, 2.5), dW * dP.y);
         }
-      }` + (k === 'gravel' && enh ? `
+      }` + (k === 'gravel' ? `
       {
         // phase 10 · gravier : relief (cavités entre cailloux assombries d'après la luminance du motif, de près) et poussière
         // (voile clair et désaturé en taches de grande échelle, plus marqué en bord de bac où les voitures soulèvent la terre)
-        float gl = dot(texture2D(dCol, dUV1).rgb, vec3(0.299, 0.587, 0.114)) / max(dot(dMean, vec3(0.299, 0.587, 0.114)), 0.01);
-        diffuseColor.rgb *= mix(1.0, clamp(0.55 + 0.45 * gl, 0.55, 1.15), dW * 0.8);
-        float dn = sin(vDW.x * 0.19 + 0.7) * sin(vDW.z * 0.23 - 1.3) + 0.6 * sin((vDW.x - vDW.z) * 0.071 + 2.0);
+        diffuseColor.rgb *= 1.0 + min(0.0, dRelief) * 0.34;
+        float dn = w11patch(vDW.xz * 0.17) * 2.0 - 1.0;
         float dust = clamp(0.12 + 0.16 * dn, 0.0, 0.32);
         float lu = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lu) * vec3(1.18, 1.1, 0.96), dust);
-        float big = sin(vDW.x * 0.017 + 0.3) * sin(vDW.z * 0.013 + 1.1);
+        float big = w11patch(vDW.xz * 0.025) * 2.0 - 1.0;
         diffuseColor.rgb *= 1.0 + 0.06 * big;
       }` : '') + (k === 'grass' ? `
       {
@@ -89,18 +95,22 @@ export function applyDetail(mt: THREE.MeshStandardMaterial, set: DetailSet, cid?
         // + variation de teinte à grande échelle (zones plus sèches / plus vertes) : casse l'aplat uniforme
         float sc = dot(vDW.xz, vec2(0.6, 0.8)) / 12.0, fw = max(fwidth(sc), 1e-4);
         float band = clamp((abs(fract(sc) - 0.5) - 0.25) / fw + 0.5, 0.0, 1.0);
-        float big = sin(vDW.x * 0.013 + 1.7) * sin(vDW.z * 0.011 - 0.6) + 0.5 * sin((vDW.x + vDW.z) * 0.031);
-        diffuseColor.rgb *= mix(0.9, 1.07, band) * (1.0 + 0.07 * big);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.04, 0.82), clamp(-big * 0.5, 0.0, 0.35));
+        float clumps = w11patch(vDW.xz * 0.37);
+        float dry = smoothstep(0.38, 0.85, 0.72 * dBlend + 0.28 * clumps) * dLand.y;
+        diffuseColor.rgb *= (1.0 + dLand.z * (band - 0.5) * 0.16)
+          * (0.84 + 0.22 * dBlend + 0.10 * clumps);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.68, 1.09, 0.73), dry);
       }` : ''))
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      roughnessFactor = clamp(max(roughnessFactor, 0.76) - dRelief * ${k === 'grass' ? '0.08' : '0.19'}, 0.52, 1.0);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       if (dW > 0.0) {
         vec2 slope1 = texture2D(dNrm, dUV1).rg * 2.0 - 1.0;
         vec2 slope2 = texture2D(dNrm, dUV2).rg * 2.0 - 1.0;
-        vec2 slope = 0.6 * slope1 + 0.4 * (mat2(0.8, 0.6, -0.6, 0.8) * slope2);
+        vec2 slope = mix(mat2(0.8, 0.6, -0.6, 0.8) * slope2, slope1, mix(0.38, 0.82, dBlend));
         // repère tangent du sol projeté : u = +x monde, v = +z monde (normale OpenGL : vert = +v)
         vec3 pert = (viewMatrix * vec4(slope.x, 0.0, slope.y, 0.0)).xyz;
-        normal = normalize(normal + pert * dW * dP.z);
+        normal = normalize(normal + (pert - normal * dot(pert, normal)) * dW * dP.z);
       }`)
   }
   mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|det' + k + (enh ? 'e' : '')

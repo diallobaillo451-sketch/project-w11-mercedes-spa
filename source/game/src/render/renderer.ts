@@ -1,3 +1,5 @@
+import { finishStructure } from './finish.ts'
+import { followSun } from './shadowGrid.ts'
 /** Rendu three.js : éclairage hybride (raster temps réel + éclairage précalculé), PAS de ray tracing temps réel.
  *  IBL ciel physique (Sky → PMREM), soleil directionnel à ombres douces qui suivent la voiture (texels stabilisés),
  *  sonde de réflexion cube dynamique pour la voiture (src/render/probe.ts), AO précalculée Cycles sur la piste
@@ -47,7 +49,7 @@ import { makeSkylineGlow } from './skyline.ts'
 import { WeatherGrade } from './grade.ts'
 import { SunFlare } from './sunflare.ts'
 import { PlanarWet } from './planarWet.ts'
-import { blobTex } from './contactShadow.ts'
+import { blobTex, CONTACT_WIDTH, CONTACT_LENGTH } from './contactShadow.ts'
 import { CarFxPlus, type FxCar } from './carFxPlus.ts'
 import { newSample } from '../track/surface.ts'
 /** halo de ville de nuit : couleurs (linéaires) chaude / froide et azimut du centre-ville */
@@ -521,8 +523,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     this.rig = new CarRig(cg, an); this.w11G = cg; this.w11Rig = this.rig
     this.car.add(this.rig.root)
     { // ombre de contact sous la voiture du joueur (même texture que les IA) : occlusion du plancher et des pneus
-      const cs = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 5.5).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTex(), transparent: true, depthWrite: false, opacity: 0.85, polygonOffset: true, polygonOffsetFactor: -2 }))
-      cs.position.set(0, 0.025, 0.05); cs.renderOrder = 1; cs.name = 'contact_shadow'; this.car.add(cs) }
+      const cs = new THREE.Mesh(new THREE.PlaneGeometry(CONTACT_WIDTH, CONTACT_LENGTH).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTex(), transparent: true, depthWrite: false, opacity: 0.85, polygonOffset: true, polygonOffsetFactor: -2 }))
+      cs.position.set(0, 0.025, 0); cs.renderOrder = 1; cs.name = 'contact_shadow'; this.car.add(cs) }
     // reflets réels de l'environnement sur la voiture (sonde cube dynamique), sinon IBL du ciel seul
     const P = urlQ()
     // WebKit (Safari, donc tout navigateur iPhone) : la sonde cube filtrée PMREM rend la carrosserie NOIRE (vu dans
@@ -545,11 +547,17 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     this.scene.add(this.skid.mesh, this.rain.mesh, this.debrisV.group)
     this.rig.onPartLost = (_w, p) => { for (let i = 0; i < 4; i++) this.fx.spark([p.x, p.y, p.z], game.car.vel, 2) }
     // herbe 3D en bord de piste (pas en qualité basse ; ?grass=0 pour comparer)
-    if (this.circuit.optionalAssets.grassmask && q.name !== 'low' && urlQ().get('grass') !== '0') {
-      const gm = await fetch(this.circuit.trackDir + 'grassmask.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null)
+    if (q.name !== 'low' && urlQ().get('grass') !== '0') {
+      const gm = this.circuit.optionalAssets.grassmask
+        ? await fetch(this.circuit.trackDir + 'grassmask.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null)
+        : null
       // ultra : herbe 3D plus dense (×1,6) et plus loin (42 m) : les brins masquent le sol vu en rasant
-      if (gm) this.grass = new Grass(track, gm, q.name === 'ultra' ? 1.6 : 1.0,  q.name === 'ultra' ? 28000 : 14000, q.name === 'ultra' ? 42 : 34, this.detail?.tex.grass ?? null); if (this.grass) { this.scene.add(this.grass.mesh)
-      dlog(`herbe 3D : ${this.grass.n} touffes (fenêtre ≤ ${this.grass.cap})`) }
+      const ultra = q.name === 'ultra'
+      if (gm || this.circuit.id === 'silverstone') {
+        this.grass = new Grass(track, gm, ultra ? 1.6 : 1, ultra ? 28000 : 14000, ultra ? 42 : 34, this.detail?.tex.grass ?? null)
+        this.scene.add(this.grass.mesh)
+        dlog(`herbe 3D : ${this.grass.n} touffes (fenêtre ≤ ${this.grass.cap})`)
+      }
     }
     // public des tribunes (toutes qualités : ≤ 36 triangles par personne près, 4 loin)
     if (this.circuit.optionalAssets.crowd && urlQ().get('crowd') !== '0') {
@@ -694,7 +702,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       annotateSD(root, this.surf, this.circuit.id)
       root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyAsphalt(mt as THREE.MeshStandardMaterial, this.circuit.id) })
     }
-    root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) { applyWet(mt as THREE.MeshStandardMaterial); if (this.q.name !== 'low') applyWetGeneric(mt as THREE.MeshStandardMaterial) } })
+    root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) { finishStructure(mt as THREE.MeshStandardMaterial); applyWet(mt as THREE.MeshStandardMaterial); if (this.q.name !== 'low') applyWetGeneric(mt as THREE.MeshStandardMaterial) } })
     hookTimeTower(root, this.circuit.id, this.circuit.sceneDir)
     // revêtements hors piste (allées de service derrière les rails, paddock) : la texture d'origine est un gris très sombre et uniforme
     // qui se lit comme un trou entre l'herbe et les tribunes (Red Bull Ring, capture 1 de Baillo) → même clarté que l'asphalte de la piste
@@ -926,6 +934,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     if (old !== this.w11Rig && old !== rig!) { if (prevId !== 'w11' && prevId !== id) this.stash(prevId, old, prevSeat) }
     rig!.adoptDriver(old); rig!.onPartLost = old.onPartLost
     this.car.remove(old.root); this.car.add(rig!.root); this.rig = rig!
+    const contact = this.car.getObjectByName('contact_shadow')
+    if (contact) contact.scale.z = id === 'gt296' ? 2.66 / 3.641 : 1
     this.patchProbes(rig!.root)
     if (this.probe) { const t = this.probe.texture, ei = this.look.env * this.q.envIntensity; rig!.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) if ('envMap' in mt) { mt.envMap = t; mt.envMapIntensity = ei; mt.needsUpdate = true } }) }
@@ -1320,12 +1330,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     // pilote masqué en cockpit (la caméra est dans sa tête)
     const ck = this.cams.mode === 'cockpit'; if (ck !== this.ckPrev) { this.ckPrev = ck; this.rig.setCockpit(ck) }
     // ombres : la caméra d'ombre suit la voiture, recalée sur la grille de texels (pas de scintillement)
-    const R = this.q.shadowRange, tex = (2 * R) / this.sun.shadow.mapSize.x
-    const cx = follow.position.x, cz = follow.position.z
-    const lx = Math.round(cx / tex) * tex, lz = Math.round(cz / tex) * tex
-    this.sun.target.position.set(lx, follow.position.y, lz)
-    this.sun.position.set(lx + this.sunDir.x * 150, follow.position.y + this.sunDir.y * 150, lz + this.sunDir.z * 150)
-    this.sun.target.updateMatrixWorld()
+    followSun(this.sun, this.sunDir, follow.position)
     treeUniforms.uSunV.value.copy(this.sunDir).transformDirection(this.cams.cam.matrixWorldInverse); TreesOrig.treeUniforms.uSunV.value.copy(treeUniforms.uSunV.value)
     const ph = this.probeHide ??= [this.car, this.fx.group, this.mirrors.group, ...(this.flare ? [this.flare.flare] : [])]
     this.probe?.update(this.r, this.scene, this.car.position, ph)

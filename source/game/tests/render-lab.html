@@ -1,0 +1,135 @@
+<style>
+  body {
+    margin: 0;
+  }
+</style>
+<script type="module">
+  import * as T from 'three'
+  import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+  import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
+  import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+  import { TrackEnv } from '../src/physics/env.ts'
+  import { finishStructure } from '../src/render/finish.ts'
+  import { TrackSurface } from '../src/track/surface.ts'
+  import { annotateSD, loadAsphalt, applyAsphalt, TrackState } from '../src/render/asphalt.ts'
+  import { loadDetail, applyDetail } from '../src/render/detail.ts'
+  import { applyBakedAO } from '../src/render/bakedAO.ts'
+  import { applyCloudShadow } from '../src/render/cloudShadow.ts'
+  import { applyWeathering } from '../src/render/weathering.ts'
+  import { Grass } from '../src/render/grass.ts'
+  import { blobTex } from '../src/render/contactShadow.ts'
+  import { CarRig } from '../src/render/carRig.ts'
+  import { setCarWetness } from '../src/render/livery.ts'
+  import { applyWet, applyWetGeneric, wetU } from '../src/render/weatherfx.ts'
+  const p = new URLSearchParams(location.search)
+  const r = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
+  r.setSize(800, 450)
+  document.body.appendChild(r.domElement)
+  r.toneMapping = T.ACESFilmicToneMapping
+  const s = new T.Scene(),
+    c = new T.PerspectiveCamera(49, 800 / 450, 0.1, 150)
+  s.background = new T.Color(0xb7d2e7)
+  s.environment = new T.PMREMGenerator(r).fromScene(new RoomEnvironment()).texture
+  s.environmentIntensity = 0.45
+  const sun = new T.DirectionalLight(0xffefd7, 3)
+  sun.position.set(6, 5, -4)
+  s.add(sun, new T.HemisphereLight(0xd0e4ff, 0x645b49, 0.5))
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+  if (!p.has('spa')) {
+    const env = new TrackEnv(400, (x) => 0.45 * Math.sin(x * 0.15))
+    env.setEvolution(0.86)
+    if (p.has('wet')) {
+      env.setWeather('rain')
+      wetU.uWet.value = 0.85
+    }
+    const state = new TrackState(env, (x) => ({ x: 0, z: x }))
+    for (let i = 0; i < state.NS; i++) state.brakeTex.image.data[4 * i] = 230
+  }
+  await loadAsphalt('/assets/asphalt/', null, 4, 'high')
+  const set = await loadDetail('/assets/detail/', null, 4)
+  function strip(name, x, w, color) {
+    const g = new T.PlaneGeometry(w, 60, 2, 60).rotateX(-Math.PI / 2).translate(x, 0, -18)
+    const pos = g.attributes.position,
+      a = []
+    for (let i = 0; i < pos.count; i++) a.push(20 - pos.getZ(i), pos.getX(i), 1)
+    g.setAttribute('aSD', new T.Float32BufferAttribute(a, 3))
+    const m = new T.MeshStandardMaterial({ name, color, roughness: 0.88 })
+    applyAsphalt(m, 'spa')
+    applyDetail(m, set, 'spa', true)
+    finishStructure(m)
+    applyWetGeneric(m)
+    const mesh = new T.Mesh(g, m)
+    mesh.receiveShadow = true
+    s.add(mesh)
+  }
+  if (p.has('spa')) {
+    const meta = await (await fetch('/track/surface.json')).json()
+    const surface = new TrackSurface(
+      meta,
+      new Uint16Array(await (await fetch('/track/surface.bin')).arrayBuffer()),
+    )
+    const sim = new TrackEnv(surface.length, () => 0)
+    sim.setEvolution(0.86)
+    if (p.has('wet')) {
+      sim.setWeather('rain')
+      wetU.uWet.value = 0.85
+    }
+    new TrackState(sim, (x) => surface.centre(x))
+    for (const tile of ['base', 't08_lm', 't05_lm', 't10_lm']) {
+      const { scene: root } = await loader.loadAsync('/assets/spa/' + tile + '.gltf')
+      applyBakedAO(root)
+      annotateSD(root, surface, 'spa')
+      root.traverse((o) => {
+        if (!o.isMesh) return
+        for (const m of [o.material].flat()) {
+          if (!m.isMeshStandardMaterial) continue
+          applyDetail(m, set, 'spa')
+          applyAsphalt(m, 'spa')
+          finishStructure(m)
+          applyWet(m)
+          applyWetGeneric(m)
+          applyWeathering(m)
+          applyCloudShadow(m)
+        }
+      })
+      s.add(root)
+    }
+    const start = surface.centre(222),
+      end = surface.centre(249)
+    c.position.set(start.x, start.y + 1.25, start.z)
+    c.lookAt(end.x, end.y + 0.45, end.z)
+    const mask = await (await fetch('/track/grassmask.bin')).arrayBuffer()
+    const grass = new Grass(surface, mask, 1, 14000, 34, set.tex.grass)
+    grass.update(c.position, start.i, 0)
+    s.add(grass.mesh)
+  } else {
+    strip('asph_new', 0, 5, 0x56595c)
+    strip('line', 2.58, 0.16, 0xffffff)
+    strip('kerb_new', 3.16, 1, 0xd73020)
+    strip('GRASS', 9.66, 12, 0x698447)
+    strip('sand', -8.5, 12, 0xc0ad89)
+    c.position.set(1.3, 1.5, 4)
+    c.lookAt(1, 0, 0.4)
+    if (p.has('car')) {
+      const rig = new CarRig(await loader.loadAsync('/assets/w11_lh2020_high.glb'), 4)
+      setCarWetness(p.has('wet') ? 0.85 : 0)
+      s.add(rig.root)
+      const contact = new T.Mesh(
+        new T.PlaneGeometry(2.3, 5.6).rotateX(-Math.PI / 2),
+        new T.MeshBasicMaterial({ map: blobTex(), transparent: true, opacity: 0.85, depthWrite: false }),
+      )
+      contact.position.set(0, 0.025, 0)
+      s.add(contact)
+      c.position.set(3.2, 1.4, -5.1)
+      c.lookAt(0, 0.52, 0)
+      sun.castShadow = true
+      sun.shadow.mapSize.set(1024, 1024)
+      Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 0.1, far: 25 })
+      sun.shadow.camera.updateProjectionMatrix()
+      sun.shadow.normalBias = 0.008
+      r.shadowMap.enabled = true
+    }
+  }
+  r.render(s, c)
+  console.log('DONE', r.info.render.calls, r.info.render.triangles)
+</script>

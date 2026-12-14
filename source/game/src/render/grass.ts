@@ -3,19 +3,19 @@
  *  triées par station ; à chaque image on ne garde que la fenêtre autour de la caméra (copie de sous-tableau,
  *  pas d'allocation). Hauteur 8–20 cm (herbe tondue de Spa), balancement au vent, fondu en distance. */
 import * as THREE from 'three'
-import type { TrackSurface } from '../track/surface.ts'
+import { newSample, type TrackSurface } from '../track/surface.ts'
 
 const hash = (a: number, b: number) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296 }
 
 function bladeAlpha(): THREE.DataTexture {
-  // 128×128 : 16 brins fins effilés, légèrement courbés (alpha testé), dégradé de teinte vers la pointe dans le canal R
+  // 128×128 : 16 brins effilés. DataTexture sans flipY, donc la ligne zéro correspond aux racines.
   const W = 128, d = new Uint8Array(W * W * 4)
   for (let b = 0; b < 16; b++) {
     const x0 = (b + 0.5) / 16 * W + (hash(b, 7) - 0.5) * 6, w0 = 1.7 + hash(b, 3) * 1.2, top = 0.3 + hash(b, 5) * 0.7, bend = (hash(b, 9) - 0.5) * 34
     for (let y = 0; y < W; y++) { const t = y / W; if (t > top) break
       const k = t / top, cx = x0 + bend * k * k, hw = w0 * (1 - k) + 0.4
       for (let x = Math.max(0, Math.floor(cx - hw)); x <= Math.min(W - 1, Math.ceil(cx + hw)); x++) {
-        const o = ((W - 1 - y) * W + x) * 4; d[o] = 255; d[o + 1] = 255; d[o + 2] = 255; d[o + 3] = 255 }
+        const o = (y * W + x) * 4; d[o] = 255; d[o + 1] = 255; d[o + 2] = 255; d[o + 3] = 255 }
     }
   }
   const t = new THREE.DataTexture(d, W, W); t.flipY = false; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.needsUpdate = true
@@ -29,34 +29,62 @@ export class Grass {
   cap: number; lastI = -1
   uTime = { value: 0 }
   surf: TrackSurface; range: number
-  constructor(surf: TrackSurface, mask: ArrayBuffer, density: number, cap: number, range = 34, det: { col: THREE.Texture; mean: THREE.Vector3 } | null = null) {
+  constructor(surf: TrackSurface, mask: ArrayBuffer | null, density: number, cap: number, range = 34, det: { col: THREE.Texture; mean: THREE.Vector3 } | null = null) {
     this.surf = surf; this.range = range
     const N = surf.N, ND = surf.ND, D0 = surf.D0, DS = surf.DS
     // masque (tools/coll/grassmask.py) : classe d'herbe par cellule (0 rien, 1 GRASS, 2 grass-side1/4, 3 grass-side2),
     // déjà filtré (matériau d'herbe verte, pente faible) ; 4 bits par cellule sur les colonnes [C0, C0+W)
-    const hd = new Uint16Array(mask, 0, 2), C0 = hd[0], W = hd[1], mb = new Uint8Array(mask, 4)
-    const cls = (i: number, j: number) => { const k = j - C0; if (k < 0 || k >= W) return 0; const b = mb[i * (W >> 1) + (k >> 1)]; return k & 1 ? b >> 4 : b & 15 }
-    const buf: number[] = []; this.start = new Int32Array(N + 1)
+    const hd = mask && new Uint16Array(mask, 0, 2), C0 = hd?.[0] ?? 0, W = hd?.[1] ?? 0
+    const mb = mask && new Uint8Array(mask, 4)
+    const cls = (i: number, j: number) => {
+      if (j < 0 || j >= ND) return 0
+      if (!mb) return surf.T[i * ND + j] === 4 ? 1 : 0
+      const k = j - C0
+      if (k < 0 || k >= W) return 0
+      const b = mb[i * (W >> 1) + (k >> 1)]
+      return k & 1 ? b >> 4 : b & 15
+    }
+    const sample = newSample()
+    const first = Math.max(0, Math.ceil((-16 - D0) / DS))
+    const last = Math.min(ND - 1, Math.floor((16 - D0) / DS))
+    const layers = Math.min(2, Math.ceil(density))
+    // Avoid a growing JS array of doubles and its capacity spikes during loading.
+    const pages: Float32Array[] = [], size = 16384
+    let used = 0
+    this.start = new Int32Array(N + 1)
     for (let i = 0; i < N; i++) {
-      this.start[i] = buf.length / 4
+      this.start[i] = used / 4
       const tx = surf.tx[i], tz = surf.tz[i], tn = Math.hypot(tx, tz) || 1, Rx = -tz / tn, Rz = tx / tn
-      for (let j = 0; j < ND; j++) {
+      for (let j = first; j <= last; j++) {
         const d = D0 + j * DS; if (Math.abs(d) > 16 || Math.abs(d) < 2) continue
         const c = cls(i, j); if (!c) continue
         // bordure : pas de touffes collées à un autre sol (vibreur, gravier, asphalte, herbe sèche) → rien « dans » la piste
         if (!cls(i, j - 2) || !cls(i, j + 2)) continue
-        if (hash(i, j) > density) continue
-        const u = hash(j, i * 3 + 1), v = hash(i * 7, j + 5)
-        const dd = d + (v - 0.5) * DS
-        const i1 = (i + 1) % N, x = surf.cx[i] + (surf.cx[i1] - surf.cx[i]) * u + dd * Rx, z = surf.cz[i] + (surf.cz[i1] - surf.cz[i]) * u + dd * Rz
-        const y = surf.cy[i] + (surf.cy[i1] - surf.cy[i]) * u + surf.H[i * ND + j]
-        // évite les doublons dans les épingles : la station la plus proche doit être i
-        const pi = Math.abs(surf.project(x, z, i).i - i); if (pi > 2 && pi < N - 2) continue
-        buf.push(x, y, z, c * 1000 + Math.floor(hash(i + 11, j) * 628) + Math.min(0.99, 0.45 + hash(j + 3, i) * 0.55))
+        for (let layer = 0; layer < layers; layer++) {
+          const seed = j + layer * 7919
+          if (hash(i, seed) >= density - layer) continue
+          const u = hash(seed, i * 3 + 1), v = hash(i * 7, seed + 5)
+          const dd = d + (v - 0.5) * DS
+          const i1 = (i + 1) % N
+          const x = surf.cx[i] + (surf.cx[i1] - surf.cx[i]) * u + dd * Rx
+          const z = surf.cz[i] + (surf.cz[i1] - surf.cz[i]) * u + dd * Rz
+          surf.sample(x, z, i, sample)
+          const pi = Math.abs(sample.i - i)
+          if ((pi > 2 && pi < N - 2) || sample.type !== 4 || sample.ny < 0.85) continue
+          const scale = 0.45 + hash(seed + 3, i) * 0.54
+          const k = used % size
+          if (!k) pages.push(new Float32Array(size))
+          const page = pages[pages.length - 1]
+          page[k] = x; page[k + 1] = sample.h - 0.006; page[k + 2] = z
+          page[k + 3] = c * 1000 + Math.floor(hash(i + 11, seed) * 628) + scale
+          used += 4
+        }
       }
     }
-    this.start[N] = buf.length / 4
-    this.all = Float32Array.from(buf); this.n = buf.length / 4; this.cap = cap
+    this.start[N] = used / 4
+    this.all = new Float32Array(used)
+    for (let i = 0; i < pages.length; i++) this.all.set(pages[i].subarray(0, used - i * size), i * size)
+    this.n = used / 4; this.cap = cap
     // géométrie : 3 plans croisés de 18 cm, hauteur 1 (mise à l'échelle par instance)
     const g = new THREE.BufferGeometry(), P: number[] = [], U: number[] = [], I: number[] = []
     for (let k = 0; k < 3; k++) { const a = k * Math.PI / 3, c = Math.cos(a) * 0.09, sn = Math.sin(a) * 0.09, b = P.length / 3
@@ -81,7 +109,7 @@ export class Grass {
           float dc = distance(aTuft.xz, cameraPosition.xz); vGF = (1.0 - smoothstep(${(R * 0.6).toFixed(1)}, ${R.toFixed(1)}, dc)) * smoothstep(1.2, 3.0, distance(aTuft.xyz, cameraPosition));
           transformed *= max(vGF, 0.0);
           float wv = sin(uTime * 1.7 + aTuft.x * 0.35 + aTuft.z * 0.27) * 0.5 + sin(uTime * 3.1 + aTuft.z * 0.9) * 0.25;
-          transformed.xz += position.y * position.y * wv * 0.035;
+          transformed.xz += position.y * position.y * wv * 0.035 * vGF;
           transformed += aTuft.xyz; vGW = transformed.xz; vGT = uv.y;`)
         .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = vec3(0.0, 1.0, 0.0);')
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vGT; varying float vGF; varying vec3 vTint; varying vec2 vGW;' + (det ? '\nuniform sampler2D gCol; uniform vec3 gMean;\n#define GDET' : ''))
@@ -89,7 +117,7 @@ export class Grass {
         .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = pow(vTint, vec3(2.2)) * mix(0.7, 1.08, vGT);\n#ifdef GDET\ndiffuseColor.rgb *= mix(vec3(1.0), clamp(texture2D(gCol, vGW / 1.8).rgb / gMean, 0.0, 2.5), 0.85);\n#endif')
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(mat3(viewMatrix) * vec3(0.0, 1.0, 0.0)); nonPerturbedNormal = normal; /* sans cela le garde-fou anti-NaN (renderer.ts) restaure la normale d origine, inversée sur les faces arrière : touffes éclairées par en dessous = taches noires */')
     }
-    mt.customProgramCacheKey = () => 'w11grass'
+    mt.customProgramCacheKey = () => 'w11grass-' + R + (det ? '-detail' : '')
     this.mesh = new THREE.InstancedMesh(g, mt, cap); this.mesh.count = 0; this.mesh.frustumCulled = false
     this.mesh.receiveShadow = true; this.mesh.castShadow = false; this.mesh.name = 'grass3d'
     // matrices d'instance = identité (la position vient de aTuft)

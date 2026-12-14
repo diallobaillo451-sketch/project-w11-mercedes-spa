@@ -65,12 +65,65 @@ function weaveTex() {
   weave = new THREE.DataTexture(d, N, N); weave.wrapS = weave.wrapT = THREE.RepeatWrapping; weave.repeat.set(40, 40); weave.generateMipmaps = true; weave.minFilter = THREE.LinearMipmapLinearFilter; weave.magFilter = THREE.LinearFilter; weave.needsUpdate = true
   return weave
 }
+const beadWet = { value: 0 }
+
+/** Rain beads in clearcoat UV coordinates, locked to the moving bodywork.
+ * Fade when a cell occupies less than a few pixels. No extra texture unit. */
+function coatWeather(p: THREE.MeshPhysicalMaterial) {
+  const prior = p.onBeforeCompile, priorKey = p.customProgramCacheKey
+  p.onBeforeCompile = (sh, renderer) => {
+    prior.call(p, sh, renderer)
+    sh.uniforms.w11BeadWet = beadWet
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float w11BeadWet;')
+      .replace('#include <clearcoat_normal_fragment_maps>', `#include <clearcoat_normal_fragment_maps>
+      #if defined(USE_CLEARCOAT_NORMALMAP) && defined(USE_CLEARCOAT)
+        if (w11BeadWet > 0.01) {
+          vec2 uvDrop = vClearcoatNormalMapUv * 42.0;
+          vec2 du = fwidth(uvDrop);
+          float detailDrop = 1.0 - smoothstep(0.06, 0.25, max(du.x, du.y));
+          if (detailDrop > 0.0) {
+            vec3 seedDrop = fract(floor(uvDrop).xyx * vec3(0.1031,0.1030,0.0973));
+            seedDrop += dot(seedDrop, seedDrop.yzx + 33.33);
+            vec3 rndDrop = fract((seedDrop.xxy + seedDrop.yzz) * seedDrop.zyx);
+            vec2 radial = fract(uvDrop) - 0.5 - (rndDrop.xy - 0.5) * 0.46;
+            float radiusDrop = mix(0.05, 0.24, rndDrop.z);
+            float capDrop = 1.0 - smoothstep(0.5 * radiusDrop, radiusDrop, length(radial));
+            clearcoatNormal = normalize(clearcoatNormal + tbn2 * vec3(radial, 0.0)
+              * (capDrop * w11BeadWet * detailDrop * 2.8));
+          }
+        }
+      #endif`)
+  }
+  p.customProgramCacheKey = () => priorKey.call(p) + '|coat-weather'
+}
 export function glossPaint(mt: Pbr) {
   if (mt.userData.liv) return
   mt.userData.liv = 1
   const role = matRole(mt.name), p = mt as THREE.MeshPhysicalMaterial
   if (role === 'carbon') { carbon(mt); return }
   if (role === 'hub') { rim(mt); return }
+  // Preserve the tyre wear shader, transparency, decals and emissive brake animation.
+  if (role === 'tyre') {
+    mt.metalness = 0
+    if (!mt.roughnessMap) mt.roughness = 0.63
+    return
+  }
+  if (role === 'disc' && !/safety|gt296/i.test(mt.name)) {
+    // Carbon-carbon brake rotor, with an existing normal map on EXT_Disc.
+    if (!mt.metalnessMap) mt.metalness = 0.04
+    if (!mt.roughnessMap) mt.roughness = 0.53
+    return
+  }
+  if (role === 'caliper') {
+    if (!mt.metalnessMap) mt.metalness = 0.48
+    if (!mt.roughnessMap) mt.roughness = 0.38
+    return
+  }
+  if (role === 'glass' && !/strip|tearoff/i.test(mt.name)) {
+    if (!mt.roughnessMap) mt.roughness = THREE.MathUtils.clamp(mt.roughness, 0.07, 0.18)
+    if (!mt.metalnessMap) mt.metalness = 0
+    return
+  }
   if (role !== 'paint') return
   if (/safety/i.test(mt.name)) { mt.metalness = Math.min(mt.metalness, 0.5); mt.roughness = Math.max(mt.roughness, 0.28); return }
   mt.metalness = 0.02
@@ -80,7 +133,7 @@ export function glossPaint(mt: Pbr) {
     p.clearcoat = 1
     p.clearcoatRoughness = TIER === 'ultra' ? 0.035 : TIER === 'high' ? 0.045 : TIER === 'medium' ? 0.045 : 0.08
     p.specularIntensity = 1
-    if (rich()) { p.clearcoatNormalMap = peelTex(); p.clearcoatNormalScale = new THREE.Vector2(0.06, 0.06) }
+    if (rich() && !p.clearcoatNormalMap) { p.clearcoatNormalMap = peelTex(); p.clearcoatNormalScale = new THREE.Vector2(0.06, 0.06); coatWeather(p) }
   }
   mt.userData.w11Paint = { r: mt.roughness, cr: p.clearcoatRoughness ?? 0 }
 }
@@ -99,7 +152,12 @@ function carbon(mt: Pbr) {
   mt.roughness = THREE.MathUtils.clamp(mt.roughness, 0.32, 0.45)
   mt.envMapIntensity = 1
   if (!mt.normalMap && TIER !== 'low') { mt.normalMap = weaveTex(); mt.normalScale = new THREE.Vector2(0.22, 0.22) }
-  if (p.isMeshPhysicalMaterial) { p.clearcoat = 1; p.clearcoatRoughness = TIER === 'low' ? 0.08 : 0.03; p.specularIntensity = 1 }
+  // Resin over woven carbon has a broader highlight than polished bodywork.
+  if (p.isMeshPhysicalMaterial) {
+    p.clearcoat = 0.54
+    p.clearcoatRoughness = rich() ? 0.145 : 0.19
+    p.specularIntensity = 0.78
+  }
   mt.userData.w11Paint = { r: mt.roughness, cr: p.clearcoatRoughness ?? 0 }
 }
 /** voitures mouillées (point 11, toutes les équipes) : la pellicule d'eau lisse la base (rugosité ↓) et le vernis */
@@ -122,8 +180,10 @@ export function trackWetMaterial(mt: Pbr) {
   if (lastWet >= 0) applyWetness(mt, lastWet)
 }
 export function setCarWetness(w: number) {
-  if (Math.abs(w - lastWet) < 0.02) return
+  w = THREE.MathUtils.clamp(w, 0, 1)
+  if (w === lastWet || (w > 0 && w < 1 && Math.abs(w - lastWet) < 0.02)) return
   lastWet = w
+  beadWet.value = w
   for (const mt of wetMats) applyWetness(mt, w)
 }
 export function readableLivery(mt: Pbr) { glossPaint(mt); trackWetMaterial(mt) }

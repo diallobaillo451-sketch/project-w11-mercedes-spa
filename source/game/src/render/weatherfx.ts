@@ -3,6 +3,7 @@
  *  - ciel couvert : dôme, brouillard, soleil, ambiance ; pluie qui tombe (traits autour de la caméra) ;
  *  - traces de pneus persistantes (anneau de 6000 segments instanciés) : freinage, blocage, patinage, dérive,
  *    terre/herbe ramenées ; - débris physiques (pièces de carbone, roue) ; - gouttes sur la caméra cockpit (calque 2D). */
+import { patina } from './finish.ts'
 import * as THREE from 'three'
 import type { Game } from '../core/game.ts'
 
@@ -34,7 +35,7 @@ export function applyWet(mt: THREE.MeshStandardMaterial) {
       if (uRain > 0.01 && wetM * pud > 0.02) {
         vec2 rp = vRW.xz / 0.6, ci = floor(rp), cf = fract(rp) - 0.5; float ph = rH(ci);
         float t = fract(uRainT * (0.9 + ph * 0.6) + ph), rr = length(cf - (vec2(rH(ci + 3.1), rH(ci + 7.7)) - 0.5) * 0.4);
-        float ring = sin((rr - t * 0.5) * 60.0) * smoothstep(0.0, 0.08, t * 0.5 - rr + 0.06) * smoothstep(0.5, 0.0, rr) * (1.0 - t);
+        float ring = sin((rr - t * 0.5) * 60.0) * smoothstep(0.0, 0.08, t * 0.5 - rr + 0.06) * (1.0 - smoothstep(0.0, 0.5, rr)) * (1.0 - t);
         vec2 dir = normalize(cf + 1e-4) * ring * 0.35 * uRain * pud * wetM;
         normal = normalize(normal + (viewMatrix * vec4(dir.x, 0.0, dir.y, 0.0)).xyz);
       }`)
@@ -49,21 +50,31 @@ export function applyWet(mt: THREE.MeshStandardMaterial) {
 export function applyWetGeneric(mt: THREE.MeshStandardMaterial) {
   if (ROAD.test(mt.name || '') || mt.userData.wet || mt.userData.asph || mt.transparent || mt.userData.wetg) return
   mt.userData.wetg = true
+  const concrete = mt.userData.finish === 'concrete'
+  const wetFloor = mt.userData.detail === 'grass' ? 0.57 : mt.userData.detail === 'gravel' ? 0.49 : concrete ? 0.46 : 0.35
   const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
   mt.onBeforeCompile = (sh, r) => {
     prev.call(mt, sh, r)
     sh.uniforms.uWet = wetU.uWet
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW; varying float vGUp;')
       .replace('#include <project_vertex>', '#include <project_vertex>\n{ vec4 gw = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\n gw = instanceMatrix * gw;\n#endif\n gw = modelMatrix * gw; vGW = gw.xyz; vGUp = normalize(mat3(modelMatrix) * objectNormal).y; }')
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW; varying float vGUp; uniform float uWet;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW; varying float vGUp; uniform float uWet;' + (concrete ? patina : ''))
       .replace('#include <map_fragment>', `#include <map_fragment>
+      ${concrete ? `
+      // Vertical rain wash, independent of atlas UVs. No sampler on concrete.
+      vec2 wallUV = vGW.xz * 1.65 + vGW.y * vec2(0.13, -0.07);
+      float wash = w11patch(wallUV);
+      float pore = w11patch((vGW.xz + vGW.y * vec2(0.7, -0.7)) * 29.0);
+      float nearby = 1.0 - smoothstep(4.0, 22.0, length(vGW - cameraPosition));
+      diffuseColor.rgb *= 0.92 + 0.14 * wash + (pore - 0.5) * 0.27 * nearby;
+      ` : ''}
       float gwet = uWet > 0.01 ? uWet * mix(0.55, 1.0, smoothstep(0.3, 0.85, vGUp)) : 0.0;
       float streak = gwet > 0.0 ? (0.7 + 0.3 * sin(vGW.x * 9.0 + sin(vGW.z * 3.0) * 2.0)) * (1.0 - smoothstep(0.3, 0.85, vGUp)) : 0.0;
       diffuseColor.rgb *= mix(1.0, mix(0.82 - 0.08 * streak, 0.62, smoothstep(0.3, 0.85, vGUp)), gwet);`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-      roughnessFactor = mix(roughnessFactor, min(roughnessFactor, 0.35), gwet);`)
+      roughnessFactor = mix(roughnessFactor, min(roughnessFactor, ${wetFloor.toFixed(2)}), gwet);`)
   }
-  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|wetg'
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|wetg' + wetFloor + (concrete ? 'wall' : '')
   mt.needsUpdate = true
 }
 

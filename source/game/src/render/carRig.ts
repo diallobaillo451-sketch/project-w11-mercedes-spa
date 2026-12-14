@@ -162,8 +162,8 @@ export class CarRig {
           const an = P.has('caran') ? Number(P.get('caran')) : wk ? 1 : anisotropy
           // plan PBR 15 : les points noirs venaient des atlas WebP ; les textures KTX2 (ASTC sur iPhone) gardent l'anisotropie 4 sur Safari
           for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap'] as const) { const t = s[k]; if (t) t.anisotropy = wk && !P.has('caran') && (t as THREE.CompressedTexture).isCompressedTexture ? Math.min(4, anisotropy) : an } }
-        if (/paint|merc1|livery/i.test(s.name) || (/hub|rim/i.test(s.name) && !/blur/i.test(s.name))) glossPaint(s)
-        if (/carbon/i.test(s.name)) { glossPaint(s)
+        if (s.isMeshStandardMaterial) glossPaint(s)
+        if (/carbon/i.test(s.name)) {
           // anisotropie du carbone (point 8) seulement avec de vraies tangentes (sans elles : lucioles blanches) — Haute/Ultra, hors WebKit
           const g = m.geometry, ua = navigator.userAgent, wk = /AppleWebKit/.test(ua) && !/Chrome|Chromium|Firefox|Edg\//.test(ua), rich = anisotropy >= 16 && !wk
           if (s.isMeshPhysicalMaterial && rich && g.index && g.getAttribute('uv') && g.getAttribute('normal')) { try { if (!g.getAttribute('tangent')) g.computeTangents(); s.anisotropy = 0.45; s.anisotropyRotation = 0 } catch { s.anisotropy = 0 } } else if (s.isMeshPhysicalMaterial) s.anisotropy = 0 }
