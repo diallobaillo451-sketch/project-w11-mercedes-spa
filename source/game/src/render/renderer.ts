@@ -1,3 +1,4 @@
+import { finishArchitecture } from './architecture.ts'
 import { gridPaint } from './gridPaint.ts'
 import { finishStructure } from './finish.ts'
 import { followSun } from './shadowGrid.ts'
@@ -41,7 +42,7 @@ import { applyWeathering, applyGlass } from './weathering.ts'
 import { applyCloudShadow, updateClouds } from './cloudShadow.ts'
 import { brightAlbedo, applyDecalOffset, applyLumaCutout, applyCatchFence, wantsCastShadow, fixAccidentalMetal, clipTall, clipWaterInTunnel } from './trackFixes.ts'
 import { SkyDome, loadSky } from './skydome.ts'
-import { NightLamps, loadLamps, loadFloods } from './night.ts'
+import { NightLamps, loadLamps } from './night.ts'
 import { loadNightLM, applyNightTile, type NightLM } from './nightlight.ts'
 import { loadKerbs, buildKerbs } from './kerbs.ts'
 import { loadDetail, applyDetail, type DetailSet } from './detail.ts'
@@ -476,7 +477,16 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       }
     }
     const pos = game.pose(this.pose).pos, d = (t: TileInfo) => t.id === 'base' ? -1e9 : Math.hypot(t.cx - pos[0], t.cz - pos[2]) - t.r
-    const srt = [...man.tiles].sort((a, b) => d(a) - d(b)), first = srt.filter((t, i) => this.mobile ? i < 3 : (i < 4 || d(t) < NEAR_M)) /* mobile : décor + tuile du départ seulement → démarrage plus rapide, le reste en flux */, w = (t: TileInfo) => t.geoBytes + t.tex.reduce((a, u) => a + (man.texSizes[u] ?? 0), 0)
+    const srt = [...man.tiles].sort((a, b) => d(a) - d(b))
+    const first = srt.filter((t, i) => this.mobile ? i < 3 : (i < 4 || d(t) < NEAR_M))
+    // Les grosses sphères voisines peuvent exclure la grille. Les deux tuiles
+    // de la ligne des stands sont connues sur ces tracés découpés par secteur.
+    if (this.mobile && this.circuit.night) {
+      const finish = this.circuit.id === 'yas' ? 't15' : 't12'
+      const grid = man.tiles.filter(t => t.id === 'base' || t.id === 't00' || t.id === finish)
+      if (grid.length === 3 && grid.some(t => t.id !== 'base' && d(t) < 0)) first.splice(0, first.length, ...grid)
+    }
+    const w = (t: TileInfo) => t.geoBytes + t.tex.reduce((a, u) => a + (man.texSizes[u] ?? 0), 0)
     const W = first.reduce((a, t) => a + w(t), 0) * 1.15
     let ft = 0, fc = 0
     const upd = () => prog('Chargement de la piste', Math.min(1, ft / W) * 0.88 + fc * 0.12)
@@ -492,7 +502,10 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     }
     // asphalte 2.0 : grain PBR + état de piste de la physique envoyé au GPU ; chargé avant les tuiles pour être appliqué dès la première
     this.surf = track
-    if (q.name === 'low' && urlQ().get('grain') !== '0') this.grain47 = mobileGrain()
+    if (q.name === 'low' && urlQ().get('grain') !== '0') {
+      this.grain47 = mobileGrain()
+      this.trkState = new TrackState(game.env, s2 => game.track.centre(s2))
+    }
     if (q.name !== 'low') { this.rearGlow = new RearGlow(20); this.scene.add(this.rearGlow.group) }
     if (q.name !== 'low' && urlQ().get('asph') !== '0') {
       try { this.asph = await loadAsphalt('./assets/asphalt/', KTX, an, q.name); this.trkState = new TrackState(game.env, s2 => game.track.centre(s2)); dlog(`asphalte 2.0 actif (${this.asph.format}, état de piste ${this.trkState.NS}×26)`) } catch (e) { dlog('asphalte 2.0 indisponible : ' + (e as Error).message) }
@@ -527,8 +540,8 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     }
     // nuit : halos des lampadaires + quelques lumières réelles réaffectées aux lampadaires voisins (nombre FIXE → pas de recompilation des shaders) ; ?lamps=0 pour comparer
     if (this.circuit.night && P0.get('lamps') !== '0') {
-      const [ld, fd] = await Promise.all([loadLamps(this.circuit.trackDir + 'lamps.json'), this.circuit.optionalAssets.floods === false ? Promise.resolve(null) : loadFloods(this.circuit.trackDir + 'floods.json')])
-      if (ld) { this.night = new NightLamps(ld, this.circuit.night, q.name === 'low' ? 1 : this.mobile ? 3 : 6, fd); this.scene.add(this.night.group); dlog(`lampadaires : ${this.night.n} sources (dont ${this.night.nFloods} projecteurs), ${this.night.lights.length} lumières`) }
+      const ld = await loadLamps(this.circuit.trackDir + 'lamps.json')
+      if (ld) { this.night = new NightLamps(ld, this.circuit.night, q.name === 'low' ? 1 : this.mobile ? 3 : 6); this.scene.add(this.night.group); dlog(`lampadaires : ${this.night.n} sources, ${this.night.lights.length} lumières`) }
     }
     this.rig = new CarRig(cg, an); this.w11G = cg; this.w11Rig = this.rig
     this.car.add(this.rig.root)
@@ -712,9 +725,11 @@ vec3 w11ACES_orig( vec3 color ) {`) }
         if (!(mt instanceof THREE.MeshStandardMaterial)) continue
         if (gRoles) tintGround(mt, this.circuit.id)
         finishGround(mt, this.circuit.id)
+        finishArchitecture(mt, this.circuit.id)
         if (this.grain47 && !lod) applyMobileGround(mt, this.circuit.id, this.grain47)
       }
     })
+    if (this.grain47 && this.surf && !lod) annotateSD(root, this.surf, this.circuit.id)
     if (this.detail && !lod) { const det = this.detail, cidD = gRoles ? this.circuit.id : undefined; root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) applyDetail(mt as THREE.MeshStandardMaterial, det, cidD, !!gRoles && !GROUND_KEEP.has(this.circuit.id)) }) }
     if (this.asph && this.surf) { // coordonnées de piste (s, d) par sommet de route, puis shader d'asphalte 2.0 (aussi sur les tuiles LOD : mêmes matériaux partagés)
@@ -1344,7 +1359,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       this.postFx.frame(performance.now() / 1000, cam.aspect, this.hazeU.x > 0 && !inside ? this.hazeU.x * 0.9 * Math.min(1, c.speed / 25) : 0, tvm ? 1 : 0)
     }
     if (this.speedPass) { const k = this.cams.speedFx; this.speedPass.enabled = k > 0.03 && this.fxLevel < 2; this.speedPass.uniforms.uK.value = k; this.speedPass.uniforms.uAsp.value = this.cams.cam.aspect }
-    this.night?.update(this.car.position, this.cams.cam, this.canvas.height)
+    this.night?.update(this.car.position, this.cams.cam, this.canvas.height, dt)
     if (this.flare) this.flare.update(this.cams.cam.position, this.sunDir, 1 - Math.min(1, Math.max(0, (game.env.cloud - 0.5) / 0.4)))
     if (this.grade) this.grade.update(WeatherGrade.mood(game.env, !!this.circuit.night))
     if (this.skyline) { const cp = this.cams.cam.position; this.skyline.position.set(cp.x, Math.min(cp.y - 20, this.car.position.y - 6), cp.z) }
@@ -1393,6 +1408,9 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     this.fallbackEnv?.dispose(); this.fallbackEnv = null
     this.planar?.dispose(); this.planar = null
     this.grade?.disposeTexture(); this.grade = null
+    this.night?.group.removeFromParent()
+    this.night?.dispose(); this.night = null
+    if (this.nlmP) { void this.nlmP.then(lm => lm?.tex.dispose()); this.nlmP = null }
     this.grain47?.dispose(); this.grain47 = null
     this.trkState?.dispose(); this.trkState = null
     if (this.asph) { this.asph.mic.dispose(); asphaltU.uAMic.value = null; this.asph = null }

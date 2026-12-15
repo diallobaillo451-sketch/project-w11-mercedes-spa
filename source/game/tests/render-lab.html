@@ -114,7 +114,7 @@
       }
       applyBakedAO(root)
       classifyGround(root, surface, id)
-      if (!mobile) annotateSD(root, surface, id)
+      annotateSD(root, surface, id)
       for (const m of mats) {
         tintGround(m, id)
         finishGround(m, id)

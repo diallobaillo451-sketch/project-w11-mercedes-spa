@@ -16,7 +16,7 @@ export interface Circuit {
   /** stands 3D de Spa (garages, PNJ, feux de sortie, lampes de commissaires) : Spa seulement */
   spaPits: boolean
   /** ressources spécifiques présentes sur disque (évite les requêtes 404 facultatives) */
-  optionalAssets: { barriers: boolean; pitlane: boolean; grassmask: boolean; crowd: boolean; lightmap?: boolean; floods?: boolean }
+  optionalAssets: { barriers: boolean; pitlane: boolean; grassmask: boolean; crowd: boolean; lightmap?: boolean }
   /** les tuiles ont des variantes géométriques simplifiées pour le streaming lointain */
   hasLods: boolean
   /** début et fin de la limitation à 80 km/h dans la voie des stands (s piste) */
@@ -69,9 +69,8 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
     pit: { limitFromS: 4880, limitToS: 180 }, gates: [1600, 3350],
     drs: length => { const k = length / 5022.6; return [[4880 * k, length], [0, 255 * k], [2985 * k, 3400 * k], [945 * k, 1290 * k]] },
     skyDir: './assets/marina/sky/',
-    night: { moon: 2.0, moonColor: 0xdfe8ff, exp: 0.8, env: 0.65, hemi: 0.25, skyI: 0.4, fog: 0.0008, moonDisk: 0.35, glow: 1.3, glowSize: 1.6, lampI: 350, lampRange: 70,
-      // projecteurs LED du vrai circuit (≈ 1 500 sur ~230 mâts, ≈ 3 000 lux sur la piste) : lumière blanche, plus forte que les lampadaires de la ville
-      floodI: 3, floodGlow: 1.6, lampColor: 0xffe6c4, floodColor: 0xf4f7ff, sat: 1.25, con: 1.12 },
+    night: { moon: 1.48, moonColor: 0xdfe8ff, exp: 0.8, env: 0.65, hemi: 0.58, skyI: 0.4, fog: 0.0008, moonDisk: 0.35, glow: 1.03, glowSize: 1.48, lampI: 1740, lampRange: 70,
+      lampColor: 0xfff1de, sat: 1.12, con: 1.06 },
   },
   redbull: {
     id: 'redbull', name: 'Red Bull Ring', trackDir: './track_redbull/', sceneDir: './assets/redbull/', marshals: null, spaPits: false,
@@ -130,12 +129,15 @@ export const CIRCUITS: Record<CircuitId, Circuit> = {
   // Yas Marina 2021 : la grille livrée mesure 5 281 stations de 1 m ; DRS, secteurs et limites stands sont estimés depuis cette géométrie.
   yas: {
     id: 'yas', name: 'Yas Marina (nuit)', trackDir: './track_yas/', sceneDir: './assets/yas/', marshals: null, spaPits: false,
-    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: true, lightmap: true, floods: true }, hasLods: false,
+    optionalAssets: { barriers: true, pitlane: true, grassmask: true, crowd: true, lightmap: true }, hasLods: false,
     // 80 km/h jusqu'à la sortie du tunnel des stands (ligne de sortie après le virage 2, phase 14)
     pit: { limitFromS: 4906, limitToS: 505 }, gates: [1240, 3590],
     drs: length => { const k = length / 5281; return [[1330 * k, 2400 * k], [2790 * k, 3380 * k]] },
     skyDir: './assets/yas/sky/',
-    night: { moon: 1.0, moonColor: 0xb8c8ff, exp: 1.0, env: 0.9, hemi: 0.35, skyI: 0.05, fog: 0.0003, moonDisk: 0, glow: 1.3, glowSize: 2.4, lampI: 2800, lampRange: 90, lampColor: 0xe8f0ff, floodColor: 0xe4edff, floodI: 2.2, floodGlow: 1.4, sat: 1.12, con: 1.08 },
+    night: { moon: 1.0, moonColor: 0xb8c8ff, exp: 1.0, env: 0.9, hemi: 0.35, skyI: 0.05, fog: 0.0003, moonDisk: 0, glow: 1.3, glowSize: 2.4, lampI: 2800, lampRange: 90, lampColor: 0xe8f0ff,
+      // Arête basse de la toile tentrail_6 des secteurs t15 et t00.
+      canopy: { a: [-79.1,18.28,-183.4], b: [77.83,18.28,130.2], intensity: 1560 },
+      sat: 1.07, con: 1.035 },
   },
   // Magny-Cours et Montréal : import du paquet utilisateur (circuitlib, 10 déc.)
   magnycours: {

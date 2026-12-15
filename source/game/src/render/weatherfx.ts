@@ -11,7 +11,7 @@ export const wetU = { uWet: { value: 0 }, uRainT: { value: 0 }, uRain: { value: 
 const ROAD = /^(road|asph|groove|Parking|kerb|curb|rumble|pit|line|white|paint|concrete-fl|tarmac)/i
 /** chaussée : branche le mouillé sur un matériau de piste (une fois) */
 export function applyWet(mt: THREE.MeshStandardMaterial) {
-  const road = mt.userData.mobileGround === 'track' || mt.userData.mobileGround === 'kerb'
+  const road = mt.userData.mobileGround === 'track' || mt.userData.mobileGround === 'kerb' || mt.userData.mobileGround === 'paint' || mt.userData.mobileGround === 'pit'
   if ((!road && !ROAD.test(mt.name || '')) || mt.userData.wet || mt.userData.asph) return // mt.userData.asph : mouillé intégré à l'asphalte 2.0 (asphalt.ts)
   mt.userData.wet = true
   const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
@@ -51,7 +51,8 @@ export function applyWet(mt: THREE.MeshStandardMaterial) {
 export function applyWetGeneric(mt: THREE.MeshStandardMaterial) {
   if (ROAD.test(mt.name || '') || mt.userData.wet || mt.userData.asph || mt.transparent || mt.userData.wetg) return
   mt.userData.wetg = true
-  const concrete = mt.userData.finish === 'concrete'
+  const concrete = !mt.userData.detail && (mt.userData.finish === 'concrete' || mt.userData.finish52 === 'concrete')
+  const brushed = !mt.userData.detail && (mt.userData.finish === 'steel' || mt.userData.finish52 === 'steel')
   const wetFloor = mt.userData.detail === 'grass' ? 0.57 : mt.userData.detail === 'gravel' ? 0.49 : concrete ? 0.46 : 0.35
   const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
   mt.onBeforeCompile = (sh, r) => {
@@ -59,7 +60,7 @@ export function applyWetGeneric(mt: THREE.MeshStandardMaterial) {
     sh.uniforms.uWet = wetU.uWet
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW; varying float vGUp;')
       .replace('#include <project_vertex>', '#include <project_vertex>\n{ vec4 gw = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\n gw = instanceMatrix * gw;\n#endif\n gw = modelMatrix * gw; vGW = gw.xyz; vGUp = normalize(mat3(modelMatrix) * objectNormal).y; }')
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW; varying float vGUp; uniform float uWet;' + (concrete ? patina : ''))
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW; varying float vGUp; uniform float uWet;' + (concrete || brushed ? patina : ''))
       .replace('#include <map_fragment>', `#include <map_fragment>
       ${concrete ? `
       // Vertical rain wash, independent of atlas UVs. No sampler on concrete.
@@ -69,13 +70,19 @@ export function applyWetGeneric(mt: THREE.MeshStandardMaterial) {
       float nearby = 1.0 - smoothstep(4.0, 22.0, length(vGW - cameraPosition));
       diffuseColor.rgb *= 0.92 + 0.14 * wash + (pore - 0.5) * 0.27 * nearby;
       ` : ''}
+      ${brushed ? `
+      float polish52 = w11patch(vec2(dot(vGW.xz,vec2(.34,.27)),vGW.y*62.));
+      polish52 = (polish52-.5)*(1.-smoothstep(.003,.022,fwidth(vGW.y)));
+      diffuseColor.rgb *= 1.+polish52*.19;
+      ` : ''}
       float gwet = uWet > 0.01 ? uWet * mix(0.55, 1.0, smoothstep(0.3, 0.85, vGUp)) : 0.0;
       float streak = gwet > 0.0 ? (0.7 + 0.3 * sin(vGW.x * 9.0 + sin(vGW.z * 3.0) * 2.0)) * (1.0 - smoothstep(0.3, 0.85, vGUp)) : 0.0;
       diffuseColor.rgb *= mix(1.0, mix(0.82 - 0.08 * streak, 0.62, smoothstep(0.3, 0.85, vGUp)), gwet);`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      ${brushed ? 'roughnessFactor = clamp(roughnessFactor+.23*polish52,.28,.8);' : concrete ? 'roughnessFactor = clamp(roughnessFactor+.14*(pore-.5)*nearby,.65,.98);' : ''}
       roughnessFactor = mix(roughnessFactor, min(roughnessFactor, ${wetFloor.toFixed(2)}), gwet);`)
   }
-  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|wetg' + wetFloor + (concrete ? 'wall' : '')
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|wetg' + wetFloor + (concrete ? 'wall' : brushed ? 'steel' : '')
   mt.needsUpdate = true
 }
 

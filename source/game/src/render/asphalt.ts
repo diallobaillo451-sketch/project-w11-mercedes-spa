@@ -224,7 +224,7 @@ vec2 aRip(vec2 p, float t) {
   float rq = (r - R) * 24.0, w = exp(-rq * rq) * (1.0 - ph) * (1.0 - ph);
   return d / max(r, 1e-3) * sin((r - R) * 80.0) * w;
 }
-float aPolish, aWear, aJoint, aRib, aFade, aWetM, aPud, aWmm, aRub, aMb, aDirt, aDist; vec4 aMic;`
+float aBinder52, aSeal52, aPolish, aWear, aJoint, aRib, aFade, aWetM, aPud, aWmm, aRub, aMb, aDirt, aDist; vec4 aMic;`
 
 function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circuitId?: string) {
   const trk = USES_SD(kind), [baseKN, baseKA] = KS[kind]
@@ -287,10 +287,14 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       if (uAR.z > 0.5) {
         // réparations : rectangles de 17 m × 3 m (une cellule sur ~18), joint scellé sombre sur le pourtour
         vec2 q = vec2(sd.x / 17.0, sd.y / 3.1 + 0.37), qi = floor(q), qf = fract(q);
+        vec2 footprint52 = fwidth(sd.xy);
+        float filter52 = max(footprint52.x, footprint52.y);
         if (aH(qi + 3.3) > 0.945 && inC > 0.0) {
           vec2 lo = vec2(aH(qi + 1.7), aH(qi + 5.3)) * 0.40, hi = lo + vec2(0.22 + 0.30 * aH(qi + 2.9), 0.30 + 0.40 * aH(qi + 8.1));
           vec2 e = min(qf - lo, hi - qf) * vec2(17.0, 3.1); float ed = min(e.x, e.y);
-          col *= mix(1.0, 0.82, smoothstep(0.0, 0.04, ed)) * (1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.05, abs(ed - 0.03))) * aFade);
+          aBinder52 = smoothstep(-filter52, .04+filter52, ed) * inC;
+          aSeal52 = (1.-smoothstep(.004,.035+filter52,abs(ed-.018))) * (1.-smoothstep(.015,.16,filter52)) * inC;
+          col *= (1.-.19*aBinder52)*(1.-.42*aSeal52);
         }
         // fissures : courbes de niveau d'un bruit gauchi, là où l'asphalte vieillit (hors trajectoire gommée), de près seulement
         vec2 pw = p * 1.35 + 0.30 * vec2(aN(p * 4.7), aN(p * 4.7 + 9.1));
@@ -313,7 +317,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         // eau : repli global (flaques en coordonnées monde) hors du couloir de la piste ; état simulé dedans
         float pudG = smoothstep(0.55, 0.8, aN(p * 0.35) * 0.65 + aN(p * 1.7) * 0.35) * smoothstep(0.3, 0.9, uWet);
         float wmmG = uWet * (0.25 + 2.8 * pudG) * up;
-        aPolish = 0.0; aWear = 0.0; aJoint = 0.0; aRib = 0.0; aWmm = wmmG; aRub = 0.0; aMb = 0.0; aDirt = 0.0;
+        aBinder52 = 0.0; aSeal52 = 0.0; aPolish = 0.0; aWear = 0.0; aJoint = 0.0; aRib = 0.0; aWmm = wmmG; aRub = 0.0; aMb = 0.0; aDirt = 0.0;
         float mar = 0.0, inC = 0.0;
         ${track}
         aWetM = smoothstep(0.03, 0.5, aWmm);
@@ -364,6 +368,8 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       {
         float rb = clamp(roughnessFactor, ${kind === 'track' ? '0.61' : kind === 'pit' ? '0.56' : '0.42'}, 0.93);
         rb *= 1.0 - 0.24 * aPolish;
+        rb = mix(rb,.71+.09*(aMic.b-.5),aBinder52);
+        rb = mix(rb,.47,aSeal52);
         ${kind === 'kerb' ? 'rb = mix(rb * 0.82, 0.95, aWear);' : ''}
         rb *= mix(1.0, 0.80 + 0.45 * aMic.b, aFade * A_KN);                                                 // sommets de granulats polis / liant mat
         rb = max(.43, rb * (1.0 - 0.32 * aRub)); rb = mix(rb, 0.97, clamp(aMb + aDirt, 0.0, 1.0));                          // gomme lisse ; gravillons, terre mats
@@ -396,7 +402,8 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         normal = normalize(normal + gradient * (0.005 / max(abs(detJ), 1e-8)) * sign(detJ));
         ` : ''}
         vec2 tn = aMic.rg * 2.0 - 1.0;
-        normal = normalize(normal + (viewMatrix * vec4(tn.x, 0.0, tn.y, 0.0)).xyz * k);
+        vec3 grit52 = mat3(viewMatrix) * vec3(tn.x,0.,tn.y);
+        normal = normalize(normal + (grit52-normal*dot(grit52,normal))*k*(1.-.26*aBinder52-.5*aSeal52));
         if (uAR.x > 0.02 && uAR.z > 0.5 && aWetM > 0.2 && aDist < 45.0) {
           vec2 rr = aRip(vAW.xz * 3.1, uAR.y) + 0.7 * aRip(vAW.xz * 5.3 + 7.7, uAR.y * 1.3 + 3.0);
           normal = normalize(normal + (viewMatrix * vec4(rr.x, 0.0, rr.y, 0.0)).xyz * 0.16 * uAR.x * aWetM * (0.35 + 0.65 * aPud) * (1.0 - smoothstep(12.0, 45.0, aDist)));
