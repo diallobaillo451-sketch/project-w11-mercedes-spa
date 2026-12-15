@@ -62,35 +62,58 @@ export function setupPanel(body: HTMLElement, s: Settings, onChange: () => void)
 }
 export function optionsPanel(body: HTMLElement, s: Settings, onChange: () => void, h: { calibrate: () => void; enableGyro: () => Promise<boolean>; gyroState: () => string; diag: () => void }) {
   const S = s.setup, I = s.input
-  render(body, [
-    { kind: 'seg', label: 'Graphismes (le jeu redémarre)', hint: `Appareil : ${detectDevice().model} · conseillé : ${QUALITY[defaultQuality()].label}. 60 et 30 i/s sont les plus fluides.`, full: true, opts: (Object.keys(QUALITY) as QualityName[]).map(k => [k, QUALITY[k].label] as [string, string]), get: () => s.quality, set: v => { s.quality = v as QualityName } },
-    { kind: 'seg', label: 'Cadence cible', hint: '120 i/s devient disponible lorsque le navigateur fournit durablement 120 rafraîchissements par seconde.', opts: [['auto', 'Auto'], ['30', '30'], ['60', '60'], ['120', '120']], get: () => String(s.frameRate), set: v => { s.frameRate = v === 'auto' ? 'auto' : Number(v) as 30 | 60 | 120 } },
-    { kind: 'seg', label: 'Résolution (le jeu redémarre)', hint: 'Auto : selon les graphismes choisis. 720p conseillé pour 30 i/s stables.', full: true, opts: [['auto', 'Auto'], ['720', '720p'], ['1080', '1080p'], ['1440', '2K · 1440p']], get: () => s.res ?? 'auto', set: v => { s.res = v as Settings['res'] } },
-    { kind: 'seg', label: 'Mode allégé (v41)', hint: 'Recommandé si la course plante sur iPhone : moins de mémoire graphique (voitures IA simplifiées, textures réduites). Le jeu redémarre.', opts: yesNo, get: () => leger() ? '1' : '0', set: v => { if ((v === '1') !== leger()) { setLeger(v === '1'); setTimeout(() => location.reload(), 300) } } },
-    { kind: 'seg', label: 'Qualité automatique', hint: 'Si le jeu ralentit, les effets baissent un peu pour rester fluide.', opts: yesNo, get: () => s.adaptive ? '1' : '0', set: v => { s.adaptive = v === '1' } },
-    { kind: 'seg', label: 'Afficher les i/s', opts: yesNo, get: () => s.perf ? '1' : '0', set: v => { s.perf = v === '1' } },
-    { kind: 'seg', label: 'Grand écran du volant', hint: 'L’écran du volant en grand, en bas. Touche-le pour changer de page.', opts: yesNo, get: () => s.wheelMirror ? '1' : '0', set: v => { s.wheelMirror = v === '1' } },
-    { kind: 'seg', label: 'Direction', hint: h.gyroState(), opts: [['touch', 'Tactile (glisser)'], ['gyro', 'Gyroscope']], get: () => I.steerMode, set: v => { I.steerMode = v as typeof I.steerMode; if (v === 'gyro') void h.enableGyro().then(ok => { if (!ok) { I.steerMode = 'touch'; onChange() } }) } },
-    { kind: 'button', label: 'Gyroscope : position droite', hint: 'Tiens l’iPhone droit puis touche', text: 'Calibrer', act: h.calibrate },
-    { kind: 'range', label: 'Gyroscope : inclinaison max', min: 15, max: 60, step: 1, fmt: v => v + '°', get: () => I.gyroRange, set: v => { I.gyroRange = v } },
-    { kind: 'range', label: 'Zone neutre', min: 0, max: 0.15, step: 0.01, fmt: v => Math.round(v * 100) + ' %', get: () => I.deadzone, set: v => { I.deadzone = v } },
-    { kind: 'range', label: 'Douceur de direction', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => I.smoothing, set: v => { I.smoothing = v } },
-    { kind: 'range', label: 'Sensibilité au centre', min: 1, max: 2.2, step: 0.05, fmt: v => v.toFixed(2), get: () => I.linearity, set: v => { I.linearity = v } },
-    { kind: 'seg', label: 'Boîte', opts: [['1', 'Automatique'], ['0', 'Manuelle']], get: () => S.autoGear ? '1' : '0', set: v => { S.autoGear = v === '1' } },
-    { kind: 'seg', label: 'Antipatinage', opts: [['0', 'Off'], ['1', 'Moyen'], ['2', 'Fort']], get: () => String(S.tc), set: v => { S.tc = Number(v) } },
-    { kind: 'seg', label: 'ABS', opts: [['1', 'Oui'], ['0', 'Non']], get: () => S.abs ? '1' : '0', set: v => { S.abs = v === '1' } },
-    { kind: 'seg', label: 'Aide direction', opts: [['0', 'Off'], ['1', 'Moyenne'], ['2', 'Forte']], get: () => String(S.steerAssist), set: v => { S.steerAssist = Number(v) } },
-    { kind: 'range', label: 'Aide stabilité', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => S.stability, set: v => { S.stability = v } },
-    { kind: 'seg', label: 'Caméra par défaut', opts: CAM_ORDER.map(c => [c, CAM_LABEL[c]] as [string, string]), get: () => s.camera, set: v => { s.camera = v as typeof s.camera }, full: true },
-    { kind: 'seg', label: 'Dégâts', hint: 'Une voiture abîmée le reste jusqu’aux stands.', opts: [['off', 'Désactivés'], ['visual', 'Visuels'], ['real', 'Réalistes']], get: () => s.damage, set: v => { s.damage = v as typeof s.damage } },
-    { kind: 'seg', label: 'Radio de l’ingénieur', opts: yesNo, get: () => s.radio ? '1' : '0', set: v => { s.radio = v === '1' } },
-    { kind: 'range', label: 'Volume radio', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => s.radioVol, set: v => { s.radioVol = v } },
-    { kind: 'range', label: 'Volume moteur', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => s.volume, set: v => { s.volume = v } },
-    { kind: 'seg', label: 'Musique du menu', opts: yesNo, get: () => s.music ? '1' : '0', set: v => { s.music = v === '1' } },
-    { kind: 'range', label: 'Volume musique', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => s.musicVol, set: v => { s.musicVol = v } },
-    { kind: 'range', label: 'Effet de vitesse', hint: 'Tremblements et flou à haute vitesse (0 = aucun)', min: 0, max: 1, step: 0.1, fmt: v => Math.round(v * 100) + ' %', get: () => s.tcamFx ?? 0.6, set: v => { s.tcamFx = v } },
-    { kind: 'button', label: 'Diagnostic', hint: 'Images par seconde et mémoire utilisée', text: 'Ouvrir', act: () => h.diag() },
-  ], onChange)
+  const categories: Record<string,Field[]> = {
+    'Graphismes': [
+      { kind: 'seg', label: 'Graphismes (le jeu redémarre)', hint: `Appareil : ${detectDevice().model} · conseillé : ${QUALITY[defaultQuality()].label}. 60 et 30 i/s sont les plus fluides.`, full: true, opts: (Object.keys(QUALITY) as QualityName[]).map(k => [k, QUALITY[k].label] as [string, string]), get: () => s.quality, set: v => { s.quality = v as QualityName } },
+      { kind: 'seg', label: 'Cadence cible', hint: '120 i/s devient disponible lorsque le navigateur fournit durablement 120 rafraîchissements par seconde.', opts: [['auto', 'Auto'], ['30', '30'], ['60', '60'], ['120', '120']], get: () => String(s.frameRate), set: v => { s.frameRate = v === 'auto' ? 'auto' : Number(v) as 30 | 60 | 120 } },
+      { kind: 'seg', label: 'Résolution (le jeu redémarre)', hint: 'Auto : selon les graphismes choisis. 720p conseillé pour 30 i/s stables.', full: true, opts: [['auto', 'Auto'], ['720', '720p'], ['1080', '1080p'], ['1440', '2K · 1440p']], get: () => s.res ?? 'auto', set: v => { s.res = v as Settings['res'] } },
+      { kind: 'seg', label: 'Mode allégé (v41)', hint: 'Recommandé si la course plante sur iPhone : moins de mémoire graphique (voitures IA simplifiées, textures réduites). Le jeu redémarre.', opts: yesNo, get: () => leger() ? '1' : '0', set: v => { if ((v === '1') !== leger()) { setLeger(v === '1'); setTimeout(() => location.reload(), 300) } } },
+      { kind: 'seg', label: 'Qualité automatique', hint: 'Si le jeu ralentit, les effets baissent un peu pour rester fluide.', opts: yesNo, get: () => s.adaptive ? '1' : '0', set: v => { s.adaptive = v === '1' } },
+      { kind: 'seg', label: 'Afficher les i/s', opts: yesNo, get: () => s.perf ? '1' : '0', set: v => { s.perf = v === '1' } },
+      { kind: 'seg', label: 'Grand écran du volant', hint: 'L’écran du volant en grand, en bas. Touche-le pour changer de page.', opts: yesNo, get: () => s.wheelMirror ? '1' : '0', set: v => { s.wheelMirror = v === '1' } },
+      { kind: 'seg', label: 'Caméra par défaut', opts: CAM_ORDER.map(c => [c, CAM_LABEL[c]] as [string, string]), get: () => s.camera, set: v => { s.camera = v as typeof s.camera }, full: true },
+      { kind: 'range', label: 'Effet de vitesse', hint: 'Tremblements et flou à haute vitesse (0 = aucun)', min: 0, max: 1, step: 0.1, fmt: v => Math.round(v * 100) + ' %', get: () => s.tcamFx ?? 0.6, set: v => { s.tcamFx = v } },
+      { kind: 'button', label: 'Diagnostic', hint: 'Images par seconde et mémoire utilisée', text: 'Ouvrir', act: () => h.diag() },
+    ],
+    'Commandes': [
+      { kind: 'seg', label: 'Direction', hint: h.gyroState(), opts: [['touch', 'Tactile (glisser)'], ['gyro', 'Gyroscope']], get: () => I.steerMode, set: v => { I.steerMode = v as typeof I.steerMode; if (v === 'gyro') void h.enableGyro().then(ok => { if (!ok) { I.steerMode = 'touch'; onChange() } }) } },
+      { kind: 'button', label: 'Gyroscope : position droite', hint: 'Tiens l’iPhone droit puis touche', text: 'Calibrer', act: h.calibrate },
+      { kind: 'range', label: 'Gyroscope : inclinaison max', min: 15, max: 60, step: 1, fmt: v => v + '°', get: () => I.gyroRange, set: v => { I.gyroRange = v } },
+      { kind: 'range', label: 'Zone neutre', min: 0, max: 0.15, step: 0.01, fmt: v => Math.round(v * 100) + ' %', get: () => I.deadzone, set: v => { I.deadzone = v } },
+      { kind: 'range', label: 'Douceur de direction', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => I.smoothing, set: v => { I.smoothing = v } },
+      { kind: 'range', label: 'Sensibilité au centre', min: 1, max: 2.2, step: 0.05, fmt: v => v.toFixed(2), get: () => I.linearity, set: v => { I.linearity = v } },
+    ],
+    'Pilotage': [
+      { kind: 'seg', label: 'Boîte', opts: [['1', 'Automatique'], ['0', 'Manuelle']], get: () => S.autoGear ? '1' : '0', set: v => { S.autoGear = v === '1' } },
+      { kind: 'seg', label: 'Antipatinage', opts: [['0', 'Off'], ['1', 'Moyen'], ['2', 'Fort']], get: () => String(S.tc), set: v => { S.tc = Number(v) } },
+      { kind: 'seg', label: 'ABS', opts: [['1', 'Oui'], ['0', 'Non']], get: () => S.abs ? '1' : '0', set: v => { S.abs = v === '1' } },
+      { kind: 'seg', label: 'Aide direction', opts: [['0', 'Off'], ['1', 'Moyenne'], ['2', 'Forte']], get: () => String(S.steerAssist), set: v => { S.steerAssist = Number(v) } },
+      { kind: 'range', label: 'Aide stabilité', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => S.stability, set: v => { S.stability = v } },
+      { kind: 'seg', label: 'Dégâts', hint: 'Une voiture abîmée le reste jusqu’aux stands.', opts: [['off', 'Désactivés'], ['visual', 'Visuels'], ['real', 'Réalistes']], get: () => s.damage, set: v => { s.damage = v as typeof s.damage } },
+    ],
+    'Audio': [
+      { kind: 'seg', label: 'Radio de l’ingénieur', opts: yesNo, get: () => s.radio ? '1' : '0', set: v => { s.radio = v === '1' } },
+      { kind: 'range', label: 'Volume radio', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => s.radioVol, set: v => { s.radioVol = v } },
+      { kind: 'range', label: 'Volume moteur', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => s.volume, set: v => { s.volume = v } },
+      { kind: 'seg', label: 'Musique du menu', opts: yesNo, get: () => s.music ? '1' : '0', set: v => { s.music = v === '1' } },
+      { kind: 'range', label: 'Volume musique', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => s.musicVol, set: v => { s.musicVol = v } },
+    ],
+  }
+  const nav=document.createElement('nav'), content=document.createElement('section')
+  nav.setAttribute('aria-label','Options')
+  nav.className='pd-settings'
+  body.replaceChildren(nav,content)
+  for(const [name,fields] of Object.entries(categories)){
+    const tab=document.createElement('button')
+    tab.textContent=name
+    nav.append(tab)
+    tab.onclick=()=>{
+      for(const b of nav.children)b.setAttribute('aria-pressed',String(b===tab))
+      render(content,fields,onChange)
+      content.scrollTop=0
+    }
+  }
+  nav.querySelector('button')!.click()
 }
 export function aboutPanel(body: HTMLElement) {
   render(body, [{ kind: 'html', html: `

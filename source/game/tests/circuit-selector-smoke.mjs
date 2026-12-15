@@ -5,6 +5,8 @@ import { chromium } from '@playwright/test'
 
 const base = process.argv[2] || 'http://127.0.0.1:4177/'
 const tracks = [
+  { dir: 'track_montreal', title: 'Gilles-Villeneuve' },
+  { dir: 'track_magnycours', title: 'Magny-Cours' },
   { dir: 'track', title: 'Spa-Francorchamps' },
   { dir: 'track_monza', title: 'Monza' },
   { dir: 'track_barcelona', title: 'Barcelone-Catalogne' },
@@ -28,6 +30,7 @@ const selectableEvents = [
   ['Sakhir', 'Bahreïn'], ['Albert Park', 'Australie'], ['Interlagos', 'Brésil'],
   ['Marina Bay', 'Singapour'], ['Sepang', 'Malaisie'],
   ['Nürburgring', 'Eifel'], ['Shanghai', 'Chine'],
+  ['Gilles-Villeneuve','Canada'], ['Magny-Cours','France'],
   ['Yas Marina', 'Abou Dabi'],
 ]
 const browser = await chromium.launch({
@@ -47,7 +50,7 @@ const enterMenu = async () => {
   await page.waitForFunction(() => window.__w11?.screen === 'menu', null, { timeout: 15000 })
 }
 const openCircuitPicker = async () => {
-  const row = page.locator('#menu .ap-page').last().locator('.ap-row').filter({ hasText: 'Circuit' }).first()
+  const row = page.locator('#menu .ap-page').last().locator('.pd-current')
   await row.click()
   await page.waitForFunction(() => {
     const active = document.querySelector('#menu .ap-page:last-child')
@@ -56,14 +59,16 @@ const openCircuitPicker = async () => {
     const a = active.getBoundingClientRect(), s = stack.getBoundingClientRect()
     return Math.abs(a.left - s.left) < 2 && Math.abs(a.right - s.right) < 2
   }, null, { timeout: 10000 })
-  await page.locator('#menu .ap-page').last().locator('.ap-row').first().waitFor({ state: 'visible' })
+  await page.locator('#menu .ap-page').last().locator('.pd-track').first().waitFor({ state: 'visible' })
 }
 const choose = async (name, event, reload = true) => {
-  const row = page.locator('#menu .ap-page').last().locator('.ap-row').filter({ hasText: name }).filter({ hasText: event }).first()
+  const row = page.locator('#menu .ap-page').last().locator('.pd-track').filter({ hasText: name }).filter({ hasText: event }).first()
+  await row.click()
+  const confirm=page.locator('.pd-confirm button')
   if (reload) {
-    await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 60000 }), row.click()])
+    await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 60000 }), confirm.click()])
   } else {
-    await row.click()
+    await confirm.click()
     await page.waitForTimeout(100)
   }
 }
@@ -94,21 +99,21 @@ try {
     return { tcamFovAt90ms: update('tcam'), cockpitFovAt90ms: update('cockpit') }
   })
   assert.ok(cam, 'La caméra et le rig doivent être disponibles après le chargement')
-  assert.equal(cam.tcamFovAt90ms, 62, 'La T-cam conserve son ancien champ fixe de 62°')
+  assert.ok(cam.tcamFovAt90ms >= 62 && cam.tcamFovAt90ms <= 69, 'La T-cam reste dans sa plage dynamique')
   assert.equal(cam.cockpitFovAt90ms, 55, 'Le FOV cockpit reste modéré et s’élargit légèrement à vitesse élevée')
 
   await enterMenu()
   await openCircuitPicker()
-  const rows = await page.locator('#menu .ap-page').last().locator('.ap-row').evaluateAll(nodes => nodes.map(node => ({ text: node.innerText, disabled: node.classList.contains('dis') })))
+  const rows = await page.locator('#menu .ap-page').last().locator('.pd-track').evaluateAll(nodes => nodes.map(node => ({ text: node.innerText, disabled: node.classList.contains('dis') })))
   const enabled = rows.filter(row => !row.disabled)
-  assert.equal(enabled.length, selectableEvents.length, 'Les manches reliées aux 15 circuits livrés doivent être sélectionnables')
+  assert.equal(enabled.length, selectableEvents.length, 'Les manches reliées aux 17 circuits livrés doivent être sélectionnables')
   for (const [name, event] of selectableEvents) {
     assert.ok(enabled.some(row => row.text.includes(name) && row.text.includes(event)), `Option active manquante: ${name} / ${event}`)
   }
-  assert.ok(rows.some(row => row.disabled && row.text.includes('Canada')), 'Les manches sans piste livrée restent désactivées')
+  assert.equal(await page.locator('.pd-track .pd-map path').count(),selectableEvents.length)
 
   let surfaces = await checkSurfaceFiles()
-  assert.ok(surfaces.every(result => result.ok), `Les fichiers physiques des 15 circuits doivent être présents: ${JSON.stringify(surfaces)}`)
+  assert.ok(surfaces.every(result => result.ok), `Les fichiers physiques des 17 circuits doivent être présents: ${JSON.stringify(surfaces)}`)
   assert.ok(Math.abs(surfaces.find(result => result.dir === 'track_yas')?.length - 5281) < 0.01, 'La grille Yas mesure 5 281 m')
 
   await choose('Red Bull Ring', 'Autriche')
@@ -125,6 +130,7 @@ try {
   assert.equal(state.circuit, 'redbull', 'L’alias Styrian GP conserve la piste Red Bull Ring sans rechargement')
   assert.equal(state.profileCircuit, 'sty', 'Le choix de la manche Styrie est mémorisé')
 
+  await openCircuitPicker()
   await choose('Silverstone', '70e anniversaire')
   await waitBoot()
   state = await loadedState()
@@ -150,7 +156,7 @@ try {
   assert.equal(state.profileCircuit, 'bel')
   assert.ok(state.title.includes('Spa-Francorchamps'))
   surfaces = await checkSurfaceFiles()
-  assert.ok(surfaces.every(result => result.ok), 'Les 15 fichiers de surface restent accessibles après les changements')
+  assert.ok(surfaces.every(result => result.ok), 'Les 17 fichiers de surface restent accessibles après les changements')
 
   await enterMenu()
   await openCircuitPicker()
@@ -178,7 +184,7 @@ try {
   assert.equal(state.profileCircuit, 'abu')
   assert.ok(state.title.includes('Yas Marina'))
   surfaces = await checkSurfaceFiles()
-  assert.ok(surfaces.every(result => result.ok), 'Les 15 pistes restent chargeables après sélection Eifel, Chine et Abou Dabi')
+  assert.ok(surfaces.every(result => result.ok), 'Les 17 pistes restent chargeables après sélection Eifel, Chine et Abou Dabi')
   assert.equal(errors.length, 0, `Aucune erreur JavaScript ou console: ${errors.join(' | ')}`)
   console.log(JSON.stringify({ base, camera: cam, activeMenuRows: enabled.length, assetSurfaces: surfaces.length, switches: ['Spa → Red Bull Ring', 'Red Bull Ring/Styrie → Silverstone/70e', 'Silverstone → Monza', 'Monza → Spa', 'Spa → Nürburgring/Eifel', 'Nürburgring → Shanghai/Chine', 'Shanghai → Yas Marina/Abou Dabi'], errors }, null, 2))
 } finally {

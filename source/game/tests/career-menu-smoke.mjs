@@ -11,7 +11,7 @@ const career = {
   points: Object.fromEntries(data.drivers.map(d => [d.id, 0])),
   constructors: Object.fromEntries(Object.keys(data.teams).map(id => [id, 0])),
 }
-const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
 const page = await context.newPage()
 try {
@@ -46,14 +46,15 @@ try {
   const homeText = await page.locator('#menu .ap-page').first().evaluate(el => el.textContent || '')
   assert.ok(homeText.includes('météo au choix') && !homeText.includes('la météo n’est pas choisie'), 'l’accueil présente la météo comme un choix disponible')
   const weatherButtons = careerPage.locator('.ap-seg').last().locator('button')
-  assert.deepEqual(await weatherButtons.allTextContents(), ['Variable', 'Sec', 'Humide', 'Pluie légère', 'Forte pluie'], 'la carrière propose météo dynamique et presets fixes')
+  assert.deepEqual(await weatherButtons.allTextContents(), ['Variable', 'Sec', 'Humide', 'Pluie légère', 'Forte pluie', 'Déluge'], 'la carrière propose météo dynamique et presets fixes')
   assert.equal(await weatherButtons.first().evaluate(el => el.classList.contains('on')), true, 'la météo dynamique est sélectionnée par défaut')
   await weatherButtons.nth(1).click()
   assert.equal(await page.evaluate(() => window.__careerProfileForTest.careerWeather), 'dry', 'le choix fixe est enregistré dans le profil')
   await careerPage.locator('button.ap-btn', { hasText: 'Nouvelle carrière' }).click()
-  assert.equal(await page.locator('#menu .ap-page').last().locator('.ap-row').count(), 10, 'l’écran équipe propose les 10 écuries')
+  assert.equal(await page.locator('#menu .ap-page').last().locator('.pd-team').count(), 10, 'l’écran équipe propose les 10 écuries')
   assert.equal(await page.locator('#menu .ap-foot .ap-btn').count(), 0, 'le choix d’équipe ne peut pas être contourné par Continuer')
-  await page.locator('#menu .ap-page').last().locator('.ap-row').first().click()
+  await page.locator('#menu .ap-page').last().locator('.pd-team').first().click()
+  await page.locator('.pd-cars>.lit').click()
   assert.equal(await page.locator('#menu .ap-page').last().locator('.ap-drv').count(), 2, 'l’écran pilote ne propose que les deux pilotes de l’équipe choisie')
   assert.match(await page.locator('#menu .ap-foot .ap-btn').innerText(), /Démarrer la carrière/)
   console.log(JSON.stringify({ ok: true, standings: { drivers: standings.drivers, teams: standings.teams }, teamChoices: 10, driversAfterTeamChoice: 2, oldCareerCopyRemoved: true }, null, 2))
