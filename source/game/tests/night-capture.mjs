@@ -38,6 +38,29 @@ for (const circuit of ['yas', 'marina']) {
     })
     console.log(state)
     if (state.id !== circuit || state.quality !== quality) throw new Error('Unexpected circuit or quality')
+    if (process.env.CHECK_BOUNDS) {
+      const results = await p.evaluate(() => {
+        const g = __w11.ren, r = g.r, v = g.trackVisibility
+        v.prepare(g.track, Infinity)
+        return [0,.9,-.9].map(angle => {
+          const c = window.captureCamera.clone()
+          c.rotateY(angle)
+          const draw = () => {
+            r.info.reset()
+            r.render(g.scene, c)
+            return { calls:r.info.render.calls, triangles:r.info.render.triangles, png:r.domElement.toDataURL() }
+          }
+          const a = draw()
+          v.begin(g.track,c)
+          try {
+            const b = draw()
+            return { angle, calls:[a.calls,b.calls], triangles:[a.triangles,b.triangles], identical:a.png === b.png }
+          } finally { v.end() }
+        })
+      })
+      console.table(results)
+      if (results.some(view => !view.identical)) throw new Error('Image changed with bounds enabled')
+    }
     for (const mode of ['track','left','right']) {
       const {jpeg, stats} = await p.evaluate(mode => {
         const g = __w11.ren, r = g.r, c = window.captureCamera.clone()

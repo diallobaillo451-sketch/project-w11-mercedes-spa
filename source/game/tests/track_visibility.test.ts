@@ -24,6 +24,7 @@ for(const c of Object.values(CIRCUITS).sort((a,b)=>+['sepang','nurburgring'].inc
   scene.traverse(m=>{if(m.isMesh){m.updateMatrix();m.matrixAutoUpdate=false}})
   track.add(scene)
   visibility.register(scene)
+  visibility.prepare(track, Infinity) // steady-state geometry counters
   for(let i=0;i<32;i++){
    const s=i*surf.length/32,p=surf.centre(s),end=surf.centre(s+18)
    if(tile.id!=='base'&&Math.hypot(tile.cx-p.x,tile.cz-p.z)>tile.r+600)continue
