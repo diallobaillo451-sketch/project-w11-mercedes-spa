@@ -105,3 +105,17 @@ Le script de capture est une adaptation Node du protocole Playwright Python util
 ## Limites et suite
 
 Le rendu commun se limite aux matériaux reconnus. Pas de reconstruction des bâtiments ni de nouvelles cartes de lumière par façade. Certaines pièces partagent le même atlas et peuvent encore réagir ensemble. Vérifier tout le tour, les transitions sous les ponts, le scintillement des fenêtres, les autres caméras et les températures sur iPhone réel avant de conclure sur la stabilité. Priorité aux portions de Yas éloignées des lampes et aux vitrages de Marina. Un contrôle statique sur 17 circuits ne constitue pas une validation visuelle exhaustive.
+
+## V52.1 • Grilles de jour sur mobile
+
+La vérification de jour a révélé deux défauts de chargement initial. Une sphère peut couvrir la voiture alors que le maillage routier de la tuile s’arrête devant elle. À Monza, le bitume de t01 et t13 s’arrête autour de z = 0. À Barcelone, la caméra se trouve vers x = −43, z = 61 sur t07. La position de préparation peut différer de celle de la course rapide.
+
+Dans renderer.ts, la file initiale inclut désormais les deux secteurs avant de Monza (t06 et t10) et le secteur t07 de Barcelone lorsque la sélection initiale couvre la grille. Les mêmes secteurs étaient déjà demandés ensuite par le streaming. Le chargement simultané reste limité à deux tuiles sur mobile, mais le délai avant le départ et le pic mémoire sont à mesurer sur téléphone.
+
+| Grille en course rapide | Première capture V52 | Après correction |
+|---|---|---|
+| Monza | ![Zone blanche devant la voiture](new-monza-track.jpg) | ![Chaussée complète](fix-monza-track.jpg) |
+| Barcelone | ![Sol manquant](new-barcelona-track.jpg) | ![Chaussée sous la grille](checked-barcelona-track.jpg) |
+
+Monza passe de 269 à 309 appels et de 1 382 576 à 1 604 691 triangles sur la vue fixe. La capture corrigée précède l’ajout de la branche spécifique à Barcelone.
+À Barcelone, le sol et les tribunes sont visibles dès le départ. La vue passe de 267 à 295 appels et de 656 531 à 842 175 triangles.

@@ -486,6 +486,20 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       const grid = man.tiles.filter(t => t.id === 'base' || t.id === 't00' || t.id === finish)
       if (grid.length === 3 && grid.some(t => t.id !== 'base' && d(t) < 0)) first.splice(0, first.length, ...grid)
     }
+    // La grille de Monza chevauche quatre quadrants. Les sphères des deux
+    // secteurs arrière recouvrent le départ mais leur chaussée s'arrête à z=0.
+    // Avancer les deux chargements déjà requis par streamNear, sans doubler
+    // les géométries avec un LOD temporaire ni augmenter le parallélisme.
+    // À Barcelone la chaussée sous la grille (-43, 61) appartient à t07.
+    const gridIds = this.circuit.id === 'monza' && Math.abs(pos[0]) < 45 && Math.abs(pos[2]) < 240
+      ? ['t01', 't13', 't06', 't10']
+      : this.circuit.id === 'barcelona' && first.some(t => t.id === 't00' || t.id === 't11')
+        ? ['t00', 't07', 't11'] : []
+    if (this.mobile && gridIds.length) {
+      for (const tile of srt) {
+        if (gridIds.includes(tile.id) && !first.includes(tile)) first.push(tile)
+      }
+    }
     const w = (t: TileInfo) => t.geoBytes + t.tex.reduce((a, u) => a + (man.texSizes[u] ?? 0), 0)
     const W = first.reduce((a, t) => a + w(t), 0) * 1.15
     let ft = 0, fc = 0
