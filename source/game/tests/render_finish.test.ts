@@ -76,3 +76,18 @@ for (const x of [-0.78, 0.78])
 assert.equal(alpha(0.99, 2.79), 0)
 contact.dispose()
 console.log('OK: groove, surface roles, finishes, rain lifecycle, shadow grid, tyre contacts')
+
+const paints = ['MERCEDES_PAINT', 'ferrari_PAINT', 'mclaren_PAINT', 'williams_PAINT'].map(name => {
+  const mat = new MeshPhysicalMaterial({ name, map: new Texture() })
+  readableLivery(mat)
+  return mat
+})
+assert.equal(new Set(paints.map(m => m.clearcoatRoughness)).size, 4)
+const coats = paints.map(m => [m.clearcoat, m.clearcoatRoughness, m.roughness])
+setCarWetness(1)
+paints.forEach((m, i) => {
+  assert.ok(m.clearcoat > coats[i][0] && m.clearcoatRoughness < coats[i][1])
+})
+setCarWetness(0)
+assert.deepEqual(paints.map(m => [m.clearcoat, m.clearcoatRoughness, m.roughness]), coats)
+paints.forEach(m => { m.map?.dispose(); m.dispose() })

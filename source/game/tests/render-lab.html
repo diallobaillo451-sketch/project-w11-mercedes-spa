@@ -10,6 +10,7 @@
 <script type="module">
   import * as T from 'three'
   import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+  import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
   import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
   import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
   import { TrackEnv } from '../src/physics/env.ts'
@@ -39,6 +40,7 @@
   sun.position.set(6, 5, -4)
   s.add(sun, new T.HemisphereLight(0xd0e4ff, 0x645b49, 0.5))
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+  loader.setKTX2Loader(new KTX2Loader().setTranscoderPath('/basis/').detectSupport(r))
   if (!p.has('spa')) {
     const env = new TrackEnv(400, (x) => 0.45 * Math.sin(x * 0.15))
     env.setEvolution(0.86)
@@ -115,7 +117,10 @@
     c.position.set(1.3, 1.5, 4)
     c.lookAt(1, 0, 0.4)
     if (p.has('car')) {
-      const rig = new CarRig(await loader.loadAsync('/assets/w11_lh2020_high.glb'), 4)
+      const team = p.get('car')
+      const cars = ['alfaromeo', 'alphatauri', 'ferrari', 'haas', 'mclaren', 'racingpoint', 'redbull', 'renault', 'williams']
+      const file = cars.includes(team) ? `/cars/${team}_hi.glb` : '/assets/w11_lh2020_high.glb'
+      const rig = new CarRig(await loader.loadAsync(file), 4, { noDriver: cars.includes(team) })
       setCarWetness(p.has('wet') ? 0.85 : 0)
       s.add(rig.root)
       const contact = new T.Mesh(
@@ -126,6 +131,7 @@
       s.add(contact)
       c.position.set(3.2, 1.4, -5.1)
       c.lookAt(0, 0.52, 0)
+      if (p.has('close')) { c.position.set(1.95, .96, -1.65); c.lookAt(0, .63, -.14) }
       sun.castShadow = true
       sun.shadow.mapSize.set(1024, 1024)
       Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 0.1, far: 25 })

@@ -46,7 +46,12 @@ async function run() {
   F.ctrl.startFormation(); F.ctrl.skipFormation()
   F.hybridOn = process.env.HYB !== '0'; F.hybridMax = +(process.env.HMAX ?? 19)
   const inc = { spin: 0, stuck: 0, wreck: 0 }
-  const pi = F.physIncident.bind(F); F.physIncident = (r, k, y) => { inc[k]++; return pi(r, k, y) }
+  const pi = F.physIncident.bind(F)
+  F.physIncident = (r, k, y) => {
+    inc[k]++
+    if (process.env.INCIDENTS) console.log('INCIDENT', k, r.code, 's(m)', Math.round(r.s), 't(s)', F.t.toFixed(2))
+    return pi(r, k, y)
+  }
   const p = F.player; let offSum = 0, offN = 0, t0 = -1, passes = 0, prev = new Map<string, number>(), rained = false, physMs = 0, physN = 0
   const PROF = !!process.env.PROF, prof = new Map<string, number>()
   if (PROF) console.log('PHYSK', (F as any).physK)
@@ -83,6 +88,13 @@ async function run() {
   if (!(bests.length >= 15)) { console.error('ÉCHEC : trop peu de tours chronométrés', bests.length); ok = false }
   if (RAIN_AT >= 0 && wetTyres < 10) { console.error('ÉCHEC : sous la pluie, seulement', wetTyres, 'IA en pneus pluie/inter'); ok = false }
   if (dnf > 4) { console.error('ÉCHEC : trop d’abandons', dnf); ok = false }
+  // A long queue can recover and still satisfy the timed-lap and DNF checks.
+  // Set a comparison budget explicitly for each circuit, seed and race length.
+  if (process.env.MAX_STUCK !== undefined) {
+    const limit = Number(process.env.MAX_STUCK)
+    if (!Number.isInteger(limit) || limit < 0) throw new Error('MAX_STUCK doit être un entier positif ou nul')
+    if (inc.stuck > limit) { console.error('ÉCHEC : signalements de blocage', inc.stuck, 'maximum', limit); ok = false }
+  }
   if (!ok) process.exitCode = 1
 }
 

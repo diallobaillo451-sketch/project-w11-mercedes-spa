@@ -8,12 +8,20 @@ export interface RacingLine { x: Float64Array; z: Float64Array; e: Float64Array;
 const O2MIN = Number((globalThis as any).process?.env?.O2MIN ?? 99)
 export function buildRacingLine(t: TrackSurface, iters = 1600, mu = 0.92, edgeMargin = 0.95): RacingLine {
   const N = t.N, MU_M = W11.profileMuM, MU_A = W11.profileMuA
-  const lim = (arr: Float32Array) => {
+  const lim = (arr: Float32Array, boundary: Float32Array) => {
     const o = new Float64Array(N)
-    for (let i = 0; i < N; i++) { let m = 99; for (let k = -4; k <= 4; k++) m = Math.min(m, arr[(i + k + N) % N]); o[i] = Math.max(0.3, Math.min(m, 9) - edgeMargin) }
+    // A driveable kerb can extend past the timing boundary. Keep the centre inside it.
+    for (let i = 0; i < N; i++) {
+      let m = 9
+      for (let k = -4; k <= 4; k++) {
+        const j = (i + k + N) % N
+        m = Math.min(m, arr[j], boundary[j] + Math.min(edgeMargin, W11.halfTrackR))
+      }
+      o[i] = Math.max(0.3, m - edgeMargin)
+    }
     return o
   }
-  const L = lim(t.wlR ?? t.wl), Rr = lim(t.wrR ?? t.wr)
+  const L = lim(t.wlR ?? t.wl, t.wl), Rr = lim(t.wrR ?? t.wr, t.wr)
   const e = new Float64Array(N)
   const rx = new Float64Array(N), rz = new Float64Array(N)
   for (let i = 0; i < N; i++) { rx[i] = -t.tz[i]; rz[i] = t.tx[i] }

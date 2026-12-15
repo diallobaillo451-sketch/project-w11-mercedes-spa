@@ -4,7 +4,7 @@ import * as THREE from 'three'
 export function dropTopMip(t: THREE.Texture, keep = 256, all = true) {
   const ct = t as THREE.CompressedTexture
   if (!ct.isCompressedTexture || !ct.mipmaps || ct.mipmaps.length < 2 || t.userData.cpuFreed) return   // copie CPU libérée (déjà sur le GPU) : on n'y touche plus
-  const m0 = ct.mipmaps[0] as { width: number; height: number }; if (m0.width <= keep) return
+  const m0 = ct.mipmaps[0] as { width: number; height: number }; if (Math.max(m0.width, m0.height) <= keep) return
   // v38 : retire TOUS les niveaux au-dessus de keep (avant : un seul → livrées 2048 restaient à 1024 sur téléphone)
   if (all && !leger()) { ct.mipmaps = ct.mipmaps.slice(1) }   // v42 : option désactivée → un seul niveau retiré, comme v40
   else { let k = all ? 0 : 1; if (all) while (k < ct.mipmaps.length - 1 && Math.max((ct.mipmaps[k] as { width: number }).width, (ct.mipmaps[k] as { height: number }).height) > keep) k++
@@ -29,14 +29,14 @@ export function capMips(t: THREE.Texture, keep: number, byArea = false): boolean
 export async function shrinkUncompressed(t: THREE.Texture, keep: number) {
   const im = t.image as (ImageBitmap & { close?: () => void }) | undefined
   if ((t as THREE.CompressedTexture).isCompressedTexture || (t as THREE.DataTexture).isDataTexture || !im || !im.width || t.userData.cpuFreed || t.userData.shrunk) return
-  const w = im.width, h = im.height, k = Math.max(w, h); if (k <= keep || typeof createImageBitmap === 'undefined') return
+  const w = im.width, h = im.height, k = Math.max(w, h); if (k <= keep) return
   const f = keep / k, nw = Math.max(1, Math.round(w * f)), nh = Math.max(1, Math.round(h * f))
   try {
     // v43 : les options de redimensionnement de createImageBitmap sont ignorées par certains Safari → on vérifie la taille obtenue
     // et on retombe sur un canvas 2D (partout disponible) si l'image n'a pas été réduite
     let out: ImageBitmap | HTMLCanvasElement | null = null
     if (typeof createImageBitmap !== 'undefined') {
-      try { const nb = await createImageBitmap(im as ImageBitmapSource, { resizeWidth: nw, resizeHeight: nh, resizeQuality: 'medium' }); if (nb.width <= keep && nb.height <= keep) out = nb; else nb.close?.() } catch { /* canvas ci-dessous */ } }
+      try { const nb = await createImageBitmap(im as ImageBitmapSource, { resizeWidth: nw, resizeHeight: nh, resizeQuality: 'high' }); if (nb.width <= keep && nb.height <= keep) out = nb; else nb.close?.() } catch { /* canvas ci-dessous */ } }
     if (!out) { const cv = document.createElement('canvas'); cv.width = nw; cv.height = nh; const g = cv.getContext('2d'); if (!g) return
       g.imageSmoothingQuality = 'high'; g.drawImage(im as unknown as CanvasImageSource, 0, 0, nw, nh); out = cv }
     t.image = out; t.userData.shrunk = true; t.needsUpdate = true; im.close?.()

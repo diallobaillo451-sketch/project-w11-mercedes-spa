@@ -23,13 +23,7 @@ export function normMat(name: string) {
   return name.toLowerCase().replace(/(\.\d+)+$/g, '').replace(/\.l\d+$/i, '').replace(/_l\d+$/i, '')
 }
 
-/** Peinture et carbone « ultra » (plan PBR points 1 et 8), appliqués à TOUTES les équipes (joueur et IA, tous LOD) :
- *  - peinture : laque non métallique, base 0,30–0,40 de rugosité, spéculaire 1, vernis plein (clearcoat 1, rugosité 0,03–0,08),
- *    reflets d'environnement à 1, micro-relief « peau d'orange » du vernis (carte normale de vernis) en Haute/Ultra ;
- *  - carbone : trame sergé 2×2 en carte normale (si le modèle n'en a pas), vernis 1 à 0,03 de rugosité, base 0,32–0,45.
- *  Niveau par préréglage (setPaintTier, appelé par le renderer) : Performance garde un vernis un peu plus large (moins de
- *  scintillement sur un écran 6,1"), Haute/Ultra le plus riche. L'ancienne laque mate (rugosité ≥ 0,55, vernis 0,24, spéculaire
- *  0,35) venait d'un albédo noir de la W11 sous HDRI : le spéculaire 1 est maintenant compensé par l'exposition calibrée. */
+/** Paint response is selected by finish and graphics tier. */
 type Tier = 'low' | 'medium' | 'high' | 'ultra'
 let TIER: Tier = 'high'
 export function setPaintTier(t: string) { TIER = (['low', 'medium', 'high', 'ultra'].includes(t) ? t : 'high') as Tier }
@@ -64,6 +58,20 @@ function weaveTex() {
     d[i] = (n.x * 0.5 + 0.5) * 255; d[i + 1] = (n.y * 0.5 + 0.5) * 255; d[i + 2] = (n.z * 0.5 + 0.5) * 255; d[i + 3] = 255 }
   weave = new THREE.DataTexture(d, N, N); weave.wrapS = weave.wrapT = THREE.RepeatWrapping; weave.repeat.set(40, 40); weave.generateMipmaps = true; weave.minFilter = THREE.LinearMipmapLinearFilter; weave.magFilter = THREE.LinearFilter; weave.needsUpdate = true
   return weave
+}
+// Visual targets for the 2020 liveries, not measured factory paint specifications.
+// Metallic flakes sit under a dielectric coat. Keep bright printed marks dielectric.
+const finishes = {
+  graphite: { rough: .37, metal: .19, coat: .69, blur: .155, spec: .78 },
+  satin: { rough: .46, metal: .035, coat: .32, blur: .29, spec: .76 },
+  pearl: { rough: .32, metal: .14, coat: .84, blur: .125, spec: .89 },
+  gloss: { rough: .34, metal: .02, coat: .86, blur: .115, spec: .91 },
+}
+export function paintFinish(name: string) {
+  if (/^(merc1|mercedes_paint)/i.test(name)) return finishes.graphite
+  if (/^(redbull|ferrari|alphatauri)_paint/i.test(name)) return finishes.satin
+  if (/^(racingpoint|alfaromeo|mclaren)_paint/i.test(name)) return finishes.pearl
+  return finishes.gloss
 }
 const beadWet = { value: 0 }
 
@@ -126,16 +134,38 @@ export function glossPaint(mt: Pbr) {
   }
   if (role !== 'paint') return
   if (/safety/i.test(mt.name)) { mt.metalness = Math.min(mt.metalness, 0.5); mt.roughness = Math.max(mt.roughness, 0.28); return }
-  mt.metalness = 0.02
-  mt.roughness = TIER === 'ultra' ? 0.32 : TIER === 'high' ? 0.34 : TIER === 'medium' ? 0.34 : 0.4
+  const finish = paintFinish(mt.name)
+  mt.metalness = finish.metal
+  mt.roughness = Math.max(finish.rough, TIER === 'low' ? .4 : 0)
+  if (mt.map && finish.metal > .1) {
+    const prior = mt.onBeforeCompile, priorKey = mt.customProgramCacheKey
+    mt.onBeforeCompile = (sh, renderer) => {
+      prior.call(mt, sh, renderer)
+      sh.fragmentShader = sh.fragmentShader.replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+        // Approximate ink coverage from neutral bright pixels in the existing linear atlas.
+        float inkHi = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b);
+        float inkLo = min(min(diffuseColor.r, diffuseColor.g), diffuseColor.b);
+        float ink = smoothstep(0.24, 0.74, inkLo) * (1.0 - smoothstep(0.06, 0.25, inkHi - inkLo));
+        metalnessFactor *= 1.0 - ink;
+        roughnessFactor = mix(roughnessFactor, 0.43, ink);`)
+        .replace('#include <opaque_fragment>', `
+          // Roll off probe hotspots on metallic finishes without dimming the base print.
+          vec3 shine = max(outgoingLight - totalDiffuse - totalEmissiveRadiance, vec3(0.0));
+          float peakShine = max(max(shine.r, shine.g), shine.b);
+          float excessShine = max(peakShine - 0.42, 0.0);
+          outgoingLight -= shine * (excessShine / (0.8 + excessShine)) * (excessShine / max(peakShine, 0.001));
+          #include <opaque_fragment>`)
+    }
+    mt.customProgramCacheKey = () => priorKey.call(mt) + '|paint-ink2'
+  }
   mt.envMapIntensity = TIER === 'low' ? 0.9 : 1
   if (p.isMeshPhysicalMaterial) {
-    p.clearcoat = 1
-    p.clearcoatRoughness = TIER === 'ultra' ? 0.035 : TIER === 'high' ? 0.045 : TIER === 'medium' ? 0.045 : 0.08
-    p.specularIntensity = 1
+    p.clearcoat = finish.coat
+    p.clearcoatRoughness = Math.max(finish.blur, TIER === 'low' ? .18 : .1)
+    p.specularIntensity = finish.spec
     if (rich() && !p.clearcoatNormalMap) { p.clearcoatNormalMap = peelTex(); p.clearcoatNormalScale = new THREE.Vector2(0.06, 0.06); coatWeather(p) }
   }
-  mt.userData.w11Paint = { r: mt.roughness, cr: p.clearcoatRoughness ?? 0 }
+  mt.userData.w11Paint = { r: mt.roughness, cr: p.clearcoatRoughness ?? 0, coat: p.clearcoat ?? 0 }
 }
 /** pneus v2 · jantes : magnésium forgé peint (satiné, non métallique sous la peinture), vernis fin en Haute/Ultra, voile de poussière
  *  de frein (base un peu plus mate et plus terne) ; les cache-jantes chromés éventuels gardent leur métal. Toutes les équipes. */
@@ -158,16 +188,19 @@ function carbon(mt: Pbr) {
     p.clearcoatRoughness = rich() ? 0.145 : 0.19
     p.specularIntensity = 0.78
   }
-  mt.userData.w11Paint = { r: mt.roughness, cr: p.clearcoatRoughness ?? 0 }
+  mt.userData.w11Paint = { r: mt.roughness, cr: p.clearcoatRoughness ?? 0, coat: p.clearcoat ?? 0 }
 }
 /** voitures mouillées (point 11, toutes les équipes) : la pellicule d'eau lisse la base (rugosité ↓) et le vernis */
 const wetMats = new Set<Pbr>()
 let lastWet = -1
 function applyWetness(mt: Pbr, w: number) {
-  const dry = mt.userData.w11Paint as { r: number; cr: number }
-  mt.roughness = dry.r * (1 - 0.55 * w)
+  const dry = mt.userData.w11Paint as { r: number; cr: number; coat: number }
+  mt.roughness = dry.r * (1 - ((mt as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial ? 0.12 : 0.38) * w)
   const p = mt as THREE.MeshPhysicalMaterial
-  if (p.isMeshPhysicalMaterial) p.clearcoatRoughness = dry.cr * (1 - 0.6 * w)
+  if (p.isMeshPhysicalMaterial) {
+    p.clearcoat = dry.coat + (1 - dry.coat) * .75 * w
+    p.clearcoatRoughness = THREE.MathUtils.lerp(dry.cr, .085, w)
+  }
 }
 function forgetWetMaterial(event: { target: THREE.Material }) {
   wetMats.delete(event.target as Pbr)

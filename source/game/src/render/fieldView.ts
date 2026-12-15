@@ -410,12 +410,25 @@ export class FieldView {
     const keepM = leger() ? 256 : mob || tier === 'low' ? 512 : tier === 'medium' ? 1024 : 2048
     const keep = team === 'mercedes' ? keepM : tier === 'low' || (mob && leger()) ? 256 : tier === 'medium' ? 1024 : 8192
     const mats: Mat[] = [], shrinks: Promise<void>[] = []
+    const prepared = new Set<THREE.Texture>()
+    const an = Math.min(this.ren.r.capabilities.getMaxAnisotropy(), this.ren.q.anisotropy, mob ? 4 : 8)
     hi.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of [m.material].flat() as Mat[]) {
         if (mats.includes(mt)) continue
-        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const) { const t = mt[k]; if (!t) continue
-          if (team === 'mercedes') { capMips(t, keepM); shrinks.push(shrinkUncompressed(t, keepM)) } else dropTopMip(t, keep, true) }
-        if (leger() && (this.ren.mobile || tier === 'low') && team !== 'mercedes') for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const) { const t = mt[k]; if (t) shrinks.push(shrinkUncompressed(t, 256)) }   // v41 : W11 HD non compressé 4096² → 256
+        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const) {
+          const t = mt[k]
+          if (!t || prepared.has(t)) continue
+          prepared.add(t)
+          // Match the player's WebKit safeguard. Sharpen compressed livery atlases at grazing angles.
+          if (k === 'map' && (t as THREE.CompressedTexture).isCompressedTexture) t.anisotropy = an
+          if (team === 'mercedes') {
+            capMips(t, keepM)
+            shrinks.push(shrinkUncompressed(t, keepM))
+          } else {
+            dropTopMip(t, keep, true)
+            if (leger() && (mob || tier === 'low')) shrinks.push(shrinkUncompressed(t, 256))
+          }
+        }
         readableLivery(mt); mats.push(mt)
       } })
     await Promise.all(shrinks)
