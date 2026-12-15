@@ -32,6 +32,8 @@ import { Showroom } from './showroom.ts'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { CameraRig } from './cameras.ts'
 import { Effects } from './effects.ts'
+import { mobileGrain, applyMobileGround } from './mobileGround.ts'
+import { daylight, finishGround } from './circuitFinish.ts'
 import { Grass } from './grass.ts'
 import { Crowd } from './crowd.ts'
 import { applyWeathering, applyGlass } from './weathering.ts'
@@ -331,7 +333,9 @@ export class Renderer {
     // réglages d'éclairage surchargeables par l'URL (?tm=aces|agx&exp=&sun=&env=&hemi=) pour les comparaisons
     const P = urlQ(), num = (k: string, d: number) => P.has(k) ? Number(P.get(k)) : d
     const NT = this.circuit.night // nuit (Marina Bay) : lune, exposition et hémisphère de nuit par défaut (toujours surchargeables par l'URL)
-    this.look = { tm: P.get('tm') ?? 'gt7', exp: num('exp', NT?.exp ?? 0.85), sun: num('sun', NT?.moon ?? 3.3), env: num('env', 0.3), hemi: num('hemi', NT?.hemi ?? 0.1), sat: num('sat', NT?.sat ?? 1.0), con: num('con', NT?.con ?? 1.06) } // E : réglage visuel (comparatifs out/look/cmp_light.png)
+    const day = daylight(this.circuit.id)
+    if (!NT) this.sun.color.setHex(day.tint)
+    this.look = { tm: P.get('tm') ?? 'gt7', exp: num('exp', NT?.exp ?? 0.85), sun: num('sun', NT?.moon ?? day.sun), env: num('env', 0.3), hemi: num('hemi', NT?.hemi ?? day.fill), sat: num('sat', NT?.sat ?? 1.0), con: num('con', NT?.con ?? 1.06) } // E : réglage visuel (comparatifs out/look/cmp_light.png)
     this.r.toneMapping = this.look.tm === 'agx' ? THREE.AgXToneMapping : this.look.tm === 'neutral' ? THREE.NeutralToneMapping : THREE.ACESFilmicToneMapping   // « gt7 » : remplace le corps d'ACES (ci-dessous)
     this.r.toneMappingExposure = this.look.exp
     // rendu direct (iPhone : sans composeur) → même étalonnage que la passe HDR (saturation, contraste) dans le shader, avant ACES
@@ -484,6 +488,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     }
     // asphalte 2.0 : grain PBR + état de piste de la physique envoyé au GPU ; chargé avant les tuiles pour être appliqué dès la première
     this.surf = track
+    if (q.name === 'low' && urlQ().get('grain') !== '0') this.grain47 = mobileGrain()
     if (q.name !== 'low') { this.rearGlow = new RearGlow(20); this.scene.add(this.rearGlow.group) }
     if (q.name !== 'low' && urlQ().get('asph') !== '0') {
       try { this.asph = await loadAsphalt('./assets/asphalt/', KTX, an, q.name); this.trkState = new TrackState(game.env, s2 => game.track.centre(s2)); dlog(`asphalte 2.0 actif (${this.asph.format}, état de piste ${this.trkState.NS}×26)`) } catch (e) { dlog('asphalte 2.0 indisponible : ' + (e as Error).message) }
@@ -694,8 +699,17 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     } else stripBakedAO(root)
     // phase 10 · rôles des sols lus dans la physique (?groles=0 pour comparer), puis teinte calibrée par circuit
     const gRoles = this.surf && P.get('groles') !== '0'
-    if (gRoles) { if (!lod) classifyGround(root, this.surf!, this.circuit.id)
-      root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) tintGround(mt as THREE.MeshStandardMaterial, this.circuit.id) }) }
+    if (gRoles && !lod) classifyGround(root, this.surf!, this.circuit.id)
+    root.traverse(o => {
+      const m = o as THREE.Mesh
+      if (!m.isMesh) return
+      for (const mt of Array.isArray(m.material) ? m.material : [m.material]) {
+        if (!(mt instanceof THREE.MeshStandardMaterial)) continue
+        if (gRoles) tintGround(mt, this.circuit.id)
+        finishGround(mt, this.circuit.id)
+        if (this.grain47 && !lod) applyMobileGround(mt, this.circuit.id, this.grain47)
+      }
+    })
     if (this.detail && !lod) { const det = this.detail, cidD = gRoles ? this.circuit.id : undefined; root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) applyDetail(mt as THREE.MeshStandardMaterial, det, cidD, !!gRoles && !GROUND_KEEP.has(this.circuit.id)) }) }
     if (this.asph && this.surf) { // coordonnées de piste (s, d) par sommet de route, puis shader d'asphalte 2.0 (aussi sur les tuiles LOD : mêmes matériaux partagés)
@@ -967,6 +981,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
   treeKit: TreeKit | null = null; trees3d = 0
   private aerialC = new THREE.Color()
   asph: AsphaltSet | null = null; trkState: TrackState | null = null; surf: TrackSurface | null = null
+  private grain47: THREE.DataTexture | null = null
   grass: Grass | null = null
   crowd: Crowd | null = null
   /** remplace les textures provisoires dont la vraie version est arrivée (y compris les clones « texture transform ») */
@@ -1365,6 +1380,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     this.fallbackEnv?.dispose(); this.fallbackEnv = null
     this.planar?.dispose(); this.planar = null
     this.grade?.disposeTexture(); this.grade = null
+    this.grain47?.dispose(); this.grain47 = null
     this.trkState?.dispose(); this.trkState = null
     if (this.asph) { this.asph.mic.dispose(); asphaltU.uAMic.value = null; this.asph = null }
     if (this.detail) {

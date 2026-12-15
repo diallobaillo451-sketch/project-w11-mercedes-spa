@@ -58,7 +58,9 @@ export function prepTreeMaterial(mt: THREE.MeshStandardMaterial, a2c: boolean) {
         vTree = aTree.xy; }`)
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uCut, uTrans, uFill; uniform vec3 uSunV; varying vec2 vTree;')
       .replace('#include <map_fragment>', `#include <map_fragment>
-      diffuseColor.rgb *= mix(vec3(0.86, 0.9, 0.84), vec3(1.16, 1.12, 1.0), vTree.y) * mix(0.85, 1.05, smoothstep(0.0, 0.5, vTree.x));`)
+      float leafLight = dot(diffuseColor.rgb, vec3(.2126,.7152,.0722));
+      diffuseColor.rgb = mix(vec3(leafLight), diffuseColor.rgb, .82);
+      diffuseColor.rgb *= mix(vec3(0.86, 0.9, 0.84), vec3(1.16, 1.12, 1.0), vTree.y) * mix(0.71, 1.09, smoothstep(0.0, 0.76, vTree.x));`)
       .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace(/normal \*= faceDirection;/g, '')) // normales sphériques : pas d'inversion par face
       .replace('#include <alphatest_fragment>', a2c ? `
       #ifdef USE_MAP

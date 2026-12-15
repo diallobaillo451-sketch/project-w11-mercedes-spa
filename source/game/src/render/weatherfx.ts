@@ -11,7 +11,8 @@ export const wetU = { uWet: { value: 0 }, uRainT: { value: 0 }, uRain: { value: 
 const ROAD = /^(road|asph|groove|Parking|kerb|curb|rumble|pit|line|white|paint|concrete-fl|tarmac)/i
 /** chaussée : branche le mouillé sur un matériau de piste (une fois) */
 export function applyWet(mt: THREE.MeshStandardMaterial) {
-  if (!ROAD.test(mt.name || '') || mt.userData.wet || mt.userData.asph) return // mt.userData.asph : mouillé intégré à l'asphalte 2.0 (asphalt.ts)
+  const road = mt.userData.mobileGround === 'track' || mt.userData.mobileGround === 'kerb'
+  if ((!road && !ROAD.test(mt.name || '')) || mt.userData.wet || mt.userData.asph) return // mt.userData.asph : mouillé intégré à l'asphalte 2.0 (asphalt.ts)
   mt.userData.wet = true
   const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
   mt.onBeforeCompile = (sh, r) => {

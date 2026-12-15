@@ -15,6 +15,10 @@
   import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
   import { TrackEnv } from '../src/physics/env.ts'
   import { finishStructure } from '../src/render/finish.ts'
+  import { mobileGrain, applyMobileGround } from '../src/render/mobileGround.ts'
+  import { daylight, finishGround } from '../src/render/circuitFinish.ts'
+  import { classifyGround, groundReport, tintGround } from '../src/render/groundRoles.ts'
+  import { applyDecalOffset, fixAccidentalMetal } from '../src/render/trackFixes.ts'
   import { TrackSurface } from '../src/track/surface.ts'
   import { annotateSD, loadAsphalt, applyAsphalt, TrackState } from '../src/render/asphalt.ts'
   import { loadDetail, applyDetail } from '../src/render/detail.ts'
@@ -41,10 +45,12 @@
   s.environmentIntensity = 0.45
   const sun = new T.DirectionalLight(0xffefd7, 3)
   sun.position.set(6, 5, -4)
-  s.add(sun, new T.HemisphereLight(0xd0e4ff, 0x645b49, 0.5))
+  const fill = new T.HemisphereLight(0xd0e4ff, 0x645b49, 0.5)
+  s.add(sun, fill)
+  const mobile = p.has('mobile') ? mobileGrain() : null
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
   loader.setKTX2Loader(new KTX2Loader().setTranscoderPath('/basis/').detectSupport(r))
-  if (!p.has('spa')) {
+  if (!p.has('spa') && !p.has('circuit')) {
     const env = new TrackEnv(400, (x) => 0.45 * Math.sin(x * 0.15))
     env.setEvolution(0.86)
     if (p.has('wet')) {
@@ -63,15 +69,71 @@
     for (let i = 0; i < pos.count; i++) a.push(20 - pos.getZ(i), pos.getX(i), 1)
     g.setAttribute('aSD', new T.Float32BufferAttribute(a, 3))
     const m = new T.MeshStandardMaterial({ name, color, roughness: 0.88 })
-    applyAsphalt(m, 'spa')
-    applyDetail(m, set, 'spa', true)
+    if (mobile) { applyMobileGround(m, 'spa', mobile); applyWet(m) }
+    else { applyAsphalt(m, 'spa'); applyDetail(m, set, 'spa', true) }
     finishStructure(m)
     applyWetGeneric(m)
     const mesh = new T.Mesh(g, m)
     mesh.receiveShadow = true
     s.add(mesh)
   }
-  if (p.has('spa')) {
+  if (p.has('circuit')) {
+    const id = p.get('circuit')
+    if (!['sepang', 'nurburgring'].includes(id)) throw Error('Unsupported test track')
+    const day = daylight(id)
+    sun.color.setHex(day.tint)
+    sun.intensity = day.sun
+    fill.color.setHex(0xbfd6ff)
+    fill.groundColor.setHex(0x4a4632)
+    fill.intensity = day.fill
+    const dir = '/track_' + id + '/', scene = '/assets/' + id + '/'
+    const meta = await (await fetch(dir + 'surface.json')).json()
+    const surface = new TrackSurface(meta, new Uint16Array(await (await fetch(dir + 'surface.bin')).arrayBuffer()))
+    const sim = new TrackEnv(surface.length, () => 0)
+    sim.setEvolution(.86)
+    if (p.has('wet')) { sim.setWeather('rain'); wetU.uWet.value = .85 }
+    new TrackState(sim, x => surface.centre(x))
+    const at = +(p.get('at') || 530), offset = +(p.get('side') || 0)
+    const start = surface.centre(at), end = surface.centre(at + 22)
+    c.position.set(start.x - start.tz * offset, start.y + 1.15, start.z + start.tx * offset)
+    c.lookAt(end.x - end.tz * offset * .78, end.y + .25, end.z + end.tx * offset * .78)
+    const tiles = (await (await fetch(scene + 'tiles.json')).json()).tiles
+    const dist = t => Math.hypot(start.x - t.cx, start.z - t.cz)
+    const near = tiles.filter(t => t.id !== 'base').sort((a,b) => dist(a)-dist(b)).slice(0,5)
+    for (const tile of [tiles[0], ...near]) {
+      const { scene: root } = await loader.loadAsync(scene + tile.file)
+      const mats = new Set()
+      root.traverse(o => { if (o.isMesh) for (const m of [o.material].flat()) if (m.isMeshStandardMaterial) mats.add(m) })
+      for (const m of mats) {
+        if (m.userData.w11_alias) m.name = m.userData.w11_alias
+        const fix = ({asph:.43,asph_mid:.56,asph_old:.58,asph_ext_new:.3,asph_new:.95,sand:.7})[m.name.replace(/\.\d+$/, '')]
+        if (fix) m.color.multiplyScalar(fix)
+        if (m.map) m.map.anisotropy = 4
+        applyDecalOffset(m)
+        fixAccidentalMetal(m)
+      }
+      applyBakedAO(root)
+      classifyGround(root, surface, id)
+      if (!mobile) annotateSD(root, surface, id)
+      for (const m of mats) {
+        tintGround(m, id)
+        finishGround(m, id)
+        if (mobile) applyMobileGround(m, id, mobile)
+        else { applyDetail(m, set, id, true); applyAsphalt(m, id) }
+        finishStructure(m)
+        applyWet(m)
+        if (!mobile) applyWetGeneric(m)
+        applyWeathering(m)
+        applyCloudShadow(m)
+      }
+      s.add(root)
+    }
+    if (!mobile) {
+      const grass = new Grass(surface, await (await fetch(dir + 'grassmask.bin')).arrayBuffer(), 1, 14000, 34, set.tex.grass)
+      grass.update(c.position, start.i, 0)
+      s.add(grass.mesh)
+    }
+  } else if (p.has('spa')) {
     const meta = await (await fetch('/track/surface.json')).json()
     const surface = new TrackSurface(
       meta,

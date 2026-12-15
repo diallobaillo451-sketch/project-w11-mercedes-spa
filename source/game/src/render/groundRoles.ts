@@ -13,7 +13,7 @@ export type GroundRole = 'track' | 'runoff' | 'kerb' | 'paint' | 'grass' | 'grav
 /** circuits de référence : surfaces déjà bonnes, on n'y touche pas (Spa, Barcelone, Silverstone) */
 export const GROUND_KEEP = new Set(['spa', 'barcelona', 'silverstone'])
 
-type Votes = { n: number; t: number[]; ro: number; off: number; area: number; mean: THREE.Color | null }
+type Votes = { kerb?: boolean; n: number; t: number[]; ro: number; off: number; area: number; mean: THREE.Color | null }
 const VOTES = new Map<string, Map<string, Votes>>()   // circuit → nom de matériau → votes
 const base = (n: string) => n.replace(/\.\d+$/, '')
 
@@ -77,6 +77,8 @@ export function classifyGround(root: THREE.Object3D, surf: TrackSurface, cid: st
     for (const gr of groups) {
       const mt = mats[gr.materialIndex ?? 0]; if (!mt || !mt.isMeshStandardMaterial) continue
       const k = base(mt.name || '?'); let e = V.get(k); if (!e) V.set(k, e = { n: 0, t: [0, 0, 0, 0, 0, 0, 0, 0], ro: 0, off: 0, area: 0, mean: null })
+      // Kerbs are narrower than the sampling grid on some imported circuits.
+      if (mt.userData.w11_class === 'kerb') e.kerb = true
       if (!e.mean) e.mean = meanColor(mt)
       const nt = Math.floor(gr.count / 3), step = Math.max(1, Math.floor(nt / 240))
       for (let t = 0; t < nt; t += step) {
@@ -99,6 +101,7 @@ const ROLE_OF_TYPE: (GroundRole | null)[] = [null, 'track', 'kerb', 'paint', 'gr
 export function groundRole(cid: string | undefined, name: string): GroundRole | null {
   if (!cid) return null
   const e = VOTES.get(cid)?.get(base(name)); if (!e) return null
+  if (e.kerb) return 'kerb'
   if (e.n < 12) {
     // terrain : grand matériau horizontal hors de la grille physique (désert de Bahreïn, collines d'Interlagos)
     return e.off > 60 && e.area > 2e5 ? 'terrain' : null

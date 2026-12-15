@@ -13,8 +13,8 @@ const KIND: [RegExp, DetailKind][] = [
 ]
 /** taille d'un motif (m), force albédo, force normale, couleur moyenne du motif (linéaire, mesurée), distance de fondu */
 const P: Record<DetailKind, { size: number; alb: number; nrm: number; fade: number }> = {
-  gravel: { size: 1.4, alb: 0.85, nrm: 1.25, fade: 55 },
-  grass: { size: 1.8, alb: 0.6, nrm: 0.6, fade: 35 },
+  gravel: { size: 1.08, alb: 1, nrm: 1.12, fade: 68 },
+  grass: { size: 1.16, alb: 0.8, nrm: 0.69, fade: 52 },
 }
 export interface DetailSet { tex: Record<DetailKind, { col: THREE.Texture; nrm: THREE.Texture; mean: THREE.Vector3 }> }
 async function load(url: string, ktx: KTX2Loader | null, srgb: boolean, an: number) {
@@ -71,35 +71,42 @@ export function applyDetail(mt: THREE.MeshStandardMaterial, set: DetailSet, cid?
         dUV1 = vDW.xz * dP.x; dUV2 = mat2(0.8, -0.6, 0.6, 0.8) * vDW.xz * dP.x * 0.37 + 0.17;
         dRelief = 0.0;
         dBlend = w11patch(vDW.xz / dLand.x);
-        float blend = mix(0.38, 0.82, dBlend);
+        float blend = mix(0.52, 0.87, dBlend);
         if (dW > 0.0) {
           vec3 c = mix(texture2D(dCol, dUV2).rgb, texture2D(dCol, dUV1).rgb, blend);
           vec3 m = c / max(dMean, vec3(0.005));
           dRelief = clamp(dot(m, vec3(0.2126,0.7152,0.0722)) - 1.0, -0.8, 0.75) * dW;
-          diffuseColor.rgb *= mix(vec3(1.0), clamp(m, 0.0, 2.5), dW * dP.y);
+          // Suppress inherited blocky lawn patterns at short range.
+          ${k === 'grass' ? `
+          float turfL = dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
+          float turfMask = smoothstep(.015,.06,turfL) * (1.0 - smoothstep(.24,.45,turfL));
+          vec3 turf = vec3(.086,.134,.036) * clamp(.65 + turfL * 2.1, .7, 1.2);
+          diffuseColor.rgb = mix(diffuseColor.rgb, turf, turfMask * (.34 + .41 * dW));
+          ` : ''}
+          diffuseColor.rgb *= mix(vec3(1.0), clamp(m, 0.12, 2.23), dW * dP.y);
         }
       }` + (k === 'gravel' ? `
       {
         // phase 10 · gravier : relief (cavités entre cailloux assombries d'après la luminance du motif, de près) et poussière
         // (voile clair et désaturé en taches de grande échelle, plus marqué en bord de bac où les voitures soulèvent la terre)
-        diffuseColor.rgb *= 1.0 + min(0.0, dRelief) * 0.34;
+        diffuseColor.rgb *= 1.0 + min(0.0, dRelief) * 0.56;
         float dn = w11patch(vDW.xz * 0.17) * 2.0 - 1.0;
-        float dust = clamp(0.12 + 0.16 * dn, 0.0, 0.32);
+        float dust = clamp(0.21 + 0.17 * dn - .12 * dRelief, 0.0, 0.46);
         float lu = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lu) * vec3(1.18, 1.1, 0.96), dust);
         float big = w11patch(vDW.xz * 0.025) * 2.0 - 1.0;
-        diffuseColor.rgb *= 1.0 + 0.06 * big;
+        diffuseColor.rgb *= 0.91 + 0.085 * big;
       }` : '') + (k === 'grass' ? `
       {
         // phase 9 · herbe tondue en bandes (6 m, brins couchés dans un sens puis dans l'autre = clair / foncé), visible de loin,
         // + variation de teinte à grande échelle (zones plus sèches / plus vertes) : casse l'aplat uniforme
-        float sc = dot(vDW.xz, vec2(0.6, 0.8)) / 12.0, fw = max(fwidth(sc), 1e-4);
+        float sc = dot(vDW.xz, vec2(0.6, 0.8)) / 9.0 + .052 * dBlend, fw = max(fwidth(sc), 1e-4);
         float band = clamp((abs(fract(sc) - 0.5) - 0.25) / fw + 0.5, 0.0, 1.0);
         float clumps = w11patch(vDW.xz * 0.37);
         float dry = smoothstep(0.38, 0.85, 0.72 * dBlend + 0.28 * clumps) * dLand.y;
         diffuseColor.rgb *= (1.0 + dLand.z * (band - 0.5) * 0.16)
-          * (0.84 + 0.22 * dBlend + 0.10 * clumps);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.68, 1.09, 0.73), dry);
+          * (0.74 + 0.28 * dBlend + 0.14 * clumps);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.54, 1.03, 0.8), dry);
       }` : ''))
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
       roughnessFactor = clamp(max(roughnessFactor, 0.76) - dRelief * ${k === 'grass' ? '0.08' : '0.19'}, 0.52, 1.0);`)
@@ -107,7 +114,7 @@ export function applyDetail(mt: THREE.MeshStandardMaterial, set: DetailSet, cid?
       if (dW > 0.0) {
         vec2 slope1 = texture2D(dNrm, dUV1).rg * 2.0 - 1.0;
         vec2 slope2 = texture2D(dNrm, dUV2).rg * 2.0 - 1.0;
-        vec2 slope = mix(mat2(0.8, 0.6, -0.6, 0.8) * slope2, slope1, mix(0.38, 0.82, dBlend));
+        vec2 slope = mix(mat2(0.8, 0.6, -0.6, 0.8) * slope2, slope1, mix(0.52, 0.87, dBlend));
         // repère tangent du sol projeté : u = +x monde, v = +z monde (normale OpenGL : vert = +v)
         vec3 pert = (viewMatrix * vec4(slope.x, 0.0, slope.y, 0.0)).xyz;
         normal = normalize(normal + (pert - normal * dot(pert, normal)) * dW * dP.z);

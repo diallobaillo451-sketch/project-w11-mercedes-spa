@@ -31,6 +31,16 @@ const KIND: [RegExp, AsphaltKind][] = [
 ]
 const NURBURGRING_TRACK = new Set(['asph', 'asph_mid', 'asph_old', 'asph_ext_new'])
 export function asphaltKind(name: string, circuitId?: string): AsphaltKind | null {
+  if (circuitId === 'sepang') {
+    if (/^Sepang691Mtl_(20|85|86)$/.test(name)) return null
+    if (name === 'Sepang691Mtl_22') return 'track'
+    if (/^Sepang691Mtl_(88|90)$/.test(name)) return 'kerb'
+  }
+  if (circuitId === 'nurburgring') {
+    if (/^(lines(_yellow)?|redline)(\.\d+)?$/.test(name)) return 'paint'
+    if (/^(grille|walls_new|paddock_roof|tiles|pavement_brick_2)(\.\d+)?$/.test(name)) return null
+    if (/^curb_misc_new(\.\d+)?$/.test(name)) return 'kerb'
+  }
   for (const [re, k] of KIND) if (re.test(name)) return k
   if (circuitId === 'nurburgring' && NURBURGRING_TRACK.has(name.replace(/\.\d+$/, ''))) return 'track'
   // phase 10 · rôle lu dans la physique (groundRoles.ts) pour les circuits aux noms de matériaux génériques ;
@@ -49,9 +59,9 @@ export function asphaltKind(name: string, circuitId?: string): AsphaltKind | nul
 /** familles qui reçoivent l'état de piste (coordonnées s, d par sommet) : tout ce qui est dans le couloir de la piste */
 const USES_SD = (k: AsphaltKind) => k === 'track' || k === 'kerb' || k === 'paint'
 /** force du grain (normale, albédo) par famille */
-const KS: Record<AsphaltKind, [number, number]> = { track: [1.0, 1.0], pit: [0.85, 0.85], kerb: [0.55, 0.5], paint: [0.45, 0.4] }
+const KS: Record<AsphaltKind, [number, number]> = { track: [0.72, 0.91], pit: [0.85, 0.85], kerb: [0.55, 0.5], paint: [0.45, 0.4] }
 /** grain de la piste du Nürburgring : même texture PBR, relief/contraste plus doux pour éviter un aspect gravillonné */
-const NURBURGRING_TRACK_GRAIN: [number, number] = [0.95, 1.05]   // phase 10 : grain plus net (piste « terne » auparavant)
+const NURBURGRING_TRACK_GRAIN: [number, number] = [0.64, 0.81]   // phase 10 : grain plus net (piste « terne » auparavant)
 
 /** uniformes communs à tous les matériaux d'asphalte (modifiés en direct : pluie, temps, qualité) */
 export const asphaltU = {
@@ -214,7 +224,7 @@ vec2 aRip(vec2 p, float t) {
   float rq = (r - R) * 24.0, w = exp(-rq * rq) * (1.0 - ph) * (1.0 - ph);
   return d / max(r, 1e-3) * sin((r - R) * 80.0) * w;
 }
-float aPolish, aWear, aJoint, aFade, aWetM, aPud, aWmm, aRub, aMb, aDirt, aDist; vec4 aMic;`
+float aPolish, aWear, aJoint, aRib, aFade, aWetM, aPud, aWmm, aRub, aMb, aDirt, aDist; vec4 aMic;`
 
 function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circuitId?: string) {
   const trk = USES_SD(kind), [baseKN, baseKA] = KS[kind]
@@ -241,9 +251,22 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       // gomme : bandes longitudinales (bruit étiré dans le sens de la piste), plus sombres et plus lisses
       float rn = 0.55 + 0.9 * aN(vec2(sd.x * 0.30, sd.y * 4.5));
       aRub = clamp(aRub * rn, 0.0, 1.0);
-      col *= 1.0 - 0.22 * aRub;
+      col *= 1.0 - 0.27 * aRub;
+      ${kind === 'track' ? `
+      // Longitudinal texture follows the road even as the world projection turns.
+      float roller = aN(vec2(sd.x * .034, sd.y * .76));
+      float fines = secondary.a - .5;
+      float resolveLines = 1.0 - smoothstep(.018, .10, fwidth(sd.y));
+      col *= 1.0 + ((roller - .5) * .17 + fines * .32 * resolveLines) * inC;
+      ` : ''}
       // gravillons de gomme (« marbles ») : petites boulettes sombres hors trajectoire
-      aMb = mar * step(0.84, aH(floor(p * 30.0))) * aFade;
+      // Irregular, sub-centimetre fragments. Fade below pixel size rather than aliasing a square grid.
+      vec2 cell = p * 38.0;
+      float seed = aH(floor(cell));
+      vec2 local = fract(cell) - vec2(.32 + .36 * fract(seed * 13.3), .32 + .36 * fract(seed * 41.7));
+      float sizePx = max(length(dFdx(cell)), length(dFdy(cell)));
+      float fleck = 1.0 - smoothstep(.08, .23 + min(.19, sizePx * .42), length(local * vec2(.89, 1.35)));
+      aMb = mar * smoothstep(.60, .82, seed) * fleck * (1.0 - smoothstep(.18, .92, sizePx));
       col *= 1.0 - 0.5 * aMb;
       // traces de freinage (phase 9) : stries fines et longues sur la trajectoire, dans les zones de freinage
       ${kind === 'track' ? `
@@ -282,22 +305,29 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         aFade = 1.0 - smoothstep(uAF.x, uAF.y, aDist);
         vec2 p = vAW.xz;
         mat2 turn = mat2(0.8, 0.6, -0.6, 0.8);
-        vec4 secondary = texture2D(uAMic, turn * p * 0.231 + 0.37);
+        vec4 secondary = texture2D(uAMic, turn * p * 0.36 + 0.37);
         secondary.rg = 0.5 + transpose(turn) * (secondary.rg - 0.5);
-        aMic = mix(texture2D(uAMic, p * 0.667), secondary, 0.33);
+        aMic = mix(texture2D(uAMic, p * .94), secondary, 0.34);
         float big = aN(p * 0.045) * 0.6 + aN(p * 0.21) * 0.4;
         float up = smoothstep(0.7, 0.95, vAUp);
         // eau : repli global (flaques en coordonnées monde) hors du couloir de la piste ; état simulé dedans
         float pudG = smoothstep(0.55, 0.8, aN(p * 0.35) * 0.65 + aN(p * 1.7) * 0.35) * smoothstep(0.3, 0.9, uWet);
         float wmmG = uWet * (0.25 + 2.8 * pudG) * up;
-        aPolish = 0.0; aWear = 0.0; aJoint = 0.0; aWmm = wmmG; aRub = 0.0; aMb = 0.0; aDirt = 0.0;
+        aPolish = 0.0; aWear = 0.0; aJoint = 0.0; aRib = 0.0; aWmm = wmmG; aRub = 0.0; aMb = 0.0; aDirt = 0.0;
         float mar = 0.0, inC = 0.0;
         ${track}
         aWetM = smoothstep(0.03, 0.5, aWmm);
         aPud = smoothstep(1.9, 3.0, aWmm) * aWetM;
         vec3 col = diffuseColor.rgb;
-        col *= 0.94 + 0.12 * big;                                                                          // patine de grande échelle
-        col *= 1.0 + (aMic.a - 0.5) * 1.1 * A_KA * uAF.w * aFade * (1.0 - 0.7 * aWetM);                   // grain : granulats, cavités
+        col *= 0.86 + 0.28 * big;
+        ${kind === 'track' ? `
+        // Preserve painted artwork. Neutralise only grey, upward-facing road texels.
+        float gray = dot(col, vec3(.2126,.7152,.0722));
+        float chroma = max(max(col.r,col.g),col.b) - min(min(col.r,col.g),col.b);
+        float binder = up * (1.0 - smoothstep(.02,.085,chroma)) * smoothstep(.008,.04,gray) * (1.0 - smoothstep(.26,.46,gray));
+        col = mix(col, vec3(.975, .994, 1.02) * (.034 + .55 * gray), binder * .68);
+        ` : ''}                                                                          // patine de grande échelle
+        col *= 1.0 + (aMic.a - 0.5) * 1.33 * A_KA * uAF.w * aFade * (1.0 - 0.7 * aWetM);                   // grain : granulats, cavités
         ${albedoTrack}
         ${repairs}
         ${kind === 'kerb' ? /* glsl */`
@@ -312,7 +342,14 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
           float seam = abs(fract(phase + 0.5) - 0.5);
           aJoint = (1.0 - smoothstep(0.006, 0.042 + widthPx, seam))
             * (1.0 - smoothstep(0.04, 0.23, widthPx)) * sd.z;
+          // Asymmetric moulded ramp, filtered with distance. Relief is visual only.
+          float ramp = fract(phase);
+          aRib = smoothstep(.01,.20,ramp) * (1.0 - smoothstep(.35,.99,ramp))
+            * (1.0 - smoothstep(.035,.21,widthPx)) * sd.z;
+          col *= .94 + .10 * aRib;
           float chip = smoothstep(0.74, 0.91, tm * 0.45 + aMic.a * 0.55 + 0.2 * aJoint) * aFade;
+          float shoulder = smoothstep(.53, .87, tm * .62 + aMic.a * .38);
+          chip = max(chip, shoulder * (.14 + .66 * aRub) * aFade);
           aWear = max(chip, aJoint);
           col *= 1.0 - 0.38 * aJoint;
           col = mix(col, vec3(0.16, 0.16, 0.155), chip * 0.8);
@@ -329,7 +366,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         rb *= 1.0 - 0.24 * aPolish;
         ${kind === 'kerb' ? 'rb = mix(rb * 0.82, 0.95, aWear);' : ''}
         rb *= mix(1.0, 0.80 + 0.45 * aMic.b, aFade * A_KN);                                                 // sommets de granulats polis / liant mat
-        rb *= 1.0 - 0.42 * aRub; rb = mix(rb, 0.97, clamp(aMb + aDirt, 0.0, 1.0));                          // gomme lisse ; gravillons, terre mats
+        rb = max(.43, rb * (1.0 - 0.32 * aRub)); rb = mix(rb, 0.97, clamp(aMb + aDirt, 0.0, 1.0));                          // gomme lisse ; gravillons, terre mats
         ${kind === 'paint' ? 'rb *= 0.72;' : ''}                                                              // peinture plus lisse que l'asphalte (reflet, glisse sous la pluie)
         float wr = mix(0.5, 0.2, smoothstep(0.3, 1.8, aWmm)); wr = mix(wr, 0.045, aPud);                  // film mince → rugueux, flaque → miroir
         ${kind === 'kerb' ? 'wr = max(wr, 0.31 + 0.16 * aWear);' : ''}
@@ -354,7 +391,8 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
         vec3 rx = cross(dy, normal), ry = cross(normal, dx);
         float detJ = dot(dx, rx);
-        vec3 gradient = dFdx(aJoint) * rx + dFdy(aJoint) * ry;
+        float profile = aJoint - 3.2 * aRib;
+        vec3 gradient = dFdx(profile) * rx + dFdy(profile) * ry;
         normal = normalize(normal + gradient * (0.005 / max(abs(detJ), 1e-8)) * sign(detJ));
         ` : ''}
         vec2 tn = aMic.rg * 2.0 - 1.0;
@@ -366,7 +404,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       }`)
   }
   const circuitVariant = circuitId === 'nurburgring' && kind === 'track' ? '|nurburgring-natural' : ''
-  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|asph2' + kind + circuitVariant
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|asph47' + kind + circuitVariant
   mt.needsUpdate = true
 }
 
