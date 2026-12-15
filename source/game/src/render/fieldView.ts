@@ -15,7 +15,7 @@ import { dlog, leger, lite } from '../diag.ts'
 import { bindLivery, readableLivery } from './livery.ts'
 import { collectAnchors, type Anchor } from './anchors.ts'
 import { cloneTyreMaterials, setTyreCompoundColor, tyreCompoundColor } from './tyreColor.ts'
-import { installTyreWear, newWearUniforms, tyreDims, type TyreWearUniforms } from './tyreWearAi.ts'
+import { bindFieldTyres, updateFieldTyres, type FieldTyre } from './fieldTyres.ts'
 import { collectWheels, wheelSteerAngle, type WheelRef } from './wheelRig.ts'
 import type { CarSpray } from './carSpray.ts'
 import { paintLight, shouldCreateFallbackMarshalBoards } from './signals.ts'
@@ -23,7 +23,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { matRole } from './livery.ts'
 
 type Mat = THREE.MeshStandardMaterial
-interface CarView { tw?: TyreWearUniforms; brk: boolean; r: Racer; obj: THREE.LOD; wheels: WheelRef[]; tyreMaterials: THREE.MeshStandardMaterial[]; tyreCompound: Racer['tyre']['c']; blob: THREE.Mesh; pitch: number; roll: number; spin: number; steerVis: number; hasHi: boolean; drsPivots: THREE.Object3D[]; drsPos: number ; fw: THREE.Object3D[]; rw: THREE.Object3D[]; dmgK: number; rl: RearLightMats; harv: number }
+interface CarView { tw: FieldTyre[]; brk: boolean; r: Racer; obj: THREE.LOD; wheels: WheelRef[]; tyreMaterials: THREE.MeshStandardMaterial[]; tyreCompound: Racer['tyre']['c']; blob: THREE.Mesh; pitch: number; roll: number; spin: number; steerVis: number; hasHi: boolean; drsPivots: THREE.Object3D[]; drsPos: number ; fw: THREE.Object3D[]; rw: THREE.Object3D[]; dmgK: number; rl: RearLightMats; harv: number }
 const TEAMS = ['mercedes', 'ferrari', 'redbull', 'mclaren', 'renault', 'alphatauri', 'racingpoint', 'alfaromeo', 'haas', 'williams']
 /** Distances (m). Les voitures les plus proches de la caméra utilisent le modèle HD (≈ 47 k tris, UV et textures d'origine,
  *  livrée complète) ; ensuite LOD1 (≈ 21 k) puis LOD2 (≈ 6 k). Le LOD1/LOD2 n'a pas d'UV propres : sa livrée est approximée,
@@ -560,18 +560,14 @@ export class FieldView {
       lod.matrixAutoUpdate = false; lod.name = 'ai_' + r.id
       const parts = h ? [h, a, b] : [a, b]
       const wheels = parts.flatMap(collectWheels), drsPivots = parts.flatMap(collectDrs)
-      const tyreMaterials = cloneTyreMaterials(parts); setTyreCompoundColor(tyreMaterials, r.tyre.c)
+      const tyreMaterials = cloneTyreMaterials(parts)
       const fw: THREE.Object3D[] = [], rw: THREE.Object3D[] = []
       for (const q of parts) q.traverse(o => { if (o.name === 'dmg_fw') fw.push(o); else if (o.name === 'dmg_rw' || o.name === 'rear_light_endplates') rw.push(o) })
       const rl = makeRearLightMats(); for (const q of parts) bindRearLightMats(q, rl)
-      // pneus v2 (modèle de premier niveau — HD, ou LOD1 pour l'équipier Mercedes —, hors Performance) : même shader que le joueur — profil du flanc, peinture mate éraflée, empreinte
-      // écrasée et bombée sous la charge, usure selon l'âge du train, lettrage brouillé par la rotation. Aucun appel de rendu en plus.
-      let tw: TyreWearUniforms | undefined
       const top = h ?? a
-      if (this.ren.q.name !== 'low' && urlQ().get('tyre2') !== '0') {
-        const hm = new Set<THREE.MeshStandardMaterial>(); let ref: THREE.Mesh | null = null
-        top.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && !Array.isArray(m.material) && tyreMaterials.includes(m.material as THREE.MeshStandardMaterial)) { hm.add(m.material as THREE.MeshStandardMaterial); ref ??= m } })
-        if (ref) { tw = newWearUniforms(1, 1); const d = tyreDims(ref); tw.uRad.value = d.rad; tw.uHalfW.value = d.halfW; tw.uPaintC.value.set(tyreCompoundColor(r.tyre.c)); for (const m of hm) installTyreWear(m, tw) } }
+      const tw = urlQ().get('tyre2') === '0' ? [] : bindFieldTyres(top, tyreMaterials, this.ren.q.name === 'low' ? 0 : 1)
+      setTyreCompoundColor(tyreMaterials, r.tyre.c)
+      for (const t of tw) t.u.uPaintC.value.set(tyreCompoundColor(r.tyre.c))
       const blob = new THREE.Mesh(bg, bm); blob.matrixAutoUpdate = false; blob.renderOrder = 1
       this.attachHelmet(top, r)
       this.root.add(lod, blob); this.views.push({ tw, brk: false, r, obj: lod, wheels, tyreMaterials, tyreCompound: r.tyre.c, blob, pitch: 0, roll: 0, spin: 0, steerVis: 0, hasHi: !!h, drsPivots, drsPos: 0, fw, rw, dmgK: -1, rl, harv: 0 })
@@ -670,10 +666,7 @@ export class FieldView {
     }
     for (const v of this.views) {
       const r = v.r
-      if (v.tyreCompound !== r.tyre.c) { v.tyreCompound = r.tyre.c; setTyreCompoundColor(v.tyreMaterials, v.tyreCompound); v.tw?.uPaintC.value.set(tyreCompoundColor(r.tyre.c)) }
-      if (v.tw && v.obj.getCurrentLevel() === 0) { const T = v.tw, life = r.tyre.c === 'S' ? 18 : r.tyre.c === 'M' ? 28 : 38, sp = Math.max(0, r.v)
-        T.uWear.value = Math.min(1, r.tyre.age / life) * 0.85; T.uFlat.value = Math.min(1, r.tyre.flat); T.uSpin.value = sp
-        T.uSquash.value = 0.024 + 0.046 * Math.min(1, (sp / 80) ** 2) }   // charge statique + appui aérodynamique
+      if (v.tyreCompound !== r.tyre.c) { v.tyreCompound = r.tyre.c; setTyreCompoundColor(v.tyreMaterials, v.tyreCompound); for (const t of v.tw) t.u.uPaintC.value.set(tyreCompoundColor(r.tyre.c)) }
       const goneAt = (r as Racer & { _goneAt?: number })._goneAt
       const gone = !!(r as Racer & { _gone?: boolean })._gone || (goneAt !== undefined && sim.t > goneAt)
       { const pv = (r as Racer & { _bv?: number })._bv; v.brk = pv != null && (pv - r.v) / Math.max(0.016, dt) > 3; (r as Racer & { _bv?: number })._bv = r.v } // décélération > 3 m/s² = freinage (feux plus vifs)
@@ -708,6 +701,10 @@ export class FieldView {
       v.blob.matrix.copy(m4); v.blob.matrix.elements[13] = r.wy + 0.03; v.blob.matrixWorldNeedsUpdate = true
       v.obj.update(cam)
       v.spin -= r.v / 0.33 * dt
+      if (v.tw.length && v.obj.getCurrentLevel() === 0) {
+        const car = sim.hybridOn && sim.drives(r) ? sim.vehicleOf(r) : null
+        updateFieldTyres(v.tw, car, sim.wearOf(r), r.tyre.flat, r.v, v.spin, jacked, dt)
+      }
       v.steerVis += (wheelSteerAngle(r) - v.steerVis) * Math.min(1, dt * 14)
       const steer = v.steerVis
       const wheelsOff = phase === 'off'

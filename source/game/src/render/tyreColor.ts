@@ -82,7 +82,7 @@ diffuseColor.rgb = mix(tyreBase, tyrePainted, smoothstep(0.0, 0.05, tyrePaint));
 export function setTyreCompoundColor(materials: readonly THREE.MeshStandardMaterial[], compound: TyreCompound) {
   const hex = tyreCompoundColor(compound)
   for (const material of materials) {
-    if (!material.map) { material.color.set(hex); continue }
+    if (!material.map) { material.color.set(0x222225); continue }
     const state = shaderStates.get(material) ?? installStripeShader(material)
     state.color.set(hex)
     if (state.uniform) state.uniform.value = state.color

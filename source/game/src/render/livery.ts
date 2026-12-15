@@ -62,10 +62,10 @@ function weaveTex() {
 // Visual targets for the 2020 liveries, not measured factory paint specifications.
 // Metallic flakes sit under a dielectric coat. Keep bright printed marks dielectric.
 const finishes = {
-  graphite: { rough: .37, metal: .19, coat: .69, blur: .155, spec: .78 },
-  satin: { rough: .46, metal: .035, coat: .32, blur: .29, spec: .76 },
-  pearl: { rough: .32, metal: .14, coat: .84, blur: .125, spec: .89 },
-  gloss: { rough: .34, metal: .02, coat: .86, blur: .115, spec: .91 },
+  graphite: { rough: .445, metal: .115, coat: .34, blur: .285, spec: .58 },
+  satin: { rough: .525, metal: .02, coat: .15, blur: .38, spec: .55 },
+  pearl: { rough: .405, metal: .11, coat: .46, blur: .24, spec: .65 },
+  gloss: { rough: .39, metal: .02, coat: .51, blur: .22, spec: .68 },
 }
 export function paintFinish(name: string) {
   if (/^(merc1|mercedes_paint)/i.test(name)) return finishes.graphite
@@ -137,7 +137,7 @@ export function glossPaint(mt: Pbr) {
   const finish = paintFinish(mt.name)
   mt.metalness = finish.metal
   mt.roughness = Math.max(finish.rough, TIER === 'low' ? .4 : 0)
-  if (mt.map && finish.metal > .1) {
+  if (mt.map) {
     const prior = mt.onBeforeCompile, priorKey = mt.customProgramCacheKey
     mt.onBeforeCompile = (sh, renderer) => {
       prior.call(mt, sh, renderer)
@@ -149,16 +149,16 @@ export function glossPaint(mt: Pbr) {
         metalnessFactor *= 1.0 - ink;
         roughnessFactor = mix(roughnessFactor, 0.43, ink);`)
         .replace('#include <opaque_fragment>', `
-          // Roll off probe hotspots on metallic finishes without dimming the base print.
+          // Compress the specular lobe continuously without tinting the base print.
           vec3 shine = max(outgoingLight - totalDiffuse - totalEmissiveRadiance, vec3(0.0));
           float peakShine = max(max(shine.r, shine.g), shine.b);
-          float excessShine = max(peakShine - 0.42, 0.0);
-          outgoingLight -= shine * (excessShine / (0.8 + excessShine)) * (excessShine / max(peakShine, 0.001));
+          float excessShine = max(peakShine - 0.085, 0.0);
+          outgoingLight -= shine * (excessShine / (0.18 + excessShine)) * (excessShine / max(peakShine, 0.001));
           #include <opaque_fragment>`)
     }
-    mt.customProgramCacheKey = () => priorKey.call(mt) + '|paint-ink2'
+    mt.customProgramCacheKey = () => priorKey.call(mt) + '|paint-ink3'
   }
-  mt.envMapIntensity = TIER === 'low' ? 0.9 : 1
+  mt.envMapIntensity = TIER === 'low' ? .74 : .8
   if (p.isMeshPhysicalMaterial) {
     p.clearcoat = finish.coat
     p.clearcoatRoughness = Math.max(finish.blur, TIER === 'low' ? .18 : .1)
@@ -173,20 +173,23 @@ function rim(mt: Pbr) {
   const p = mt as THREE.MeshPhysicalMaterial
   if (mt.metalness < 0.6) { mt.metalness = Math.min(mt.metalness, 0.1); mt.roughness = THREE.MathUtils.clamp(mt.roughness, 0.36, 0.6) }
   else mt.roughness = THREE.MathUtils.clamp(mt.roughness, 0.22, 0.45)
-  mt.color.multiplyScalar(0.94); mt.envMapIntensity = 1
+  // Generic team atlases contain a bright silver wheel face.
+  const teamHub = /_wheel_hub$/i.test(mt.name) && !/merc/i.test(mt.name)
+  mt.color.multiplyScalar(teamHub ? .28 : .94)
+  mt.envMapIntensity = teamHub ? .7 : 1
   if (p.isMeshPhysicalMaterial && TIER !== 'low') { p.clearcoat = 0.35; p.clearcoatRoughness = 0.18 }
 }
 function carbon(mt: Pbr) {
   const p = mt as THREE.MeshPhysicalMaterial
   mt.metalness = 0
-  mt.roughness = THREE.MathUtils.clamp(mt.roughness, 0.32, 0.45)
+  mt.roughness = THREE.MathUtils.clamp(mt.roughness, 0.4, 0.52)
   mt.envMapIntensity = 1
   if (!mt.normalMap && TIER !== 'low') { mt.normalMap = weaveTex(); mt.normalScale = new THREE.Vector2(0.22, 0.22) }
   // Resin over woven carbon has a broader highlight than polished bodywork.
   if (p.isMeshPhysicalMaterial) {
-    p.clearcoat = 0.54
-    p.clearcoatRoughness = rich() ? 0.145 : 0.19
-    p.specularIntensity = 0.78
+    p.clearcoat = 0.28
+    p.clearcoatRoughness = rich() ? 0.265 : 0.3
+    p.specularIntensity = 0.62
   }
   mt.userData.w11Paint = { r: mt.roughness, cr: p.clearcoatRoughness ?? 0, coat: p.clearcoat ?? 0 }
 }
@@ -199,7 +202,7 @@ function applyWetness(mt: Pbr, w: number) {
   const p = mt as THREE.MeshPhysicalMaterial
   if (p.isMeshPhysicalMaterial) {
     p.clearcoat = dry.coat + (1 - dry.coat) * .75 * w
-    p.clearcoatRoughness = THREE.MathUtils.lerp(dry.cr, .085, w)
+    p.clearcoatRoughness = THREE.MathUtils.lerp(dry.cr, .15, w)
   }
 }
 function forgetWetMaterial(event: { target: THREE.Material }) {

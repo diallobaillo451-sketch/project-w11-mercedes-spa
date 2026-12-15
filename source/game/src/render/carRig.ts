@@ -91,7 +91,7 @@ export class CarRig {
       // direction « vers le sol » dans l'espace objet du pneu (la roue tourne : l'empreinte reste en bas)
       this.wm.copy(m.matrixWorld).invert(); this.wv.set(0, -1, 0).transformDirection(this.wm); U.uDown.value.copy(this.wv)
       if (w.tyre.flatSpot > this.flatSeen[i] + 0.002) { this.flatSeen[i] = w.tyre.flatSpot; U.uFlatDir.value.set(this.wv.y, this.wv.z).normalize() }
-      if (w.tyre.flatSpot < this.flatSeen[i] - 0.5) this.flatSeen[i] = w.tyre.flatSpot // train neuf
+      if (w.tyre.flatSpot < this.flatSeen[i]) this.flatSeen[i] = w.tyre.flatSpot // train neuf
       // écrasement : ≈ fz / raideur verticale (≈ 260 kN/m) rapporté au rayon ; amorti pour suivre les bosses sans scintiller
       const sq = w.contact ? Math.min(0.085, Math.max(0, w.fz) / 260_000 / 0.33) : 0
       U.uSquash.value += (sq - U.uSquash.value) * Math.min(1, dt * 30)

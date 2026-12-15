@@ -24,7 +24,10 @@
   import { Grass } from '../src/render/grass.ts'
   import { blobTex } from '../src/render/contactShadow.ts'
   import { CarRig } from '../src/render/carRig.ts'
-  import { setCarWetness } from '../src/render/livery.ts'
+  import { wearAtlas } from '../src/render/tyreWearAi.ts'
+  import { bindFieldTyres, updateFieldTyres } from '../src/render/fieldTyres.ts'
+  import { cloneTyreMaterials, setTyreCompoundColor, tyreCompoundColor } from '../src/render/tyreColor.ts'
+  import { setCarWetness, readableLivery } from '../src/render/livery.ts'
   import { applyWet, applyWetGeneric, wetU } from '../src/render/weatherfx.ts'
   const p = new URLSearchParams(location.search)
   const r = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
@@ -120,9 +123,28 @@
       const team = p.get('car')
       const cars = ['alfaromeo', 'alphatauri', 'ferrari', 'haas', 'mclaren', 'racingpoint', 'redbull', 'renault', 'williams']
       const file = cars.includes(team) ? `/cars/${team}_hi.glb` : '/assets/w11_lh2020_high.glb'
-      const rig = new CarRig(await loader.loadAsync(file), 4, { noDriver: cars.includes(team) })
+      const atlas = wearAtlas()
+      const gltf = await loader.loadAsync(file)
+      const deadline = performance.now() + 15000
+      while (!atlas.image?.width && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 30))
+      if (!atlas.image?.width) throw Error('Atlas de gomme indisponible')
+      const wear = Math.min(1, Math.max(0, Number(p.get('wear')) || 0))
+      if (p.has('ai')) {
+        gltf.scene.traverse(o => {
+          if (o.isMesh) for (const mat of [o.material].flat()) if (mat.isMeshStandardMaterial) readableLivery(mat)
+        })
+        const mats = cloneTyreMaterials([gltf.scene])
+        const tyres = bindFieldTyres(gltf.scene, mats, p.has('low') ? 0 : 1)
+        if (tyres.length !== 4) throw Error('Expected four tyres, found ' + tyres.length)
+        setTyreCompoundColor(mats, 'M')
+        for (const t of tyres) t.u.uPaintC.value.set(tyreCompoundColor('M'))
+        updateFieldTyres(tyres, null, wear, 0, 0, 0, false, 1)
+      } else {
+        const rig = new CarRig(gltf, 4, { noDriver: cars.includes(team) })
+        for (const u of rig.wearU) u.uWear.value = wear
+      }
       setCarWetness(p.has('wet') ? 0.85 : 0)
-      s.add(rig.root)
+      s.add(gltf.scene)
       const contact = new T.Mesh(
         new T.PlaneGeometry(2.3, 5.6).rotateX(-Math.PI / 2),
         new T.MeshBasicMaterial({ map: blobTex(), transparent: true, opacity: 0.85, depthWrite: false }),
@@ -132,6 +154,12 @@
       c.position.set(3.2, 1.4, -5.1)
       c.lookAt(0, 0.52, 0)
       if (p.has('close')) { c.position.set(1.95, .96, -1.65); c.lookAt(0, .63, -.14) }
+      if (p.has('tyre')) {
+        const tyre = gltf.scene.getObjectByName('FR_spin_Tyre')
+        const pos = tyre.getWorldPosition(new T.Vector3())
+        c.position.copy(pos).add(new T.Vector3(.61,.33,-.77))
+        c.lookAt(pos)
+      }
       sun.castShadow = true
       sun.shadow.mapSize.set(1024, 1024)
       Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 0.1, far: 25 })
