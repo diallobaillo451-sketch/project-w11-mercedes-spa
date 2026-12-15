@@ -1,0 +1,85 @@
+<!doctype html>
+<meta charset="UTF-8" />
+<title>W11 · Contrôle du plateau IA</title>
+<base href="/" />
+<style>
+  body {
+    margin: 0;
+  }
+</style>
+<script type="module">
+  import * as T from 'three'
+  import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
+  import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+  const p = new URLSearchParams(location.search)
+  const r = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
+  r.setSize(800, 450)
+  document.body.appendChild(r.domElement)
+  r.toneMapping = T.ACESFilmicToneMapping
+  const s = new T.Scene(),
+    c = new T.PerspectiveCamera(49, 800 / 450, 0.1, 150)
+  s.background = new T.Color(0xb7d2e7)
+  s.environment = new T.PMREMGenerator(r).fromScene(new RoomEnvironment()).texture
+  s.environmentIntensity = 0.45
+  const sun = new T.DirectionalLight(0xffefd7, 3)
+  sun.position.set(6, 5, -4)
+  const fill = new T.HemisphereLight(0xd0e4ff, 0x645b49, 0.5)
+  s.add(sun, fill)
+  import { FieldView } from '../src/render/fieldView.ts'
+  const ktx = new KTX2Loader().setTranscoderPath('/basis/').detectSupport(r)
+  const field = new FieldView({ scene:s, mobile:true, q:{name:'low',anisotropy:4}, r, ktxAny:()=>ktx })
+  field.setMarshalBoardFallback(false)
+  field.setPitExitLampFallback(false)
+  const teams = ['ferrari','redbull','mclaren','renault','alphatauri','racingpoint','alfaromeo','haas','williams','mercedes']
+  const grid = p.has('grid')
+  const cars = Array.from({length:grid ? 19 : 1}, (_,i)=>({
+    id:'test'+i, team:grid ? teams[i%10] : p.get('team') || 'ferrari', i, mode:'race',
+    tyre:{c:'M',flat:0}, dmg:{fw:0,rw:0}, v:0, steer:0, q:[0,0,0,1],
+    wx:grid ? (i%2 ? 1.7 : -1.7) : 0, wy:0, wz:i*6
+  }))
+  const sim = {cars, player:{}, ctrl:{posts:[],pitExitGreen:()=>true}, wearOf:()=>0}
+  for (const team of new Set(cars.map(x=>x.team))) await field.proto(team)
+  field.buildViews(sim)
+  field.ready = true
+  const road = new T.Mesh(new T.PlaneGeometry(34,300),new T.MeshStandardMaterial({color:0x57595c}))
+  road.rotation.x = -Math.PI/2
+  s.add(road)
+  c.position.set(...(grid?[4,3,-8]:[3.5,1.5,-4.7]))
+  c.lookAt(0,.5,grid?13:0)
+  c.updateMatrixWorld()
+  for(let i=0;i<80;i++) field.update(sim,1/60,c)
+  if (grid && p.has('check')) {
+    if (field.views.length !== 19 || field.protos.size !== 10) throw Error('Incomplete grid')
+    for (const {l1,l2} of field.protos.values()) for (const model of [l1,l2]) {
+      model.traverse(o => {
+        if (o.isMesh && /DETAIL/i.test(o.name) && !o.visible) throw Error('Missing '+o.name)
+      })
+    }
+    const position = c.position.clone()
+    for (let frame=0;frame<600;frame++) {
+      field.perf = Math.floor(frame/100)%3
+      c.position.set(1,2,frame%100)
+      c.lookAt(0,0,c.position.z+(frame%100<50 ? 30 : -30))
+      c.updateMatrixWorld()
+      field.update(sim,1/60,c)
+      let close = 0
+      for (const {obj} of field.views) {
+        if (!obj.visible || obj.levels.filter(l=>l.object.visible).length!==1 ||
+            obj.getCurrentLevel()===obj.levels.length-1) throw Error('Missing LOD at '+frame)
+        if (obj.getCurrentLevel()===0) close++
+      }
+      if (close > [3,2,1][field.perf]) throw Error('Over budget at '+frame)
+      if (frame%50===0) r.render(s,c)
+    }
+    field.perf=0
+    c.position.copy(position)
+    c.lookAt(0,.5,13)
+    c.updateMatrixWorld()
+    field.update(sim,1/60,c)
+    console.log('ROLES',JSON.stringify(field.gpuBytes()),r.info.memory.geometries,r.info.memory.textures)
+  }
+  if (p.has('far')) for(const v of field.views) v.obj.levels.at(-2).distance = 0
+  r.render(s,c)
+  console.log('DONE',r.info.render.calls,r.info.render.triangles,field.views.length,field.protos.size,
+    field.views.map(v=>v.obj.getCurrentLevel()).join(''),field.root.getObjectsByProperty('visible',false).filter(m=>m.isMesh&&/DETAIL/.test(m.name)).length)
+</script>

@@ -46,6 +46,7 @@ export function detailKind(name: string, cid?: string): DetailKind | null {
 /** branche le détail sur un matériau (chaîné avec les autres modifications de shader, ex. AO cuite) */
 export function applyDetail(mt: THREE.MeshStandardMaterial, set: DetailSet, cid?: string, enh = false) {
   const k = detailKind(mt.name, cid); if (!mt.isMeshStandardMaterial || !k || mt.userData.detail || mt.userData.asph) return false
+  const silver = k === 'grass' && cid === 'silverstone'
   mt.userData.detail = k
   const d = set.tex[k], p = P[k], prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
   mt.onBeforeCompile = (sh, r) => {
@@ -100,9 +101,15 @@ export function applyDetail(mt: THREE.MeshStandardMaterial, set: DetailSet, cid?
       {
         // phase 9 · herbe tondue en bandes (6 m, brins couchés dans un sens puis dans l'autre = clair / foncé), visible de loin,
         // + variation de teinte à grande échelle (zones plus sèches / plus vertes) : casse l'aplat uniforme
-        float sc = dot(vDW.xz, vec2(0.6, 0.8)) / 9.0 + .052 * dBlend, fw = max(fwidth(sc), 1e-4);
+        float sc = dot(vDW.xz, ${silver ? 'vec2(.985,.173)' : 'vec2(0.6,0.8)'}) / ${silver ? '12.0' : '9.0'} + .052 * dBlend, fw = max(fwidth(sc), 1e-4);
         float band = clamp((abs(fract(sc) - 0.5) - 0.25) / fw + 0.5, 0.0, 1.0);
         float clumps = w11patch(vDW.xz * 0.37);
+        ${silver ? `
+        float cut = smoothstep(.18,.84,dBlend*.62+clumps*.38);
+        vec3 meadow = mix(vec3(.045,.087,.024),vec3(.112,.155,.05),cut);
+        float light = clamp(dot(diffuseColor.rgb,vec3(.2126,.7152,.0722))*6.0,.38,1.42);
+        diffuseColor.rgb = mix(diffuseColor.rgb,meadow*(.39+.74*light),.70);
+        ` : ''}
         float dry = smoothstep(0.38, 0.85, 0.72 * dBlend + 0.28 * clumps) * dLand.y;
         diffuseColor.rgb *= (1.0 + dLand.z * (band - 0.5) * 0.16)
           * (0.74 + 0.28 * dBlend + 0.14 * clumps);
@@ -120,7 +127,7 @@ export function applyDetail(mt: THREE.MeshStandardMaterial, set: DetailSet, cid?
         normal = normalize(normal + (pert - normal * dot(pert, normal)) * dW * dP.z);
       }`)
   }
-  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|det' + k + (enh ? 'e' : '')
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|det' + (silver?'gb':'') + k + (enh ? 'e' : '')
   mt.needsUpdate = true
   return true
 }

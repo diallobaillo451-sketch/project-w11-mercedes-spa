@@ -40,6 +40,7 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
   const kind = detailKind(m.name, id) ?? asphaltKind(m.name, id)
   if (!kind || kind === 'paint' || kind === 'pit') return
   const turf = kind === 'grass', gravel = kind === 'gravel'
+  const silver = turf && id === 'silverstone'
   const scale = turf ? .49 : gravel ? .34 : .64
   const prev = m.onBeforeCompile, key = m.customProgramCacheKey()
   m.userData.mobileGround = kind
@@ -53,13 +54,18 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
       .replace('#include <map_fragment>', `#include <map_fragment>
         vec4 micro47 = texture2D(uGrain47, vGrain47) - .5;
         float close47 = 1.0 - smoothstep(12., 55., length(vViewPosition));
-        ${turf ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.082,.128,.038), .38 * close47);' : ''}
+        ${silver ? `
+        float turf49 = dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
+        float mow49 = sin(dot(vGrain47,vec2(1.05,.184))+.3*sin(vGrain47.y*.15));
+        vec3 lawn49 = mix(vec3(.046,.089,.024),vec3(.104,.154,.047),clamp(turf49*3.4+.12*mow49,0.,1.));
+        diffuseColor.rgb = mix(diffuseColor.rgb,lawn49*(.68+clamp(turf49*2.,0.,.66)),.68);
+        ` : turf ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.082,.128,.038), .38 * close47);' : ''}
         diffuseColor.rgb *= 1.0 + close47 * (micro47.b * ${gravel ? '.84' : '.38'} + micro47.a * ${turf ? '.38' : '.15'});`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = clamp(roughnessFactor - micro47.b * .14 * close47, .08, 1.);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         normal = normalize(normal + mat3(viewMatrix) * vec3(micro47.r,0.,micro47.g) * close47 * ${gravel ? '1.1' : '.54'});`)
   }
-  m.customProgramCacheKey = () => key + '|mobile47-' + kind
+  m.customProgramCacheKey = () => key + '|mobile47-' + (silver?'gb':'') + kind
   m.needsUpdate = true
 }

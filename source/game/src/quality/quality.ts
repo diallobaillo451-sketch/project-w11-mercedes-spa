@@ -65,6 +65,15 @@ export class AdaptiveResolution {
   private ft = new Float32Array(120); private fti = 0
   /** 60 i/s intenables même sans effets → 30 i/s régulières, résolution pleine */
   lock30 = false
+  lock40 = false
+  private stable = 0
+  private probes = 0
+  cadence(request:number) {
+    this.baseMs = 1000 / request
+    const hz = Math.min(request, this.lock30 ? 30 : this.lock40 ? 40 : request)
+    this.targetMs = 1000 / hz
+    return hz
+  }
   enabled = true
   get scale() { return this.ladder[this.step][0] }
   get fx() { return this.ladder[this.step][1] }
@@ -83,7 +92,7 @@ export class AdaptiveResolution {
     return { frames: n, meanMs: mean(sorted), p95Ms: sorted[Math.ceil(n * 0.95) - 1],
       minFps: 1000 / sorted[n - 1], low1Fps: 1000 / mean(tail) }
   }
-  reset() { this.step = 0; this.acc = 0; this.n = 0; this.hold = 0; this.lock30 = false; this.targetMs = this.baseMs }
+  reset() { this.step = 0; this.acc = 0; this.n = 0; this.hold = 0; this.lock30 = this.lock40 = false; this.stable = this.probes = 0; this.targetMs = this.baseMs }
   baseMs = 1000 / 60
   /** Retourne true si le palier a changé (descend au-delà de 19,5 ms/image, remonte sous 14,5 ms). */
   /** cadence visée (60 ou 30 i/s) : seuils de descente / remontée relatifs au budget d'image */
@@ -96,10 +105,33 @@ export class AdaptiveResolution {
     const avg = this.acc / this.n; this.acc = 0; this.n = 0
     const old = this.step
     if (avg > this.targetMs * 1.17) {
-      if (this.step === this.lastFx && !this.lock30 && this.targetMs < 25) { this.lock30 = true; this.targetMs = 1000 / 30; this.step = this.ladder === ADAPT_LADDER ? 1 : 0; this.hold = 120; return true }
+      this.stable = 0
+      // Spend one small resolution step before dropping the cadence. On a
+      // 60 Hz display 40 is necessarily uneven, so only try it with headroom.
+      if (this.step >= this.lastFx + 1 && !this.lock30 && this.targetMs < 32) {
+        this.lock40 = this.targetMs < 24 && avg < 27
+        this.lock30 = !this.lock40
+        this.targetMs = this.lock40 ? 25 : 1000 / 30
+        this.step = this.lastFx
+        this.hold = 60
+        return true
+      }
       this.step = Math.min(this.ladder.length - 1, this.step + 1)
-    }
-    else if (avg < this.targetMs * 0.87 && this.step > 0) this.step--
+    } else if (avg <= this.targetMs * 1.035) {
+      // A capped loop cannot average 87% of its target. Probe after sustained
+      // stable windows, with exponential backoff if the higher tier fails.
+      this.stable++
+      if (this.stable >= 4 && this.step > 0) { this.step--; this.stable = 0 }
+      else if ((this.lock30 || this.lock40) && this.stable >= 8 * (1 << this.probes)) {
+        this.stable = 0
+        this.probes = Math.min(3,this.probes + 1)
+        this.lock40 = this.lock30 && this.baseMs < 24
+        this.lock30 = false
+        this.targetMs = this.lock40 ? 25 : this.baseMs
+        this.hold = 30
+        return true
+      }
+    } else this.stable = 0
     if (old !== this.step) { this.hold = 90; return true }
     return false
   }

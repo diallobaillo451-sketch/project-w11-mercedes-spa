@@ -245,7 +245,7 @@ function applySettings() {
   show('bDas', settings.setup.dasEnabled)
   show('perf', settings.perf)
   adapt.enabled = settings.adaptive
-  if (requestedCadence !== settings.frameRate || (!settings.adaptive && (adapt.step !== 0 || adapt.lock30))) {
+  if (requestedCadence !== settings.frameRate || (!settings.adaptive && (adapt.step !== 0 || adapt.lock30 || adapt.lock40))) {
     requestedCadence = settings.frameRate
     adapt.reset(); ren.setScale(1); ren.setFx(0)
     if (fview) fview.perf = 0
@@ -553,10 +553,10 @@ function frame(now: number) {
   // tests : pas d'image imposé (rendu logiciel lent → simulation en temps « image par image »)
   const fixed = (window as unknown as { __w11?: { fixedDt?: number } }).__w11?.fixedDt
   const menuScr = screen === 'menu' || screen === 'garage' || screen === 'results'
-  const raceHz = pacer.raceTarget(settings.frameRate, ren.q.fps, diag.safe)
-  adapt.baseMs = 1000 / raceHz
-  if (!adapt.lock30) adapt.targetMs = adapt.baseMs
-  pacer.target = screen === 'pause' ? 20 : menuScr ? 30 : adapt.lock30 ? Math.min(30, raceHz) : raceHz
+  const preset = ren.mobile && settings.adaptive && !diag.safe ? 60 : ren.q.fps
+  const raceHz = pacer.raceTarget(settings.frameRate, preset, diag.safe)
+  const cadence = adapt.cadence(raceHz)
+  pacer.target = screen === 'pause' ? 20 : menuScr ? 30 : cadence
   if (!fixed && !pacer.tick(now)) return
   const workStart = performance.now()
   const dtMs = fixed ? now - last : pacer.dtMs; last = now

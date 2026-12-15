@@ -27,8 +27,8 @@ function aiDifficultyTuningRaw(rawDifficulty: number): AIDifficultyTuning {
   return {
     value,
     level,
-    pace: 0.94 + 0.09 * level,
-    overtakeMargin: 1.25 - 1.0 * level,
+    pace: 0.94 + 0.09 * (1 - (1 - level) ** 1.65),
+    overtakeMargin: 1.25 - 1.12 * level,
     attackDuration: 1.2 + 0.6 * level,
     mistakeMultiplier: 1.12 - 0.57 * level,
     strategyAggression: 0.71 + 0.24 * level,

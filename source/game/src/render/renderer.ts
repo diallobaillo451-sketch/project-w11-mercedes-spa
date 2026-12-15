@@ -1,3 +1,4 @@
+import { gridPaint } from './gridPaint.ts'
 import { finishStructure } from './finish.ts'
 import { followSun } from './shadowGrid.ts'
 /** Rendu three.js : éclairage hybride (raster temps réel + éclairage précalculé), PAS de ray tracing temps réel.
@@ -53,6 +54,7 @@ import { SunFlare } from './sunflare.ts'
 import { PlanarWet } from './planarWet.ts'
 import { blobTex, CONTACT_WIDTH, CONTACT_LENGTH } from './contactShadow.ts'
 import { CarFxPlus, type FxCar } from './carFxPlus.ts'
+import { TrackVisibility } from './trackVisibility.ts'
 import { newSample } from '../track/surface.ts'
 /** halo de ville de nuit : couleurs (linéaires) chaude / froide et azimut du centre-ville */
 const SKYLINE: Record<string, { warm: [number, number, number]; cool: [number, number, number]; az: number }> = {
@@ -254,6 +256,8 @@ export class Renderer {
   readonly circuit: Circuit
   private cacheNamespace: string
   private disposed = false
+  readonly trackVisibility = new TrackVisibility()
+  private tightCull = urlQ().get('tightCull') !== '0'
   private streamToken = 0
   private streamTask: Promise<void> | null = null
   private streamAbort = new AbortController()
@@ -506,6 +510,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     this.memLog('piste + voiture analysées')
     this.tilesAtStart = this.tiles.loaded.size
     this.scene.add(this.track)
+    if (this.circuit.id === 'imola' || this.circuit.id === 'interlagos') this.track.add(gridPaint(track, this.circuit.id === 'imola' ? 'emi' : 'bra'))
     // Marina Bay : les vibreurs générés ont une géométrie séparée, mais partagent la grille physique surface.bin.
     // circuits-fix : Barcelone aussi (sorties de virage sans vibreur dans le modèle : virages 1, 2, 3 — fin du secteur 1 —, 4, 5, 6, 10, 14, 15)
     if ((this.circuit.id === 'marina' || this.circuit.id === 'barcelona') && this.surf) {
@@ -758,6 +763,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     this.swapPlaceholders(root)
     this.track!.add(root)
     this.onTile?.(root)
+    if (this.tightCull) this.trackVisibility.register(root)
     if (lod) this.lodIn.set(t.id, root); else { this.tiles!.loaded.add(t.id); this.tiles!.bytes += t.geoBytes }
     this.lastTile = t.id + (lod ? ' (LOD)' : '')
     if (this.cams) this.memLog('tuile ' + this.lastTile + ' ajoutée')
@@ -1008,7 +1014,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
    *  service worker → les tuiles suivantes arrivent complètes sans attendre le réseau. Aucun envoi au GPU ici. */
   prefetched = 0
   private async prefetchTextures(signal: AbortSignal) {
-    if (!TKTX || this.disposed) return
+    if (!TKTX || this.disposed || urlQ().get('prefetch') !== 'all') return
     const ids = Object.keys(KTX_LIST); let i = 0
     const one = async () => { while (i < ids.length && !signal.aborted && !this.disposed) { const id = ids[i++]; try { const r = await fetch(this.circuit.sceneDir + 'tex/' + id + '.ktx2', { signal }); await r.arrayBuffer(); this.prefetched++ } catch { if (!signal.aborted) dlog('préchargement texture interrompu; reprise au besoin') } } }
     await Promise.all([one(), one(), one()])
@@ -1056,9 +1062,11 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       const d = (t: TileInfo) => Math.max(0, Math.hypot(t.cx - p[0], t.cz - p[2]) - t.r)
       const lim = (t: TileInfo) => ((t.cx - p[0]) * fx + (t.cz - p[2]) * fz >= 0 ? AHEAD : BEHIND)
       const tl = T.man.tiles.filter(t => t.id !== 'base'), full = (t: TileInfo) => T.loaded.has(t.id) && !this.parked.has(t.id)
+      // Ne pas retarder une tuile proche pour évacuer un décor éloigné après un saut de replay.
+      const urgent = tl.some(t => !full(t) && d(t) < 160)
       // 1) retirer ce qui sort de la fenêtre
       const out = tl.find(t => (full(t) || this.lodIn.has(t.id)) && d(t) > lim(t) + HYST)
-      if (out) { if (full(out)) { const r = this.track.getObjectByName('tile_' + out.id); if (r) { drop(r); this.parked.set(out.id, r) } }
+      if (out && !urgent) { if (full(out)) { const r = this.track.getObjectByName('tile_' + out.id); if (r) { drop(r); this.parked.set(out.id, r) } }
         const l = this.lodIn.get(out.id); if (l) { drop(l); this.lodIn.delete(out.id) }
         this.memLog('tuile ' + out.id + ' retirée (loin)'); continue }
       // 2) pleine qualité pour la plus proche qui en manque (puis on retire son LOD)
@@ -1076,7 +1084,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       if (lodT) { try { await this.loadTile(lodT, true) } catch (e) { if (!this.streaming || token !== this.streamToken) return; dlog('LOD ' + lodT.id + ' : ' + (e as Error).message); await wait(3000) } if (!this.streaming || token !== this.streamToken || this.disposed) return; continue }
       // 4) pleine qualité → LOD quand la tuile s'éloigne
       const dn = tl.find(t => full(t) && d(t) > FULL + HYST && d(t) < lim(t))
-      if (hasLods && dn) { if (!this.lodIn.has(dn.id)) try { await this.loadTile(dn, true) } catch (e) { if (!this.streaming || token !== this.streamToken) return; dlog('LOD ' + dn.id + ' : ' + (e as Error).message) }
+      if (hasLods && dn) { if (!this.lodIn.has(dn.id)) try { await this.loadTile(dn, true) } catch (e) { if (!this.streaming || token !== this.streamToken) return; dlog('LOD ' + dn.id + ' : ' + (e as Error).message); await wait(1000); continue }
         if (!this.streaming || token !== this.streamToken || this.disposed) return
         const r = this.track.getObjectByName('tile_' + dn.id); if (r) { drop(r); this.parked.set(dn.id, r) } this.memLog('tuile ' + dn.id + ' → LOD'); continue }
       await wait(750)
@@ -1358,8 +1366,13 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     if ((DBG_OVR === 'an1' || DBG_OVR === 'nomip') && !this.dbgDone) { this.dbgDone = true; this.rig.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) { for (const k of Object.keys(mt)) { const t = mt[k] as THREE.Texture; if (t?.isTexture) { t.anisotropy = 1; if (DBG_OVR === 'nomip') t.minFilter = THREE.LinearFilter; t.needsUpdate = true } } } }) }
     if (DBG_OVR === 'fs' && !this.dbgDone) { this.dbgDone = true; this.rig.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) { mt.side = THREE.FrontSide; mt.needsUpdate = true } }) }
     if (DBG_OVR && DBG_OVR.length === 1 && !this.scene.overrideMaterial) this.scene.overrideMaterial = DBG_OVR === 'n' ? new THREE.MeshNormalMaterial() : DBG_OVR === 's' ? new THREE.MeshStandardMaterial({ color: 0xcccccc, roughness: 0.4, metalness: 0.5 }) : DBG_OVR === 'd' ? new THREE.MeshStandardMaterial({ color: 0xcccccc, roughness: 0.4, metalness: 0.5, side: THREE.DoubleSide }) : DBG_OVR === 'l' ? new THREE.MeshLambertMaterial({ color: 0xcccccc }) : new THREE.MeshBasicMaterial({ color: 0xffffff })
-    if (this.composer) { const C = this.composer; C.readBuffer = C.renderTarget1; C.writeBuffer = C.renderTarget2; C.render(dt) }
-    else this.r.render(this.scene, this.cams.cam)
+    // Only the main view. Probes and mirrors need their own frusta.
+    const visibility = this.tightCull && this.track ? this.trackVisibility : null
+    try {
+      if (visibility) visibility.begin(this.track!, this.cams.cam)
+      if (this.composer) { const C = this.composer; C.readBuffer = C.renderTarget1; C.writeBuffer = C.renderTarget2; C.render(dt) }
+      else this.r.render(this.scene, this.cams.cam)
+    } finally { visibility?.end() }
   }
   /** libère une piste entière avant de réutiliser le même canvas et son contexte WebGL. */
   async dispose() {

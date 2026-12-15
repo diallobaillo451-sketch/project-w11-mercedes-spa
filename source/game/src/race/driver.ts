@@ -144,7 +144,7 @@ export class AiDriver {
     }
     // file du 1er tour dans une épingle : sans voisin à côté et sans chevauchement, la voiture qui suit garde au moins la vitesse
     // de celle de devant (bornée à la vitesse de virage) au lieu de freiner un peu plus qu'elle → la file roule au lieu de s'arrêter
-    if (XP.CF && r.laps === 0 && alongV > 1e8 && leadG < 1e8 && leadG > 7.5 && v < 22) vt = Math.max(vt, Math.min(vCmd, leadV * +(XP.CF)))
+    if (r.laps === 0 && alongV > 1e8 && leadG < 24 && leadG > 8.5 && v < 22 && leadV > v && car.wheelsOut === 0) vt = Math.max(vt, Math.min(vCmd, leadV * +(XP.CF ?? .94)))
     if (car.wheelsOut >= 2 && vCmd < v - 3 && !XP.NOOUTB) vt *= 0.9   // freinage avec des roues dans l'herbe : adhérence moindre, on freine plus tôt
     // 3-4 roues hors piste : on ralentit jusqu'à ~90 km/h puis on rejoint (avant : min(45, v − 3) recalculé à chaque pas → spirale jusqu'à 50 km/h)
     // roues hors piste : passage bref (vibreur extérieur, dégagement en haut du Raidillon) ≠ vraie sortie → plafond seulement après OFFT s
@@ -169,6 +169,15 @@ export class AiDriver {
     if (latErr > 1.2 && lat > 0.8) throttle = Math.min(throttle, Math.max(0.15, 0.6 - 0.08 * latErr))
     // dérive arrière : on dose l'accélérateur ; à très basse vitesse l'angle de dérive n'a plus de sens (épingle bouchée, voiture qui repart)
     { const tc0 = +(XP.TCM ?? 0.6); if (latR > tc0 && (v > 10 || XP.LOWOLD)) throttle *= Math.max(0.3, 1 - (latR - tc0) * 1.5) }
+    // Smooth rear torque demand on a wet track, especially before the first tyre change.
+    const film = car.env?.wetness ?? 0
+    if (film > .04 && throttle > 0) {
+      const slick = rl.tyre.kind === 'slick'
+      const rain = Math.min(1, (film - .04) / .46)
+      const spin = Math.max(0, Math.max(rl.kappa, rr.kappa) / W11.tyre.kPeak - .65)
+      const load = Math.min(1, latR + Math.max(0, 1 - v / 55))
+      throttle *= 1 - rain * Math.min(.82, load * (slick ? .58 : .32) + .38 * spin)
+    }
     if (r.mode === 'out' || r.mode === 'cool' || r.mode === 'in') throttle = Math.min(throttle, 0.6)
 
     if (XP.TRACE && XP.TRACE.includes(r.code) && this.trT === ((sim.t * 2) | 0) && this.trT2 !== this.trT) { this.trT2 = this.trT; console.log('TR2', r.code, 'thr', throttle.toFixed(2), 'brk', brake.toFixed(2), 'slipF', slipF.toFixed(2), 'slipR', slipR.toFixed(2), 'latErr', latErr.toFixed(1), 'steer', steer.toFixed(2)) }
