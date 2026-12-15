@@ -66,7 +66,7 @@ export class AiDriver {
       const io = o.idx ?? i, mine = L.e[io % N] + this.dev
       // voiture bien plus lente (accident, retour de piste, épingle bouchée) : couloir élargi, on lève le pied tôt
       const lane = +(XP.LANE ?? 2.1) + Math.min(1.6, Math.max(0, v - o.v - 6) * 0.06)
-      if (g > 0 && (ad < lane || Math.abs(o.d - mine) < lane) && g < leadG) { leadG = g; leadV = o.v; leadS = o.s }
+      if (g > 0 && (ad < lane || (!(r.laps === 0 && sim.ctrl.goT >= 0 && sim.t - sim.ctrl.goT < 1.6) && Math.abs(o.d - mine) < lane)) && g < leadG) { leadG = g; leadV = o.v; leadS = o.s }
       // de près, dans les virages lents (épingle), l'écart latéral (s, d) trompe : test géométrique dans MON repère (capot vers l'avant)
       if (!XP.NOGEO && Math.abs(g) < 22) {
         const wx = o.wx - car.pos[0], wz = o.wz - car.pos[2], fwd = -(wx * R[6] + wz * R[8]), lat = wx * R[0] + wz * R[2]
@@ -86,7 +86,7 @@ export class AiDriver {
     const j = (i + Math.round(look / ds)) % N
     // marge au bord : demi-voie (0,8 m) + pneu + sécurité → les 4 roues restent sur la piste (à 0,9 m, deux roues mordaient l'herbe)
     const edge = XP.EDGE ? +XP.EDGE : 1.35
-    const dAbs = clamp(L.e[j] + this.dev + this.side, -(T.wlR[j] - edge), T.wrR[j] - edge)
+    const dAbs = clamp(L.e[j] + this.dev + this.side, -(Math.min(T.wlR[j], T.wl[j] + .15) - edge), Math.min(T.wrR[j], T.wr[j] + .15) - edge)
     const tx = L.x[j] - T.tz[j] * (dAbs - L.e[j]) - car.pos[0]
     const tz = L.z[j] + T.tx[j] * (dAbs - L.e[j]) - car.pos[2]
     const lx = tx * R[0] + tz * R[2], lz = tx * R[6] + tz * R[8]

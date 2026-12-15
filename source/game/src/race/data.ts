@@ -47,3 +47,14 @@ export const TYRE: Record<Comp, { delta: number; deg: number; cliff: number; war
 export const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]
 /** trois lettres officielles */
 export const CODE = (id: string) => id.toUpperCase()
+
+// Réglages de jeu estimés, modifiables indépendamment des caractéristiques des monoplaces.
+// Temps de réaction minimal (s), confiance au freinage, engagement en duel.
+const style = (reaction: number, braking: number, commitment: number) => ({ reaction, braking, commitment })
+export const DRIVING: Record<string, ReturnType<typeof style>> = {
+  ham: style(.155,.96,.85), bot: style(.179,.88,.68), ver: style(.151,.98,.99), alb: style(.178,.84,.83),
+  lec: style(.163,.94,.93), vet: style(.159,.87,.79), nor: style(.168,.89,.82), sai: style(.156,.9,.81),
+  ric: style(.161,.99,.96), oco: style(.173,.86,.89), per: style(.162,.91,.84), str: style(.152,.81,.76),
+  gas: style(.16,.88,.87), kvy: style(.18,.84,.9), rai: style(.153,.9,.72), gio: style(.15,.83,.77),
+  gro: style(.185,.8,.86), mag: style(.158,.85,.98), rus: style(.17,.91,.78), lat: style(.196,.76,.7),
+}

@@ -5,7 +5,6 @@ import './ui/apple.css'
 import './ui/apple8.css'
 import './ui/visor.css'
 import './ui/noblur.css'
-import './ui/paddock.css'
 import * as THREE from 'three'
 import { TrackSurface } from './track/surface.ts'
 import { cleanTrackBarriers, drivableBlockers, Barriers } from './track/barriers.ts'
@@ -517,7 +516,7 @@ function wireUi() {
   document.addEventListener('pointerdown', e => { if ((e.target as HTMLElement).closest?.('.ap-drag')) sd = { x: e.clientX, y: e.clientY } })
   addEventListener('pointermove', e => { if (!sd) return; ren.show.drag(e.clientX - sd.x, e.clientY - sd.y); sd = { x: e.clientX, y: e.clientY } })
   addEventListener('pointerup', () => { if (sd) ren.show.release(); sd = null }); addEventListener('pointercancel', () => { if (sd) ren.show.release(); sd = null })
-
+  matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', e => ren.show.setTheme(e.matches))
 }
 
 // ---------- boucle
@@ -566,12 +565,7 @@ function frame(now: number) {
   if (screen === 'drive' && sessFrames < 400) { sessFrames++; if (sessFrames === 1 || sessFrames === 10 || sessFrames === 60 || sessFrames === 300) crumb('image ' + sessFrames, memBrief()) }
   menuMusic.update(dt)
   if (rp) { replayFrame(dt); return }
-  if (ren.show.active && (screen === 'menu' || screen === 'garage' || screen === 'results')) {
-    const page = screen === 'menu' ? $('menu').dataset.page : ''
-    const selecting = page === 'car' || page === 'careerTeam'
-    ren.showPanel = page === 'home' ? .04 : selecting ? .30 : .46
-    ren.show.menuRise = page === 'home' ? .18 : selecting ? .075 : 0
-    ren.showroomFrame(Math.min(dt, 0.05)); garageTick(); if (screen === 'garage' && game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt); return }
+  if (ren.show.active && (screen === 'menu' || screen === 'garage' || screen === 'results')) { ren.showroomFrame(Math.min(dt, 0.05)); garageTick(); if (screen === 'garage' && game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt); return }
   updateGarageAnims(dt)
   if (screen === 'garage') { garageTick(); if (game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt) }
   const st = input.poll(dt, settings.setup.autoGear)
@@ -1469,12 +1463,12 @@ async function main() {
         applyCarPhysics(id); game.car.reconfigure(); game.rebuildLine(); audio.wantGT(isGT(id))
         void ren.setCar(id).then(() => applyDriver(settings.profile.driver)).catch(e => dlog('voiture ' + id + ' : ' + (e as Error).message))
       }, shot: sh => ren.show.setShot(sh),
-      selectCircuit: (id,resume) => {
+      selectCircuit: id => {
         const circuit = trackForGrandPrix(id)
         if (!circuit || !isCircuitEnabled(circuit)) return false
         S.profile.circuit = id; saveSettings(S)
         if (circuit === CIRCUIT.id) return false
-        const u = new URL(location.href); u.searchParams.set('circuit', circuit); u.searchParams.delete('auto'); if(resume)u.searchParams.set('prepare','1'); location.href = u.toString()
+        const u = new URL(location.href); u.searchParams.set('circuit', circuit); u.searchParams.delete('auto'); location.href = u.toString()
         return true
       },
       startQuick: () => startQuick(), startWeekend: fresh => startWeekend(fresh),
@@ -1509,7 +1503,7 @@ async function main() {
     crumb('démarrage : prêt', memBrief())
     bootDone()
     $('bootGo').hidden = false
-    setBootMessage(activeCircuit.name+' · Prêt')
+    setBootMessage('Prêt · tourne l’iPhone en paysage')
     const go = async (automatic = false) => {
       $('bootGo').removeEventListener('click', bootClick)
       // dans le geste, SANS attendre : déverrouillage audio iOS puis autorisation gyroscope (les deux appels partent

@@ -19,7 +19,12 @@ assert.ok(novice.strategyAggression < standard.strategyAggression && standard.st
 assert.ok(novice.strategyMargin > standard.strategyMargin && standard.strategyMargin > expert.strategyMargin,
   'stronger strategists should accept smaller expected pit-stop gains')
 assert.equal(aiDifficultyTuning(-5).value, 40, 'lower values must clamp to the menu minimum')
-assert.equal(aiDifficultyTuning(500).value, 100, 'higher values must clamp to the menu maximum')
+assert.equal(aiDifficultyTuning(500).value, 110, 'higher values must clamp to the menu maximum')
 assert.equal(aiDifficultyTuning(Number.NaN).value, 85, 'invalid values must use the default setting')
 assert.ok(expert.pace <= 1.03 && expert.mistakeMultiplier >= 0.5, 'expert tuning must stay inside safe bounds')
 console.log('AI difficulty tests passed: pace, tactics, strategy, mistakes, and bounds')
+import { DRIVING, SPA_GRID } from '../src/race/data.ts'
+assert.deepEqual(Object.keys(DRIVING).sort(),[...SPA_GRID].sort())
+assert.ok(aiDifficultyTuning(110).attackDuration > expert.attackDuration)
+assert.ok(aiDifficultyTuning(110).overtakeMargin < expert.overtakeMargin)
+assert.equal(aiDifficultyTuning(110).pace,expert.pace)

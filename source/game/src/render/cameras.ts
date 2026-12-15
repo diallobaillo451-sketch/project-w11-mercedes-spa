@@ -98,6 +98,8 @@ export class CameraRig {
           if (this.first) { this.hp[0] = tx; this.hp[1] = tz; this.hv[0] = this.hv[1] = 0 }
         }
         this.tmp2.copy(ck ? eye : tcam); if (ck) { this.tmp2.x += this.hp[0]; this.tmp2.z += this.hp[1] }
+        // Dégager le bord du carénage au bas de la vue embarquée.
+        if (!ck) { this.tmp2.z -= .085; this.tmp2.y += .035 }
         if (e > 0) this.tmp2.lerp(tcam, e)
         this.pos.copy(this.tmp2).applyMatrix4(car.matrixWorld)
         // vibrations : moteur (haute fréquence, très faible), revêtement (vitesse), vibreurs/herbe/chocs (this.shake)

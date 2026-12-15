@@ -572,7 +572,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     // public des tribunes (toutes qualités : ≤ 36 triangles par personne près, 4 loin)
     if (this.circuit.optionalAssets.crowd && urlQ().get('crowd') !== '0') {
       const cb = await fetch(this.circuit.trackDir + 'crowd.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null)
-      if (cb) { this.crowd = new Crowd(cb); this.scene.add(this.crowd.group); dlog(`public : ${this.crowd.chunks.length} blocs`) }
+      if (cb) { this.crowd = new Crowd(cb, this.circuit.id, this.mobile); this.scene.add(this.crowd.group); dlog(`public : ${this.crowd.chunks.length} blocs`) }
     }
     // mobile : démarrage SANS composeur (cibles HalfFloat MSAA), sans sonde cube, ombre 1024 → upgrade() après stabilité
     // qualité complète dès le départ, mobile compris (composeur MSAA, ombre pleine, sonde) : le « démarrage léger »

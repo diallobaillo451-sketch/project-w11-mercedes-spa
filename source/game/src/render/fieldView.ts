@@ -557,6 +557,8 @@ export class FieldView {
       const lod = new THREE.LOD(), h = p.l0 ? p.l0.clone() : null, a = p.l1.clone(), b = p.l2.clone()
       if (h) { lod.addLevel(h, 0); lod.addLevel(a, LOD_HI); lod.addLevel(b, LOD1) } else { lod.addLevel(a, 0); lod.addLevel(b, LOD1_NOHI) }
       lod.addLevel(new THREE.Object3D(), LOD2)
+      // Single LOD decision per frame, shared by main view and mirror passes.
+      lod.autoUpdate = false
       lod.matrixAutoUpdate = false; lod.name = 'ai_' + r.id
       const parts = h ? [h, a, b] : [a, b]
       const wheels = parts.flatMap(collectWheels), drsPivots = parts.flatMap(collectDrs)
@@ -696,7 +698,7 @@ export class FieldView {
       const phase = (r as Racer & { pitPhase?: string }).pitPhase ?? ''
       const jacked = phase === 'jack' || phase === 'guns' || phase === 'off' || phase === 'on' || phase === 'drop'
       if (r.q) {
-        qT.set(r.q[0], r.q[1], r.q[2], r.q[3]); m4.makeRotationFromQuaternion(qT)
+        qT.set(r.q[0], r.q[1], r.q[2], r.q[3]).normalize(); m4.makeRotationFromQuaternion(qT)
       } else {
         const prev = (r as Racer & { _pv?: number })._pv
         const ax = prev != null ? (r.v - prev) / Math.max(0.016, dt) : 0
@@ -705,7 +707,7 @@ export class FieldView {
         const rollT = Math.max(-0.07, Math.min(0.07, -r.lat * 0.01 - (r.steer ?? 0) * 0.045))
         v.pitch += (pitchT - v.pitch) * Math.min(1, dt * 6)
         v.roll += (rollT - v.roll) * Math.min(1, dt * 6)
-        vy.set(r.nx, r.ny, r.nz); vz.set(-r.hx, 0, -r.hz); vz.addScaledVector(vy, -vz.dot(vy)).normalize(); vx.crossVectors(vy, vz)
+        vy.set(r.nx, r.ny, r.nz).normalize(); vz.set(-r.hx, 0, -r.hz); vz.addScaledVector(vy, -vz.dot(vy)).normalize(); vx.crossVectors(vy, vz)
         m4.makeBasis(vx, vy, vz)
         eT.set(v.pitch, 0, v.roll); mR.makeRotationFromEuler(eT); m4.multiply(mR)
       }
@@ -721,6 +723,7 @@ export class FieldView {
         updateFieldTyres(v.tw, car, sim.wearOf(r), r.tyre.flat, r.v, v.spin, jacked, dt)
       }
       v.steerVis += (wheelSteerAngle(r) - v.steerVis) * Math.min(1, dt * 14)
+      if (!v.blob.visible) continue
       const steer = v.steerVis
       const wheelsOff = phase === 'off'
       for (const w of v.wheels) { w.spin.visible = !wheelsOff; w.spin.rotation.x = w.spin0 + v.spin; if (w.steer) w.steer.rotation.y = w.steer0 + steer }

@@ -5,7 +5,7 @@ import * as THREE from 'three'
 
 export type ShowShot = 'hero' | 'driver' | 'helmet' | 'side' | 'rear'
 const SHOTS: Record<ShowShot, { yaw: number; pitch: number; dist: number; tgt: [number, number, number]; fov: number }> = {
-  hero:   { yaw: -0.57, pitch: 0.106, dist: 10.55, tgt: [0, 0.4, -0.1], fov: 28 },
+  hero:   { yaw: 0.75, pitch: 0.15, dist: 10.2, tgt: [0, 0.4, -0.1], fov: 28 },
   side:   { yaw: 1.57, pitch: 0.08, dist: 11.5, tgt: [0, 0.45, 0], fov: 26 },
   rear:   { yaw: 2.45, pitch: 0.18, dist: 9.6, tgt: [0, 0.45, 0.2], fov: 28 },
   driver: { yaw: 0.95, pitch: 0.28, dist: 3.3, tgt: [0, 0.75, 0.2], fov: 26 },
@@ -13,13 +13,12 @@ const SHOTS: Record<ShowShot, { yaw: number; pitch: number; dist: number; tgt: [
 }
 export class Showroom {
   scene = new THREE.Scene(); cam = new THREE.PerspectiveCamera(28, 1, 0.05, 200); active = false
-  private key = new THREE.DirectionalLight(0xfff4e8, 1.8); private rim = new THREE.DirectionalLight(0xbfd8ff, 3.4); private fill = new THREE.DirectionalLight(0xffffff, 1.15)
+  private key = new THREE.DirectionalLight(0xfff4e8, 1.8); private rim = new THREE.DirectionalLight(0xbfd8ff, 2.2); private fill = new THREE.DirectionalLight(0xffffff, 0.6)
   private hemi = new THREE.HemisphereLight(0xdfe8ff, 0x1a1a1f, 0.35)
   floor: THREE.Mesh; private bg: THREE.Mesh
   private floorM: THREE.MeshPhysicalMaterial
-  private yaw = -0.57; private pitch = 0.106; private dist = 10.55; private tgt = new THREE.Vector3(0, 0.45, -0.2); private fov = 28
+  private yaw = 0.75; private pitch = 0.16; private dist = 8.2; private tgt = new THREE.Vector3(0, 0.45, -0.2); private fov = 28
   private vYaw = 0; private vPitch = 0; private vDist = 0; private vTgt = new THREE.Vector3(); private vFov = 0
-  menuRise=0
   shot: ShowShot = 'hero'; spin = true; private userYaw = 0; private dragging = false; private idleT = 0
   private carParent: THREE.Object3D | null = null; private carPos = new THREE.Vector3(); private carQ = new THREE.Quaternion()
   helmet: THREE.Object3D | null = null
@@ -41,11 +40,12 @@ export class Showroom {
     blob.position.y = 0.003; blob.renderOrder = 0; this.floor.add(blob)
     const sg = new THREE.SphereGeometry(60, 48, 24)
     this.bg = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ side: THREE.BackSide, depthWrite: false }))
+    this.paintStudio(false)
     this.key.position.set(5, 8, 4); this.key.castShadow = true
     const S = this.key.shadow; S.mapSize.set(1024, 1024); S.camera.left = S.camera.bottom = -4; S.camera.right = S.camera.top = 4; S.camera.near = 1; S.camera.far = 25; S.radius = 6; S.bias = -0.0004; S.normalBias = 0.02
     this.rim.position.set(-6, 4, -6); this.fill.position.set(-5, 2, 6)
     this.scene.add(this.floor, this.bg, this.key, this.key.target, this.rim, this.fill, this.hemi)
-    this.setTheme(false)
+    this.setTheme(matchMedia('(prefers-color-scheme: light)').matches)
   }
   setTheme(light: boolean) {
     this.light = light
@@ -64,35 +64,19 @@ export class Showroom {
     glow.addColorStop(0, light ? 'rgba(255,255,255,0.28)' : 'rgba(90,130,170,0.22)')
     glow.addColorStop(1, 'rgba(0,0,0,0)')
     x.fillStyle = glow; x.fillRect(0, 0, 1024, 512)
-    // Panoramic studio wall, baked once. No additional light or draw call.
-    if (!light) {
-      const wall = x.createLinearGradient(0, 204, 0, 276)
-      for (const [at, color] of [[0,'#070d16'],[.47,'#172634'],[.7,'#40586a'],[.76,'#152839'],[1,'#0c1723']] as const) wall.addColorStop(at,color)
-      x.fillStyle=wall
-      x.fillRect(0,204,1024,72)
-      for(let i=0;i<1024;i+=32){
-        x.fillStyle='#061322aa';x.fillRect(i,208,2,53)
-        x.fillStyle='#9bbbbf44';x.fillRect(i+2,208,.6,50)
-        x.fillStyle='#09101a88';x.fillRect(i+4,232,26,18)
-        x.shadowColor='#69dafa';x.shadowBlur=6
-        x.fillStyle='#def7ff';x.fillRect(i+5,226,24,1.3)
-        x.fillStyle='#62dcff';x.fillRect(i+4,253,26,.65)
-        x.shadowBlur=0
-      }
-    }
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.mapping = THREE.EquirectangularReflectionMapping
     const prev = (this.bg.material as THREE.MeshBasicMaterial).map
     ;(this.bg.material as THREE.MeshBasicMaterial).map = tex; (this.bg.material as THREE.MeshBasicMaterial).needsUpdate = true
     prev?.dispose()
     this.scene.background = tex
-    this.floorM.color.set(light ? 0x8e949c : 0x253544)
-    this.floorM.roughness = light ? 0.55 : 0.34
+    this.floorM.color.set(light ? 0x8e949c : 0x12141a)
+    this.floorM.roughness = light ? 0.55 : 0.45
   }
   enter(car: THREE.Object3D, env: THREE.Texture | null) {
     if (this.active) return
     this.active = true; this.carParent = car.parent; this.carPos.copy(car.position); this.carQ.copy(car.quaternion)
     this.carRef = car; this.liftY = 0; this.scene.add(car); car.position.set(0, 0, 0); car.quaternion.identity(); car.updateMatrixWorld(true)
-    this.scene.environment = env; this.scene.environmentIntensity = this.light ? 0.22 : 0.48; this.floorM.envMap = env; this.floorM.envMapIntensity = 0.115
+    this.scene.environment = env; this.scene.environmentIntensity = this.light ? 0.22 : 0.28; this.floorM.envMap = env; this.floorM.envMapIntensity = 0.04
     this.refit(car)
   }
   /** après changement de voiture : casque visé par le plan « casque » et sol replacé sous les pneus */
@@ -120,7 +104,7 @@ export class Showroom {
     if (this.shot === 'helmet' && this.helmet) { this.helmet.getWorldPosition(tg); tg.y += 0.02 }
     else if (this.shot === 'driver' && this.helmet) { this.helmet.getWorldPosition(tg); tg.y -= 0.12 }
     this.idleT += dt
-    if (this.spin && !this.dragging && this.idleT > 6 && (this.shot === 'hero')) this.userYaw += dt * 0.055
+    if (this.spin && !this.dragging && this.idleT > 2.5 && (this.shot === 'hero')) this.userYaw += dt * 0.12
     if (this.shot !== 'hero' && !this.dragging) this.userYaw *= Math.exp(-dt * 1.5)
     // ressort critique amorti (sensation « UIKit spring ») vers le cadrage voulu
     const k = 60, c = 2 * Math.sqrt(k) * 0.92, step = (x: number, v: number, to: number) => { const a = k * (to - x) - c * v; v += a * dt; return [x + v * dt, v] }
@@ -132,10 +116,8 @@ export class Showroom {
     this.cam.position.set(this.tgt.x + Math.sin(this.yaw) * cp * this.dist, this.tgt.y + Math.sin(this.pitch) * this.dist, this.tgt.z - Math.cos(this.yaw) * cp * this.dist)
     this.cam.lookAt(this.tgt)
     // le panneau de verre couvre la gauche de l'écran : on décale l'image (setViewOffset) pour centrer la voiture à droite
-    // Fit the car between the home controls even on a narrower landscape tablet.
-    this.cam.zoom = this.menuRise ? Math.min(this.menuRise > .1 ? 1 : 1.14, aspect / (this.menuRise > .1 ? 2.12 : 1.82)) : 1
     this.cam.fov = this.fov; this.cam.aspect = aspect
     const W = 1000, H = W / aspect, off = -leftPanel * 0.5 * W
-    this.cam.setViewOffset(W, H, off, this.menuRise*H, W, H); this.cam.updateProjectionMatrix()
+    this.cam.setViewOffset(W, H, off, 0, W, H); this.cam.updateProjectionMatrix()
   }
 }

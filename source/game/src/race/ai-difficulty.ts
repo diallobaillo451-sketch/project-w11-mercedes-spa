@@ -11,9 +11,9 @@ export interface AIDifficultyTuning {
 }
 
 const MIN_DIFFICULTY = 40
-const MAX_DIFFICULTY = 100
+const MAX_DIFFICULTY = 110
 
-/** Convert the menu's 40–100 difficulty into consistent driving traits. */
+/** Convert the menu's 40–110 difficulty into consistent driving traits. */
 // mémo : appelée plusieurs fois par voiture et par pas physique ; le résultat ne dépend que de la difficulté (objet figé, lecture seule)
 let memoRaw = NaN, memoVal: AIDifficultyTuning | null = null
 export function aiDifficultyTuning(rawDifficulty: number): AIDifficultyTuning {
@@ -23,14 +23,15 @@ export function aiDifficultyTuning(rawDifficulty: number): AIDifficultyTuning {
 function aiDifficultyTuningRaw(rawDifficulty: number): AIDifficultyTuning {
   const value = Math.max(MIN_DIFFICULTY, Math.min(MAX_DIFFICULTY,
     Number.isFinite(rawDifficulty) ? rawDifficulty : 85))
-  const level = (value - MIN_DIFFICULTY) / (MAX_DIFFICULTY - MIN_DIFFICULTY)
+  const level = Math.min(1, (value - MIN_DIFFICULTY) / (100 - MIN_DIFFICULTY))
+  const pro = Math.max(0, (value - 100) / 10)
   return {
     value,
     level,
     pace: 0.94 + 0.09 * (1 - (1 - level) ** 1.65),
-    overtakeMargin: 1.25 - 1.12 * level,
-    attackDuration: 1.2 + 0.6 * level,
-    mistakeMultiplier: 1.12 - 0.57 * level,
+    overtakeMargin: 1.25 - 1.12 * level - .08 * pro,
+    attackDuration: 1.2 + 0.6 * level + .25 * pro,
+    mistakeMultiplier: 1.12 - 0.57 * level - .12 * pro,
     strategyAggression: 0.71 + 0.24 * level,
     strategyMargin: 2.3 - 1.5 * level,
   }

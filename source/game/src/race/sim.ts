@@ -18,7 +18,7 @@ import { DRIVERS, carOfTeam } from '../data/drivers.ts'
 import { pitBoxP, type Pitlane } from '../track/pitlane.ts'
 import type { Vehicle } from '../physics/vehicle.ts'
 import { drsZones, type SessionKind } from '../core/session.ts'
-import { SPA_Q, POLE_2020, SKILL, PIT_CREW, RELIAB, GARAGE_ORDER, PHYSICS_TO_RACE, TYRE, type Comp, type Skill } from './data.ts'
+import { SPA_Q, DRIVING, POLE_2020, SKILL, PIT_CREW, RELIAB, GARAGE_ORDER, PHYSICS_TO_RACE, TYRE, type Comp, type Skill } from './data.ts'
 import { RaceControl } from './control.ts'
 import { boxHit, solveImpulse, type Hit } from './contact.ts'
 import { HybridBank, COMP, type DriveCmd } from './hybrid.ts'
@@ -389,7 +389,8 @@ export class RaceSim {
       if (o === r || !this.onTrack(o)) continue
       const g = this.road(r.s, o.s)
       // « devant dans ma voie » : chevauchement latéral maintenant, ou sur la trajectoire que je vais reprendre
-      const lane = Math.abs(o.d - r.d) < CW + 0.2 || (r.off === null && o.mode !== 'grid' && r.mode !== 'formation' && g > CL && Math.abs(o.d - ln.e[(i + Math.round(g / this.ds)) % this.N]) < CW + 0.1 && Math.abs(o.d - r.d) < 4.5)
+      const holdingGridLane = r.laps === 0 && C.goT >= 0 && this.t - C.goT < 1.6
+      const lane = Math.abs(o.d - r.d) < CW + 0.2 || (!holdingGridLane && r.off === null && o.mode !== 'grid' && r.mode !== 'formation' && g > CL && Math.abs(o.d - ln.e[(i + Math.round(g / this.ds)) % this.N]) < CW + 0.1 && Math.abs(o.d - r.d) < 4.5)
       if (g > 0 && g < 160 && lane && g < gA) { gA = g; ahead = o }
       if (g < 0 && g > -120 && -g < gB) { gB = -g; behind = o }
     }
@@ -418,7 +419,7 @@ export class RaceSim {
     if (!ghost) r.v = Math.max(0, r.v + Math.max(-aBrk * dt, Math.min(aAcc * dt, dv)))
     // ─ latéral : la trajectoire de course est suivie exactement (anticipation) ; seul l'ÉCART à la trajectoire
     //   (attaque, défense, céder le passage, sortie large, tour de formation) est dynamique et limité en vitesse
-    const eL = this.track.wlR[i] - 0.9, eR = this.track.wrR[i] - 0.9
+    const eL = Math.min(this.track.wlR[i], this.track.wl[i] + .15) - 1.12, eR = Math.min(this.track.wrR[i], this.track.wr[i] + .15) - 1.12
     const e0 = ln.e[i]
     // écart voulu RELATIF à la trajectoire : une attaque / défense décale la voiture de la ligne, puis elle épouse la forme du
     // virage avec ce décalage (au lieu de rester sur un « d » figé qui la sortait de la ligne, voire au bord, dans les courbes)
@@ -452,8 +453,8 @@ export class RaceSim {
     if (ghost) {
       // consigne au pilote physique : vitesse plafonnée à ce que la voiture sait tenir, vitesse 0,25 s plus loin (freinage anticipé), trajectoire voulue (lissée par le pilote)
       const NN = this.N
-      const precision = aiDifficultyTuning(this.difficulty).level * r.sk.craft
-      const leadTime = !ahead && r.mode === 'race' && this.wetness() < .08 && r.tyre.flat < .2 ? .22 - .035 * precision : .22
+      const precision = aiDifficultyTuning(this.difficulty).level * (DRIVING[r.id]?.braking ?? r.sk.craft)
+      const leadTime = r.laps > 0 && gA > Math.max(40, r.v * .75) && r.mode === 'race' && this.wetness() < .08 && r.tyre.flat < .2 ? .22 - .065 * precision : .22
       const anticipation = rainProfile ? Math.min(.25, film * .42) : 0
       const iL = (i + Math.ceil((r.v * (leadTime + anticipation + Math.max(0, this.physK - 1.06) * 6) + 3) / this.ds)) % NN
       const bH = Math.max(1, Math.min(P[i], P[(i + nx) % NN])), bL = P[iL]
@@ -564,7 +565,7 @@ export class RaceSim {
     if (brakeAhead && r.defMoved) r.defMoved = false
     if (ahead && gA < 1.2 * Math.max(20, r.v) && C.mayOvertake(r, ahead) && !(brakeAhead && gA > CL * 0.9)) {
       const qi = (i + Math.round(gA / this.ds)) % this.N, pot = Math.min(r.prof.v[qi] * this.paceKCache(r), r.prof.vP[qi]) * (r.drs ? 1.03 : 1)
-      if (pot > ahead.v + difficulty.overtakeMargin || C.isBlue(ahead, r) || ahead.mode === 'out' || ahead.mode === 'cool' || ahead.mode === 'in' || ahead.err) {
+      if (pot > ahead.v + difficulty.overtakeMargin + .45 * (1 - (DRIVING[r.id]?.commitment ?? r.sk.craft)) || C.isBlue(ahead, r) || ahead.mode === 'out' || ahead.mode === 'cool' || ahead.mode === 'in' || ahead.err) {
         if (r.attackT === 0) {
           // côté : intérieur du prochain virage (point de corde de la trajectoire)
           let apex = i, vmin = 1e9; for (let j = 0; j < 300 / this.ds; j += 4) { const q = (i + j) % this.N; if (ln.v[q] < vmin) { vmin = ln.v[q]; apex = q } }
@@ -573,7 +574,7 @@ export class RaceSim {
           if (ahead.off !== null && (C.isBlue(ahead, r) || ahead.mode !== 'push')) side = ahead.off > ahead.d - 0.01 + (ln.e[i] - ahead.d) * 0 && ahead.off > 0 ? -1 : 1
           r.side = side
         }
-        r.attackT = difficulty.attackDuration
+        r.attackT = difficulty.attackDuration * (.9 + .2 * (DRIVING[r.id]?.commitment ?? r.sk.craft))
         r.off = Math.max(-edgeL, Math.min(edgeR, ahead.d + r.side * 2.3))
         return
       }

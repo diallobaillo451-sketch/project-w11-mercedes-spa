@@ -53,6 +53,8 @@ async function run() {
     return pi(r, k, y)
   }
   const p = F.player; let offSum = 0, offN = 0, t0 = -1, passes = 0, prev = new Map<string, number>(), rained = false, physMs = 0, physN = 0
+  const prevPit = new Set<number>()
+  let samples=0, edgeExcursions=0
   const PROF = !!process.env.PROF, prof = new Map<string, number>()
   if (PROF) console.log('PHYSK', (F as any).physK)
   for (let k = 0; k < 240 * (SEC + 20); k++) {
@@ -65,7 +67,14 @@ async function run() {
     if (RAIN_AT >= 0 && !rained && el > RAIN_AT) { rained = true; g.weatherTarget = (process.env.RAIN_W ?? 'wet') as any; console.log(`pluie à t+${el.toFixed(0)} s`) }
     if (k % 60 === 0) {   // dépassements entre IA (changement d'ordre en piste, hors arrêts)
       const ord = F.ordered().filter(r => !r.player && F.onTrack(r) && r.mode === 'race')
-      for (const r of ord) { offSum += Math.abs(r.d - F.line.e[F.idxOf(r.s)]); offN++ }
+      if (process.env.PIT_TRACE) for (const r of F.cars) if (r.wantPit && r.mode === "pit" && !prevPit.has(r.i)) { console.log("PIT", r.code, r.wantPit); prevPit.add(r.i) }
+      for (const r of ord) {
+        const i=F.idxOf(r.s)
+        if (!r.inPit && r.laps>0) {
+          samples++
+          if (r.d+1>t.wr[i] || 1-r.d>t.wl[i]) edgeExcursions++
+        }
+        offSum += Math.abs(r.d - F.line.e[F.idxOf(r.s)]); offN++ }
       ord.forEach((r, q) => { const o = prev.get(r.code); if (o !== undefined && q < o && el > 20) passes += o - q; prev.set(r.code, q) })
     }
     if (process.env.WATCH && k % (240 * 5) === 0) for (const c of process.env.WATCH.split(',')) { const r = F.cars.find(x => x.code === c.toUpperCase()); if (r) console.log(`  ${r.code} t+${el.toFixed(0)} mode ${r.mode} s ${r.s.toFixed(0)} v ${(r.v * 3.6).toFixed(0)} pneu ${r.tyre.c} wantPit ${r.wantPit ?? '-'} tours ${r.laps} phys ${F.drives(r)}`) }
@@ -80,7 +89,7 @@ async function run() {
   const wetTyres = ai.filter(r => r.tyre.c === 'I' || r.tyre.c === 'W').length
   const dnf = ai.filter(r => r.mode === 'dnf').length
   const dmgd = ai.filter(r => r.dmg.fw > 0.6 || r.dmg.rw > 0.6).length
-  const res = { DIFF, rain: RAIN_AT >= 0, best: +bests[0]?.toFixed(3), median: +med?.toFixed(3), passes, spins: inc.spin, stuck: inc.stuck, wrecks: inc.wreck, dnf, dmgParts: dmgd, wetTyres, pits: ai.reduce((total,r)=>total+r.stops,0), pitMessages: msgs.filter(m => /stand|pit/i.test(m)).length, physUsPerStep: +(physMs * 1000 / physN).toFixed(0), horsLigne: +(offSum / Math.max(1, offN)).toFixed(2) }
+  const res = { samples, edgeExcursions, DIFF, rain: RAIN_AT >= 0, best: +bests[0]?.toFixed(3), median: +med?.toFixed(3), passes, spins: inc.spin, stuck: inc.stuck, wrecks: inc.wreck, dnf, dmgParts: dmgd, wetTyres, pits: ai.reduce((total,r)=>total+r.stops,0), pitMessages: msgs.filter(m => /stand|pit/i.test(m)).length, physUsPerStep: +(physMs * 1000 / physN).toFixed(0), horsLigne: +(offSum / Math.max(1, offN)).toFixed(2) }
   if (process.env.LAPT) for (const r of ai) console.log('  tours', r.code, F.drives(r) ? 'phys' : '1D', (r.lapTimes ?? []).map((x: number) => x.toFixed(1)).join(' '))
   if (PROF) { const lines: string[] = []; for (const [k2, v2] of prof) lines.push(k2 + ' ' + v2.toFixed(3)); console.log('PROF ' + lines.join(';')) }
   console.log('RESULT ' + JSON.stringify(res))
