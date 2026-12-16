@@ -22,7 +22,7 @@ export function aiDifficultyTuning(rawDifficulty: number): AIDifficultyTuning {
 }
 function aiDifficultyTuningRaw(rawDifficulty: number): AIDifficultyTuning {
   const value = Math.max(MIN_DIFFICULTY, Math.min(MAX_DIFFICULTY,
-    Number.isFinite(rawDifficulty) ? rawDifficulty : 85))
+    Number.isFinite(rawDifficulty) ? rawDifficulty : 110))
   const level = Math.min(1, (value - MIN_DIFFICULTY) / (100 - MIN_DIFFICULTY))
   const pro = Math.max(0, (value - 100) / 10)
   return {

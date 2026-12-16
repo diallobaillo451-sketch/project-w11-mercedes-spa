@@ -13,7 +13,8 @@ import { applyCarPhysics, currentCar } from '../physics/cars2020.ts'
 import { W11, type Compound } from '../physics/params.ts'
 import { AiDriver, type DriveCmd } from './driver.ts'
 import { AI_TEAM_SPREAD } from './tuning.ts'
-import { effTemp } from '../physics/tyre.ts'
+import { TYRE } from './data.ts'
+import { effTemp, type TyreState } from '../physics/tyre.ts'
 export type { DriveCmd } from './driver.ts'
 
 const MAX = 19 // emplacements alloués : tout le plateau ; sim.hybridMax borne le nombre réellement actif
@@ -25,13 +26,15 @@ interface Slot { v: Vehicle; r: Racer | null; d: AiDriver; acc: number; far: boo
 
 export class HybridBank {
   private slots: Slot[] = []
+  // The key changes on a pit stop, even if the new set has the same compound.
+  private sets = new WeakMap<Racer['tyre'], {compound:Compound; tyres:TyreState[]; wear:number; temp:number}>()
+  private brakes = new WeakMap<Racer,number[]>()
   private batteries = new WeakMap<Racer, { ers: ERS; lap: number }>()
   constructor(sim: RaceSim) {
     for (let i = 0; i < MAX; i++) {
       const v = new Vehicle(sim.track)
       v.damageMode = 'real'
       v.env = sim.vehicle?.env ?? null
-      v.setup.stability = 0.5 // aide au lacet (n'agit qu'en survirage) : les IA ne sont pas censées finir dans le décor
       this.slots.push({ v, r: null, d: new AiDriver(), acc: 0, far: false })
     }
   }
@@ -76,9 +79,7 @@ export class HybridBank {
     const r = s.r; if (!r) return
     const c = sim.track.centre(r.s), R = s.v.R, hx = -R[6], hz = -R[8], n = Math.hypot(hx, hz)
     if (n > 1e-6 && r.v > 3) { const a = Math.atan2((hx * -c.tz + hz * c.tx) / n, (hx * c.tx + hz * c.tz) / n); if (Number.isFinite(a) && Math.abs(a) < 0.5) r.lat = r.v * Math.tan(a) }
-    // température : le modèle 1D reprend celle du modèle physique (même échelle, pas de saut froid/chaud au changement de modèle)
-    { const comp = COMP[r.tyre.c] ?? 'C3'; let te = 0; for (const w of s.v.wheels) te += effTemp(w.tyre) / 4
-      if (Number.isFinite(te)) r.tyre.temp = Math.max(0.3, Math.min(1.5, 1 + (te - W11.tyre.window[comp][0]) / 40)) }
+    this.brakes.set(r,s.v.wheels.map(w=>w.brakeT))
     r.q = null; s.r = null
   }
   /** une IA passe en physique : gomme + température du modèle 1D, pièces neuves puis dégâts du modèle 1D, cap de la ligne de course, batterie pleine */
@@ -88,10 +89,26 @@ export class HybridBank {
     v.env = sim.vehicle?.env ?? v.env
     v.setup.engineMode = sim.kind === 'race' ? 'race' : 'quali'
     const comp = COMP[r.tyre.c] ?? 'C3'
-    const t = W11.tyre.window[comp][0] + (Math.max(0.3, Math.min(1.5, r.tyre.temp)) - 1) * 40 // 1 = bas de la fenêtre de température, 40 °C par unité (même échelle que sim.ts)
-    v.fitTyres(comp, t, t)
-    v.wearMul = 0 // l'usure reste celle du modèle 1D (au style de pilotage), recopiée à chaque pas : pas de double comptage
-    this.syncWear(sim, v, r)
+    const previous = this.sets.get(r.tyre)
+    const wear = sim.wearOf(r)
+    v.fitTyres(comp)
+    v.wearMul = sim.wearScale
+    const savedBrakes = this.brakes.get(r)
+    for (let i=0;i<4;i++) {
+      const w = v.wheels[i]
+      w.brakeT = savedBrakes?.[i] ?? (w.front ? 420 : 380)
+      if (previous?.compound === comp && wear >= previous.wear - .0001) {
+        const tyre = w.tyre = previous.tyres[i]
+        if (wear > previous.wear + 1e-9) tyre.wear += wear-previous.wear
+        const change = 40*(r.tyre.temp-previous.temp)
+        tyre.core = Math.min(170,Math.max(5,tyre.core+change))
+        tyre.temp = Math.min(190,Math.max(5,tyre.temp+change))
+      } else {
+        w.tyre.wear = wear
+        if (wear > 0) w.tyre.temp = w.tyre.core = W11.tyre.window[comp][0]+40*(r.tyre.temp-1)
+      }
+    }
+    this.sets.set(r.tyre,{compound:comp,tyres:v.wheels.map(w=>w.tyre),wear,temp:r.tyre.temp})
     v.repair()
     v.damage.frontWing = r.dmg.fw; v.damage.rearWing = r.dmg.rw; v.damage.floor = r.dmg.floor
     // cap : direction de la ligne de course (pas de coup de volant à l'apparition)
@@ -119,6 +136,7 @@ export class HybridBank {
     const act = this.slots.filter(x => x.r).sort((a, b) => Math.abs(sim.road(foc.s, a.r!.s)) - Math.abs(sim.road(foc.s, b.r!.s)))
     const fine = Number(((globalThis as any).process?.env ?? {}).FINE ?? FINE)   // FINE=19 (Node) : tout à 240 Hz pour comparer
     act.forEach((x, k) => { x.far = k >= fine && Math.abs(sim.road(foc.s, x.r!.s)) > 60 })
+    try {
     for (const s of this.slots) {
       const r = s.r
       if (!r) continue
@@ -129,7 +147,13 @@ export class HybridBank {
       v.damage.rearWing = Math.max(v.damage.rearWing, r.dmg.rw)
       v.damage.floor = Math.max(v.damage.floor, r.dmg.floor)
       v.drsAvailable = !!(r.drs && sim.inZone(r.s))
-      this.syncWear(sim, v, r)
+      const set = this.sets.get(r.tyre)
+      if (!set || set.compound !== COMP[r.tyre.c]) {
+        v.fitTyres(COMP[r.tyre.c])
+        this.sets.set(r.tyre,{compound:v.setup.compound,tyres:v.wheels.map(w=>w.tyre),wear:0,temp:r.tyre.temp})
+      }
+      if (r.tyre.punct && !v.wheels.some(w=>w.tyre.puncture>0)) v.wheels[0].tyre.puncture = .02
+      if (r.tyre.flat > v.wheels[0].tyre.flatSpot && !v.wheels.some(w=>w.tyre.flatSpot>=r.tyre.flat)) v.wheels[0].tyre.flatSpot = r.tyre.flat
       // aspiration : voiture devant la plus proche (même logique que pour le joueur)
       let lead: { gap: number; lat: number } | null = null
       for (const o of sim.cars) {
@@ -146,6 +170,7 @@ export class HybridBank {
       while (s.acc >= hs * 0.999) { v.step(hs, ctl); s.acc -= hs }
       // physique en vrac (NaN) : voiture détruite plutôt que de contaminer la simulation
       if (!Number.isFinite(v.s) || !Number.isFinite(v.d) || !Number.isFinite(v.pos[0]) || !Number.isFinite(v.pos[2]) || !Number.isFinite(v.vel[0])) { sim.physIncident(r, 'wreck', 0); r.q = null; s.r = null; continue }
+      this.readTyres(sim,v,r)
       const prevS = r.s
       r.s = v.s; r.d = v.d; r.v = Math.max(0, v.forwardSpeed()); r.idx = v.trackIdx
       r.dist += sim.road(prevS, r.s); r.lastS = r.s
@@ -163,12 +188,21 @@ export class HybridBank {
       // tête-à-queue, immobilisée, épave : retour au modèle 1D avec incident (drapeaux jaunes, SC, abandon)
       if (s.d.event) { sim.physIncident(r, s.d.event, s.d.yaw); r.q = null; s.r = null }
     }
-    applyCarPhysics(prev)
+    } finally { applyCarPhysics(prev) }
   }
-  /** usure 1D → les 4 pneus du modèle physique (avant un peu plus usé à Spa), plat de blocage compris : l'adhérence suit la gomme */
-  private syncWear(sim: RaceSim, v: Vehicle, r: Racer) {
-    const w0 = sim.wearOf(r)
-    for (const w of v.wheels) { w.tyre.wear = w0 * (w.front ? 1.04 : 0.96); w.tyre.flatSpot = Math.max(w.tyre.flatSpot, r.tyre.flat * 0.8) }
+  private readTyres(sim:RaceSim,v:Vehicle,r:Racer) {
+    const set = this.sets.get(r.tyre)!
+    let wear = 0, temp = 0, flat = 0
+    for (const w of v.wheels) {
+      wear = Math.max(wear,w.tyre.wear)
+      flat = Math.max(flat,w.tyre.flatSpot)
+      temp += .25*effTemp(w.tyre)
+      if (w.tyre.puncture > 0) r.tyre.punct = 1
+    }
+    r.tyre.flat = flat
+    set.wear = wear
+    set.temp = r.tyre.temp = 1+(temp-W11.tyre.window[set.compound][0])/40
+    r.tyre.age = wear * TYRE[r.tyre.c].cliff / (.66 * sim.wearScale)
   }
   /** la séparation 1D a poussé la voiture : on décale le corps rigide pour que ça tienne */
   nudge(sim: RaceSim) {

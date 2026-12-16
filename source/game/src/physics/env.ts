@@ -1,3 +1,4 @@
+import { filmGrip } from './tread.ts'
 /**
  * État de la piste et météo (sans three.js → testable sous Node).
  *  - Gomme (« rubbering-in ») : chaque passage de pneu qui glisse dépose de la gomme sur la trajectoire ; trafic virtuel
@@ -120,9 +121,8 @@ export class TrackEnv {
     // mouillé : adhérence du composé selon le film d'eau (E, calé sur les écarts de temps au tour pluie/sec ≈ 12–20 %)
     const wf = Math.min(1, w / 0.6)
     // slicks : fenêtre de température de piste (≈ 25–48 °C) ; piste froide ou brûlante = un peu moins de grip (phase 16)
-    if (kind === 'slick') mu *= (1 - 0.5 * smooth(wf)) * Math.max(0.94, 1 - 0.0025 * Math.max(0, 25 - this.trackT) - 0.0015 * Math.max(0, this.trackT - 48))
-    else if (kind === 'inter') mu *= 0.88 - 0.14 * wf     // inter : −12 % sur le sec (gomme tendre, rainures), −26 % mouillé
-    else mu *= 0.8 - 0.12 * wf                            // pluie : −20 % sur le sec, −32 % dans l'eau (E : tours sous pluie ≈ +15–20 %)
+    mu *= filmGrip(kind, w)
+    if (kind === 'slick') mu *= Math.max(0.94, 1 - 0.0025 * Math.max(0, 25 - this.trackT) - 0.0015 * Math.max(0, this.trackT - 48))
     // trajectoire gommée mouillée : plus glissante (la gomme lisse ne draine pas)
     mu *= 1 - 0.07 * r * wf
     // aquaplaning : débit à chasser D = largeur × vitesse × épaisseur ; capacité des rainures C(v) = C300·√(v/83,3)

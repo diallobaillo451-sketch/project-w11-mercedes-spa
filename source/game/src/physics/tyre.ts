@@ -1,3 +1,4 @@
+import { dryBlocks, skinCapacity } from './tread.ts'
 /**
  * Pneus Pirelli P Zero / Cinturato 2020 (13") : formule magique normalisée + modèle d'état complet.
  *  - 5 composés secs C1–C5 (fenêtres de température P : Pirelli 2020 via motorsport.com) + intermédiaire et pluie.
@@ -90,19 +91,26 @@ export function tyreThermal(ty: TyreState, slipPower: number, speed: number, air
   ty.slipPower = slipPower
   const kind = ty.kind
   // l'eau refroidit fortement la bande de roulement (évaporation) : pneus pluie gardés au chaud par leur gomme tendre (E)
-  const wetCool = wet > 0.05 ? (2.5 + 6 * Math.min(1, wet)) * (kind === 'slick' ? 1.3 : kind === 'inter' ? 0.75 : 0.5) : 0
-  const heat = (slipPower * T.heatGain * 0.001 * TH.heat + rolling * TH.roll) * (front ? T.frontHeat : 1) * (kind === 'slick' ? 1 : 1.35) * (1 - 0.035 * (ty.pOff ?? 0))
+  const block = dryBlocks(kind, wet)
+  const film = Math.max(0, Math.min(1, wet))
+  const wetCool = (2.5 * Math.min(1, film / .12) + 6 * film) *
+    (kind === 'slick' ? 1.3 : kind === 'inter' ? .75 : .64)
+  // Tread blocks deform on a dry contact patch even in a straight line.
+  const flexWork = rolling * (1 + .68 * block)
+  const compoundHeat = c === 'C4' ? 1.025 : c === 'C2' ? .975 : c === 'C1' ? .95 : c === 'C5' ? 1.05 : 1
+  const heat = compoundHeat * (slipPower * T.heatGain * 0.001 * TH.heat + flexWork * TH.roll) *
+    (front ? T.frontHeat : 1) * (kind === 'slick' ? 1 : 1.16) * (1 - 0.035 * (ty.pOff ?? 0))
   const amb = airT * 0.55 + trackT * 0.45, v = Math.max(0, speed)
   const air = (TH.airBase + TH.airSpeed * Math.sqrt(v) + wetCool * 0.01) * (ty.temp - amb)
   // gomme amincie : moins de masse thermique → la surface chauffe plus vite (un pneu usé surchauffe, typique des fins de relais)
-  ty.temp += (heat * 6 - air - (ty.temp - ty.core) * TH.sc) * dt / (T.heatCap * (1 - 0.35 * Math.min(1, ty.wear)))
+  ty.temp += (heat * 6 - air - (ty.temp - ty.core) * TH.sc) * dt / (T.heatCap * skinCapacity[c] * (1 - 0.35 * Math.min(1, ty.wear)))
   const rim = wc.brakeT !== undefined && wc.brakeT > ty.core ? (wc.brakeT - ty.core) * TH.rim : 0
-  ty.core += ((ty.temp - ty.core) * TH.cs + rolling * TH.flex * (front ? T.frontHeat : 1) + rim - TH.coreAir * (1 + v / 90) * (ty.core - amb) - wetCool * 0.0008 * (ty.core - amb)) * dt
+  ty.core += ((ty.temp - ty.core) * TH.cs + flexWork * TH.flex * (front ? T.frontHeat : 1) + rim - TH.coreAir * (1 + v / 90) * (ty.core - amb) - wetCool * 0.0008 * (ty.core - amb)) * dt
   ty.temp = Math.max(amb - 5, Math.min(190, ty.temp)); ty.core = Math.max(amb - 5, Math.min(170, ty.core))
   // 3 zones : le carrossage négatif charge l'épaule intérieure en ligne droite ; l'appui latéral charge l'épaule extérieure
   const tilt = Math.max(-1, Math.min(1, -camber / 0.06 * 0.6 - lat / 9000))
-  const te = effTemp(ty), zt = [te + 7 * tilt, te + 2, te - 7 * tilt]
-  for (let i = 0; i < 3; i++) ty.zones[i] += (zt[i] - ty.zones[i]) * Math.min(1, dt * 2)
+  const te = effTemp(ty)
+  for (let i = 0; i < 3; i++) ty.zones[i] += (te + (i === 1 ? 2 : (1-i)*7*tilt) - ty.zones[i]) * Math.min(1, dt * 2)
   const [lo, hi] = T.window[c]
   // usure mécanique (abrasion) ; × usure du composé ; carcasse cloquée et surchauffe l'accélèrent
   // abrasion super-linéaire en puissance de glissement : (P · (1 + √(P/p0))) — une glissade appuyée, un blocage ou un patinage
@@ -114,7 +122,7 @@ export function tyreThermal(ty: TyreState, slipPower: number, speed: number, air
   // basse vitesse (départ arrêté, sortie de gravier) : la puissance de glissement est surtout de la rotation à vide sur une
   // empreinte peu chargée (pas d'appui aéro) → beaucoup moins d'arrachement par joule qu'un dérapage à 200 km/h
   const vk = 0.3 + 0.7 * Math.min(1, Math.max(0, (speed - 8) / 30))
-  ty.wear += abr * dt * WEAR.k * T.wearC[c] * (front ? 1.15 : 1) * (1 + ty.blister) * thermal * surf * wc.mul * vk
+  ty.wear += (abr + block * rolling * 3) * dt * WEAR.k * T.wearC[c] * (front ? 1.15 : 1) * (1 + ty.blister) * thermal * surf * wc.mul * vk
   // dégradation thermique : surface au-dessus de la fenêtre (irréversible, lente)
   if (te > hi + 5) ty.thermalDeg = Math.min(1, ty.thermalDeg + (te - hi - 5) * 4e-4 * dt)
   // grainage : glissement important sur une surface froide (sous la fenêtre) ; se résorbe (« clean up ») dans la fenêtre
@@ -126,13 +134,14 @@ export function tyreThermal(ty: TyreState, slipPower: number, speed: number, air
   // blocage franc ou glissement longitudinal > 55 % au freinage : la gomme s'arrache en un point (irréversible, vibrations)
   const lockK = locked ? 1 : wc.kappa < -WEAR.lockKappa ? Math.min(1, (-wc.kappa - WEAR.lockKappa) / 0.3) : 0
   if (lockK > 0 && speed > 8) { const f = speed * 9e-4 * dt * T.wearC[c] * lockK * Math.max(1, wc.mul * 0.5); ty.flatSpot = Math.min(1, ty.flatSpot + f); ty.wear += f * 0.04 }
+  ty.wear = Math.min(1.1, ty.wear)
   // pick-up et saleté se nettoient en roulant (plus vite si la gomme est chaude et glisse)
   ty.pickup = Math.max(0, ty.pickup - dt * (0.004 + slipPower * 3e-8))
   ty.dirt = Math.max(0, ty.dirt - dt * speed * 0.0009)
   // crevaison : la pression tombe en quelques secondes
   const cold = (front ? T.pColdF : T.pColdR) + (ty.pOff ?? 0)
-  const tRef = front ? T.blanketF : T.blanketR
-  ty.pressure = cold * (ty.core + 273) / (tRef + 273) * (1 - ty.puncture)
+  const tRef = kind === 'slick' ? (front ? T.blanketF : T.blanketR) : 60
+  ty.pressure = Math.max(0, (cold + 14.7) * (ty.core + 273.15) / (tRef + 273.15) - 14.7) * (1 - ty.puncture)
   // jusqu'à la toile : la carcasse finit par céder (déterministe, pas d'aléa dans la physique)
   if (ty.wear > 1.05 && ty.puncture === 0) ty.puncture = 0.02
 }

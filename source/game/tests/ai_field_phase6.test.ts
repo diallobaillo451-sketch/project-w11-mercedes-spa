@@ -38,6 +38,7 @@ async function run() {
   const DIFF = +(process.env.DIFF ?? 85), LAPS = +(process.env.LAPS ?? 3), RAIN_AT = +(process.env.RAIN_AT ?? -1), SEC = +(process.env.SEC ?? 400)
   g.start('race')
   if (process.env.START_W) g.setWeather(process.env.START_W as any)
+  if (process.env.PLAYER_TYRE === 'W' || process.env.PLAYER_TYRE === 'I') g.car.fitTyres(process.env.PLAYER_TYRE)
   const F = g.startField({ kind: 'race', laps: LAPS, player: process.env.P ?? 'ham', seed: +(process.env.SEED ?? 7), posts, exclude: process.env.EXCL ? process.env.EXCL.split(',') : undefined })
   F.difficulty = DIFF
   F.planRace()   // comme main.ts : gommes de départ et plan d'arrêts
@@ -89,7 +90,7 @@ async function run() {
   const wetTyres = ai.filter(r => r.tyre.c === 'I' || r.tyre.c === 'W').length
   const dnf = ai.filter(r => r.mode === 'dnf').length
   const dmgd = ai.filter(r => r.dmg.fw > 0.6 || r.dmg.rw > 0.6).length
-  const res = { samples, edgeExcursions, DIFF, rain: RAIN_AT >= 0, best: +bests[0]?.toFixed(3), median: +med?.toFixed(3), passes, spins: inc.spin, stuck: inc.stuck, wrecks: inc.wreck, dnf, dmgParts: dmgd, wetTyres, pits: ai.reduce((total,r)=>total+r.stops,0), pitMessages: msgs.filter(m => /stand|pit/i.test(m)).length, physUsPerStep: +(physMs * 1000 / physN).toFixed(0), horsLigne: +(offSum / Math.max(1, offN)).toFixed(2) }
+  const res = { samples, edgeExcursions, DIFF, rain: RAIN_AT >= 0 || g.env.wetness > .3, best: +bests[0]?.toFixed(3), median: +med?.toFixed(3), passes, spins: inc.spin, stuck: inc.stuck, wrecks: inc.wreck, dnf, dmgParts: dmgd, wetTyres, pits: ai.reduce((total,r)=>total+r.stops,0), pitMessages: msgs.filter(m => /stand|pit/i.test(m)).length, physUsPerStep: +(physMs * 1000 / physN).toFixed(0), horsLigne: +(offSum / Math.max(1, offN)).toFixed(2) }
   if (process.env.LAPT) for (const r of ai) console.log('  tours', r.code, F.drives(r) ? 'phys' : '1D', (r.lapTimes ?? []).map((x: number) => x.toFixed(1)).join(' '))
   if (PROF) { const lines: string[] = []; for (const [k2, v2] of prof) lines.push(k2 + ' ' + v2.toFixed(3)); console.log('PROF ' + lines.join(';')) }
   console.log('RESULT ' + JSON.stringify(res))

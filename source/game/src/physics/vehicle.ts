@@ -390,6 +390,9 @@ export class Vehicle {
     const vair = SVA; vair[0] = this.vel[0] - this.wind[0]; vair[1] = this.vel[1] - this.wind[1]; vair[2] = this.vel[2] - this.wind[2]
     const va = Math.hypot(vair[0], vair[1], vair[2])
     const rho = this.env ? this.env.rho : W11.rho
+    // Axial flow feeds the floor. A sideways slide must not produce full downforce.
+    const axial = Math.max(0, -(vair[0]*R[6] + vair[1]*R[7] + vair[2]*R[8]))
+    const qLift = .5 * rho * axial * axial
     const qd = 0.5 * rho * va * va
     const cFront = (fl.c + fr.c) / 2, cRear = (rl.c + rr.c) / 2
     // sensibilité hauteur de caisse (E) : plus bas → plus d'appui jusqu'au contact du plancher
@@ -413,7 +416,7 @@ export class Vehicle {
     const ClA = (W11.ClA + W11.drsClA * this.drsPos) * wingCl * rh * (1 - 0.22 * Dm.frontWing - 0.3 * Dm.rearWing - 0.3 * Dm.floor - 0.05 * (epL + epR) - 0.04 * (bgL + bgR)) * (1 - 0.015 * flexS) * (1 - dirty)
     const CdA = (W11.CdA + W11.drsCdA * this.drsPos) * wingCd * (1 + 0.06 * Dm.frontWing + 0.08 * Dm.rearWing + 0.015 * (epL + epR + bgL + bgR)) * (1 - 0.025 * flexS) * (1 - tow)
     const bal = W11.aeroBalF + 0.006 * (wF - wR) + 0.5 * (cFront - cRear) - 0.06 * this.drsPos - 0.1 * Dm.frontWing + 0.08 * Dm.rearWing - 0.03 * (epL + epR) - 0.08 * dirty
-    const down = qd * ClA, drag = qd * CdA
+    const down = qLift * ClA, drag = qd * CdA
     this.downforce = down; this.drag = drag
     if (va > 0.1) { for (let k = 0; k < 3; k++) F[k] -= vair[k] / va * drag }
     const dF = down * bal, dR = down * (1 - bal)
@@ -458,7 +461,7 @@ export class Vehicle {
       let c = (gh + rEff / Math.max(0.5, smp.ny) - hy) / uy
       // anti-catapulte : une marche brutale (talus, bordure haute, retombée) est absorbée par le flanc du pneu et
       // la structure au lieu d'être vue instantanément par la butée (2,2 MN/m) → plus de voiture « lancée en l'air »
-      if (w.contact && c - w.c > 0.02) c = w.c + 0.02
+      if (w.contact) c = Math.min(c, w.c + 4.8 * dt) // m/s, same limit at 120 and 240 Hz
       w.cPrev = w.c
       const k = w.front ? W11.springF : W11.springR, dmp = w.front ? W11.dampF : W11.dampR
       const Wst = this.mass * G * (w.front ? W11.frontMassMin : 1 - W11.frontMassMin) / 2
