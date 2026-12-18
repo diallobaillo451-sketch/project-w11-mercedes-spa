@@ -121,6 +121,13 @@ export class AiDriver {
     // retour du gouverneur : lent en courbe (là où l'on a décroché), rapide en ligne droite où il n'y a rien à perdre
     else this.gS = Math.min(1, this.gS + dt * (XP.GSLOW ? 0.05 : curveAhead < 0.0025 ? 0.5 : +(XP.GSR ?? 0.05)))
     let vt = vCmd * this.gS
+    const film = car.env?.wetness ?? 0
+    if (film > .55 && vCmd > 45) {
+      const wetSpeed = clamp((film - .55) / .85, 0, 1) * clamp((vCmd - 45) / 20, 0, 1)
+      const corner = clamp((vCmd * vCmd * curveAhead - 4) / 14, 0, 1)
+      const traffic = clamp(1 - leadG / 65, 0, 1)
+      vt *= 1 - wetSpeed * corner * (.08 + .04 * traffic + .02 * Math.min(2, latErr))
+    }
     // hors trajectoire en courbe : rayon effectif plus court (ou ligne plus longue) → vitesse de virage réduite (≈ √(1 − k·écart))
     if (!XP.NOCURVE) { const off = Math.abs(this.dev + this.side); if (off > 0.8) vt *= Math.sqrt(Math.max(0.55, 1 - curveAhead * (off - 0.8) * 1.1)) }
     // freinage à deux de front : celui qui est un peu derrière cède et se range derrière (pas de plongeon à l'aveugle)
@@ -179,7 +186,6 @@ export class AiDriver {
       throttle *= 1 - Math.min(.72, excess*(.19+.13*precision))
     }
     // Smooth rear torque demand on a wet track, especially before the first tyre change.
-    const film = car.env?.wetness ?? 0
     if (film > .04 && throttle > 0) {
       const slick = rl.tyre.kind === 'slick'
       const rain = Math.min(1, (film - .04) / .46)

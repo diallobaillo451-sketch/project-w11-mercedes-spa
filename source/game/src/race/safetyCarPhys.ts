@@ -13,7 +13,7 @@ export class SafetyCarPhys {
   v: Vehicle
   private drv = new AiDriver()
   /** « pilote » minimal attendu par AiDriver */
-  private r = { mode: 'race', err: null, drs: false, s: 0 } as unknown as Racer
+  private r = { mode: 'race', sk: { craft: 1 }, err: null, drs: false, s: 0 } as unknown as Racer
   live = false
   /** angle de braquage appliqué (rad, pour les roues avant du modèle) et rotation cumulée des roues */
   steer = 0; spin = 0

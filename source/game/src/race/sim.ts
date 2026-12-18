@@ -640,10 +640,25 @@ export class RaceSim {
     if (!phys && p(0.010 * late * push)) { r.err = { kind: 'wide', t: 1.6 }; r.side = Math.sign(this.line.e[(i + Math.round(80 / this.ds)) % this.N]) || 1; return }
   }
   /** voiture physique (hybride) : tête-à-queue, immobilisée ou détruite → retour au modèle 1D avec incident (drapeaux jaunes, SC / VSC / rouge selon la gravité) */
+  private stranded = new WeakMap<Racer, { start: number; dist: number; attempts: number }>()
   physIncident(r: Racer, kind: 'spin' | 'stuck' | 'wreck', yaw: number) {
     if (r.mode === 'dnf' || r.mode === 'spun' || r.out) return
     r.err = null; r.off = null; r.attackT = 0; r.spin = yaw
     if (kind === 'wreck') { this.retire(r, 'Accident'); this.ctrl.incident(r, r.s, 'crash'); return }
+    const edge = r.d < 0 ? this.track.wl[r.idx] : this.track.wr[r.idx]
+    if (kind === 'stuck' && this.kind === 'race' && Math.abs(r.d) > edge + 1) {
+      let recovery = this.stranded.get(r)
+      if (!recovery || this.t - recovery.start > 90 || Math.abs(r.dist - recovery.dist) > 12) {
+        recovery = { start: this.t, dist: r.dist, attempts: 0 }
+        this.stranded.set(r, recovery)
+      }
+      if (++recovery.attempts >= 3 && this.t - recovery.start >= 25) {
+        this.ctrl.clearIncident(r)
+        this.retire(r, 'Voiture immobilisée')
+        this.ctrl.incident(r, r.s, 'stopped')
+        return
+      }
+    } else this.stranded.delete(r)
     r.mode = 'spun'; r.stopT = kind === 'stuck' ? 5 + this.rng.next() * 6 : 2 + this.rng.next() * 4
     this.ctrl.incident(r, r.s, 'spin')
   }
