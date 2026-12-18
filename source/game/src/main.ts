@@ -553,9 +553,9 @@ function frame(now: number) {
   // tests : pas d'image imposé (rendu logiciel lent → simulation en temps « image par image »)
   const fixed = (window as unknown as { __w11?: { fixedDt?: number } }).__w11?.fixedDt
   const menuScr = screen === 'menu' || screen === 'garage' || screen === 'results'
-  const preset = ren.mobile && settings.adaptive && !diag.safe ? 60 : ren.q.fps
+  const preset = ren.q.fps
   const raceHz = pacer.raceTarget(settings.frameRate, preset, diag.safe)
-  const cadence = adapt.cadence(raceHz)
+  const cadence = adapt.cadence(raceHz, pacer.refreshHz)
   pacer.target = screen === 'pause' ? 20 : menuScr ? 30 : cadence
   if (!fixed && !pacer.tick(now)) return
   const workStart = performance.now()

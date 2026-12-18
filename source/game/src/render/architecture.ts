@@ -1,6 +1,6 @@
 import type { MeshStandardMaterial } from 'three'
 
-export type Finish = 'glass' | 'concrete' | 'steel' | 'panel' | 'canopy' | 'garage' | 'suite' | 'tower' | 'stone' | 'cladding'
+export type Finish = 'glass' | 'concrete' | 'steel' | 'panel' | 'canopy' | 'garage' | 'suite' | 'tower' | 'stone' | 'cladding' | 'seat' | 'rubber' | 'roof'
 
 // Names come from the texture atlases, not the physical surface classifier.
 // In particular, Yas window frames and the start lights share neither finish nor emission.
@@ -29,14 +29,17 @@ export function finishOf(id: string, name: string, cls: string): Finish | null {
   if (cls === 'banner' || /^(billboard|advert|sponsor)([_.]|$)/i.test(name)) return 'panel'
   if (/^(guardrail|armco|railings?|steel|metallic|metal)([_.]|$)/i.test(name)) return 'steel'
   if (/^(concrete|cement|beton)([_.]|$)/i.test(name)) return 'concrete'
+  if (/^(seat|seats|seatplastic)([_.]|$)/i.test(name)) return 'seat'
+  if (/^(tyres?wall|tyrewalld1|tyre-wall)([_.]|$)/i.test(name)) return 'rubber'
+  if (/^(roof_fabric|roof_membrane|awning|canvas)([_.]|$)/i.test(name)) return 'roof'
   if (cls === 'stand' || cls === 'building') return 'cladding'
   return null
 }
 
 const response: Record<Finish, [number, number]> = {
-  glass: [0,.24], suite: [0,.28], steel: [.56,.46], garage: [.14,.58],
+  glass: [0,.24], suite: [0,.28], steel: [.86,.48], garage: [.14,.58],
   concrete: [0,.86], panel: [0,.51], canopy: [0,.77], tower: [0,.54],
-  stone: [0,.84], cladding: [0,.73]
+  stone: [0,.84], cladding: [0,.65], seat: [0,.57], rubber: [0,.87], roof: [0,.81]
 }
 
 export function finishArchitecture(m: MeshStandardMaterial, id: string) {

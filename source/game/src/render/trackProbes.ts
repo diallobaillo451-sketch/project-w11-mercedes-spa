@@ -22,6 +22,7 @@ export class TrackProbes {
   /** luminance moyenne de l'environnement autour de la voiture (pour l'adaptation de l'œil), -1 tant qu'inconnue */
   envLum = -1
   err = ""
+  private reading = false
   private pix = new Uint8Array(SIZE * SIZE * 4)
   private dummy: THREE.WebGLCubeRenderTarget
   readonly surf: TrackSurface
@@ -36,19 +37,19 @@ export class TrackProbes {
   }
   private make(k: number): Probe {
     const rt = new THREE.WebGLCubeRenderTarget(SIZE, { type: THREE.UnsignedByteType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, colorSpace: THREE.SRGBColorSpace })
-    const p = { k, rt, face: 0, lum: -1, amb: new Float32Array(18) }; this.probes.set(k, p); return p
+    const p = { k, rt, face: 0, lum: -1, amb: new Float32Array(18).fill(.3) }; this.probes.set(k, p); return p
   }
   /** une face au plus par image ; at = position de la voiture */
   update(r: THREE.WebGLRenderer, scene: THREE.Scene, at: THREE.Vector3, hide: THREE.Object3D[]) {
     const S = this.surf, L = S.length
     S.sample(at.x, at.z, this.hint, _smp); this.hint = _smp.i
-    const u = _smp.s / STEP, nK = Math.max(1, Math.round(L / STEP))
+    const nK = Math.max(1, Math.round(L / STEP)), u = _smp.s * nK / L
     const k0 = ((Math.floor(u) % nK) + nK) % nK, k1 = (k0 + 1) % nK, t = u - Math.floor(u)
     // garder les sondes proches, libérer les autres
     for (const [k, p] of this.probes) { const dk = Math.min(Math.abs(k - k0), nK - Math.abs(k - k0)); if (dk > KEEP / 2) { p.rt.dispose(); this.probes.delete(k) } }
     const pa = this.probes.get(k0) ?? this.make(k0), pb = this.probes.get(k1) ?? this.make(k1)
     const todo = pa.face < 6 ? pa : pb.face < 6 ? pb : null
-    if (todo) this.renderFace(r, scene, todo, hide)
+    if (todo && !this.reading) this.renderFace(r, scene, todo, hide)
     const ra = pa.face >= 6, rb = pb.face >= 6
     this.u.uPA.value = ra ? pa.rt.texture : rb ? pb.rt.texture : null
     this.u.uPB.value = rb ? pb.rt.texture : ra ? pa.rt.texture : null
@@ -64,24 +65,34 @@ export class TrackProbes {
     else if (ra && pa.lum >= 0) this.envLum = pa.lum
   }
   private renderFace(r: THREE.WebGLRenderer, scene: THREE.Scene, p: Probe, hide: THREE.Object3D[]) {
-    const c = this.surf.centre(p.k * STEP)
-    if (p.face === 0) { this.cam.position.set(c.x, c.y + 1.0, c.z); this.cam.updateMatrixWorld(true) }
+    const c = this.surf.centre(p.k * this.surf.length / Math.max(1, Math.round(this.surf.length / STEP)))
+    this.cam.position.set(c.x, c.y + 1.0, c.z); this.cam.updateMatrixWorld(true)
     if (this.cam.coordinateSystem !== r.coordinateSystem) { this.cam.coordinateSystem = r.coordinateSystem; this.cam.updateCoordinateSystem() }
     const prev = r.getRenderTarget(), au = r.shadowMap.autoUpdate, vis = hide.map(o => o.visible), tm = r.toneMapping
     hide.forEach(o => { o.visible = false }); r.shadowMap.autoUpdate = false
-    r.setRenderTarget(p.rt, p.face); r.render(scene, this.cam.children[p.face] as THREE.Camera)
-    // luminance des 4 faces latérales et du ciel (pas du sol) : lecture 48×48 une fois par face
-    {
-      try { const gl = r.getContext(); gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, this.pix); let s = 0; const a = this.pix
-        { const lin = (v: number) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }; let cr = 0, cg = 0, cb = 0, n = 0
-          for (let i = 0; i < a.length; i += 32) { cr += lin(a[i]); cg += lin(a[i + 1]); cb += lin(a[i + 2]); n++ }
-          p.amb[p.face * 3] = cr / n; p.amb[p.face * 3 + 1] = cg / n; p.amb[p.face * 3 + 2] = cb / n }
-        if (p.face === 3) throw 0
-        for (let i = 0; i < a.length; i += 16) { const lin = (v: number) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }; s += 0.2126 * lin(a[i]) + 0.7152 * lin(a[i + 1]) + 0.0722 * lin(a[i + 2]) }
-        const m = s / (a.length / 16); p.lum = p.lum < 0 ? m / 5 : p.lum + m / 5 } catch (e) { if (e !== 0) this.err = String(e) /* lecture impossible : pas d’adaptation */ }
+    const face = p.face
+    try {
+      r.setRenderTarget(p.rt, face)
+      r.render(scene, this.cam.children[face] as THREE.Camera)
+      p.face++
+    } finally {
+      r.setRenderTarget(prev); r.shadowMap.autoUpdate = au; r.toneMapping = tm
+      hide.forEach((o, i) => { o.visible = vis[i] })
     }
-    r.setRenderTarget(prev); r.shadowMap.autoUpdate = au; r.toneMapping = tm; hide.forEach((o, i) => { o.visible = vis[i] })
-    p.face++
+    // Read one face asynchronously. Restore the main framebuffer before issuing
+    // the query and never let a late read update an evicted probe.
+    this.reading = true
+    void r.readRenderTargetPixelsAsync(p.rt, 0, 0, SIZE, SIZE, this.pix, face).then(() => {
+      if (this.probes.get(p.k) !== p) return
+      const rgb = new THREE.Color(), sum = new THREE.Vector3()
+      for (let i = 0; i < this.pix.length; i += 32) {
+        rgb.setRGB(this.pix[i]/255, this.pix[i+1]/255, this.pix[i+2]/255, THREE.SRGBColorSpace)
+        sum.x += rgb.r; sum.y += rgb.g; sum.z += rgb.b
+      }
+      sum.multiplyScalar(32 / this.pix.length)
+      sum.toArray(p.amb, face * 3)
+      if (face !== 3) p.lum = Math.max(0, p.lum) + (.2126*sum.x + .7152*sum.y + .0722*sum.z)/5
+    }).catch(error => { this.err = String(error) }).finally(() => { this.reading = false })
   }
   /** branche la lecture des sondes dans un matériau de carrosserie (MeshStandard/Physical) */
   patch(mt: THREE.MeshStandardMaterial) {

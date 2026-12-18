@@ -19,6 +19,7 @@ import * as THREE from 'three'
 import type { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
 import { newSample, type TrackSurface } from '../track/surface.ts'
 import { TRACK_GRID, type TrackEnv } from '../physics/env.ts'
+import { roadFinish, waterRoughness } from './roadFinish.ts'
 import { wetU } from './weatherfx.ts'
 import { groundRole, GROUND_KEEP } from './groundRoles.ts'
 
@@ -76,7 +77,7 @@ export const asphaltU = {
   /** pluie 0..1, temps (s), « full » (1) ou « lite » (0), — */
   uAR: { value: new THREE.Vector4(0, 0, 1, 0) },
   /** plan PBR 16 · reflet plan de la chaussée mouillée (Ultra) : texture, matrice de projection, poids */
-  uPlR: { value: null as THREE.Texture | null }, uPlM: { value: new THREE.Matrix4() }, uPlW: { value: 0 },
+  uPlaneY: { value: 0 }, uPlR: { value: null as THREE.Texture | null }, uPlM: { value: new THREE.Matrix4() }, uPlW: { value: 0 },
 }
 let dummy: THREE.DataTexture | null = null
 const dummyTex = () => dummy ??= (() => { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true; return t })()
@@ -160,14 +161,17 @@ export class TrackState {
     const t = this.tex = new THREE.DataTexture(this.data, TRACK_GRID.NB, this.NS, THREE.RGBAFormat, THREE.UnsignedByteType)
     t.wrapS = THREE.ClampToEdgeWrapping; t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter
     t.generateMipmaps = false; t.colorSpace = THREE.NoColorSpace; t.flipY = false
-    asphaltU.uATP.value.set(TRACK_GRID.D0, 1 / (TRACK_GRID.NB * TRACK_GRID.DD), 1 / (this.NS * TRACK_GRID.SS), 0)
+    asphaltU.uATP.value.set(TRACK_GRID.D0, 1 / (TRACK_GRID.NB * TRACK_GRID.DD), 1 / (this.NS * TRACK_GRID.SS), 1)
     asphaltU.uATrk.value = t
     this.sync(env)
   }
   /** 4 Hz suffisent : la gomme, l'eau et les gravillons évoluent sur des dizaines de secondes */
   update(env: TrackEnv, dt: number) { this.acc += dt; if (this.acc < 0.25) return; this.acc = 0; this.sync(env) }
   dispose() {
-    if (asphaltU.uATrk.value === this.tex) asphaltU.uATrk.value = null
+    if (asphaltU.uATrk.value === this.tex) {
+      asphaltU.uATrk.value = dummyTex()
+      asphaltU.uATP.value.w = 0
+    }
     if (asphaltU.uABrk.value === this.brakeTex) asphaltU.uABrk.value = null
     this.tex.dispose(); this.brakeTex?.dispose()
   }
@@ -212,7 +216,8 @@ export function annotateSD(root: THREE.Object3D, surf: TrackSurface, circuitId?:
 const FRAG_COMMON = (trk: boolean) => /* glsl */`
 varying vec3 vAW; varying float vAUp;
 ${trk ? 'varying vec3 vASD;' : ''}
-uniform sampler2D uAMic; uniform sampler2D uATrk; uniform sampler2D uABrk; uniform vec4 uATP; uniform vec4 uAF; uniform vec4 uAR; uniform float uWet; uniform sampler2D uPlR; uniform mat4 uPlM; uniform float uPlW;
+uniform sampler2D uAMic; uniform sampler2D uATrk; uniform sampler2D uABrk; uniform vec4 uATP; uniform vec4 uAF; uniform vec4 uAR; uniform float uWet; uniform sampler2D uPlR; uniform mat4 uPlM; uniform float uPlW, uPlaneY;
+${waterRoughness}
 float aH(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float aN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(aH(i), aH(i + vec2(1.0, 0.0)), f.x), mix(aH(i + vec2(0.0, 1.0)), aH(i + vec2(1.0, 1.0)), f.x), f.y); }
@@ -227,6 +232,7 @@ vec2 aRip(vec2 p, float t) {
 float aBinder52, aSeal52, aPolish, aWear, aJoint, aRib, aFade, aWetM, aPud, aWmm, aRub, aMb, aDirt, aDist; vec4 aMic;`
 
 function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circuitId?: string) {
+  const [frequency, dryRoughness] = roadFinish(circuitId)
   const trk = USES_SD(kind), [baseKN, baseKA] = KS[kind]
   const [KN, KA] = circuitId === 'nurburgring' && kind === 'track'
     ? [baseKN * NURBURGRING_TRACK_GRAIN[0], baseKA * NURBURGRING_TRACK_GRAIN[1]]
@@ -235,7 +241,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
   mt.onBeforeCompile = (sh, r) => {
     prev.call(mt, sh, r)
     sh.uniforms.uAMic = asphaltU.uAMic; sh.uniforms.uATrk = asphaltU.uATrk; sh.uniforms.uABrk = asphaltU.uABrk; sh.uniforms.uATP = asphaltU.uATP
-    sh.uniforms.uAF = asphaltU.uAF; sh.uniforms.uAR = asphaltU.uAR; sh.uniforms.uWet = wetU.uWet; sh.uniforms.uPlR = asphaltU.uPlR; sh.uniforms.uPlM = asphaltU.uPlM; sh.uniforms.uPlW = asphaltU.uPlW
+    sh.uniforms.uAF = asphaltU.uAF; sh.uniforms.uAR = asphaltU.uAR; sh.uniforms.uWet = wetU.uWet; sh.uniforms.uPlR = asphaltU.uPlR; sh.uniforms.uPlM = asphaltU.uPlM; sh.uniforms.uPlW = asphaltU.uPlW; sh.uniforms.uPlaneY = asphaltU.uPlaneY
     sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
       varying vec3 vAW; varying float vAUp;
       ${trk ? 'attribute vec3 aSD; varying vec3 vASD;' : ''}`)
@@ -243,7 +249,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       { vAW = (modelMatrix * vec4(transformed, 1.0)).xyz; vAUp = normalize(mat3(modelMatrix) * objectNormal).y; ${trk ? 'vASD = aSD;' : ''} }`)
     const track = trk ? /* glsl */`
       vec3 sd = vASD;
-      inC = (1.0 - smoothstep(8.6, 10.2, abs(sd.y))) * up * sd.z;
+      inC = (1.0 - smoothstep(8.6, 10.2, abs(sd.y))) * up * sd.z * uATP.w;
       vec4 T = texture2D(uATrk, vec2((sd.y - uATP.x) * uATP.y, sd.x * uATP.z));
       aRub = T.r * inC; mar = T.g * inC; aDirt = T.a * inC;
       aWmm = mix(wmmG, T.b * 4.0, inC);` : ''
@@ -308,10 +314,11 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         aDist = length(vAW - cameraPosition);
         aFade = 1.0 - smoothstep(uAF.x, uAF.y, aDist);
         vec2 p = vAW.xz;
+        vec2 grainUV = p * ${kind === 'track' ? frequency.toFixed(2) : '1.'};
         mat2 turn = mat2(0.8, 0.6, -0.6, 0.8);
-        vec4 secondary = texture2D(uAMic, turn * p * 0.36 + 0.37);
+        vec4 secondary = texture2D(uAMic, turn * grainUV * 0.36 + 0.37);
         secondary.rg = 0.5 + transpose(turn) * (secondary.rg - 0.5);
-        aMic = mix(texture2D(uAMic, p * .94), secondary, 0.34);
+        aMic = mix(texture2D(uAMic, grainUV * .94), secondary, 0.34);
         float big = aN(p * 0.045) * 0.6 + aN(p * 0.21) * 0.4;
         float up = smoothstep(0.7, 0.95, vAUp);
         // eau : repli global (flaques en coordonnées monde) hors du couloir de la piste ; état simulé dedans
@@ -367,6 +374,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
       {
         float rb = clamp(roughnessFactor, ${kind === 'track' ? '0.61' : kind === 'pit' ? '0.56' : '0.42'}, 0.93);
+        ${kind === 'track' ? `rb = mix(rb,${dryRoughness.toFixed(2)},.55);` : ''}
         rb *= 1.0 - 0.24 * aPolish;
         rb = mix(rb,.71+.09*(aMic.b-.5),aBinder52);
         rb = mix(rb,.47,aSeal52);
@@ -374,18 +382,18 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         rb *= mix(1.0, 0.80 + 0.45 * aMic.b, aFade * A_KN);                                                 // sommets de granulats polis / liant mat
         rb = max(.43, rb * (1.0 - 0.32 * aRub)); rb = mix(rb, 0.97, clamp(aMb + aDirt, 0.0, 1.0));                          // gomme lisse ; gravillons, terre mats
         ${kind === 'paint' ? 'rb *= 0.72;' : ''}                                                              // peinture plus lisse que l'asphalte (reflet, glisse sous la pluie)
-        float wr = mix(0.5, 0.2, smoothstep(0.3, 1.8, aWmm)); wr = mix(wr, 0.045, aPud);                  // film mince → rugueux, flaque → miroir
+        float wr = roadWaterRoughness(aWmm, aPud, aDist);                  // film mince → rugueux, flaque → miroir
         ${kind === 'kerb' ? 'wr = max(wr, 0.31 + 0.16 * aWear);' : ''}
         roughnessFactor = clamp(mix(rb, wr, aWetM), 0.04, 1.0);
       }`)
       .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
       #if defined( RE_IndirectSpecular )
-      if (uPlW > 0.001 && aWetM > 0.05 && aDist < 160.0) {
+      if (uPlW > 0.001 && aPud > 0.01 && aDist < 160.0) {
         // reflet plan : projection de la position monde dans la vue miroir, légère distorsion par la normale (ondulations, grain)
         vec4 pc = uPlM * vec4(vAW, 1.0); vec3 nW = inverseTransformDirection(normal, viewMatrix);
         vec2 puv = pc.xy / max(pc.w, 0.0001) + nW.xz * (0.012 + 0.03 * (1.0 - aPud));
         vec3 refl = texture2D(uPlR, puv).rgb;
-        float wk = uPlW * clamp(aWetM * 0.55 + aPud * 0.9, 0.0, 1.0) * (1.0 - smoothstep(90.0, 160.0, aDist));
+        float wk = uPlW * aPud * smoothstep(.988,.999,vAUp) * (1.-smoothstep(.15,.80,abs(vAW.y-uPlaneY))) * (1.0 - smoothstep(90.0, 160.0, aDist));
         vec2 edge = min(puv, 1.0 - puv);
         radiance = mix(radiance, refl, wk * smoothstep(0.0, 0.045, min(edge.x, edge.y)) * step(0.001, pc.w));
       }
@@ -411,7 +419,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       }`)
   }
   const circuitVariant = circuitId === 'nurburgring' && kind === 'track' ? '|nurburgring-natural' : ''
-  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|asph47' + kind + circuitVariant
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|asph47' + kind + circuitVariant + (kind === 'track' ? '|' + circuitId : '')
   mt.needsUpdate = true
 }
 

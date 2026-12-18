@@ -19,12 +19,18 @@ export class PlanarWet {
     const target = wet > 0.2 ? Math.min(1, (wet - 0.2) / 0.4) : 0
     this.w += (target - this.w) * Math.min(1, dt * 2)
     asphaltU.uPlW.value = this.w
-    if (this.w < 0.01) return
+    if (wet <= .2 || this.w < .01) { asphaltU.uPlW.value = 0; return }
+    asphaltU.uPlaneY.value = groundY
     this.refl.position.set(0, groundY + 0.02, 0); this.refl.updateMatrixWorld(true)
     const vis = hide.map(o => o.visible); hide.forEach(o => { o.visible = false })
+    const prev = r.getRenderTarget()
     const au = r.shadowMap.autoUpdate; r.shadowMap.autoUpdate = false
-    this.refl.onBeforeRender(r, scene, cam, this.refl.geometry, this.refl.material as THREE.Material, null as unknown as THREE.Group)
-    r.shadowMap.autoUpdate = au; hide.forEach((o, i) => { o.visible = vis[i] })
+    try {
+      this.refl.onBeforeRender(r, scene, cam, this.refl.geometry, this.refl.material as THREE.Material, null as unknown as THREE.Group)
+    } finally {
+      r.setRenderTarget(prev)
+      r.shadowMap.autoUpdate = au; hide.forEach((o, i) => { o.visible = vis[i] })
+    }
     asphaltU.uPlR.value = this.refl.getRenderTarget().texture
     // la matrice du Reflector projette des positions LOCALES du plan : on retire sa matrice monde pour lire des positions monde
     asphaltU.uPlM.value.copy((this.refl.material as THREE.ShaderMaterial).uniforms.textureMatrix.value as THREE.Matrix4).multiply(this.inv.copy(this.refl.matrixWorld).invert())

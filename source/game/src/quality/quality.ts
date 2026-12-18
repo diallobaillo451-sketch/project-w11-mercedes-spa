@@ -68,7 +68,10 @@ export class AdaptiveResolution {
   lock40 = false
   private stable = 0
   private probes = 0
-  cadence(request:number) {
+  private uniform40 = false
+  cadence(request: number, refreshHz = 60) {
+    this.uniform40 = refreshHz >= 80 && refreshHz % 40 === 0
+    if (this.lock40 && !this.uniform40) { this.lock40 = false; this.lock30 = true }
     this.baseMs = 1000 / request
     const hz = Math.min(request, this.lock30 ? 30 : this.lock40 ? 40 : request)
     this.targetMs = 1000 / hz
@@ -109,7 +112,7 @@ export class AdaptiveResolution {
       // Spend one small resolution step before dropping the cadence. On a
       // 60 Hz display 40 is necessarily uneven, so only try it with headroom.
       if (this.step >= this.lastFx + 1 && !this.lock30 && this.targetMs < 32) {
-        this.lock40 = this.targetMs < 24 && avg < 27
+        this.lock40 = this.uniform40 && this.targetMs < 24 && avg < 27
         this.lock30 = !this.lock40
         this.targetMs = this.lock40 ? 25 : 1000 / 30
         this.step = this.lastFx
@@ -125,7 +128,7 @@ export class AdaptiveResolution {
       else if ((this.lock30 || this.lock40) && this.stable >= 8 * (1 << this.probes)) {
         this.stable = 0
         this.probes = Math.min(3,this.probes + 1)
-        this.lock40 = this.lock30 && this.baseMs < 24
+        this.lock40 = this.uniform40 && this.lock30 && this.baseMs < 24
         this.lock30 = false
         this.targetMs = this.lock40 ? 25 : this.baseMs
         this.hold = 30

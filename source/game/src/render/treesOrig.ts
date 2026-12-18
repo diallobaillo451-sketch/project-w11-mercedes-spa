@@ -35,12 +35,36 @@ export function prepTreeGeometry(g: THREE.BufferGeometry, bush: boolean) {
   g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3))
   g.setAttribute('aTree', new THREE.BufferAttribute(at, 3))
 }
+const crownWind = `
+      vec4 wp = modelMatrix * vec4(transformed, 1.0);
+        float ph = aTree.y * 6.2831 + wp.x * 0.05 + wp.z * 0.04, h2 = aTree.x * aTree.x;
+        transformed.x += (sin(uTime * 1.15 + ph) * 0.7 + sin(uTime * 2.7 + ph * 1.7) * 0.3) * aTree.z * h2;
+        transformed.z += cos(uTime * 0.95 + ph * 1.3) * 0.6 * aTree.z * h2;
+`
+
+/** Keep the shadow silhouette aligned with the crown in a gust. The renderer
+ * supplies the original atlas and alpha map to both shadow material types. */
+export function treeShadowMaterials() {
+  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
+  const distance = new THREE.MeshDistanceMaterial()
+  for (const mat of [depth, distance]) {
+    mat.onBeforeCompile = sh => {
+      sh.uniforms.uTime = treeUniforms.uTime
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aTree; uniform float uTime;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\n{ ${crownWind} }`)
+    }
+    mat.customProgramCacheKey = () => 'tree-wind-shadow'
+  }
+  return { depth, distance }
+}
 export function prepTreeMaterial(mt: THREE.MeshStandardMaterial, a2c: boolean) {
   if (mt.userData.tree) return
   mt.userData.tree = true
   // l'atlas photo est DÉJÀ éclairé (pins sRGB ≈ 0,17–0,25) et le glTF le divise encore par 2 (baseColorFactor 0,5) : sous le soleil le feuillage
   // ressortait quasi noir (mesuré : 1/255). On rend la valeur d'une photo exposée à la lumière du jour, la lumière du moteur fait le reste.
   { const k = /^bushes/.test(mt.name) ? 1.9 : 2.5; mt.color.setRGB(k, k, k) }
+  mt.metalness = 0
+  mt.roughness = Math.max(.80, mt.roughness)
   mt.alphaToCoverage = a2c
   const cut = mt.alphaTest || 0.5
   if (a2c) mt.alphaTest = 0 // le test alpha est fait dans le shader (affûté) → couverture MSAA
@@ -51,10 +75,7 @@ export function prepTreeMaterial(mt: THREE.MeshStandardMaterial, a2c: boolean) {
     Object.assign(sh.uniforms, treeUniforms, { uCut: { value: cut } })
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aTree; uniform float uTime; varying vec2 vTree;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-      { vec4 wp = modelMatrix * vec4(transformed, 1.0);
-        float ph = aTree.y * 6.2831 + wp.x * 0.05 + wp.z * 0.04, h2 = aTree.x * aTree.x;
-        transformed.x += (sin(uTime * 1.15 + ph) * 0.7 + sin(uTime * 2.7 + ph * 1.7) * 0.3) * aTree.z * h2;
-        transformed.z += cos(uTime * 0.95 + ph * 1.3) * 0.6 * aTree.z * h2;
+      { ${crownWind}
         vTree = aTree.xy; }`)
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uCut, uTrans, uFill; uniform vec3 uSunV; varying vec2 vTree;')
       .replace('#include <map_fragment>', `#include <map_fragment>

@@ -152,11 +152,11 @@ export function glossPaint(mt: Pbr) {
           // Compress the specular lobe continuously without tinting the base print.
           vec3 shine = max(outgoingLight - totalDiffuse - totalEmissiveRadiance, vec3(0.0));
           float peakShine = max(max(shine.r, shine.g), shine.b);
-          float excessShine = max(peakShine - 0.085, 0.0);
-          outgoingLight -= shine * (excessShine / (0.18 + excessShine)) * (excessShine / max(peakShine, 0.001));
+          float excessShine = max(peakShine - 0.20, 0.0);
+          outgoingLight -= shine * (excessShine / (0.50 + excessShine)) * (excessShine / max(peakShine, 0.001));
           #include <opaque_fragment>`)
     }
-    mt.customProgramCacheKey = () => priorKey.call(mt) + '|paint-ink3'
+    mt.customProgramCacheKey = () => priorKey.call(mt) + '|paint-ink4'
   }
   mt.envMapIntensity = TIER === 'low' ? .74 : .8
   if (p.isMeshPhysicalMaterial) {

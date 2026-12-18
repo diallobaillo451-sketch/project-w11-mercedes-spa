@@ -7,16 +7,23 @@ import { gridPaint } from '../src/render/gridPaint.ts'
 import { FlatSurface } from '../src/track/surface.ts'
 const a=new AdaptiveResolution()
 a.setNoPost(true)
-const run=(ms:number,n:number)=>{for(let i=0;i<n;i++){a.cadence(60);a.sample(ms)}}
+const run=(ms:number,n:number)=>{for(let i=0;i<n;i++){a.cadence(60,120);a.sample(ms)}}
 run(16.7,300)
 assert.equal(a.step,0)
 run(23,420)
-assert.equal(a.cadence(60),40)
+assert.equal(a.cadence(60,120),40)
 run(34,400)
-assert.equal(a.cadence(60),30)
-for(let i=0;i<3000;i++)a.sample(1000/a.cadence(60))
-assert.equal(a.cadence(60),60)
+assert.equal(a.cadence(60,120),30)
+for(let i=0;i<3000;i++)a.sample(1000/a.cadence(60,120))
+assert.equal(a.cadence(60,120),60)
 assert.equal(a.cadence(30),30)
+const phone = new AdaptiveResolution()
+phone.setNoPost(true)
+for (let frame=0; frame<900; frame++) {
+  assert.notEqual(phone.cadence(60,60),40)
+  phone.sample(23)
+}
+assert.equal(phone.cadence(60,60),30)
 const t=new FlatSurface()
 for (const gp of ['bra','emi'] as const) {
  const m=gridPaint(t as never,gp)
