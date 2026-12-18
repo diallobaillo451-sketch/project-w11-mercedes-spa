@@ -225,7 +225,7 @@ export class Menu {
         this.conditions(el)
         el.append(header('Adversaires'), group(
           row({ title: 'Plateau', sub: '19 adversaires', value: '20 voitures' }),
-          ctl('Niveau des adversaires', stepper(P.difficulty, { min: 40, max: 110, step: 5 }, v => `${v} %`, v => { P.difficulty = v; save() }), '40 facile · 85 rapide · 100 très rapide · 110 légende'),
+          ctlCol('Niveau des adversaires', stepper(P.difficulty, { min: 40, max: 110, step: 5 }, v => `${v} %`, v => { P.difficulty = v; save() }), '40 facile · 85 rapide · 100 très rapide · 110 légende'),
         ))
         el.append(footnote('Aides et commandes : Accueil → Options.'))
         return { id, el, title: 'Course rapide', shot: 'rear' }
