@@ -7,7 +7,7 @@ import { followSun } from './shadowGrid.ts'
  *  sonde de réflexion cube dynamique pour la voiture (src/render/probe.ts), AO précalculée Cycles sur la piste
  *  (src/render/bakedAO.ts), tone mapping ACES, GTAO (occlusion ambiante écran), bloom léger, niveaux de qualité. */
 import { urlQ } from '../urlq.ts'
-import { capMips, capModelTextures, dropTopMip } from './texCap.ts'
+import { releaseMipData, capMips, capModelTextures, dropTopMip } from './texCap.ts'
 import { applyLedShow } from './ledshow.ts'
 import * as THREE from 'three'
 import { hookTimeTower } from './timeTower.ts'
@@ -28,14 +28,14 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
 import { PostFx } from './postFx.ts'
 import { buildTrackEdge } from './trackEdge.ts'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
-import { RES_PX, type ResName, QUALITY, type QualityName, type QualityPreset } from '../quality/quality.ts'
+import { renderRatio, resolveProfile, type ResName, type QualityName, type QualityPreset } from '../quality/quality.ts'
 import { CarRig } from './carRig.ts'
 import { Showroom } from './showroom.ts'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { CameraRig } from './cameras.ts'
 import { Effects } from './effects.ts'
 import { mobileGrain, applyMobileGround } from './mobileGround.ts'
-import { daylight, finishGround } from './circuitFinish.ts'
+import { resolveLook, finishGround } from './circuitFinish.ts'
 import { Grass } from './grass.ts'
 import { Crowd } from './crowd.ts'
 import { applyWeathering, applyGlass } from './weathering.ts'
@@ -48,9 +48,9 @@ import { loadKerbs, buildKerbs } from './kerbs.ts'
 import { loadDetail, applyDetail, type DetailSet } from './detail.ts'
 import { classifyGround, resetGround, tintGround, GROUND_KEEP, setTexMeans } from './groundRoles.ts'
 import { RearGlow } from './rearGlow.ts'
-import { setPaintTier } from './livery.ts'
+import { probeGain, setPaintTier } from './livery.ts'
 import { makeSkylineGlow } from './skyline.ts'
-import { WeatherGrade } from './grade.ts'
+import { WeatherGrade, OutputGrade, directGrade, patchChunk } from './grade.ts'
 import { SunFlare } from './sunflare.ts'
 import { PlanarWet } from './planarWet.ts'
 import { blobTex, CONTACT_WIDTH, CONTACT_LENGTH } from './contactShadow.ts'
@@ -114,6 +114,7 @@ const NURBURGRING_ALBEDO_FIX: Record<string, [number, number]> = {
 const FRESNEL_FLOOR: Record<string, number> = { low: 0.45, medium: 0.75, high: 0.75, ultra: 0.85 }
 const q0Name = (n: string) => n === 'high' || n === 'ultra'
 const HOT: Record<string, number> = { bahrain: 1, sepang: 0.8, hungaroring: 0.6, barcelona: 0.6, interlagos: 0.5, albertpark: 0.5, monza: 0.5, imola: 0.4, shanghai: 0.4, montreal: 0.4, magnycours: 0.45 }
+const BASE_OUTPUT = THREE.ShaderChunk.colorspace_fragment
 const BASE_TONEMAPPING = THREE.ShaderChunk.tonemapping_fragment
 const BASE_TONE_FUNCTIONS = THREE.ShaderChunk.tonemapping_pars_fragment
 const BASE_PHYSICAL_LIGHTS = THREE.ShaderChunk.lights_physical_fragment
@@ -295,7 +296,11 @@ export class Renderer {
   patchProbes(root: THREE.Object3D) { const tp = this.tprobes; if (!tp) return; root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
     for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) if (mt.isMeshStandardMaterial) tp.patch(mt) }) }
   bakedAO: { meshes: number; materials: number } | null = null
-  look: { tm: string; exp: number; sun: number; env: number; hemi: number; sat: number; con: number }
+  look: ReturnType<typeof resolveLook>
+  private outputGrade: OutputGrade | null = null
+  private readonly maxBuffer: number
+  private readonly mainSamples: number
+  private readonly canvasSamples: number
   camFollow: THREE.Object3D | null = null
   /** replay : réécrit la pose du joueur après syncCar (la physique est figée) */
   poseHook: ((car: THREE.Object3D) => void) | null = null
@@ -308,20 +313,25 @@ export class Renderer {
   constructor(canvas: HTMLCanvasElement, quality: QualityName, opt: { safe?: boolean; mobile?: boolean; ktx?: boolean; onLost?: () => void; memTier?: number; res?: ResName } = {}, circuit: Circuit = CIRCUIT) {
     this.canvas = canvas
     this.circuit = circuit
-    setPaintTier(quality)
     this.cacheNamespace = `${circuit.id}:${++rendererSerial}`
-    // mode sans échec : préréglage le plus léger. Mobile : densité de pixels plafonnée à 1,5 (écran 3× → 2,25× moins de pixels)
-    this.q = opt.safe ? { ...QUALITY.low, dprMax: 1 } : { ...QUALITY[quality] }
-    // mobile : le GTAO écran (coûteux en pixels) n'est gardé qu'en 2K/30 i/s ; l'AO Cycles précalculée reste partout
-    if (opt.mobile && !opt.safe && this.q.name !== 'ultra') this.q.gtao = false
-    if (opt.safe) this.q.fps = 30
-    else if (quality === 'high') this.q.fps = 60
-    if (!opt.safe && quality === 'medium' && opt.mobile) { this.q.pxBudget = 1.30e6; this.q.label = 'Qualité iPhone' }
-    // réglage « Résolution » : 720p / 1080p / 2K remplacent le budget de pixels du préréglage (toujours plafonné au natif × dprMax)
-    if (!opt.safe && opt.res && opt.res !== 'auto' && RES_PX[opt.res]) this.q.pxBudget = RES_PX[opt.res]
+    this.q = resolveProfile(quality,{...opt,light:leger(),direct:urlQ().get('direct') === '1'})
+    setPaintTier(this.q.name)
     // MSAA du canevas inutile quand le rendu passe par le composeur (sa cible a son propre MSAA) → mémoire économisée
     const post = this.q.bloom || this.q.gtao
-    this.r = new THREE.WebGLRenderer({ canvas, antialias: this.q.msaa && !post, depth: !post, powerPreference: 'high-performance', alpha: false, stencil: false })
+    this.r = new THREE.WebGLRenderer({ canvas, antialias: this.q.msaa && !post, depth: true, powerPreference: 'high-performance', alpha: false, stencil: false })
+    const gl = this.r.getContext() as WebGL2RenderingContext
+    this.maxBuffer = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), this.r.capabilities.maxTextureSize)
+    this.canvasSamples = gl.getParameter(gl.SAMPLES)
+    if (post && !gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) {
+      this.q.gtao = this.q.bloom = false
+      dlog('HDR indisponible · rendu direct')
+    }
+    const supported = this.q.gtao || this.q.bloom ? Array.from(gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES) as Int32Array) : []
+    const desired = urlQ().get('samples') === '0' ? 0 : urlQ().get('samples') === '2' ? 2 : 4
+    this.mainSamples = this.q.msaa ? Math.max(0,...supported.filter(n => n <= desired)) : 0
+    // Cutout coverage needs real samples. Use the alpha-test path when a
+    // requested canvas or half-float MSAA configuration was unavailable.
+    this.q.msaa = (this.q.gtao || this.q.bloom ? this.mainSamples : this.canvasSamples) > 1
     this.mobile = !!opt.mobile
     this.memTier = Math.max(0, Math.min(3, opt.memTier ?? 0))
     LAZY = false // plus de textures grises provisoires : une tuile n'entre dans la scène qu'avec ses vraies textures
@@ -340,27 +350,23 @@ export class Renderer {
     this.r.outputColorSpace = THREE.SRGBColorSpace
     this.r.info.autoReset = false // compteurs sur l'image complète (toutes les passes), remis à zéro dans frame()
     // réglages d'éclairage surchargeables par l'URL (?tm=aces|agx&exp=&sun=&env=&hemi=) pour les comparaisons
-    const P = urlQ(), num = (k: string, d: number) => P.has(k) ? Number(P.get(k)) : d
-    const NT = this.circuit.night // nuit (Marina Bay) : lune, exposition et hémisphère de nuit par défaut (toujours surchargeables par l'URL)
-    const day = daylight(this.circuit.id)
-    if (!NT) this.sun.color.setHex(day.tint)
-    this.look = { tm: P.get('tm') ?? 'gt7', exp: num('exp', NT?.exp ?? 0.85), sun: num('sun', NT?.moon ?? day.sun), env: num('env', 0.3), hemi: num('hemi', NT?.hemi ?? day.fill), sat: num('sat', NT?.sat ?? 1.0), con: num('con', NT?.con ?? 1.06) } // E : réglage visuel (comparatifs out/look/cmp_light.png)
+    const P = urlQ(), NT = this.circuit.night
+    this.look = resolveLook(this.circuit,P)
+    this.sun.color.setHex(this.look.tint)
     this.r.toneMapping = this.look.tm === 'agx' ? THREE.AgXToneMapping : this.look.tm === 'neutral' ? THREE.NeutralToneMapping : THREE.ACESFilmicToneMapping   // « gt7 » : remplace le corps d'ACES (ci-dessous)
     this.r.toneMappingExposure = this.look.exp
     // rendu direct (iPhone : sans composeur) → même étalonnage que la passe HDR (saturation, contraste) dans le shader, avant ACES
     { const C = THREE.ShaderChunk as unknown as Record<string, string>, f = (v: number) => v.toFixed(4)
-      // humeur jour / nuit (plan PBR 7, version analytique sans composeur) : ombres froides / hautes lumières chaudes la nuit, soleil doré le jour
-      const split = P.get('lut') === '0' ? '' : NT ? '{ float sl = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722)); gl_FragColor.rgb *= mix(vec3(0.86, 0.95, 1.16), vec3(1.1, 1.0, 0.86), smoothstep(0.02, 0.6, sl)); }'
-        : '{ float sl = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722)); gl_FragColor.rgb *= mix(vec3(0.97, 1.0, 1.04), vec3(1.035, 1.01, 0.965), smoothstep(0.05, 0.8, sl)); }'
-      C.tonemapping_fragment = BASE_TONEMAPPING.replace('gl_FragColor.rgb = toneMapping( gl_FragColor.rgb );',
-        `/*w11grade*/ { vec3 gc = max(gl_FragColor.rgb, 0.0); float gl = dot(gc, vec3(0.2126, 0.7152, 0.0722)); gc = max(mix(vec3(gl), gc, ${f(this.look.sat)}), 0.0); gl_FragColor.rgb = 0.22 * pow(gc / 0.22, vec3(${f(this.look.con)})); ${split} }\n\tgl_FragColor.rgb = toneMapping( gl_FragColor.rgb );`) }
+      C.colorspace_fragment = BASE_OUTPUT + (P.get('lut') === '0' ? '' : directGrade(!!NT))
+      C.tonemapping_fragment = patchChunk(BASE_TONEMAPPING,'gl_FragColor.rgb = toneMapping( gl_FragColor.rgb );',
+        `/*w11grade*/ { vec3 gc = max(gl_FragColor.rgb, 0.0); float gl = dot(gc, vec3(0.2126, 0.7152, 0.0722)); gc = max(mix(vec3(gl), gc, ${f(this.look.sat)}), 0.0); gl_FragColor.rgb = 0.22 * pow(gc / 0.22, vec3(${f(this.look.con)})); }\n\tgl_FragColor.rgb = toneMapping( gl_FragColor.rgb );`,dlog) }
     // photoréalisme 1 · courbe de tons « GT » (Uchimura, Gran Turismo Sport / GT7) à la place d'ACES : section linéaire autour du gris moyen,
     // pied et épaule doux ; appliquée à la luminance (la teinte est gardée : plus de rouges qui virent à l'orange ni de bleus cyan) puis
     // mélangée à 40 % avec la version par canal (les très hautes lumières blanchissent naturellement). Gris moyen calé sur ACES (× 1,15).
     // ?tm=aces pour comparer. Même fonction dans le rendu direct (iPhone) et dans la passe de sortie du composeur. Coût : ~30 instructions/pixel.
     THREE.ShaderChunk.tonemapping_pars_fragment = BASE_TONE_FUNCTIONS
     if (this.look.tm === 'gt7') { const C = THREE.ShaderChunk as unknown as Record<string, string>
-      if (!C.tonemapping_pars_fragment.includes('w11GT')) C.tonemapping_pars_fragment = C.tonemapping_pars_fragment.replace('vec3 ACESFilmicToneMapping( vec3 color ) {', `
+      C.tonemapping_pars_fragment = patchChunk(BASE_TONE_FUNCTIONS,'vec3 ACESFilmicToneMapping( vec3 color ) {', `
 float w11GTc( float x ) {
   const float P = 1.0, a = 1.0, m = 0.22, l = 0.2, c = 1.33;
   const float l0 = ( ( P - m ) * l ) / a, S0 = m + l0, S1 = m + a * l0, C2 = ( a * P ) / ( P - S1 ), CP = -C2 / P;
@@ -378,16 +384,25 @@ vec3 w11GT( vec3 color ) {
   return saturate( mix( hc, pc, 0.4 ) );
 }
 vec3 ACESFilmicToneMapping( vec3 color ) { return w11GT( color ); }
-vec3 w11ACES_orig( vec3 color ) {`) }
+vec3 w11ACES_orig( vec3 color ) {`,dlog) }
     // photoréalisme 2 · anticrénelage spéculaire (Tokuyoshi & Kaplanyan 2019) : la variation à l'écran de la normale ÉCLAIRÉE (avec la carte
     // de normales, que three ignore : il ne mesure que la normale géométrique) élargit le lobe spéculaire → fin du scintillement des reflets
     // sur l'asphalte grenu, les vibreurs, les grillages et la carrosserie au loin. 2 dérivées + 6 opérations par pixel. ?saa=0 pour comparer.
     THREE.ShaderChunk.lights_physical_fragment = BASE_PHYSICAL_LIGHTS
     if (P.get('saa') !== '0') { const C = THREE.ShaderChunk as unknown as Record<string, string>
-      if (!C.lights_physical_fragment.includes('w11SAA')) C.lights_physical_fragment = C.lights_physical_fragment.replace('material.roughness = min( material.roughness, 1.0 );',
+      const filtered = patchChunk(BASE_PHYSICAL_LIGHTS,'material.roughness = min( material.roughness, 1.0 );',
         `material.roughness = min( material.roughness, 1.0 );
 { /*w11SAA*/ vec3 snx = dFdx( normal ), sny = dFdy( normal ); float k2 = min( 0.5 * ( dot( snx, snx ) + dot( sny, sny ) ), 0.18 );
-  float a2 = material.roughness * material.roughness; material.roughness = min( sqrt( sqrt( a2 * a2 + k2 ) ), 1.0 ); }`) }
+  float a2 = material.roughness * material.roughness; material.roughness = min( sqrt( sqrt( a2 * a2 + k2 ) ), 1.0 ); }`,dlog)
+      C.lights_physical_fragment = patchChunk(filtered,'material.clearcoatRoughness = min( material.clearcoatRoughness, 1.0 );',
+        `material.clearcoatRoughness = min( material.clearcoatRoughness, 1.0 );
+#ifdef USE_CLEARCOAT_NORMALMAP
+  vec3 coatDx = dFdx(clearcoatNormal - nonPerturbedNormal);
+  vec3 coatDy = dFdy(clearcoatNormal - nonPerturbedNormal);
+  float varianceCoat = min(.35 * (dot(coatDx,coatDx)+dot(coatDy,coatDy)),.045);
+  float coatA = material.clearcoatRoughness * material.clearcoatRoughness;
+  material.clearcoatRoughness = min(sqrt(sqrt(coatA*coatA + varianceCoat)),1.);
+#endif`,dlog) }
     this.sun.intensity = this.look.sun; this.hemi.intensity = this.look.hemi
     if (NT) this.sun.color.setHex(NT.moonColor) // lumière de lune bleutée
     this.r.shadowMap.enabled = true
@@ -444,7 +459,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
         this.sunDir.copy(this.dome.sunDir)
         this.scene.add(this.dome.mesh)
         this.scene.environment = this.dome.envMap(this.r, NT || P0.get('envg') === '0' ? 0x2c2e26 : 0x4a5240)
-        this.scene.environmentIntensity = n0('envH', NT?.env ?? 0.65) * this.q.envIntensity
+        this.scene.environmentIntensity = this.look.envH * this.q.envIntensity
         // phase 9 · perspective atmosphérique par circuit (jour) : brume chaude et poussiéreuse à Bahreïn, humide à Sepang,
         // pollution à Shanghai, brume de forêt à Spa et au Nürburgring ; densité × et teinte mêlée à la couleur du ciel
         const HZ: Record<string, [number, number, number, number, number]> = { bahrain: [1.9, 0.86, 0.74, 0.56, 0.35], sepang: [1.7, 0.80, 0.84, 0.82, 0.3], shanghai: [2.0, 0.74, 0.74, 0.72, 0.35],
@@ -573,14 +588,15 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     // WebKit (Safari, donc tout navigateur iPhone) : la sonde cube filtrée PMREM rend la carrosserie NOIRE (vu dans
     // Playwright WebKit, cause interne non trouvée) → reflets de l'IBL du ciel HDRI, propres. ?probe=128 pour forcer.
     const webkit = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Firefox|Edg\//.test(navigator.userAgent)
-    const ps = P.has('probe') ? Number(P.get('probe')) : webkit ? 0 : q.probe
+    const hdr = this.r.extensions.has('EXT_color_buffer_float') || this.r.extensions.has('EXT_color_buffer_half_float')
+    const requested = P.has('probe') ? Number(P.get('probe')) : webkit ? 0 : q.probe
+    const ps = hdr && requested >= 16 && P.get('tprobe') !== '1' ? Math.min(256, requested) : 0
     this.probeSize = ps
     // Safari / iPhone (sonde dynamique coupée) : sondes fixes le long de la piste (trackProbes.ts)
     const tp = P.get('tprobe')
     if (this.surf && (tp === '1' || (ps === 0 && tp !== '0'))) { this.tprobes = new TrackProbes(this.surf, 1.05 / Math.max(0.05, this.scene.environmentIntensity || 1)); this.patchProbes(this.rig.root) }
 
     this.cgOff.set(game.car.cg[0], game.car.cg[1], game.car.cg[2])
-    this.r.setPixelRatio(this.basePR())
     this.cams = new CameraRig(innerWidth / innerHeight, q.drawDistance, track)
     this.fx = new Effects(q.particles); this.scene.add(this.fx.group)
     this.carSpray = new CarSpray(q.particles * 6); this.scene.add(this.carSpray.group) // embruns de pluie et feux arrière des IA / joueur
@@ -633,17 +649,34 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       this.memLog('qualité ↑ reflets sonde ' + this.probeSize)
     }
   }
-  /** sonde de reflets : rendu complet + PMREM vérifié AVANT de l'appliquer ; si la sortie est noire/NaN (vu sur WebKit),
-   *  la voiture garde l'IBL du ciel (jamais de carrosserie noire). */
+  private bindCarEnvironment() {
+    if (!this.rig) return
+    this.tprobes?.setStudio(this.show.active)
+    const env = this.show.active ? null : this.probe?.texture ?? null
+    const intensity = this.look.env * this.q.envIntensity
+    const balanced = urlQ().get('balance') !== '0'
+    this.rig.root.traverse(o => {
+      const mesh = o as THREE.Mesh
+      if (!mesh.isMesh) return
+      for (const mat of (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as THREE.MeshStandardMaterial[]) {
+        if (!('envMap' in mat) || mat.envMap === env) continue
+        mat.envMap = env
+        mat.envMapIntensity = env ? intensity * (balanced ? probeGain(mat.name) : 1) : 1
+        mat.needsUpdate = true
+      }
+    })
+  }
   attachProbe(size: number) {
     if (!this.rig) return
-    const pr = new ReflectionProbe(size, this.q.probeEvery), ei = this.look.env * this.q.envIntensity
-    const setEnv = (t: THREE.Texture | null, i: number) => this.rig!.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
-      for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) if ('envMap' in mt) { mt.envMap = t; mt.envMapIntensity = i; mt.needsUpdate = true } })
-    pr.onFail = () => { dlog('sonde de reflets invalide ' + JSON.stringify(pr.check) + ' → reflets du ciel'); this.probe = null; setEnv(null, 1) }
-    this.probe = pr
-    pr.update(this.r, this.scene, this.car.position, [this.car, this.fx.group, this.mirrors.group], true)
-    if (this.probe) setEnv(pr.texture, ei)
+    const probe = new ReflectionProbe(size, this.q.probeEvery)
+    this.probe = probe
+    probe.onReady = () => this.bindCarEnvironment()
+    probe.onFail = reason => {
+      dlog('reflets du ciel · ' + reason)
+      this.probe = null
+      this.bindCarEnvironment()
+      probe.dispose()
+    }
   }
   /** estimation mémoire GPU des objets dans la scène (textures uniques par source, géométries, cibles, ombre). */
   gpuEstimate() {
@@ -651,11 +684,13 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     this.scene.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       if (!geos.has(m.geometry)) { geos.add(m.geometry); for (const a of Object.values(m.geometry.attributes)) geo += (a as THREE.BufferAttribute).array?.byteLength ?? 0; geo += m.geometry.index?.array.byteLength ?? 0 }
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) for (const v of Object.values(mt)) {
-        const t = v as THREE.Texture; if (!t || !(t as THREE.Texture).isTexture || src.has(t.source)) continue; src.add(t.source); tex += texBytes(t) } })
+        const t = v as THREE.Texture; if (!t || !(t as THREE.Texture).isTexture || t.isRenderTargetTexture || src.has(t.source)) continue; src.add(t.source); tex += texBytes(t) } })
     const c = this.canvas, px = c.width * c.height
-    const rt = px * (this.composer ? 4 : this.q.msaa ? 36 : 8) + (this.composer ? px * 8 + px * (this.q.msaa ? 56 : 12) + (this.gtao ? this.gtao.width * this.gtao.height * 28 : 0) + (this.bloom ? px * 7.3 : 0) : 0)
-    const sh = this.sun.shadow.mapSize.x ** 2 * 4, probe = this.probe ? this.probeSize ** 2 * 6 * 8 * 1.33 : 0
-    return { tex, geo, rt, sh: sh + probe, total: tex + geo + rt + sh + probe }
+    const canvasBytes = px * 8 * Math.max(1,this.canvasSamples)
+    const rt = canvasBytes + (this.composer ? px * 8 + px * 12 * (1+this.mainSamples) + (this.gtao ? this.gtao.width * this.gtao.height * 28 : 0) + (this.bloom ? px * 7.3 : 0) : 0)
+    const sh = this.sun.shadow.mapSize.x ** 2 * 4, probe = (this.probe?.bytes ?? 0) + (this.tprobes?.bytes() ?? 0)
+    const targets = rt + (this.planar?.bytes ?? 0) + (this.mirrors?.bytes ?? 0)
+    return { tex, geo, rt: targets, sh: sh + probe, total: tex + geo + targets + sh + probe }
   }
   private memLogT = 0
   memLog(lbl: string) {
@@ -699,7 +734,9 @@ vec3 w11ACES_orig( vec3 color ) {`) }
         if (s.isMeshStandardMaterial && cid !== 'spa') fixAccidentalMetal(s)   // grillages au fond noir opaque, panneaux M82 (Interlagos)
       }
       // ombres portées : tout sur Ultra ; sur Haute, bâtiments / murs / tribunes compacts seulement (trackFixes.ts, ?tsh=0 pour comparer)
-      m.receiveShadow = !lod; m.castShadow = !lod && (q.name === 'ultra' || (q.name === 'high' && tsh && wantsCastShadow(m)))
+      m.receiveShadow = !lod
+      const compact = (m.geometry.index?.count ?? m.geometry.attributes.position.count) < 12000
+      m.castShadow = !lod && tsh && (q.name === 'ultra' || ((q.name === 'high' || (q.name === 'medium' && compact)) && wantsCastShadow(m)))
     })
     // arbres : normales sphériques, alpha-to-coverage affûté, vent, translucidité (src/render/trees.ts) ; ?trees=0 pour comparer
     const treesToPlant: THREE.Mesh[] = [], strictT = new Set<THREE.Mesh>()
@@ -816,7 +853,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
         const pr = this.r.properties.get(t) as { __webglTexture?: unknown; __version?: number }
         if (!pr.__webglTexture || pr.__version !== t.version) continue
         const c = t as THREE.CompressedTexture
-        if (c.isCompressedTexture) { if (!c.mipmaps?.length) continue; let n = 0; const b = texBytes(t); for (const mm of c.mipmaps as { data?: ArrayBufferView }[]) { n += mm.data?.byteLength ?? 0; mm.data = new Uint8Array(0) }
+        if (c.isCompressedTexture) { if (!c.mipmaps?.length) continue; const b = texBytes(t), n = releaseMipData(c)
           t.userData.gpuBytes = b; t.userData.cpuFreed = true; cpuFreed.bytes += n; cpuFreed.n++ }
         else if (typeof ImageBitmap !== 'undefined' && t.image instanceof ImageBitmap && t.image.width > 0) { const b = texBytes(t); t.userData.gpuBytes = b; t.image.close(); t.userData.cpuFreed = true; cpuFreed.bytes += b; cpuFreed.n++ }
       } })
@@ -919,9 +956,9 @@ vec3 w11ACES_orig( vec3 color ) {`) }
   enterShowroom() {
     if (!this.rig) return
     if (!this.studioEnv) { const pm = new THREE.PMREMGenerator(this.r); const room = new RoomEnvironment(); this.studioEnv = pm.fromScene(room, 0.04); pm.dispose(); room.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose() } }) }
-    this.show.enter(this.car, this.studioEnv.texture); this.rig.setCockpit(false); this.ckPrev = false
+    this.show.enter(this.car, this.studioEnv.texture); this.bindCarEnvironment(); this.rig.setCockpit(false); this.ckPrev = false
   }
-  exitShowroom() { this.show.exit(this.car); this.studioEnv?.dispose(); this.studioEnv = null }
+  exitShowroom() { this.show.exit(this.car); this.bindCarEnvironment(); this.studioEnv?.dispose(); this.studioEnv = null }
   /** image du menu : studio seul (la piste n'est pas dessinée), même chaîne de rendu que la course */
   showroomFrame(dt: number) {
     const S = this.show; S.update(dt, innerWidth / innerHeight, this.showPanel)
@@ -994,8 +1031,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     const contact = this.car.getObjectByName('contact_shadow')
     if (contact) contact.scale.z = id === 'gt296' ? 2.66 / 3.641 : 1
     this.patchProbes(rig!.root)
-    if (this.probe) { const t = this.probe.texture, ei = this.look.env * this.q.envIntensity; rig!.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
-      for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) if ('envMap' in mt) { mt.envMap = t; mt.envMapIntensity = ei; mt.needsUpdate = true } }) }
+    this.bindCarEnvironment()
     if (this.show.active) { rig!.setCockpit(false); this.show.refit(this.car) }
     this.carId = id; this.inflight = this.inflight === id ? null : this.inflight
     dlog('voiture : ' + id); this.onCarChanged?.()
@@ -1098,7 +1134,16 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       const sf = this.streamFocus, p = sf ? [sf.x, sf.y, sf.z] : game.pose(this.pose).pos // replay : tuiles autour de la voiture suivie, pas de la voiture garée à l'arrivée
       if (prev) { const dx = p[0] - prev[0], dz = p[2] - prev[2], l = Math.hypot(dx, dz); if (l > 2) { fx = dx / l; fz = dz / l; prev = [p[0], p[1], p[2]] } } else prev = [p[0], p[1], p[2]]
       const d = (t: TileInfo) => Math.max(0, Math.hypot(t.cx - p[0], t.cz - p[2]) - t.r)
-      const lim = (t: TileInfo) => ((t.cx - p[0]) * fx + (t.cz - p[2]) * fz >= 0 ? AHEAD : BEHIND)
+      const ahead = (t: TileInfo) => (t.cx-p[0])*fx + (t.cz-p[2])*fz >= 0
+      const lim = (t: TileInfo) => ahead(t) || this.cams.rear ? AHEAD : BEHIND
+      // Give a fast approaching tile up to three seconds of lead time.
+      // Keep the 160 m safety radius omnidirectional for reversals and replay cuts.
+      const lead = Math.min(290, game.car.speed*3)
+      const priority = (t: TileInfo) => {
+        const gap = d(t)
+        if (gap < 160) return gap
+        return Math.max(160,gap - (ahead(t) !== !!this.cams.rear ? lead : 0))
+      }
       const tl = T.man.tiles.filter(t => t.id !== 'base'), full = (t: TileInfo) => T.loaded.has(t.id) && !this.parked.has(t.id)
       // Ne pas retarder une tuile proche pour évacuer un décor éloigné après un saut de replay.
       const urgent = tl.some(t => !full(t) && d(t) < 160)
@@ -1108,7 +1153,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
         const l = this.lodIn.get(out.id); if (l) { drop(l); this.lodIn.delete(out.id) }
         this.memLog('tuile ' + out.id + ' retirée (loin)'); continue }
       // 2) pleine qualité pour la plus proche qui en manque (puis on retire son LOD)
-      const near = tl.filter(t => !full(t) && d(t) < FULL).sort((a, b) => d(a) - d(b))[0]
+      const near = tl.filter(t => !full(t) && d(t) < FULL).sort((a,b) => priority(a)-priority(b))[0]
       if (near) {
         const pk = this.parked.get(near.id)
         if (pk) { this.parked.delete(near.id); if (this.lmTiles.has(near.id)) this.lmLoad(near.id); this.swapPlaceholders(pk); this.track.add(pk); this.lastTile = near.id; this.memLog('tuile ' + near.id + ' remise') }
@@ -1118,14 +1163,14 @@ vec3 w11ACES_orig( vec3 color ) {`) }
         continue
       }
       // 3) LOD pour les tuiles lointaines visibles qui n'ont rien
-      const lodT = hasLods ? tl.filter(t => !full(t) && !this.lodIn.has(t.id) && d(t) < lim(t)).sort((a, b) => d(a) - d(b))[0] : undefined
+      const lodT = hasLods ? tl.filter(t => !full(t) && !this.lodIn.has(t.id) && d(t) < lim(t)).sort((a,b) => priority(a)-priority(b))[0] : undefined
       if (lodT) { try { await this.loadTile(lodT, true) } catch (e) { if (!this.streaming || token !== this.streamToken) return; dlog('LOD ' + lodT.id + ' : ' + (e as Error).message); await wait(3000) } if (!this.streaming || token !== this.streamToken || this.disposed) return; continue }
       // 4) pleine qualité → LOD quand la tuile s'éloigne
       const dn = tl.find(t => full(t) && d(t) > FULL + HYST && d(t) < lim(t))
       if (hasLods && dn) { if (!this.lodIn.has(dn.id)) try { await this.loadTile(dn, true) } catch (e) { if (!this.streaming || token !== this.streamToken) return; dlog('LOD ' + dn.id + ' : ' + (e as Error).message); await wait(1000); continue }
         if (!this.streaming || token !== this.streamToken || this.disposed) return
         const r = this.track.getObjectByName('tile_' + dn.id); if (r) { drop(r); this.parked.set(dn.id, r) } this.memLog('tuile ' + dn.id + ' → LOD'); continue }
-      await wait(750)
+      await wait(game.car.speed > 45 ? 150 : 750)
     }
   }
   get tilesInScene() { return this.track ? this.track.children.length : 0 }
@@ -1148,7 +1193,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     if (!q.bloom && !q.gtao) { this.composer = null; return }
     // mémoire : un seul tampon MSAA ×4 + profondeur (la scène y est toujours rendue, cf. frame()) ; le second tampon de
     // l'enchaînement est simple et sans profondeur (avant : deux tampons MSAA ×4 + profondeur clonés → ~115 Mo de plus à 2121×980)
-    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: q.msaa ? 4 : 0 })
+    const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: this.mainSamples })
     this.composer = new EffectComposer(this.r, rt)
     this.composer.setPixelRatio(1) // setSize receives actual drawing-buffer pixels
     const rt2 = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 0, depthBuffer: false })
@@ -1195,8 +1240,15 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       const bs = this.bloom.setSize.bind(this.bloom); this.bloom.setSize = (w: number, h: number) => bs(Math.max(64, w / 2), Math.max(64, h / 2))   // la passe divise déjà par 2 → ¼
       this.composer.addPass(this.bloom)
     }
-    this.composer.addPass(new OutputPass())
-    if (PB.get('lut') !== '0') { this.grade = new WeatherGrade(1); this.composer.addPass(this.grade.pass) }
+    const output = new OutputPass()
+    const preset = PB.get('lut')
+    if (preset !== '0' && preset !== 'legacy') {
+      try { this.outputGrade = new OutputGrade(output.material,night) }
+      catch (error) { dlog(String(error)); this.grade = new WeatherGrade(1) }
+    }
+    if (preset === 'legacy') this.grade = new WeatherGrade(1)
+    this.composer.addPass(output)
+    if (this.grade) this.composer.addPass(this.grade.pass)
   }
   /** phase 9 · brume de chaleur (miroitement au ras de l'horizon, circuits chauds, de jour) et exposition « TV » : diaphragme
    *  automatique lent comme une caméra de retransmission (ciel / soleil dans le cadre → on ferme, regard vers la piste → on ouvre).
@@ -1297,18 +1349,20 @@ vec3 w11ACES_orig( vec3 color ) {`) }
       this.perfT = 0; this.perfN = 0; i.reset() }
   }
   resize() {
-    const w = innerWidth, h = innerHeight
+    const w = Math.max(1,innerWidth), h = Math.max(1,innerHeight)
     const pr = this.basePR() * this.scale
-    this.r.setDrawingBufferSize(w, h, pr)
+    const width = Math.max(1,Math.floor(w*pr)), height = Math.max(1,Math.floor(h*pr))
+    if (this.canvas.width !== width || this.canvas.height !== height) this.r.setDrawingBufferSize(w,h,pr)
     if (this.cams) { this.cams.cam.aspect = w / h; this.cams.cam.updateProjectionMatrix() }
-    this.composer?.setSize(this.canvas.width, this.canvas.height)
+    const target = this.composer?.renderTarget1
+    if (target && (target.width !== width || target.height !== height)) this.composer!.setSize(this.canvas.width, this.canvas.height)
     this.planar?.setSize(this.canvas.width, this.canvas.height)
-    this.fxH = h * pr
+    this.fxH = this.canvas.height
     if (this.fx) this.fx.setScale(this.fxH)
     this.carSpray?.setScale(this.fxH)
   }
   /** densité de pixels : préréglage plafonné à 1,5 MP en mode allégé mobile pour réduire les cibles GPU. */
-  basePR() { const n = window.devicePixelRatio || 1, px = innerWidth * innerHeight, budget = this.mobile && leger() ? Math.min(this.q.pxBudget, 1_500_000) : this.q.pxBudget; return Math.min(n, this.q.dprMax, Math.sqrt(budget / Math.max(1, px))) }
+  basePR() { return renderRatio(this.q,innerWidth,innerHeight,window.devicePixelRatio,this.maxBuffer) }
   setScale(s: number) { this.scale = s; this.resize() }
   /** Pose interpolée : physique (CG) → origine du modèle (sol, milieu d'empattement). */
   syncCar(game: Game, _dt: number) {
@@ -1385,7 +1439,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     if (this.speedPass) { const k = this.cams.speedFx; this.speedPass.enabled = k > 0.03 && this.fxLevel < 2; this.speedPass.uniforms.uK.value = k; this.speedPass.uniforms.uAsp.value = this.cams.cam.aspect }
     this.night?.update(this.car.position, this.cams.cam, this.canvas.height, dt)
     if (this.flare) this.flare.update(this.cams.cam.position, this.sunDir, 1 - Math.min(1, Math.max(0, (game.env.cloud - 0.5) / 0.4)))
-    if (this.grade) this.grade.update(WeatherGrade.mood(game.env, !!this.circuit.night))
+    if (this.outputGrade || this.grade) (this.outputGrade ?? this.grade)!.update(WeatherGrade.mood(game.env, !!this.circuit.night))
     if (this.skyline) { const cp = this.cams.cam.position; this.skyline.position.set(cp.x, Math.min(cp.y - 20, this.car.position.y - 6), cp.z) }
     if (this.crowd) { this.crowd.setNight(this.circuit.night ? 1 : 0); this.crowd.update(this.cams.cam.position, game.paused ? 0 : dt) }
     this.grass?.update(this.cams.cam.position, Math.max(0, this.grass.lastI), performance.now() / 1000)
@@ -1394,7 +1448,7 @@ vec3 w11ACES_orig( vec3 color ) {`) }
     // ombres : la caméra d'ombre suit la voiture, recalée sur la grille de texels (pas de scintillement)
     followSun(this.sun, this.sunDir, follow.position)
     treeUniforms.uSunV.value.copy(this.sunDir).transformDirection(this.cams.cam.matrixWorldInverse); TreesOrig.treeUniforms.uSunV.value.copy(treeUniforms.uSunV.value)
-    const ph = this.probeHide ??= [this.car, this.fx.group, this.mirrors.group, ...(this.flare ? [this.flare.flare] : [])]
+    const ph = this.probeHide ??= [this.car, this.fx.group, this.mirrors.group, this.rain.mesh, ...(this.carSpray ? [this.carSpray.group] : []), ...(this.flare ? [this.flare.flare] : [])]
     this.probe?.update(this.r, this.scene, this.car.position, ph)
     this.tprobes?.update(this.r, this.scene, this.car.position, ph)
     if (this.lmU) this.lmU.uLMSun.value.copy(this.sun.color).multiplyScalar(this.sun.intensity)

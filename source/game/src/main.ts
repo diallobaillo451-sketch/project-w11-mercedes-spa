@@ -23,7 +23,7 @@ import type { RaceSim } from './race/sim.ts'
 import { TvOverlay } from './ui/tvOverlay.ts'
 const tvOverlay = new TvOverlay()
 import { MenuMusic } from './audio/menuMusic.ts'
-import { AdaptiveResolution, detectDevice, type QualityName } from './quality/quality.ts'
+import { hybridBudget, AdaptiveResolution, detectDevice, type QualityName } from './quality/quality.ts'
 import { FramePacer } from './quality/pacer.ts'
 import { loadSettings, saveSettings, type Settings } from './ui/settings.ts'
 import { aboutPanel, optionsPanel, setupPanel } from './ui/panels.ts'
@@ -98,6 +98,7 @@ function crowdTick(inside: boolean, dt: number) {
 }
 const menuMusic = new MenuMusic()
 const adapt = new AdaptiveResolution()
+const fieldSafety = new AdaptiveResolution()
 let requestedCadence: Settings['frameRate'] = 'auto'
 let shadowTick = 0
 let hud: Hud
@@ -244,10 +245,10 @@ function applySettings() {
   document.body.classList.toggle('autogear', settings.setup.autoGear)
   show('bDas', settings.setup.dasEnabled)
   show('perf', settings.perf)
-  adapt.enabled = settings.adaptive
+  fieldSafety.enabled = adapt.enabled = settings.adaptive
   if (requestedCadence !== settings.frameRate || (!settings.adaptive && (adapt.step !== 0 || adapt.lock30 || adapt.lock40))) {
     requestedCadence = settings.frameRate
-    adapt.reset(); ren.setScale(1); ren.setFx(0)
+    adapt.reset(); fieldSafety.reset(); ren.setScale(1); ren.setFx(0)
     if (fview) fview.perf = 0
   }
   audio.setVolume(settings.volume)
@@ -505,8 +506,13 @@ function wireUi() {
   addEventListener('pointerup', () => { drag = null })
   cv.addEventListener('wheel', e => { ren.cams.orbitDist = THREE.MathUtils.clamp(ren.cams.orbitDist * (1 + e.deltaY * 0.001), 3.5, 30) }, { passive: true })
   addEventListener('resize', () => ren.resize())
+  function watchDensity() {
+    const media = matchMedia(`(resolution: ${devicePixelRatio}dppx)`)
+    media.addEventListener('change', () => { ren.resize(); watchDensity() }, { once:true })
+  }
+  watchDensity()
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { audio.suspend(); if (screen === 'drive') setScreen('pause') } else { audio.resume(); pacer.reset() }
+    if (document.hidden) { audio.suspend(); if (screen === 'drive') setScreen('pause') } else { audio.resume(); pacer.reset(); adapt.resetWindow(); fieldSafety.resetWindow(); fpsN = fpsAcc = cpuSum = 0 }
   })
   // iOS : empêcher le zoom / défilement par geste
   document.addEventListener('gesturestart', e => e.preventDefault())
@@ -555,12 +561,17 @@ function frame(now: number) {
   const menuScr = screen === 'menu' || screen === 'garage' || screen === 'results'
   const preset = ren.q.fps
   const raceHz = pacer.raceTarget(settings.frameRate, preset, diag.safe)
+  fieldSafety.cadence(raceHz, pacer.refreshHz)
   const cadence = adapt.cadence(raceHz, pacer.refreshHz)
   pacer.target = screen === 'pause' ? 20 : menuScr ? 30 : cadence
   if (!fixed && !pacer.tick(now)) return
   const workStart = performance.now()
   const dtMs = fixed ? now - last : pacer.dtMs; last = now
   diag.pace = pacer.target; diag.hz = pacer.refreshHz
+  diag.request = settings.frameRate
+  diag.limit = diag.safe ? 'sécurité' : screen === 'pause' ? 'pause' : menuScr ? 'menu' :
+    cadence < raceHz ? 'charge soutenue' : settings.frameRate === 120 && raceHz < 120 ? 'écran' :
+    settings.frameRate === 'auto' ? 'profil' : 'manuel'
   const dt = fixed ?? Math.min(0.1, dtMs / 1000)
   if (screen === 'drive' && sessFrames < 400) { sessFrames++; if (sessFrames === 1 || sessFrames === 10 || sessFrames === 60 || sessFrames === 300) crumb('image ' + sessFrames, memBrief()) }
   menuMusic.update(dt)
@@ -670,7 +681,7 @@ function frame(now: number) {
       const tv = ren.cams?.mode === 'tv' || !!game.spectate
       fview.tvBoost = tv
       game.field.focus = game.spectate === 'tv' ? game.field.leader() : game.spectate ? (fview.views.find(x => x.r.id === game.spectate)?.r ?? null) : null
-      game.field.hybridMax = ren.mobile ? (adapt.lock30 || adapt.fx >= 3 ? 6 : 10) : adapt.lock30 || adapt.fx >= 3 ? 10 : 19   // v31 : mobile ≤ 10 voitures en physique complète (6 si l'iPhone sature) — gros gain CPU
+      game.field.hybridMax = hybridBudget(ren.mobile, fieldSafety)   // v31 : mobile ≤ 10 voitures en physique complète (6 si l'iPhone sature) — gros gain CPU
     }
     if (game.spectate && game.spectate !== 'tv' && fview) {
       const step = Math.floor(game.spectateT / 8)
@@ -710,6 +721,7 @@ function frame(now: number) {
   if (fe.dataset.f !== fl) { fe.dataset.f = fl; fe.hidden = fl === 'none' || fl === 'green' && game.autopilot; fe.className = 'flagban ' + fl; fe.textContent = FLAG_LABEL[fl]; document.body.classList.toggle('flagOn', !fe.hidden) }
   const dl = game.session.timing.delta, de = $('hDelta'), dtxt = isNaN(dl) || game.autopilot ? '' : (dl >= 0 ? '+' : '−') + Math.abs(dl).toFixed(2)
   if (de.textContent !== dtxt) { de.textContent = dtxt; de.hidden = !dtxt || !fe.hidden; de.className = 'deltachip ' + (dl <= 0 ? 'neg' : 'pos') }
+  if (settings.adaptive && screen === 'drive') fieldSafety.sample(dtMs)
   if (settings.adaptive && screen === 'drive' && adapt.sample(dtMs)) { if (ren.scale !== adapt.scale) ren.setScale(adapt.scale); ren.setFx(adapt.fx); if (fview) fview.perf = Math.max(0, adapt.fx - 3) }
   // v37 : plancher 30 i/s — au dernier palier, la carte d'ombre n'est recalculée qu'une image sur deux
   { const half = settings.adaptive && adapt.fx >= 5; ren.r.shadowMap.autoUpdate = !half; if (half) ren.r.shadowMap.needsUpdate = (++shadowTick & 1) === 0 }
@@ -781,7 +793,7 @@ async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: G
   if (!canvas) throw new Error('Canvas de rendu introuvable')
   ren = new Renderer(canvas as HTMLCanvasElement, graphics.quality, { ...graphics, onLost: gpuLost,
     memTier: diag.drop, res: (params.get('res') as Settings['res'] | null) ?? settings.res }, circuit)
-  adapt.reset(); adapt.setNoPost(!ren.q.gtao && !ren.q.bloom); pacer.reset()
+  fieldSafety.reset(); fieldSafety.setNoPost(!ren.q.gtao && !ren.q.bloom); pacer.reset()
   ren.onTile = bindPit
   ren.onCarChanged = () => { wheel = ren.rig ? new WheelDisplay(ren.rig.root) : null }
   fview?.rebindRenderer(ren)
@@ -802,6 +814,7 @@ async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: G
   if (game.field && fview) await fview.load(game.field)
   await loadCircuitAccessories()
   if (rewireBus) wireRadio()
+  adapt.configureEffects(!!ren.gtao, !!ren.bloom)
   adapt.baseMs = adapt.targetMs = 1000 / ren.q.fps
   applySettings()
   bootProgress('Circuit prêt', 1)
@@ -1417,7 +1430,7 @@ async function main() {
     if (!canvas) throw new Error('Canvas de rendu introuvable')
     ren = new Renderer(canvas as HTMLCanvasElement, qn, { safe: diag.safe, mobile: diag.mobile, ktx, onLost: () => gpuLost(), memTier: diag.drop, res: (params.get('res') as typeof settings.res | null) ?? settings.res }, activeCircuit)
     ren.onTile = root => bindPit(root)
-    adapt.setNoPost(!ren.q.gtao && !ren.q.bloom)
+    fieldSafety.setNoPost(!ren.q.gtao && !ren.q.bloom)
     diag.preset = (diag.safe ? 'sans échec (' + ren.q.name + ')' : ren.q.label) + ' · ' + detectDevice().model + ' · DPR max ' + ren.q.dprMax + (ktx ? ' · KTX2' : ' · WebP')
     dlog('préréglage ' + diag.preset)
     crumb('démarrage : rendu créé', memBrief())
@@ -1488,6 +1501,7 @@ async function main() {
     })
     setCam('tv')
     // mobile : départ sans GTAO et à 90 % de résolution ; l'adaptation remonte si l'iPhone tient 60 i/s
+    adapt.configureEffects(!!ren.gtao, !!ren.bloom)
     adapt.baseMs = adapt.targetMs = 1000 / ren.q.fps
     // qualité réduite (mode sans échec / plantage antérieur) : TOUJOURS visible à l'écran, avec la raison
     if (diag.safe) {

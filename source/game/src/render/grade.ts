@@ -1,11 +1,19 @@
-/** Étalonnage par météo (plan PBR point 7) : LUT 3D (24³) générée à la volée et mélangée selon la météo réelle de la course —
- *  soleil (hautes lumières chaudes, ombres légèrement sarcelle, +8 % de saturation), couvert (plus froid, plus doux), pluie (bleu-gris,
- *  saturation −15 %, noirs relevés comme sous un ciel bas), nuit (ombres bleu nuit / lumières sodium orangées, noirs profonds :
- *  l'équilibre chaud / froid des courses de nuit). Recalculée seulement quand la météo change (≈ 14 k texels, < 2 ms).
- *  Appliquée en Haute/Ultra (après la passe de sortie du composeur) ; Performance/Équilibré gardent l'étalonnage analytique du
- *  shader (même humeur jour/nuit, figée au chargement). ?lut=0 pour comparer. */
+/** Display-space grade shared by the direct shader and the HDR OutputPass.
+ * Direct uses the circuit's day/night anchor. HDR also blends with live weather.
+ * The 24³ LUT remains available via ?lut=legacy. */
 import * as THREE from 'three'
 import { LUTPass } from 'three/addons/postprocessing/LUTPass.js'
+
+/** All substitutions start with stock r187 chunks. A changed anchor disables
+ * only the corresponding patch instead of generating incomplete GLSL. */
+export function patchChunk(source: string, anchor: string, patch: string, report: (error:string)=>void) {
+  const offset = source.indexOf(anchor)
+  if (offset < 0 || source.indexOf(anchor,offset+anchor.length) !== -1) {
+    report('Shader Three r'+THREE.REVISION+' · substitution ignorée · '+anchor)
+    return source
+  }
+  return source.slice(0,offset)+patch+source.slice(offset+anchor.length)
+}
 
 export interface Mood { sun: number; cloud: number; rain: number; night: number }
 const N = 24
@@ -20,8 +28,8 @@ const grades: Record<keyof Mood, Grade> = {
   night: [1.035, .045, -.012, .024, .027, -.015],
 }
 const moods = ['sun','cloud','rain','night'] as const
-function blendedGrade(mood: Mood) {
-  const out = new Float32Array(6)
+function blendedGrade(mood: Mood,out = new Float32Array(6)) {
+  out.fill(0)
   const total = mood.sun + mood.cloud + mood.rain + mood.night || 1
   for (const key of moods) {
     for (let i = 0; i < out.length; i++) out[i] += grades[key][i] * mood[key] / total
@@ -65,5 +73,45 @@ export class WeatherGrade {
       gradeRGB(rx / (N - 1), gy / (N - 1), bz / (N - 1), grade, o); const i = ((bz * N + gy) * N + rx) * 4
       d[i] = Math.round(Math.min(1, Math.max(0, o[0])) * 255); d[i + 1] = Math.round(Math.min(1, Math.max(0, o[1])) * 255); d[i + 2] = Math.round(Math.min(1, Math.max(0, o[2])) * 255) }
     this.tex.needsUpdate = true
+  }
+}
+
+// Same display-domain curve for direct rendering and the final HDR resolve.
+// The direct route specializes constants at compile time. The composer can
+// continuously interpolate them without rebuilding a LUT or copying the frame.
+function displayCurve(levels: string, tones: string) {
+  return `{
+    vec2 levels56 = ${levels};
+    vec4 tones56 = ${tones};
+    vec3 input56 = clamp(gl_FragColor.rgb,0.,1.);
+    float y56 = dot(input56,vec3(.2126,.7152,.0722));
+    float shape56 = 4.*y56*(1.-y56);
+    vec2 tint56 = shape56*((1.-smoothstep(.03,.46,y56))*tones56.xy + smoothstep(.38,.94,y56)*tones56.zw);
+    vec3 delta56 = vec3(tint56.x,-dot(tint56,vec2(.2126,.0722))/.7152,tint56.y);
+    vec3 color56 = mix(vec3(y56),input56,levels56.x) + levels56.y*shape56*(y56-.5) + delta56;
+    gl_FragColor.rgb = clamp(color56,0.,1.);
+  }`
+}
+export function directGrade(night: boolean) {
+  const v = grades[night ? 'night' : 'sun'].map(value => value.toFixed(5))
+  return '\n#ifdef TONE_MAPPING\n' + displayCurve('vec2('+v.slice(0,2)+')','vec4('+v.slice(2)+')') + '\n#endif\n'
+}
+export class OutputGrade {
+  private levels = new THREE.Vector2()
+  private tones = new THREE.Vector4()
+  private values = new Float32Array(6)
+  constructor(mat: THREE.RawShaderMaterial, night: boolean) {
+    const anchor = 'gl_FragColor = sRGBTransferOETF( gl_FragColor );'
+    if (mat.fragmentShader.split(anchor).length !== 2) throw new Error('OutputPass sRGB incompatible')
+    mat.uniforms.uLevels56 = {value:this.levels}
+    mat.uniforms.uTones56 = {value:this.tones}
+    mat.fragmentShader = mat.fragmentShader.replace('void main()', 'uniform vec2 uLevels56; uniform vec4 uTones56;\nvoid main()')
+      .replace(anchor,anchor + displayCurve('uLevels56','uTones56'))
+    this.update(WeatherGrade.mood({rainRate:0,cloud:0},night))
+  }
+  update(mood: Mood) {
+    const v = blendedGrade(mood,this.values)
+    this.levels.fromArray(v)
+    this.tones.fromArray(v,2)
   }
 }

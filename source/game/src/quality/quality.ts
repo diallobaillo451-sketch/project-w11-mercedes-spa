@@ -60,6 +60,17 @@ export const ADAPT_LADDER: [number, number][] = [[1, 0], [1, 1], [1, 2], [1, 3],
 /** sans GTAO ni bloom (iPhone en Haute) : les paliers 1 et 2 coupent des effets absents et ne changent rien → on les saute, la réaction à une surcharge est 2 à 3× plus rapide */
 export const ADAPT_LADDER_NOPOST: [number, number][] = [[1, 0], [1, 3], [0.92, 3], [0.85, 3], [0.85, 4], [0.75, 4], [0.7, 5], [0.62, 5]]
 export class AdaptiveResolution {
+  private visual = false
+  private recovery = 0
+  configureEffects(ao: boolean, bloom: boolean) {
+    this.visual = true
+    this.ladder = ADAPT_LADDER.filter(([,fx]) => (fx !== 1 || ao) && (fx !== 2 || bloom))
+    this.reset()
+  }
+  resetWindow() {
+    this.fti = 0
+    this.acc = this.n = this.stable = this.recovery = 0
+  }
   step = 0; private acc = 0; private n = 0; private hold = 0
   private ladder = ADAPT_LADDER
   private ft = new Float32Array(120); private fti = 0
@@ -95,18 +106,26 @@ export class AdaptiveResolution {
     return { frames: n, meanMs: mean(sorted), p95Ms: sorted[Math.ceil(n * 0.95) - 1],
       minFps: 1000 / sorted[n - 1], low1Fps: 1000 / mean(tail) }
   }
-  reset() { this.step = 0; this.acc = 0; this.n = 0; this.hold = 0; this.lock30 = this.lock40 = false; this.stable = this.probes = 0; this.targetMs = this.baseMs }
+  reset() { this.resetWindow(); this.step = 0; this.acc = 0; this.n = 0; this.hold = 0; this.lock30 = this.lock40 = false; this.stable = this.probes = 0; this.targetMs = this.baseMs }
   baseMs = 1000 / 60
   /** Retourne true si le palier a changé (descend au-delà de 19,5 ms/image, remonte sous 14,5 ms). */
   /** cadence visée (60 ou 30 i/s) : seuils de descente / remontée relatifs au budget d'image */
   targetMs = 1000 / 60
   sample(frameMs: number): boolean {
     if (!this.enabled) return false
+    if (this.visual && this.hold > 0) {
+      this.hold -= Math.min(frameMs,100)
+      return false
+    }
     this.acc += Math.min(frameMs, 100); this.n++
     if (this.hold > 0) { this.hold--; if (this.n >= 30) { this.acc = 0; this.n = 0 } return false }
-    if (this.n < 60) return false
+    if (this.visual ? this.acc < 1990 : this.n < 60) return false
+    const elapsed = this.acc
     const avg = this.acc / this.n; this.acc = 0; this.n = 0
     const old = this.step
+    if (this.visual) {
+      this.recovery = avg <= this.targetMs * 1.035 ? this.recovery + elapsed : 0
+    }
     if (avg > this.targetMs * 1.17) {
       this.stable = 0
       // Spend one small resolution step before dropping the cadence. On a
@@ -116,7 +135,7 @@ export class AdaptiveResolution {
         this.lock30 = !this.lock40
         this.targetMs = this.lock40 ? 25 : 1000 / 30
         this.step = this.lastFx
-        this.hold = 60
+        this.hold = this.visual ? 1200 : 60
         return true
       }
       this.step = Math.min(this.ladder.length - 1, this.step + 1)
@@ -124,18 +143,56 @@ export class AdaptiveResolution {
       // A capped loop cannot average 87% of its target. Probe after sustained
       // stable windows, with exponential backoff if the higher tier fails.
       this.stable++
-      if (this.stable >= 4 && this.step > 0) { this.step--; this.stable = 0 }
-      else if ((this.lock30 || this.lock40) && this.stable >= 8 * (1 << this.probes)) {
+      if ((this.visual ? this.recovery >= 7960 : this.stable >= 4) && this.step > 0) { this.step--; this.stable = this.recovery = 0 }
+      else if ((this.lock30 || this.lock40) && (this.visual ? this.recovery >= 9950 * (1 << this.probes) : this.stable >= 8 * (1 << this.probes))) {
         this.stable = 0
+        this.recovery = 0
         this.probes = Math.min(3,this.probes + 1)
         this.lock40 = this.uniform40 && this.lock30 && this.baseMs < 24
         this.lock30 = false
         this.targetMs = this.lock40 ? 25 : this.baseMs
-        this.hold = 30
+        this.hold = this.visual ? 1200 : 30
         return true
       }
     } else this.stable = 0
-    if (old !== this.step) { this.hold = 90; return true }
+    if (old !== this.step) { this.hold = this.visual ? 1000 : 90; return true }
     return false
   }
+}
+
+/** Persisted presets retain their historical defaults. This is the runtime
+ * policy used by the game and by the settings panel. */
+export const profileLabels: Record<QualityName,string> = {
+  low:'iPhone Fluide', medium:'iPhone Qualité', high:'Mac M2 Course', ultra:'Mac M2 Ultra',
+}
+interface ProfileOptions {
+  safe?: boolean
+  mobile?: boolean
+  res?: ResName
+  memTier?: number
+  light?: boolean
+  direct?: boolean
+}
+export function resolveProfile(request: QualityName, opt: ProfileOptions) {
+  const name = opt.safe ? 'low' : request
+  const q = { ...QUALITY[name], label:profileLabels[name] }
+  if (opt.safe) return { ...q, fps:30, dprMax:1, probe:0 }
+  if (name === 'high') { q.fps = 60; q.pxBudget = RES_PX['1080'] }
+  if (name === 'medium') q.pxBudget = 1_300_000
+  if (opt.res && opt.res !== 'auto' && RES_PX[opt.res]) q.pxBudget = RES_PX[opt.res]
+  if (opt.mobile && opt.light) q.pxBudget = Math.min(q.pxBudget, 1_500_000)
+  if (opt.direct || (opt.mobile && name !== 'ultra')) q.gtao = q.bloom = false
+  if ((opt.memTier ?? 0) >= 2 || (opt.mobile && opt.light)) q.shadowMap = Math.min(1024,q.shadowMap)
+  return q
+}
+
+export function renderRatio(q: QualityPreset, width: number, height: number, dpr: number, limit: number) {
+  const w = Math.max(1,width), h = Math.max(1,height)
+  return Math.min(dpr || 1, q.dprMax, Math.sqrt(q.pxBudget/(w*h)), limit/Math.max(w,h))
+}
+
+/** Keep the legacy field safety decision independent of the visual ladder. */
+export function hybridBudget(mobile: boolean, safety: AdaptiveResolution) {
+  const saturated = safety.lock30 || safety.fx >= 3
+  return mobile ? (saturated ? 6 : 10) : (saturated ? 10 : 19)
 }
