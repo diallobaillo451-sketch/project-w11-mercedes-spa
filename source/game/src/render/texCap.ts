@@ -51,3 +51,15 @@ export async function capModelTextures(root: THREE.Object3D, keep: number) {
       dropTopMip(t, keep, true); jobs.push(shrinkUncompressed(t, keep)) } })
   await Promise.all(jobs)
 }
+
+/** Texture.clone() copies the mip array, but each mip record is still shared.
+ * Release only this uploaded view. Another UV transform may still need the data. */
+export function releaseMipData(t: THREE.CompressedTexture) {
+  let bytes = 0
+  t.mipmaps = t.mipmaps.map(level => {
+    const mip = level as { data?: ArrayBufferView }
+    bytes += mip.data?.byteLength ?? 0
+    return { ...level, data:new Uint8Array(0) }
+  })
+  return bytes
+}

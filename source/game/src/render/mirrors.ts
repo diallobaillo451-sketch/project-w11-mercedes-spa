@@ -29,6 +29,7 @@ export class Mirrors {
   shown = false
   /** nombre de rendus de rétroviseurs faits à la dernière image (diagnostic / tests) */
   lastRenders = 0
+  get bytes() { return this.rts.reduce((sum,t) => sum + t.width*t.height*(t.texture.type === THREE.HalfFloatType ? 12 : 8),0) }
   private rts: THREE.WebGLRenderTarget[] = []
   private cams = [0, 1].map(() => new THREE.PerspectiveCamera(FOV, 256 / 112, 0.1, 220))
   private qL = [new THREE.Quaternion().setFromEuler(new THREE.Euler(PITCH, Math.PI - OUT, 0, 'YXZ')), new THREE.Quaternion().setFromEuler(new THREE.Euler(PITCH, Math.PI + OUT, 0, 'YXZ'))]
