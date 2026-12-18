@@ -18,17 +18,9 @@
 // v32 : perf globale iPhone — petites pièces de la voiture sans ombre portée (−60 appels de rendu / image) + correctifs v31
 // v33 : ultra-réalisme — pneus v2 (IA + joueur), préréglage Moyenne 720p 30 i/s + choix de résolution, feux arrière modélisés, nuit Yas/Marina, foules, plan PBR, ciel en couches, étalonnage TV, bloom de jour resserré
 // v34 : optimisation globale — voitures IA fusionnées (moins d'appels de rendu), voile solaire corrigé (bloom de jour sur l'excès seulement), géométrie compressée (meshopt), lightmaps allégées, Montréal et Magny-Cours, écran de démarrage avec captures réelles, textes simplifiés
-// v35 : stands praticables sur les 17 circuits (IA aux stands, départ du garage en essais/qualif), collisions = murs visibles (murs invisibles retirés, Marina Bay solide), pose IA anti-rebonds, public plus léger, vibreurs Barcelone
-// v36 : casques IA (vrai casque W11 + livrée de chaque pilote), bosses de la grille physique aplanies (Shanghai, Interlagos, RBR, Bahreïn, Yas, Albert Park, Marina…), public assis Sepang (ligne droite) et Nürburgring
-// v37 : Red Bull Ring refait, normales des tuiles rétablies (8 circuits), murs invisibles / murs sans collision corrigés (analyseur statique), départ de course iPhone (safety car en arrière-plan, shaders précompilés, LOD par rang, 30 i/s constantes)
-// v38 : plantage iPhone au départ (pic mémoire GPU) : pas de modèles HD ni casques réels pour l'IA sur téléphone, livrées IA 256 px, plateau révélé progressivement, perte de contexte traitée une seule fois
-// v39 : v37 sans effet translucide (verre dépoli retiré des menus, boutons et HUD)
-// v40 : pneus — thermique 2 couches (surface/carcasse, inertie réelle), adhérence selon la température, fenêtres tendre/médium/dur, IA sur le même modèle, HUD pneus branché ; pneus gauches des IA = miroir des droits
-// v41 : départ de course iPhone sans perte de contexte WebGL — textures W11 HD de l'IA 4096→256, voiture joueur 1024, piste 2048, IA sans HD ni casques, plateau progressif, gpuLost une seule fois
-// v42 : comportement v40 par défaut + option « Mode allégé (v41) » (réglages, ?leger=1)
-const V = 'w11-v42-option-20261211'
+const V = 'w11-v55-circuit-finish'
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(['./', './index.html', './manifest.webmanifest', './assets/spa/tiles.json']).catch(() => {}))) })
-self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())) })
+self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => /^w11-v[0-9]/.test(k) && k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())) })
 self.addEventListener('fetch', e => {
   const r = e.request
   if (r.method !== 'GET' || new URL(r.url).origin !== location.origin || r.headers.has('range')) return
