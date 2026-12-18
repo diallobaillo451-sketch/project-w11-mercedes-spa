@@ -3,6 +3,7 @@
  *  (peinture, carbone, pneu, jante, décal, feu). Une peinture à metalness 0,8 sous le ciel
  *  HDRI sort argentée : on la ramène à une peinture vernie (métal bas + clearcoat). */
 import * as THREE from 'three'
+import { urlQ } from '../urlq.ts'
 
 export type Pbr = THREE.MeshStandardMaterial
 
@@ -85,6 +86,9 @@ function coatWeather(p: THREE.MeshPhysicalMaterial) {
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float w11BeadWet;')
       .replace('#include <clearcoat_normal_fragment_maps>', `#include <clearcoat_normal_fragment_maps>
       #if defined(USE_CLEARCOAT_NORMALMAP) && defined(USE_CLEARCOAT)
+        vec2 coatFootprint = fwidth(vClearcoatNormalMapUv);
+        float peelWeight = 1. - smoothstep(.018,.11,max(coatFootprint.x,coatFootprint.y));
+        clearcoatNormal = normalize(mix(nonPerturbedNormal,clearcoatNormal,peelWeight));
         if (w11BeadWet > 0.01) {
           vec2 uvDrop = vClearcoatNormalMapUv * 42.0;
           vec2 du = fwidth(uvDrop);
@@ -135,6 +139,8 @@ export function glossPaint(mt: Pbr) {
   if (role !== 'paint') return
   if (/safety/i.test(mt.name)) { mt.metalness = Math.min(mt.metalness, 0.5); mt.roughness = Math.max(mt.roughness, 0.28); return }
   const finish = paintFinish(mt.name)
+  const lacquer = urlQ().get('lacquer') !== '0'
+  const graphite = finish === finishes.graphite
   mt.metalness = finish.metal
   mt.roughness = Math.max(finish.rough, TIER === 'low' ? .4 : 0)
   if (mt.map) {
@@ -160,8 +166,9 @@ export function glossPaint(mt: Pbr) {
   }
   mt.envMapIntensity = TIER === 'low' ? .74 : .8
   if (p.isMeshPhysicalMaterial) {
-    p.clearcoat = finish.coat
-    p.clearcoatRoughness = Math.max(finish.blur, TIER === 'low' ? .18 : .1)
+    // Preserve a broad graphite base and resolve the narrower lacquer reflection separately.
+    p.clearcoat = lacquer && graphite ? .48 : finish.coat
+    p.clearcoatRoughness = lacquer && graphite ? .235 : finish.blur
     p.specularIntensity = finish.spec
     if (rich() && !p.clearcoatNormalMap) { p.clearcoatNormalMap = peelTex(); p.clearcoatNormalScale = new THREE.Vector2(0.06, 0.06); coatWeather(p) }
   }
@@ -185,6 +192,19 @@ function carbon(mt: Pbr) {
   mt.roughness = THREE.MathUtils.clamp(mt.roughness, 0.4, 0.52)
   mt.envMapIntensity = 1
   if (!mt.normalMap && TIER !== 'low') { mt.normalMap = weaveTex(); mt.normalScale = new THREE.Vector2(0.22, 0.22) }
+  if (weave && mt.normalMap === weave) {
+    const prior = mt.onBeforeCompile, key = mt.customProgramCacheKey()
+    mt.onBeforeCompile = (sh, r) => {
+      prior.call(mt,sh,r)
+      sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        #ifdef USE_NORMALMAP
+          vec2 fibrePx = fwidth(vNormalMapUv) * 8.;
+          float unresolved = smoothstep(.23,.82,max(fibrePx.x,fibrePx.y));
+          normal = normalize(mix(normal,nonPerturbedNormal,unresolved));
+        #endif`)
+    }
+    mt.customProgramCacheKey = () => key + '|carbon-filter'
+  }
   // Resin over woven carbon has a broader highlight than polished bodywork.
   if (p.isMeshPhysicalMaterial) {
     p.clearcoat = 0.28
@@ -253,4 +273,16 @@ export function bindLivery(root: THREE.Object3D, mats: Pbr[], shared: Set<THREE.
   })
   for (const mt of trash) mt.dispose()
   return { hit, miss }
+}
+
+// Relative to a calibrated scene probe. Never reuse the previous probe's gain as a baseline.
+export function probeGain(name: string) {
+  switch (matRole(name)) {
+    case 'paint': return 1.65
+    case 'carbon': return 1.14
+    case 'glass': return 1.42
+    case 'hub': return 1.25
+    case 'tyre': return .82
+    default: return 1
+  }
 }

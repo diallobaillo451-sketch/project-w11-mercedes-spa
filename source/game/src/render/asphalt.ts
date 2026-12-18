@@ -206,7 +206,7 @@ export function annotateSD(root: THREE.Object3D, surf: TrackSurface, circuitId?:
       const sm = surf.sample(v.x, v.z, hint, tmp); hint = sm.i
       let s = sm.s
       if (i === 0) s0 = s; else { let ds = s - s0; ds -= Math.round(ds / L) * L; s = s0 + ds }
-      a[i * 3] = s; a[i * 3 + 1] = sm.d; a[i * 3 + 2] = 1
+      a[i * 3] = s; a[i * 3 + 1] = sm.d; a[i * 3 + 2] = Number.isFinite(sm.s + sm.d + sm.h) && Math.abs(sm.h-v.y) < 1.25 ? 1 : 0
     }
     g.setAttribute('aSD', new THREE.BufferAttribute(a, 3)); nv += pos.count
   })
@@ -305,8 +305,9 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         // fissures : courbes de niveau d'un bruit gauchi, là où l'asphalte vieillit (hors trajectoire gommée), de près seulement
         vec2 pw = p * 1.35 + 0.30 * vec2(aN(p * 4.7), aN(p * 4.7 + 9.1));
         float ridge = 1.0 - abs(2.0 * aN(pw) - 1.0);
+        float crackPx = max(.001,fwidth(ridge));
         float age = smoothstep(0.55, 0.85, aN(p * 0.05 + 17.0)) * (1.0 - aRub) * (1.0 - smoothstep(6.0, 22.0, aDist));
-        col *= 1.0 - 0.28 * smoothstep(0.975, 1.0, ridge) * age;
+        col *= 1.0 - 0.28 * smoothstep(.975-crackPx,1.+crackPx,ridge)*(.025/(.025+crackPx))*age;
       }` : ''
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${FRAG_COMMON(trk)}\nconst float A_KN = ${KN.toFixed(3)}, A_KA = ${KA.toFixed(3)};`)
       .replace('#include <map_fragment>', `#include <map_fragment>
@@ -322,7 +323,8 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         float big = aN(p * 0.045) * 0.6 + aN(p * 0.21) * 0.4;
         float up = smoothstep(0.7, 0.95, vAUp);
         // eau : repli global (flaques en coordonnées monde) hors du couloir de la piste ; état simulé dedans
-        float pudG = smoothstep(0.55, 0.8, aN(p * 0.35) * 0.65 + aN(p * 1.7) * 0.35) * smoothstep(0.3, 0.9, uWet);
+        float pudG = 0.;
+        if (uWet > .3) pudG = smoothstep(0.55, 0.8, aN(p * 0.35) * 0.65 + aN(p * 1.7) * 0.35) * smoothstep(0.3, 0.9, uWet);
         float wmmG = uWet * (0.25 + 2.8 * pudG) * up;
         aBinder52 = 0.0; aSeal52 = 0.0; aPolish = 0.0; aWear = 0.0; aJoint = 0.0; aRib = 0.0; aWmm = wmmG; aRub = 0.0; aMb = 0.0; aDirt = 0.0;
         float mar = 0.0, inC = 0.0;
@@ -392,7 +394,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         // reflet plan : projection de la position monde dans la vue miroir, légère distorsion par la normale (ondulations, grain)
         vec4 pc = uPlM * vec4(vAW, 1.0); vec3 nW = inverseTransformDirection(normal, viewMatrix);
         vec2 puv = pc.xy / max(pc.w, 0.0001) + nW.xz * (0.012 + 0.03 * (1.0 - aPud));
-        vec3 refl = texture2D(uPlR, puv).rgb;
+        vec3 refl = textureLod(uPlR, puv, 0.).rgb;
         float wk = uPlW * aPud * smoothstep(.988,.999,vAUp) * (1.-smoothstep(.15,.80,abs(vAW.y-uPlaneY))) * (1.0 - smoothstep(90.0, 160.0, aDist));
         vec2 edge = min(puv, 1.0 - puv);
         radiance = mix(radiance, refl, wk * smoothstep(0.0, 0.045, min(edge.x, edge.y)) * step(0.001, pc.w));
@@ -410,6 +412,8 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         normal = normalize(normal + gradient * (0.005 / max(abs(detJ), 1e-8)) * sign(detJ));
         ` : ''}
         vec2 tn = aMic.rg * 2.0 - 1.0;
+        vec2 dGrain = fwidth(vAW.xz);
+        k *= 1.-smoothstep(.035,.18,max(dGrain.x,dGrain.y));
         vec3 grit52 = mat3(viewMatrix) * vec3(tn.x,0.,tn.y);
         normal = normalize(normal + (grit52-normal*dot(grit52,normal))*k*(1.-.26*aBinder52-.5*aSeal52));
         if (uAR.x > 0.02 && uAR.z > 0.5 && aWetM > 0.2 && aDist < 45.0) {

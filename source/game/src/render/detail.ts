@@ -73,8 +73,9 @@ export function applyDetail(mt: THREE.MeshStandardMaterial, set: DetailSet, cid?
         dRelief = 0.0;
         dBlend = w11patch(vDW.xz / dLand.x);
         float blend = mix(0.52, 0.87, dBlend);
+        vec2 du1 = dFdx(dUV1), dv1 = dFdy(dUV1), du2 = dFdx(dUV2), dv2 = dFdy(dUV2);
         if (dW > 0.0) {
-          vec3 c = mix(texture2D(dCol, dUV2).rgb, texture2D(dCol, dUV1).rgb, blend);
+          vec3 c = mix(textureGrad(dCol,dUV2,du2,dv2).rgb,textureGrad(dCol,dUV1,du1,dv1).rgb,blend);
           vec3 m = c / max(dMean, vec3(0.005));
           dRelief = clamp(dot(m, vec3(0.2126,0.7152,0.0722)) - 1.0, -0.8, 0.75) * dW;
           // Suppress inherited blocky lawn patterns at short range.
@@ -118,9 +119,10 @@ export function applyDetail(mt: THREE.MeshStandardMaterial, set: DetailSet, cid?
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
       roughnessFactor = clamp(max(roughnessFactor, 0.76) - dRelief * ${k === 'grass' ? '0.08' : '0.19'}, 0.52, 1.0);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      vec2 ndx1 = dFdx(dUV1), ndy1 = dFdy(dUV1), ndx2 = dFdx(dUV2), ndy2 = dFdy(dUV2);
       if (dW > 0.0) {
-        vec2 slope1 = texture2D(dNrm, dUV1).rg * 2.0 - 1.0;
-        vec2 slope2 = texture2D(dNrm, dUV2).rg * 2.0 - 1.0;
+        vec2 slope1 = textureGrad(dNrm,dUV1,ndx1,ndy1).rg * 2.0 - 1.0;
+        vec2 slope2 = textureGrad(dNrm,dUV2,ndx2,ndy2).rg * 2.0 - 1.0;
         vec2 slope = mix(mat2(0.8, 0.6, -0.6, 0.8) * slope2, slope1, mix(0.52, 0.87, dBlend));
         // repère tangent du sol projeté : u = +x monde, v = +z monde (normale OpenGL : vert = +v)
         vec3 pert = (viewMatrix * vec4(slope.x, 0.0, slope.y, 0.0)).xyz;

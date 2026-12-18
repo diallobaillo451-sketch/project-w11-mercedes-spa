@@ -41,3 +41,36 @@ export function finishGround(m: MeshStandardMaterial, id: string) {
     m.color.b *= 1.08
   }
 }
+
+import type { Circuit, CircuitId } from '../core/circuit.ts'
+
+// Reference exposure, diffuse sky scale, saturation and contrast. Artistic
+// calibration in the existing lighting rig. Night venues own their lamp levels.
+const daylightLook: Record<Exclude<CircuitId,'yas'|'marina'>, [number,number,number,number]> = {
+  spa: [.86,.69,1.015,1.035], monza:[.835,.63,1.01,1.055], barcelona:[.82,.64,.99,1.045],
+  sepang:[.865,.68,1.015,1.04], silverstone:[.86,.68,1.01,1.035], redbull:[.845,.65,1.0,1.045],
+  bahrain:[.815,.62,.985,1.05], hungaroring:[.83,.64,1.01,1.05], interlagos:[.85,.68,1.01,1.04],
+  imola:[.84,.65,1.01,1.055], albertpark:[.84,.67,1.,1.04], nurburgring:[.86,.69,1.,1.035],
+  shanghai:[.86,.675,.99,1.035], magnycours:[.85,.66,1.,1.045], montreal:[.85,.68,1.01,1.04],
+}
+export function resolveLook(circuit: Circuit, params: URLSearchParams) {
+  const { id, night } = circuit
+  const sky = daylight(id)
+  const [exp,envH,sat,con] = id === 'yas' || id === 'marina' || params.get('finish') === '0'
+    ? [.85,.65,1,1.06] : daylightLook[id]
+  const number = (key: string, fallback: number) => {
+    const raw = params.get(key)
+    return raw && Number.isFinite(+raw) && +raw >= 0 ? +raw : fallback
+  }
+  return {
+    tm: params.get('tm') ?? 'gt7',
+    exp: number('exp',night?.exp ?? exp),
+    envH: number('envH',night?.env ?? envH),
+    env: number('env',.30),
+    sat: number('sat',night?.sat ?? sat),
+    con: number('con',night?.con ?? con),
+    sun: number('sun',night?.moon ?? sky.sun),
+    hemi: number('hemi',night?.hemi ?? sky.fill),
+    tint: night?.moonColor ?? sky.tint,
+  }
+}

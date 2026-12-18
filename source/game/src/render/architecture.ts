@@ -25,6 +25,13 @@ export function finishOf(id: string, name: string, cls: string): Finish | null {
     }
     if (name === 'Merged_materials') return 'concrete'
   }
+  // The Spa kit stores painted pit siding and doors as 50–100% metal.
+  // Limit overrides to known, opaque materials without author-supplied ORM.
+  if (/^(box1[-_](ppix|map|multimap)|box-door2?|garage[-_]door|metals1)([.]|$)/i.test(name)) return 'garage'
+  if (/^(main-gstand|gstand|house[s]?\d+|grandstand|tribune)([._-]|$)/i.test(name)) return 'cladding'
+  if (/^(walls?|concrete-barrie-(red|raw))([.]|$)/i.test(name)) return 'concrete'
+  if (/^(barriers?|tecpro|wallpaint)([._-]|$)/i.test(name)) return 'panel'
+  if (/^(grails?|grail_tess|guardrailmat|metals|galvanized)([.]|$)/i.test(name)) return 'steel'
   if (cls === 'glass' || /^(glass|windows?|vitre)([_.]|$)/i.test(name)) return 'glass'
   if (cls === 'banner' || /^(billboard|advert|sponsor)([_.]|$)/i.test(name)) return 'panel'
   if (/^(guardrail|armco|railings?|steel|metallic|metal)([_.]|$)/i.test(name)) return 'steel'
@@ -32,7 +39,8 @@ export function finishOf(id: string, name: string, cls: string): Finish | null {
   if (/^(seat|seats|seatplastic)([_.]|$)/i.test(name)) return 'seat'
   if (/^(tyres?wall|tyrewalld1|tyre-wall)([_.]|$)/i.test(name)) return 'rubber'
   if (/^(roof_fabric|roof_membrane|awning|canvas)([_.]|$)/i.test(name)) return 'roof'
-  if (cls === 'stand' || cls === 'building') return 'cladding'
+  if (cls === 'stand' || cls === 'building' || cls === 'grandstand' || cls === 'houses') return 'cladding'
+  if (cls === 'barrier') return 'panel'
   return null
 }
 
@@ -50,6 +58,42 @@ export function finishArchitecture(m: MeshStandardMaterial, id: string) {
   const [metal, rough] = response[finish]
   m.metalness = metal
   m.roughness = rough
+  if ((finish === 'garage' || finish === 'cladding') && id !== 'yas' && id !== 'marina') {
+    // Keep windows, frames and painted panels in the original atlas. Only dark,
+    // cool, vertical texels get a glass-like response. Wash out subpixel seams.
+    const old = m.onBeforeCompile, key = m.customProgramCacheKey()
+    const door = /door/i.test(m.name)
+    m.onBeforeCompile = (sh,r) => {
+      old.call(m,sh,r)
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec4 vFacade;')
+        .replace('#include <project_vertex>', `#include <project_vertex>
+          vec4 wallPos = vec4(transformed,1.);
+          #ifdef USE_INSTANCING
+            wallPos = instanceMatrix*wallPos;
+          #endif
+          vFacade = vec4((modelMatrix*wallPos).xyz,inverseTransformDirection(normalize(normalMatrix*normal),viewMatrix).y);`)
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>','#include <common>\nvarying vec4 vFacade;')
+        .replace('#include <metalnessmap_fragment>',  `#include <metalnessmap_fragment>
+      {
+        vec3 facade = diffuseColor.rgb;
+        float value = dot(facade,vec3(.2126,.7152,.0722));
+        float upright = 1.-smoothstep(.17,.65,abs(vFacade.w));
+        float pane = smoothstep(.005,.025,value)*(1.-smoothstep(.075,.19,value))
+          *smoothstep(-.009,.014,facade.b-facade.r)*upright;
+        float clouding = sin(dot(vFacade.xz,vec2(.71,.55))+vFacade.y*.33);
+        roughnessFactor = mix(roughnessFactor+.038*clouding,.24+.025*clouding,pane);
+        metalnessFactor *= 1.-pane;
+        ${door ? `
+        float panel = vFacade.y*5.2;
+        float footprint = max(fwidth(panel),.001);
+        float joint = (1.-smoothstep(.015,.05+footprint,abs(fract(panel+.5)-.5)))
+          *(1.-smoothstep(.06,.36,footprint))*upright*(1.-pane);
+        diffuseColor.rgb *= 1.-.19*joint;
+        roughnessFactor += .15*joint;` : ''}
+      }`)
+    }
+    m.customProgramCacheKey = () => key + (door ? '|pit-door' : '|facade')
+  }
   if (finish === 'glass' || finish === 'suite') {
     if (m.transparent) m.depthWrite = false
     m.envMapIntensity *= 1.18
