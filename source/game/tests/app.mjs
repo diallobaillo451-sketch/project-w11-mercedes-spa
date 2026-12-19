@@ -9,7 +9,9 @@ const mobileTilesMin = circuit === 'sepang' ? 1 : 3
 const OUT = new URL('../../out/app/', import.meta.url).pathname
 fs.mkdirSync(OUT, { recursive: true })
 const VIEWS = [{ name: 'iphone13_844x390', w: 844, h: 390 }, { name: 'iphone15promax_932x430', w: 932, h: 430 }]
-const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] })
+const software = process.env.SOFTWARE_GL === '1'
+const inputTimeout = software ? 120000 : 20000
+const b = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] })
 const report = { date: new Date().toISOString(), base, circuit, views: {} }
 let fail = 0
 const check = (r, name, ok, info = '') => { r.checks.push({ name, ok, info }); if (!ok) { fail++; console.log('ÉCHEC', name, info) } else console.log('ok', name, info) }
@@ -18,6 +20,7 @@ for (const V of VIEWS) {
   const ctx = await b.newContext({ viewport: { width: V.w, height: V.h }, hasTouch: true, isMobile: true, deviceScaleFactor: 1,
     userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' })
   const p = await ctx.newPage()
+  if (software) p.setDefaultTimeout(180000)
   p.on('pageerror', e => r.errors.push('pageerror: ' + e))
   p.on('console', m => { if (m.type() === 'error') r.errors.push('console: ' + m.text() + (m.location()?.url ? ' [' + m.location().url + ']' : '')) })
   const carRequests = []; p.on('request', q => { if (q.url().includes('w11_lh2020_high')) carRequests.push(q.url()) })
@@ -63,7 +66,9 @@ for (const V of VIEWS) {
   await p.evaluate(() => { window.__w11.fixedDt = 1 / 30 })
   const thr = await p.locator('#pThrottle').boundingBox()
   await p.mouse.move(thr.x + thr.width / 2, thr.y + 12); await p.mouse.down()
-  await p.waitForTimeout(2500)
+  // A SwiftShader frame may take longer than the old 2.5 s sleep.
+  // Read the controller sampled by the game, never the DOM pedal state.
+  await p.waitForFunction(() => window.__w11.game.ctl.throttle > 0.9, null, { timeout: software ? inputTimeout : 2500, polling: 100 }).catch(() => {})
   const st1 = await p.evaluate(() => { const g = window.__w11.game; return { thr: g.ctl.throttle, v: g.car.speed * 3.6, s: g.car.s, lapStart: g.session.timing.lapStart } })
   check(r, 'pédale tactile → gaz', st1.thr > 0.9, 'gaz ' + st1.thr.toFixed(2))
   await shot('06_conduite_poursuite')
@@ -75,7 +80,7 @@ for (const V of VIEWS) {
   const sx = sz.x + sz.width / 2, sy = sz.y + sz.height / 2, tx = thr.x + thr.width / 2, ty = thr.y + 12
   await touch('touchStart', [{ x: tx, y: ty, id: 1 }, { x: sx, y: sy, id: 2 }])
   await touch('touchMove', [{ x: tx, y: ty, id: 1 }, { x: sx + 120, y: sy, id: 2 }])
-  await p.waitForFunction(() => window.__w11.game.ctl.throttle > 0.9 && window.__w11.game.ctl.steer > 0.3, null, { timeout: 20000, polling: 100 }).catch(() => {})
+  await p.waitForFunction(() => window.__w11.game.ctl.throttle > 0.9 && window.__w11.game.ctl.steer > 0.3, null, { timeout: inputTimeout, polling: 100 }).catch(() => {})
   const st2 = await p.evaluate(() => { const g = window.__w11.game; return { thr: g.ctl.throttle, steer: g.ctl.steer } })
   check(r, 'multi-touch : gaz + direction', st2.thr > 0.9 && st2.steer > 0.3, `gaz ${st2.thr.toFixed(2)} dir ${st2.steer.toFixed(2)}`)
   await shot('07_multitouch_direction')
@@ -86,7 +91,7 @@ for (const V of VIEWS) {
   const bx = br.x + br.width / 2, by = br.y + br.height * 0.5
   const hit = await p.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); window.__brkEv = []; document.getElementById('pBrake').addEventListener('pointerdown', ev => window.__brkEv.push(ev.pointerId)); return e ? e.id || e.className : 'none' }, [bx, by])
   await touch('touchStart', [{ x: bx, y: by, id: 3 }])
-  await p.waitForFunction(() => window.__w11.input.st.brake > 0.4, null, { timeout: 20000, polling: 100 }).catch(() => {})
+  await p.waitForFunction(() => window.__w11.input.st.brake > 0.4, null, { timeout: inputTimeout, polling: 100 }).catch(() => {})
   const st3 = await p.evaluate(() => ({ ctl: window.__w11.game.ctl.brake, st: window.__w11.input.st.brake, ev: window.__brkEv.length }))
   check(r, 'pédale de frein analogique (mi-hauteur ≈ 0,5–0,7)', st3.st > 0.4 && st3.st < 0.8, `frein ${st3.st.toFixed(2)} (ctl ${st3.ctl.toFixed(2)}, cible ${hit}, pointerdown ${st3.ev})`)
   await touch('touchEnd', [])
