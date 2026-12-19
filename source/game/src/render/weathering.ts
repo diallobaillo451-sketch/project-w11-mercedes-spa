@@ -67,7 +67,8 @@ export function applyGlass(mt: THREE.MeshStandardMaterial, cid: string) {
   const cls = (mt.userData as { w11_class?: string }).w11_class
   if (cid === 'yas' || mt.userData.glass || !(GLASS_RE.test(mt.name) || cls === 'glass')) return false   // Yas : éclairage traité en fin de projet
   mt.userData.glass = true
-  mt.roughness = Math.min(mt.roughness, mt.transparent ? 0.03 : 0.12); mt.metalness = 0; mt.envMapIntensity = Math.max(mt.envMapIntensity ?? 1, 1.6)
+  if (!mt.roughnessMap && !mt.userData.finish52) mt.roughness = THREE.MathUtils.clamp(mt.roughness, .09, .24)
+  if (!mt.metalnessMap) mt.metalness = 0
   const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
   mt.onBeforeCompile = (sh, r) => { prev.call(mt, sh, r)
     sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `{

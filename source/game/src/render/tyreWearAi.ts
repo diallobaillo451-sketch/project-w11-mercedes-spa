@@ -5,7 +5,7 @@
  *  épaules s'usent selon les 3 zones de température, grainage en vagues transversales, cloques en cratères, billes de gomme
  *  (« pick-up ») en relief, plat de blocage poli à l'angle exact du blocage, poussière de frein / terre sur le flanc.
  *  Le flanc s'écrase sous la charge (empreinte aplatie + bombé latéral) : ≈ 3 cm à pleine charge aérodynamique.
- *  Coût : 1 lecture de texture et un relief par dérivées, aucun appel de dessin en plus. */
+ *  Coût : 2 lectures de l’atlas et un relief par dérivées, aucun appel de dessin en plus. */
 import * as THREE from 'three'
 
 export interface TyreWearUniforms {
@@ -65,28 +65,36 @@ const FRAG_COLOR = /* glsl */`
   // usure par épaule : l'épaule chaude (zones de température) s'use davantage
   float shoulder = clamp(1.0 + uZone * xw * uSide * 0.9, 0.2, 1.8);
   float w = clamp(uWear * shoulder, 0.0, 1.2);
-  float abr = smoothstep(0.05, 0.9, w) * (0.55 + 0.45 * tyS.a);
+  float abr = smoothstep(0.015, 0.85, w) * (0.37 + 0.63 * smoothstep(0.48, 0.87, tyS.a));
   float grain = uGrain * smoothstep(0.35, 0.75, tyS.r) * smoothstep(0.15, 0.6, 1.0 - abs(xw) * 0.7);
   float blis = uBlister * smoothstep(0.55, 0.8, tyS.g);
-  float pick = uPickup * smoothstep(0.6, 0.85, tyS.b);
+  float pick = uPickup * smoothstep(0.15, 0.52, tyS.b);
   // plat : zone polie centrée sur l'angle du blocage (≈ 12 cm d'arc pour un plat franc)
   float fa = dot(rn, uFlatDir), flatK = uFlat * smoothstep(1.0 - 0.012 - 0.06 * uFlat, 1.0, fa);
   vec3 c = diffuseColor.rgb;
-  vec3 worn = mix(c, vec3(0.085, 0.083, 0.08), 0.75);           // gomme râpée : gris anthracite mat
-  vec3 tread = mix(c * 0.82, worn, abr);                           // neuf : noir profond satiné
+  // Keep the rubber dark across atlases. Scuffing exposes a lighter mottled track.
+  float rubber = clamp(dot(c, vec3(.2126,.7152,.0722)), .009, .038);
+  #ifndef USE_NORMALMAP
+    rubber = mix(.019, rubber, .16);
+  #endif
+  float shear = smoothstep(.19, .74, tyS.r);
+  float edge = smoothstep(.48, .96, abs(xw));
+  vec3 worn = vec3(.054,.055,.057) * (.82 + shear * .56);
+  vec3 tread = mix(vec3(rubber * (.78 + .29 * tyS.a + .15 * shear)), worn, abr);
+  tread *= 1.0 - edge * .18 * (1.0 - abr);
   tread = mix(tread, vec3(0.13, 0.125, 0.12), grain * 0.8);        // crêtes de grainage plus claires
   tread = mix(tread, vec3(0.025), blis);                           // cratères de cloques
   tread = mix(tread, vec3(0.05, 0.048, 0.045), pick);              // billes de gomme
   tread = mix(tread, vec3(0.16, 0.155, 0.15), flatK * 0.85);        // plat poli
   tread = mix(tread, vec3(0.2, 0.15, 0.09), uDirt * 0.6 * (0.5 + 0.5 * tyS.a));
   // toile apparente au-delà de 95 % (fils clairs sur l'épaule usée)
-  tread = mix(tread, vec3(0.32, 0.3, 0.27), smoothstep(0.95, 1.1, w) * step(0.55, tyS.a));
+  tread = mix(tread, vec3(0.32, 0.3, 0.27), smoothstep(0.96, 1.1, min(w, uWear)) * edge * smoothstep(.79,.88,tyS.a));
   // flanc : poussière de gomme / frein croissante vers la bande, un peu de terre après une sortie
   float side = 1.0 - tyTread, lip = smoothstep(0.7, 0.98, r);
   vec3 sideC = mix(c, c * 0.7 + vec3(0.035, 0.033, 0.03), clamp(uWear * 1.2, 0.0, 0.7) * lip);
   sideC = mix(sideC, vec3(0.19, 0.15, 0.1), uDirt * 0.35 * lip);
   diffuseColor.rgb = mix(sideC, tread, tyTread);
-  tyH = (grain * tyS.r * 0.9 - blis * 1.2 + pick * tyS.b * 1.4 + abr * tyS.a * 0.35) * tyTread * uDetail; }`
+  tyH = (grain * tyS.r * 0.9 - blis * 1.2 + pick * tyS.b * 1.4 + abr * (tyS.a * 0.25 + shear * 0.22)) * tyTread * uDetail; }`
 // pneus v2 (après la recoloration du composé) : peinture du flanc mate et éraflée (plus de rouge « néon »), creux de jante assombri,
 // gomme moulée légèrement nuancée, stries circonférentielles de frottement sur la bande, lettrage brouillé par la rotation
 const FRAG_SIDE = /* glsl */`
@@ -102,10 +110,13 @@ const FRAG_SIDE = /* glsl */`
     vec3 pc = mx - mn > 0.05 ? uPaintC : c; c = mix(c, mix(vec3(0.03), pc * 0.75, bp * 0.8), bk); tyPaint = mix(tyPaint, bp * side, bk); }
 #endif
   // peinture : moins saturée, mate, éraflée par la gomme et le frottement (atlas d'usure lu en coordonnées polaires du flanc)
-  vec4 sS = texture2D(uWearTex, vec2(ang * 0.954930, r * 2.6));
-  float scuff = smoothstep(0.45, 0.85, sS.a) * (0.18 + 0.55 * clamp(uWear, 0.0, 1.0)) + uDirt * 0.3;
+  vec4 sS = texture2D(uWearTex, vec2(ang * 0.954930, clamp((r - .52) * 2.1, 0.0, 1.0)));
+  float scuff = smoothstep(0.45, 0.85, sS.a) * (0.06 + 0.48 * clamp(uWear, 0.0, 1.0)) + uDirt * 0.3;
   vec3 paint = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 0.82) * 0.7;
   paint = mix(paint, vec3(0.045, 0.043, 0.04), clamp(scuff, 0.0, 0.75));
+  // Neutral sidewall even on pale opponent atlases. Keep printed lettering.
+  vec3 wall = min(c, vec3(.036)) * .82 + vec3(.003);
+  c = mix(c, wall, side * (1.0 - tyPaint));
   c = mix(c, paint, tyPaint);
   // gomme moulée : nuance basse fréquence + creux près de la jante (occlusion du talon)
   c *= mix(1.0, 0.92 + 0.16 * sS.g, side * (1.0 - tyPaint) * fade);
@@ -113,14 +124,19 @@ const FRAG_SIDE = /* glsl */`
   c *= mix(1.0, mix(0.55, 1.0, smoothstep(0.6, 0.75, r)), side);
   // bande : stries circonférentielles de frottement (plus marquées avec l'usure)
   float xw = clamp(vTyP.x * uRad / uHalfW, -1.0, 1.0), ln = fract(sin(floor(xw * 64.0) * 91.7) * 43758.5);
-  c *= mix(1.0, 0.86 + 0.28 * ln, tyTread * (0.35 + 0.65 * clamp(uWear * 1.5, 0.0, 1.0)) * fade);
+  float resolved = 1.0 - smoothstep(.35, 1.0, fwidth(xw) * 64.0);
+  c *= mix(1.0, 0.82 + 0.36 * ln, tyTread * (.15 + .85 * clamp(uWear * 1.5, 0.0, 1.0)) * fade * resolved);
   diffuseColor.rgb = c; }`
 const FRAG_ROUGH = /* glsl */`
-roughnessFactor = mix(roughnessFactor, mix(0.58, 0.93, smoothstep(0.0, 0.25, uWear)), tyTread);
-roughnessFactor = mix(roughnessFactor, mix(0.62, 0.5, tyPaint), 1.0 - tyTread);   // flanc : caoutchouc moulé satiné, peinture un peu plus lisse
+roughnessFactor = mix(roughnessFactor, mix(0.61, 0.92, smoothstep(0.0, 0.68, uWear)), tyTread);
+roughnessFactor = mix(roughnessFactor, mix(0.7, 0.64, tyPaint), 1.0 - tyTread);   // flanc : caoutchouc moulé satiné, peinture un peu plus lisse
 roughnessFactor = mix(roughnessFactor, 0.42, uFlat * tyTread * smoothstep(0.98, 1.0, dot(normalize(vTyP.yz), uFlatDir)));`
 const FRAG_NORMAL = /* glsl */`
-if (tyTread > 0.01 && uDetail > 0.0) normal = tyBump(-vViewPosition, normal, tyH * 0.012, faceDirection);
+// Smooth split normals on the low-poly slicks. Preserve authored player normals.
+#ifndef USE_NORMALMAP
+  normal = normalize(mix(normal, normalize(vTyR), .91 * tyTread));
+#endif
+if (uDetail > 0.0) normal = tyBump(-vViewPosition, normal, tyH * 0.0024, faceDirection);
 // profil du flanc : le maillage est presque plat ; on courbe la normale vers l'extérieur à l'épaule (arrondi vers la bande) et vers
 // la jante au talon → le flanc prend le volume « ballon » d'un vrai pneu 18 pouces à la lumière
 { float r = length(vTyP.yz), sd = (1.0 - tyTread) * step(0.5, r);
@@ -146,18 +162,19 @@ export function installTyreWear(material: THREE.MeshStandardMaterial, U: TyreWea
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + FRAG_ROUGH)
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + FRAG_NORMAL)
   }
-  material.customProgramCacheKey = () => prevKey + '|tyre-wear-v2'
+  material.customProgramCacheKey = () => prevKey + '|tyre-wear-v3'
   material.needsUpdate = true
 }
 /** état d'un pneu → uniformes (lissés pour éviter tout « saut » visuel) */
 export interface WearSource { wear: number; graining: number; blister: number; pickup: number; flatSpot: number; dirt: number; zones?: [number, number, number] }
 export function applyWearState(U: TyreWearUniforms, t: WearSource, dt: number) {
-  const k = Math.min(1, dt * 4)
+  const fresh = t.wear < .001 && U.uWear.value > t.wear
+  const k = fresh ? 1 : -Math.expm1(-Math.max(0, dt) * 4)
   U.uWear.value += (t.wear - U.uWear.value) * k
   U.uGrain.value += (t.graining - U.uGrain.value) * k
   U.uBlister.value += (t.blister - U.uBlister.value) * k
   U.uPickup.value += (Math.min(1, t.pickup * 2.5) - U.uPickup.value) * k
   U.uFlat.value = t.flatSpot > U.uFlat.value ? t.flatSpot : U.uFlat.value + (t.flatSpot - U.uFlat.value) * k
   U.uDirt.value += (t.dirt - U.uDirt.value) * k
-  if (t.zones) { const z = t.zones, zb = Math.max(-1, Math.min(1, (z[2] - z[0]) / 25)); U.uZone.value += (zb - U.uZone.value) * k * 0.5 }
+  if (t.zones) { const z = t.zones, zb = Math.max(-1, Math.min(1, (z[2] - z[0]) / 25)); U.uZone.value += (zb - U.uZone.value) * (fresh ? 1 : k * .5) }
 }

@@ -271,7 +271,7 @@ export class Game {
       if (ev.includes('invalid')) this.events.invalid = true
       this.acc -= DT; n++
     }
-    if (n === MAX_STEPS) this.acc = 0
+    if (n === MAX_STEPS && this.acc >= DT) this.acc %= DT
     if (this.field && n > 0) {
       const F = this.field, C = F.ctrl
       F.update(n * DT)

@@ -19,6 +19,9 @@ export function diagPanel(body: HTMLElement, ren: () => Renderer | undefined, ad
     const sh = r ? r.sun.shadow.mapSize.x ** 2 * 4 : 0
     const jsMem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize
     const rows: [string, string][] = [
+      ['Cadence', `${diag.request} → ${diag.pace} i/s · ${diag.limit} · rAF ≈ ${diag.hz} Hz`],
+      ['Rendu', r ? `${r.canvas.width} × ${r.canvas.height} · ${r.composer ? 'HDR' : 'direct'} · ombres ${r.sun.shadow.mapSize.x}` : '—'],
+      ['Reflets', r?.tprobes ? 'Sondes de piste' : r?.probe?.ok ? 'Cube filtré' : 'Ciel'],
       ['Images / s', diag.fps ? diag.fps.toFixed(0) : '—'],
       ['Préréglage', diag.preset + (diag.safe ? ' — ' + diag.safeReason : '')],
       ['Résolution', c ? `${c.width}×${c.height} (échelle ${a.scale.toFixed(2)}, effets ${a.fx})` : '—'],

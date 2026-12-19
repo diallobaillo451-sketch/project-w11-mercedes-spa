@@ -8,8 +8,9 @@ import { RaceSim } from '../src/race/sim.ts'
 import { DRIVERS, carOfTeam } from '../src/data/drivers.ts'
 const TEAM_OF: Record<string, string> = {}; for (const d of (DRIVERS as any[])) TEAM_OF[d.id ?? d.code?.toLowerCase()] = d.team
 const laps = Number(process.argv[2] ?? 12), seeds = Number(process.argv[3] ?? 8), C = process.argv[4] ?? 'spa'
-const D: Record<string, [string, string, number, number]> = { spa: ['public/track/', 'bel', 6790, 200], monza: ['/workspace/w11-site/track_monza/', 'ita', 0, 0], redbull: ['/workspace/w11-site/track_redbull/', 'aut', 0, 0], hungaroring: ['/workspace/w11-site/track_hungaroring/', 'hun', 0, 0], silverstone: ['/workspace/w11-site/track_silverstone/', 'gbr', 0, 0], barcelona: ['/workspace/w11-site/track_barcelona/', 'esp', 0, 0] }
-const [dir, cid] = D[C]
+const D: Record<string, [string, string, number, number]> = { spa: ['public/track/', 'bel', 6790, 200], monza: ['public/track_monza/', 'ita', 0, 0], redbull: ['public/track_redbull/', 'aut', 0, 0], hungaroring: ['public/track_hungaroring/', 'hun', 0, 0], silverstone: ['public/track_silverstone/', 'gbr', 0, 0], barcelona: ['public/track_barcelona/', 'esp', 0, 0] }
+const [folder, cid] = D[C]
+const dir = folder.replace('public', process.env.W11_PUBLIC_ASSETS ?? 'public')
 const meta = JSON.parse(readFileSync(dir + 'surface.json', 'utf8')), buf = readFileSync(dir + 'surface.bin')
 const track = new TrackSurface(meta, new Uint16Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)))
 const pj = existsSync(dir + 'pitlane.json') ? JSON.parse(readFileSync(dir + 'pitlane.json', 'utf8')) : null

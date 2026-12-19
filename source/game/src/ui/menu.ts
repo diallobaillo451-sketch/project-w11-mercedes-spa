@@ -12,7 +12,7 @@ export interface Profile {
   driver: string; circuit: string; car: string; mode: 'quick' | 'weekend'; laps: number
   fpMin: [number, number, number]; qMin: [number, number, number]; raceLaps: number; shortWeekend: boolean; difficulty: number; careerWeather: CareerWeather
 }
-export const defaultProfile = (): Profile => ({ driver: 'ham', circuit: 'bel', car: 'w11', mode: 'quick', laps: 5, fpMin: [20, 20, 15], qMin: [12, 10, 8], raceLaps: 10, shortWeekend: false, difficulty: 85, careerWeather: 'dynamic' })
+export const defaultProfile = (): Profile => ({ driver: 'ham', circuit: 'bel', car: 'w11', mode: 'quick', laps: 5, fpMin: [20, 20, 15], qMin: [12, 10, 8], raceLaps: 10, shortWeekend: false, difficulty: 110, careerWeather: 'dynamic' })
 export interface MenuHost {
   profile: Profile; weather: Weather; weatherMode: 'dynamic' | 'fixed'; damage: 'off' | 'visual' | 'real'
   save(): void
@@ -225,7 +225,7 @@ export class Menu {
         this.conditions(el)
         el.append(header('Adversaires'), group(
           row({ title: 'Plateau', sub: '19 adversaires', value: '20 voitures' }),
-          ctl('Niveau des adversaires', stepper(P.difficulty, { min: 40, max: 110, step: 5 }, v => `${v} %`, v => { P.difficulty = v; save() }), '40 facile · 85 rapide · 100 très rapide · 110 légende'),
+          ctlCol('Niveau des adversaires', stepper(P.difficulty, { min: 40, max: 110, step: 5 }, v => `${v} %`, v => { P.difficulty = v; save() }), '40 facile · 85 rapide · 100 très rapide · 110 légende'),
         ))
         el.append(footnote('Aides et commandes : Accueil → Options.'))
         return { id, el, title: 'Course rapide', shot: 'rear' }

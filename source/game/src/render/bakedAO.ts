@@ -12,25 +12,42 @@ export function applyBakedAO(root: THREE.Object3D, o: BakedAOOpts = BAKED_AO_DEF
   root.traverse(obj => {
     const m = obj as THREE.Mesh
     if (!m.isMesh) return
-    // arbres (kit Blender et cartes) : leur shader (vent, alpha affûté, normales sphériques, feuillage mat, AO de couronne) serait REMPLACÉ ici
-    // (onBeforeCompile non enchaîné, vertexColors coupé) : c'était la cause des arbres blanchâtres/laiteux et des faces noires (9 déc.)
-    if ((Array.isArray(m.material) ? m.material : [m.material]).some(mt => (mt as THREE.Material)?.userData?.tree && !(mt as THREE.Material).userData.treeOrig)) return   // arbres d'origine : traités comme dans la version d'origine
+    const materials = Array.isArray(m.material) ? m.material : [m.material]
+    if (materials.some(mt => mt.userData.tree && !mt.userData.treeOrig)) return
     const g = m.geometry as THREE.BufferGeometry, col = g.getAttribute('color')
     if (!col) return
-    g.setAttribute('aoBake', col); g.deleteAttribute('color'); meshes++
+    if (!g.hasAttribute('aoBake')) {
+      // Only neutral vertex colours represent the baked occlusion. Preserve artist
+      // tints and alpha, including when a tile shares its material with this mesh.
+      const ao = new Uint8Array(col.count)
+      for (let i = 0; i < ao.length; i++) {
+        const value = col.getX(i)
+        if (Math.abs(value-col.getY(i)) > .005 || Math.abs(value-col.getZ(i)) > .005) return
+        ao[i] = 1 + Math.round(254 * Math.max(0, Math.min(1, value)))
+      }
+      g.setAttribute('aoBake', new THREE.BufferAttribute(ao, 1))
+    }
+    meshes++
     const one = (mt: THREE.Material) => {
-      let c = done.get(mt)
-      if (c) return c
       const s = mt as THREE.MeshStandardMaterial
-      s.vertexColors = false
+      if (!s.isMeshStandardMaterial || s.userData.bakedAOInstalled) return s
+      s.userData.bakedAOInstalled = true
+      const prior = s.onBeforeCompile, key = s.customProgramCacheKey()
       const k = GROUND.test(s.name) ? o.ground : o.strength
-      s.onBeforeCompile = sh => {
-        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aoBake;\nvarying float vBakedAO;')
-          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBakedAO = aoBake.r;')
+      s.onBeforeCompile = (sh, renderer) => {
+        prior.call(s, sh, renderer)
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aoBake;\nvarying float vBakedAO;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBakedAO = aoBake;')
         sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vBakedAO;')
+          .replace('#include <color_fragment>', `if (vBakedAO < .5) {
+            #include <color_fragment>
+          }
+          #ifdef USE_COLOR_ALPHA
+          else { diffuseColor.a *= vColor.a; }
+          #endif`)
           .replace('#include <aomap_fragment>', `#include <aomap_fragment>
           {
-            float bao = max(${o.floor.toFixed(3)}, mix(1.0, vBakedAO, ${k.toFixed(3)}));
+            float bao = max(${o.floor.toFixed(3)}, mix(1.0, vBakedAO < .5 ? 1.0 : (vBakedAO-1.0)/254.0, ${k.toFixed(3)}));
             reflectedLight.indirectDiffuse *= bao;
             reflectedLight.directDiffuse *= mix(1.0, bao, ${o.direct.toFixed(3)});
             #if defined( USE_ENVMAP ) && defined( STANDARD )
@@ -38,7 +55,7 @@ export function applyBakedAO(root: THREE.Object3D, o: BakedAOOpts = BAKED_AO_DEF
             #endif
           }`)
       }
-      s.customProgramCacheKey = () => 'bakedAO' + k
+      s.customProgramCacheKey = () => key + '|bakedAO|' + [k, o.floor, o.direct].join('|')
       s.needsUpdate = true
       done.set(mt, s); return s
     }

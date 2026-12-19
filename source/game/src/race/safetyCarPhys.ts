@@ -13,7 +13,7 @@ export class SafetyCarPhys {
   v: Vehicle
   private drv = new AiDriver()
   /** « pilote » minimal attendu par AiDriver */
-  private r = { mode: 'race', err: null, drs: false, s: 0 } as unknown as Racer
+  private r = { mode: 'race', sk: { craft: 1 }, err: null, drs: false, s: 0 } as unknown as Racer
   live = false
   /** angle de braquage appliqué (rad, pour les roues avant du modèle) et rotation cumulée des roues */
   steer = 0; spin = 0
@@ -28,7 +28,10 @@ export class SafetyCarPhys {
     const L = sim.line, T = sim.track, N = L.N, i = sim.idxOf(s), a = (i + 4) % N, b = (i - 4 + N) % N
     const lx = L.x[a] - L.x[b], lz = L.z[a] - L.z[b]
     const yaw = speed > 5 ? Math.atan2(T.tx[i] * lz - T.tz[i] * lx, T.tx[i] * lx + T.tz[i] * lz) : 0
-    this.v.repair(); this.v.placeAt(s, d, Math.max(0, speed), yaw); this.v.fitTyres('C3', 85, 85)
+    this.v.repair(); this.v.placeAt(s, d, Math.max(0, speed), yaw)
+    const water = sim.wetness()
+    if (water > .3) this.v.fitTyres(water > .75 ? 'W' : 'I', 60, 60)
+    else this.v.fitTyres('C3', 85, 85)
     this.drv.reset(); this.live = true
   }
   /** un pas de simulation vers (vt, dT) ; renvoie false si le corps rigide a dû être abandonné */

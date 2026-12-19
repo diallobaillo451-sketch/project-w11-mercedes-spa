@@ -1,3 +1,4 @@
+import { profileLabels } from '../quality/quality.ts'
 /** Panneaux « Réglages voiture », « Options », « À propos » : construits à partir de descripteurs. */
 import type { Settings } from './settings.ts'
 import { leger, setLeger } from '../diag.ts'
@@ -63,8 +64,9 @@ export function setupPanel(body: HTMLElement, s: Settings, onChange: () => void)
 export function optionsPanel(body: HTMLElement, s: Settings, onChange: () => void, h: { calibrate: () => void; enableGyro: () => Promise<boolean>; gyroState: () => string; diag: () => void }) {
   const S = s.setup, I = s.input
   render(body, [
-    { kind: 'seg', label: 'Graphismes (le jeu redémarre)', hint: `Appareil : ${detectDevice().model} · conseillé : ${QUALITY[defaultQuality()].label}. 60 et 30 i/s sont les plus fluides.`, full: true, opts: (Object.keys(QUALITY) as QualityName[]).map(k => [k, QUALITY[k].label] as [string, string]), get: () => s.quality, set: v => { s.quality = v as QualityName } },
-    { kind: 'seg', label: 'Résolution (le jeu redémarre)', hint: 'Auto : selon les graphismes choisis. 720p conseillé pour 30 i/s stables.', full: true, opts: [['auto', 'Auto'], ['720', '720p'], ['1080', '1080p'], ['1440', '2K · 1440p']], get: () => s.res ?? 'auto', set: v => { s.res = v as Settings['res'] } },
+    { kind: 'seg', label: 'Graphismes (le jeu redémarre)', hint: `Appareil : ${detectDevice().model} · conseillé : ${profileLabels[defaultQuality()]}. Cibles de 60 i/s en Fluide et Course, 30 en Qualité et Ultra.`, full: true, opts: (Object.keys(QUALITY) as QualityName[]).map(k => [k, profileLabels[k]] as [string, string]), get: () => s.quality, set: v => { s.quality = v as QualityName } },
+    { kind: 'seg', label: 'Cadence cible', hint: '120 i/s devient disponible lorsque le navigateur fournit durablement 120 rafraîchissements par seconde.', opts: [['auto', 'Auto'], ['30', '30'], ['60', '60'], ['120', '120']], get: () => String(s.frameRate), set: v => { s.frameRate = v === 'auto' ? 'auto' : Number(v) as 30 | 60 | 120 } },
+    { kind: 'seg', label: 'Résolution (le jeu redémarre)', hint: 'Auto adapte la définition au profil et à l’écran.', full: true, opts: [['auto', 'Auto'], ['720', '720p'], ['1080', '1080p'], ['1440', '2K · 1440p']], get: () => s.res ?? 'auto', set: v => { s.res = v as Settings['res'] } },
     { kind: 'seg', label: 'Mode allégé (v41)', hint: 'Recommandé si la course plante sur iPhone : moins de mémoire graphique (voitures IA simplifiées, textures réduites). Le jeu redémarre.', opts: yesNo, get: () => leger() ? '1' : '0', set: v => { if ((v === '1') !== leger()) { setLeger(v === '1'); setTimeout(() => location.reload(), 300) } } },
     { kind: 'seg', label: 'Qualité automatique', hint: 'Si le jeu ralentit, les effets baissent un peu pour rester fluide.', opts: yesNo, get: () => s.adaptive ? '1' : '0', set: v => { s.adaptive = v === '1' } },
     { kind: 'seg', label: 'Afficher les i/s', opts: yesNo, get: () => s.perf ? '1' : '0', set: v => { s.perf = v === '1' } },

@@ -1,0 +1,235 @@
+<!doctype html>
+<meta charset="UTF-8" />
+<title>W11 · Contrôle des matériaux</title>
+<base href="/" />
+<style>
+  body {
+    margin: 0;
+  }
+</style>
+<script type="module">
+  import * as T from 'three'
+  import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+  import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
+  import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
+  import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+  import { TrackEnv } from '../src/physics/env.ts'
+  import { finishStructure } from '../src/render/finish.ts'
+  import { mobileGrain, applyMobileGround } from '../src/render/mobileGround.ts'
+  import { daylight, finishGround } from '../src/render/circuitFinish.ts'
+  import { classifyGround, groundReport, tintGround } from '../src/render/groundRoles.ts'
+  import { applyDecalOffset, fixAccidentalMetal } from '../src/render/trackFixes.ts'
+  import { TrackSurface } from '../src/track/surface.ts'
+  import { annotateSD, loadAsphalt, applyAsphalt, TrackState } from '../src/render/asphalt.ts'
+  import { loadDetail, applyDetail } from '../src/render/detail.ts'
+  import { applyBakedAO } from '../src/render/bakedAO.ts'
+  import { applyCloudShadow } from '../src/render/cloudShadow.ts'
+  import { applyWeathering } from '../src/render/weathering.ts'
+  import { Grass } from '../src/render/grass.ts'
+  import { blobTex } from '../src/render/contactShadow.ts'
+  import { CarRig } from '../src/render/carRig.ts'
+  import { wearAtlas } from '../src/render/tyreWearAi.ts'
+  import { bindFieldTyres, updateFieldTyres } from '../src/render/fieldTyres.ts'
+  import { cloneTyreMaterials, setTyreCompoundColor, tyreCompoundColor } from '../src/render/tyreColor.ts'
+  import { setCarWetness, readableLivery } from '../src/render/livery.ts'
+  import { applyWet, applyWetGeneric, wetU } from '../src/render/weatherfx.ts'
+  const p = new URLSearchParams(location.search)
+  const r = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
+  r.setSize(800, 450)
+  document.body.appendChild(r.domElement)
+  r.toneMapping = T.ACESFilmicToneMapping
+  const s = new T.Scene(),
+    c = new T.PerspectiveCamera(49, 800 / 450, 0.1, 150)
+  s.background = new T.Color(0xb7d2e7)
+  s.environment = new T.PMREMGenerator(r).fromScene(new RoomEnvironment()).texture
+  s.environmentIntensity = 0.45
+  const sun = new T.DirectionalLight(0xffefd7, 3)
+  sun.position.set(6, 5, -4)
+  const fill = new T.HemisphereLight(0xd0e4ff, 0x645b49, 0.5)
+  s.add(sun, fill)
+  const mobile = p.has('mobile') ? mobileGrain() : null
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+  loader.setKTX2Loader(new KTX2Loader().setTranscoderPath('/basis/').detectSupport(r))
+  if (!p.has('spa') && !p.has('circuit')) {
+    const env = new TrackEnv(400, (x) => 0.45 * Math.sin(x * 0.15))
+    env.setEvolution(0.86)
+    if (p.has('wet')) {
+      env.setWeather('rain')
+      wetU.uWet.value = 0.85
+    }
+    const state = new TrackState(env, (x) => ({ x: 0, z: x }))
+    for (let i = 0; i < state.NS; i++) state.brakeTex.image.data[4 * i] = 230
+  }
+  await loadAsphalt('/assets/asphalt/', null, 4, 'high')
+  const set = await loadDetail('/assets/detail/', null, 4)
+  function strip(name, x, w, color) {
+    const g = new T.PlaneGeometry(w, 60, 2, 60).rotateX(-Math.PI / 2).translate(x, 0, -18)
+    const pos = g.attributes.position,
+      a = []
+    for (let i = 0; i < pos.count; i++) a.push(20 - pos.getZ(i), pos.getX(i), 1)
+    g.setAttribute('aSD', new T.Float32BufferAttribute(a, 3))
+    const m = new T.MeshStandardMaterial({ name, color, roughness: 0.88 })
+    if (mobile) { applyMobileGround(m, 'spa', mobile); applyWet(m) }
+    else { applyAsphalt(m, 'spa'); applyDetail(m, set, 'spa', true) }
+    finishStructure(m)
+    applyWetGeneric(m)
+    const mesh = new T.Mesh(g, m)
+    mesh.receiveShadow = true
+    s.add(mesh)
+  }
+  if (p.has('circuit')) {
+    const id = p.get('circuit')
+    if (!['sepang', 'nurburgring'].includes(id)) throw Error('Unsupported test track')
+    const day = daylight(id)
+    sun.color.setHex(day.tint)
+    sun.intensity = day.sun
+    fill.color.setHex(0xbfd6ff)
+    fill.groundColor.setHex(0x4a4632)
+    fill.intensity = day.fill
+    const dir = '/track_' + id + '/', scene = '/assets/' + id + '/'
+    const meta = await (await fetch(dir + 'surface.json')).json()
+    const surface = new TrackSurface(meta, new Uint16Array(await (await fetch(dir + 'surface.bin')).arrayBuffer()))
+    const sim = new TrackEnv(surface.length, () => 0)
+    sim.setEvolution(.86)
+    if (p.has('wet')) { sim.setWeather('rain'); wetU.uWet.value = .85 }
+    new TrackState(sim, x => surface.centre(x))
+    const at = +(p.get('at') || 530), offset = +(p.get('side') || 0)
+    const start = surface.centre(at), end = surface.centre(at + 22)
+    c.position.set(start.x - start.tz * offset, start.y + 1.15, start.z + start.tx * offset)
+    c.lookAt(end.x - end.tz * offset * .78, end.y + .25, end.z + end.tx * offset * .78)
+    const tiles = (await (await fetch(scene + 'tiles.json')).json()).tiles
+    const dist = t => Math.hypot(start.x - t.cx, start.z - t.cz)
+    const near = tiles.filter(t => t.id !== 'base').sort((a,b) => dist(a)-dist(b)).slice(0,5)
+    for (const tile of [tiles[0], ...near]) {
+      const { scene: root } = await loader.loadAsync(scene + tile.file)
+      const mats = new Set()
+      root.traverse(o => { if (o.isMesh) for (const m of [o.material].flat()) if (m.isMeshStandardMaterial) mats.add(m) })
+      for (const m of mats) {
+        if (m.userData.w11_alias) m.name = m.userData.w11_alias
+        const fix = ({asph:.43,asph_mid:.56,asph_old:.58,asph_ext_new:.3,asph_new:.95,sand:.7})[m.name.replace(/\.\d+$/, '')]
+        if (fix) m.color.multiplyScalar(fix)
+        if (m.map) m.map.anisotropy = 4
+        applyDecalOffset(m)
+        fixAccidentalMetal(m)
+      }
+      applyBakedAO(root)
+      classifyGround(root, surface, id)
+      annotateSD(root, surface, id)
+      for (const m of mats) {
+        tintGround(m, id)
+        finishGround(m, id)
+        if (mobile) applyMobileGround(m, id, mobile)
+        else { applyDetail(m, set, id, true); applyAsphalt(m, id) }
+        finishStructure(m)
+        applyWet(m)
+        if (!mobile) applyWetGeneric(m)
+        applyWeathering(m)
+        applyCloudShadow(m)
+      }
+      s.add(root)
+    }
+    if (!mobile) {
+      const grass = new Grass(surface, await (await fetch(dir + 'grassmask.bin')).arrayBuffer(), 1, 14000, 34, set.tex.grass)
+      grass.update(c.position, start.i, 0)
+      s.add(grass.mesh)
+    }
+  } else if (p.has('spa')) {
+    const meta = await (await fetch('/track/surface.json')).json()
+    const surface = new TrackSurface(
+      meta,
+      new Uint16Array(await (await fetch('/track/surface.bin')).arrayBuffer()),
+    )
+    const sim = new TrackEnv(surface.length, () => 0)
+    sim.setEvolution(0.86)
+    if (p.has('wet')) {
+      sim.setWeather('rain')
+      wetU.uWet.value = 0.85
+    }
+    new TrackState(sim, (x) => surface.centre(x))
+    for (const tile of ['base', 't08_lm', 't05_lm', 't10_lm']) {
+      const { scene: root } = await loader.loadAsync('/assets/spa/' + tile + '.gltf')
+      applyBakedAO(root)
+      annotateSD(root, surface, 'spa')
+      root.traverse((o) => {
+        if (!o.isMesh) return
+        for (const m of [o.material].flat()) {
+          if (!m.isMeshStandardMaterial) continue
+          applyDetail(m, set, 'spa')
+          applyAsphalt(m, 'spa')
+          finishStructure(m)
+          applyWet(m)
+          applyWetGeneric(m)
+          applyWeathering(m)
+          applyCloudShadow(m)
+        }
+      })
+      s.add(root)
+    }
+    const start = surface.centre(222),
+      end = surface.centre(249)
+    c.position.set(start.x, start.y + 1.25, start.z)
+    c.lookAt(end.x, end.y + 0.45, end.z)
+    const mask = await (await fetch('/track/grassmask.bin')).arrayBuffer()
+    const grass = new Grass(surface, mask, 1, 14000, 34, set.tex.grass)
+    grass.update(c.position, start.i, 0)
+    s.add(grass.mesh)
+  } else {
+    strip('asph_new', 0, 5, 0x56595c)
+    strip('line', 2.58, 0.16, 0xffffff)
+    strip('kerb_new', 3.16, 1, 0xd73020)
+    strip('GRASS', 9.66, 12, 0x698447)
+    strip('sand', -8.5, 12, 0xc0ad89)
+    c.position.set(1.3, 1.5, 4)
+    c.lookAt(1, 0, 0.4)
+    if (p.has('car')) {
+      const team = p.get('car')
+      const cars = ['alfaromeo', 'alphatauri', 'ferrari', 'haas', 'mclaren', 'racingpoint', 'redbull', 'renault', 'williams']
+      const file = cars.includes(team) ? `/cars/${team}_hi.glb` : '/assets/w11_lh2020_high.glb'
+      const atlas = wearAtlas()
+      const gltf = await loader.loadAsync(file)
+      const deadline = performance.now() + 15000
+      while (!atlas.image?.width && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 30))
+      if (!atlas.image?.width) throw Error('Atlas de gomme indisponible')
+      const wear = Math.min(1, Math.max(0, Number(p.get('wear')) || 0))
+      if (p.has('ai')) {
+        gltf.scene.traverse(o => {
+          if (o.isMesh) for (const mat of [o.material].flat()) if (mat.isMeshStandardMaterial) readableLivery(mat)
+        })
+        const mats = cloneTyreMaterials([gltf.scene])
+        const tyres = bindFieldTyres(gltf.scene, mats, p.has('low') ? 0 : 1)
+        if (tyres.length !== 4) throw Error('Expected four tyres, found ' + tyres.length)
+        setTyreCompoundColor(mats, 'M')
+        for (const t of tyres) t.u.uPaintC.value.set(tyreCompoundColor('M'))
+        updateFieldTyres(tyres, null, wear, 0, 0, 0, false, 1)
+      } else {
+        const rig = new CarRig(gltf, 4, { noDriver: cars.includes(team) })
+        for (const u of rig.wearU) u.uWear.value = wear
+      }
+      setCarWetness(p.has('wet') ? 0.85 : 0)
+      s.add(gltf.scene)
+      const contact = new T.Mesh(
+        new T.PlaneGeometry(2.3, 5.6).rotateX(-Math.PI / 2),
+        new T.MeshBasicMaterial({ map: blobTex(), transparent: true, opacity: 0.85, depthWrite: false }),
+      )
+      contact.position.set(0, 0.025, 0)
+      s.add(contact)
+      c.position.set(3.2, 1.4, -5.1)
+      c.lookAt(0, 0.52, 0)
+      if (p.has('close')) { c.position.set(1.95, .96, -1.65); c.lookAt(0, .63, -.14) }
+      if (p.has('tyre')) {
+        const tyre = gltf.scene.getObjectByName('FR_spin_Tyre')
+        const pos = tyre.getWorldPosition(new T.Vector3())
+        c.position.copy(pos).add(new T.Vector3(.61,.33,-.77))
+        c.lookAt(pos)
+      }
+      sun.castShadow = true
+      sun.shadow.mapSize.set(1024, 1024)
+      Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 0.1, far: 25 })
+      sun.shadow.camera.updateProjectionMatrix()
+      sun.shadow.normalBias = 0.008
+      r.shadowMap.enabled = true
+    }
+  }
+  r.render(s, c)
+  console.log('DONE', r.info.render.calls, r.info.render.triangles)
+</script>

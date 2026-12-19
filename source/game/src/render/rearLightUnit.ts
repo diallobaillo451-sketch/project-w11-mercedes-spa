@@ -52,7 +52,7 @@ function bevelBox(w: number, h: number, d: number, r: number, seg = 2) {
   g.translate(0, 0, -d)   // face arrière (z = 0) = plan de la lentille ; le boîtier s'enfonce vers l'avant de la voiture
   // fond du boîtier (cuvette) derrière la lentille
   const back = new THREE.PlaneGeometry(iw * 2, ih * 2).rotateY(Math.PI).translate(0, 0, -d * 0.8)
-  const geo = mergeSimple([g.toNonIndexed(), back.toNonIndexed()]); geo.computeVertexNormals(); return geo
+  const geo = mergeSimple([g.index ? g.toNonIndexed() : g, back.toNonIndexed()]); geo.computeVertexNormals(); return geo
 }
 function mergeSimple(gs: THREE.BufferGeometry[]) {
   const pos: number[] = [], nor: number[] = []

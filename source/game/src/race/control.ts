@@ -1,3 +1,4 @@
+import { DRIVING } from './data.ts'
 /** Lot 8 C — direction de course 2020 : départ (tour de formation, places de grille, 5 feux, faux départ),
  *  drapeaux par poste de commissaires (jaune / double jaune / bleu / rouge / vert, panneaux SC et VSC), safety car
  *  (AMG GT Black Series, sa propre physique de voiture de route), VSC (delta), drapeau rouge (retour dans la voie des
@@ -183,10 +184,10 @@ export class RaceControl {
     this.phase = 'racing'; this.lightsN = 0; this.goT = S.t; this.restartHold = false
     S.leaderT.fill(NaN)
     for (const r of S.cars) {
-      r.dist = -S.road(r.s, 0); r.laps = 0; r.lapT0 = NaN; r.secT0 = NaN; r.lastS = r.s; (r as Racer & { _pd?: number })._pd = r.dist
+      r.dist = -S.road(r.s, 0); r.laps = 0; r.lapT0 = r.secT0 = r.dist >= 0 ? S.t : NaN; r.lastS = r.s; (r as Racer & { _pd?: number })._pd = r.dist
       if (r.player || r.out) continue
       r.mode = 'race'
-      const react = 0.18 + S.rng.next() * 0.12 + (S.rng.next() < 0.003 ? 4 : 0)
+      const react = (DRIVING[r.id]?.reaction ?? .18) + S.rng.next() * (.04 + .08 * (1 - r.sk.cons)) + (S.rng.next() < 0.003 ? 4 : 0)
       r.err = { kind: 'launch', t: react }; r.v = 0
       if (react > 3) { this.msg(`${r.code} a calé sur la grille !`, 'info'); this.incident(r, r.s, 'stopped', 6) }
     }
@@ -205,7 +206,7 @@ export class RaceControl {
       vt = Math.min(vt * 0.7, 64)
       const ah = this.carAheadAny(r); if (ah && ah.mode !== 'grid') { const g = S.road(r.s, ah.s); vt = Math.min(vt, Math.max(0, ah.v + (g - 32) * 0.5)) }
       const slot = S.gridPos(r.slot), togo = S.road(r.s, slot.s), formDone = r.dist - ((r as Racer & { _f0?: number })._f0 ?? r.dist) > S.L * 0.6
-      if (formDone && togo > -2 && togo < 260) { vt = Math.min(vt, Math.sqrt(2 * 4.5 * Math.max(0, togo - 0.2))); if (r.v < 1 && (togo < 0.5 || togo < 6 && r.v < 0.3 && ah?.mode === 'grid')) { r.mode = 'grid'; r.v = 0; r.d = slot.d; r.dist -= S.L } } // 2e cas : bloqué derrière une voiture déjà en place (grille serrée, Marina Bay)
+      if (formDone && togo > -2 && togo < 260) { vt = Math.min(vt, Math.sqrt(2 * 4.5 * Math.max(0, togo - 0.2))); if (r.v < 1 && (togo < 0.5 || togo < 6 && r.v < 0.3 && ah?.mode === 'grid')) { S.placeOnGrid(r) } } // 2e cas : bloqué derrière une voiture déjà en place (grille serrée, Marina Bay)
       return vt
     }
     if (this.red) { const vp = r.prof.v[i] * 0.45; return Math.min(vt, vp) }

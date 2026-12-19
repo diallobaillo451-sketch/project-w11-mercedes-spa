@@ -1,15 +1,13 @@
 /** Couleurs de composés et recoloration de la bande Pirelli (peinture colorée) déjà présente sur les textures des voitures. */
 import * as THREE from 'three'
 import type { Compound } from '../physics/params.ts'
-import { COMP_COLOR, type Comp } from '../race/data.ts'
+import { PHYSICS_TO_RACE, COMP_COLOR, type Comp } from '../race/data.ts'
 import { matRole } from './livery.ts'
 
 type TyreCompound = Compound | Comp
 interface ShaderState { color: THREE.Color; uniform: THREE.IUniform<THREE.Color> | null }
 
-export const PHYSICS_TO_RACE: Record<Compound, Comp> = {
-  C1: 'H', C2: 'H', C3: 'M', C4: 'S', C5: 'S', I: 'I', W: 'W',
-}
+export { PHYSICS_TO_RACE } from '../race/data.ts'
 const TYRE_NAME = /tyre|tire|pneu/i
 const shaderStates = new WeakMap<THREE.MeshStandardMaterial, ShaderState>()
 
@@ -84,7 +82,7 @@ diffuseColor.rgb = mix(tyreBase, tyrePainted, smoothstep(0.0, 0.05, tyrePaint));
 export function setTyreCompoundColor(materials: readonly THREE.MeshStandardMaterial[], compound: TyreCompound) {
   const hex = tyreCompoundColor(compound)
   for (const material of materials) {
-    if (!material.map) { material.color.set(hex); continue }
+    if (!material.map) { material.color.set(0x222225); continue }
     const state = shaderStates.get(material) ?? installStripeShader(material)
     state.color.set(hex)
     if (state.uniform) state.uniform.value = state.color

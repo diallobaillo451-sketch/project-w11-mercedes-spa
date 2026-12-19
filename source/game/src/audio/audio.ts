@@ -94,7 +94,7 @@ export class AudioEngine {
     if (live(ctx)) {
       await ctx.resume()
       // iOS : contexte « interrupted » (appel, Siri, autre app) → reprise au prochain toucher / retour
-      const kick = () => { if (ctx.state !== 'running' && !this.muted) void ctx.resume() }
+      const kick = () => { if (!document.hidden && ctx.state !== 'closed' && ctx.state !== 'running' && !this.muted) void ctx.resume() }
       ctx.addEventListener('statechange', () => { if (ctx.state !== 'running') setTimeout(kick, 300) })
       addEventListener('touchend', kick, { passive: true }); addEventListener('pointerup', kick, { passive: true })
     }
@@ -130,7 +130,7 @@ export class AudioEngine {
     this.engLow = ctx.createBiquadFilter(); this.engLow.type = 'lowshelf'; this.engLow.frequency.value = 220; this.engLow.gain.value = 0
     this.engLow.connect(this.engLP); this.engLP.connect(this.engP)
     this.engBus = ctx.createGain(); this.engBus.gain.value = 0.9; this.engBus.connect(this.engLow)
-    await this.loadBank(this.bankBase)
+    await this.selectBank(this.bankBase).catch(e => console.warn('Échantillons moteur indisponibles', e))
     // corps du moteur à bas régime : harmoniques d'allumage V6 (sous la boucle, jamais seules)
     this.idleLP = ctx.createBiquadFilter(); this.idleLP.type = 'lowpass'; this.idleLP.frequency.value = 700; this.idleLP.Q.value = 0.8
     this.idleG = ctx.createGain(); this.idleG.gain.value = 0; this.idleLP.connect(this.idleG); this.idleG.connect(this.engBus)
@@ -172,16 +172,42 @@ export class AudioEngine {
     this.ready = true
   }
   private ref: AudioBuffer | null = null
-  private async loadBank(base: string) {
+  private bankRequest: { base: string; abort: AbortController; done: Promise<void> } | null = null
+  private activeBank = ''
+  private clearBank() {
+    for (const loop of [...this.on, ...this.off]) {
+      loop.src.stop(); loop.src.disconnect(); loop.g.disconnect()
+    }
+    this.on = []; this.off = []; this.ref = null; this.activeBank = ''
+  }
+  private selectBank(base: string): Promise<void> {
+    if (this.bankRequest?.base === base) return this.bankRequest.done
+    this.bankRequest?.abort.abort()
+    if (base === this.activeBank) { this.bankRequest = null; return Promise.resolve() }
+    const abort = new AbortController()
+    const done = this.loadBank(base, abort.signal).catch(e => {
+      if (!abort.signal.aborted) { this.clearBank(); throw e }
+    }).finally(() => {
+      if (this.bankRequest?.abort === abort) this.bankRequest = null
+    })
+    this.bankRequest = { base, abort, done }
+    return done
+  }
+  private async loadBank(base: string, signal: AbortSignal) {
     const ctx = this.ctx!
-    for (const l of [...this.on, ...this.off]) { try { l.src.stop() } catch { /* déjà arrêté */ } l.g.disconnect() }
-    this.on = []; this.off = []
-    const map = await (await fetch(base + 'engine-map.json')).json() as { samples: Sample[] }
+    const get = async (file: string) => {
+      const response = await fetch(base + file, { signal })
+      if (!response.ok) throw new Error(`${file} (HTTP ${response.status})`)
+      return response
+    }
+    const map = await (await get('engine-map.json')).json() as { samples: Sample[] }
     const bufs = await Promise.all(map.samples.map(async s => {
-      const ab = await (await fetch(base + s.file)).arrayBuffer()
-      return await new Promise<AudioBuffer>((res, rej) => ctx.decodeAudioData(ab.slice(0), res, rej))
+      const ab = await (await get(s.file)).arrayBuffer()
+      return new Promise<AudioBuffer>((res, rej) => ctx.decodeAudioData(ab, res, rej))
     }))
-    let best = 1e9
+    if (signal.aborted) return
+    this.clearBank()
+    let best = Infinity
     map.samples.forEach((s, i) => {
       const src = ctx.createBufferSource(); src.buffer = bufs[i]; src.loop = true
       const g = ctx.createGain(); g.gain.value = 0; src.connect(g); g.connect(this.engBus)
@@ -190,20 +216,12 @@ export class AudioEngine {
       if (s.load === 'on' && Math.abs(s.rpm_measured - 10500) < best) { best = Math.abs(s.rpm_measured - 10500); this.ref = bufs[i] }
     })
     this.on.sort((a, b) => a.rpm - b.rpm); this.off.sort((a, b) => a.rpm - b.rpm)
-    this.bankBase = base
+    this.activeBank = base
   }
-  /** Bank de l'unité de puissance du joueur. Une autre PU ne retombe pas sur Mercedes. */
   async usePU(pu: AudioEngine['pu']) {
-    if (pu === this.pu && this.on.length) return
-    const base = pu === 'mercedes' ? './audio/engine/' : `./audio/engine/${pu}/`
     this.pu = pu
-    if (pu !== 'mercedes') {
-      const ok = await fetch(base + 'engine-map.json').then(r => r.ok).catch(() => false)
-      if (!ok) { for (const l of [...this.on, ...this.off]) l.g.gain.value = 0; this.on = []; this.off = []; return }
-    }
-    this.bankBase = base
-    if (!this.ctx || !this.ready) return
-    await this.loadBank(base)
+    this.bankBase = pu === 'mercedes' ? './audio/engine/' : `./audio/engine/${pu}/`
+    if (this.engBus) await this.selectBank(this.bankBase)
   }
   /** moteurs des IA (aiEngines.ts) : banques multi-régimes de LEUR unité de puissance, régime réel, stéréo, Doppler */
   aiEng: AiEngines | null = null

@@ -1,3 +1,4 @@
+import { Vehicle } from "../src/physics/vehicle.ts"
 // Direction de course : drapeaux, panneaux, VSC, safety car, drapeau rouge (écarts figés, départ arrêté),
 // limites de piste, commissaires, trafic essais/qualif.
 import { TrackSurface, type SurfaceMeta } from '../src/track/surface.ts'
@@ -92,3 +93,18 @@ for (const kind of ['practice', 'qualifying'] as const) {
 
 assert(PIT_CREW.mercedes >= 2.2 && PIT_CREW.mercedes <= 3 && PIT_CREW.haas <= 3, 'arrêts entre 2 et 3 s')
 console.log('OK : direction de course (drapeaux, SC, VSC, rouge, commissaires, trafic)')
+
+{
+  const race = new RaceSim({ track: tr, line, pit: null, kind: 'race', player: 'ham', seed: 4, laps: 3 })
+  const car = new Vehicle(tr)
+  car.placeAt(50, 0, 50)
+  race.ctrl.vsc = true
+  let elapsed = 0
+  race.ctrl.vscOver = (_r, _v, _ref, dt) => { elapsed += dt }
+  for (const [compound, expected] of [['C5', 'S'], ['C1', 'H']] as const) {
+    car.fitTyres(compound)
+    race.syncPlayer(car, 1 / 120)
+    assert(race.player.tyre.c === expected && Number.isFinite(race.player.tyre.age), compound)
+  }
+  assert(elapsed === 1 / 60, 'VSC au pas de simulation')
+}

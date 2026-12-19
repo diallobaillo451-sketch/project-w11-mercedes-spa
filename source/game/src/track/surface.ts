@@ -26,6 +26,14 @@ export class TrackSurface implements Surface {
   /** cellules isolées corrigées au chargement */
   despiked = 0
   constructor(meta: SurfaceMeta, grid: Uint16Array) {
+    const { N, ND } = meta
+    const columns = [meta.cx, meta.cy, meta.cz, meta.wl, meta.wr, meta.wallL, meta.wallR]
+    if (!Number.isSafeInteger(N) || !Number.isSafeInteger(ND) || N < 4 || ND < 2 ||
+        grid.length !== N * ND || !Number.isFinite(meta.length) || meta.length <= 0 ||
+        !Number.isFinite(meta.ds) || meta.ds <= 0 || !Number.isFinite(meta.DSTEP) || meta.DSTEP <= 0 ||
+        !Number.isFinite(meta.D0) || columns.some(c => !c || c.length !== N || !c.every(Number.isFinite))) {
+      throw new Error(`Surface de piste invalide (${N} × ${ND}, ${grid.length} cellules reçues)`)
+    }
     this.N = meta.N; this.ND = meta.ND; this.D0 = meta.D0; this.DS = meta.DSTEP; this.ds = meta.ds; this.length = meta.length
     this.cx = Float64Array.from(meta.cx); this.cy = Float64Array.from(meta.cy); this.cz = Float64Array.from(meta.cz)
     this.wl = Float32Array.from(meta.wl); this.wr = Float32Array.from(meta.wr)
@@ -49,17 +57,30 @@ export class TrackSurface implements Surface {
         const h0 = raw[i * ND0 + j]; let lo = 1e9, hi = -1e9; for (let k = 0; k < 8; k++) { lo = Math.min(lo, nb[k]); hi = Math.max(hi, nb[k]) }
         if (hi - lo < 0.06 && (h0 > hi + 0.05 || h0 < lo - 0.05)) { const sr = Array.from(nb).sort((a, b) => a - b); raw[i * ND0 + j] = (sr[3] + sr[4]) / 2; this.despiked++ }
       } }
-    const tmp = new Float32Array(raw.length), W = [1, 2, 3, 4, 3, 2, 1]
-    for (let i = 0; i < N0; i++) for (let j = 0; j < ND0; j++) {
-      const h0 = raw[i * ND0 + j]; let s = 0, ws = 0
-      for (let k = -3; k <= 3; k++) { const h = raw[((i + k + N0) % N0) * ND0 + j]; if (Math.abs(h - h0) < 0.06) { s += h * W[k + 3]; ws += W[k + 3] } }
-      tmp[i * ND0 + j] = s / ws
+    // Les sept lignes voisines sont identiques pour toutes les cellules d'une section.
+    const tmp = new Float32Array(raw.length), weights = [1, 2, 3, 4, 3, 2, 1]
+    const rows = new Int32Array(weights.length)
+    for (let i = 0; i < N; i++) {
+      for (let k = 0; k < rows.length; k++) rows[k] = ((i + k - 3 + N) % N) * ND
+      const row = i * ND
+      for (let j = 0; j < ND; j++) {
+        const h0 = raw[row + j]
+        let sum = 0, weight = 0
+        for (let k = 0; k < rows.length; k++) {
+          const h = raw[rows[k] + j]
+          if (Math.abs(h - h0) < 0.06) { sum += h * weights[k]; weight += weights[k] }
+        }
+        tmp[row + j] = sum / weight
+      }
     }
-    this.H = new Float32Array(raw.length)
-    for (let i = 0; i < N0; i++) for (let j = 0; j < ND0; j++) {
-      const h0 = tmp[i * ND0 + j]; let s = h0 * 2, ws = 2
-      for (const k of [-1, 1]) { const jj = j + k; if (jj < 0 || jj >= ND0) continue; const h = tmp[i * ND0 + jj]; if (Math.abs(h - h0) < 0.04) { s += h; ws++ } }
-      this.H[i * ND0 + j] = s / ws
+    // La deuxième passe ne lit que tmp. Réutiliser raw économise 4 octets par cellule.
+    this.H = raw
+    for (let i = 0; i < N; i++) for (let j = 0; j < ND; j++) {
+      const index = i * ND + j, h = tmp[index]
+      let sum = h * 2, weight = 2
+      if (j > 0 && Math.abs(tmp[index - 1] - h) < 0.04) { sum += tmp[index - 1]; weight++ }
+      if (j + 1 < ND && Math.abs(tmp[index + 1] - h) < 0.04) { sum += tmp[index + 1]; weight++ }
+      this.H[index] = sum / weight
     }
     this.wlR = new Float32Array(this.N); this.wrR = new Float32Array(this.N)
     const jc = (ND0 - 1) >> 1
@@ -77,7 +98,7 @@ export class TrackSurface implements Surface {
       const src = A.slice(), n = this.N
       for (let i = 0; i < n; i++) { let m = 1e9; for (let k = -20; k <= 20; k++) m = Math.min(m, src[(i + k + n) % n]); A[i] = Math.min(m, 8) }
     }
-    const N = this.N; this.tx = new Float64Array(N); this.tz = new Float64Array(N)
+    this.tx = new Float64Array(N); this.tz = new Float64Array(N)
     for (let i = 0; i < N; i++) {
       const a = (i + 2) % N, b = (i - 2 + N) % N
       const dx = this.cx[a] - this.cx[b], dz = this.cz[a] - this.cz[b], n = Math.hypot(dx, dz) || 1

@@ -48,6 +48,7 @@ export class CameraRig {
   private heliP = new THREE.Vector3()
   /** 0..1 : intensité de la sensation de vitesse (lue par le post-traitement) */
   speedFx = 0
+  private flow = 0
   /** cinématique en cours : 'intro' = survol de la grille qui descend derrière la voiture, 'finish' = orbite lente à l'arrivée (damier) */
   private cine: { shot: 'intro' | 'finish' | 'tv'; t: number; dur: number; back: CamMode } | null = null
   /** mode à restaurer, posé quand une cinématique se termine d'elle-même (lu et remis à null par main.ts) */
@@ -78,9 +79,12 @@ export class CameraRig {
     if (this.lb < 0.002) this.lb = 0; else if (this.lb > 0.998) this.lb = 1
     const e = this.lb * this.lb * (3 - 2 * this.lb)
     let fov = 60
-    // T-cam : flou radial des bords seulement au-delà de ~250 km/h (69 m/s), dosé par le réglage
-    const sfx = this.mode === 'tcam' ? THREE.MathUtils.clamp((speed - 69) / 22, 0, 1) * 0.55 * this.tcamFx : THREE.MathUtils.clamp((speed - 35) / 70, 0, 1) * (SPEED_FX[this.mode] ?? 0)
-    this.speedFx += (sfx - this.speedFx) * (this.first ? 1 : Math.min(1, dt * 3))
+    // Smooth optical flow independently of refresh rate. Keep the centre sharp.
+    const onboard = this.mode === 'tcam'
+    const flow = onboard ? THREE.MathUtils.smoothstep(speed, 23, 91) : 0
+    this.flow += (flow-this.flow) * (this.first ? 1 : 1-Math.exp(-dt*(flow<this.flow ? 8 : 4)))
+    const sfx = onboard ? this.flow * .78 * this.tcamFx * (1-e) : THREE.MathUtils.clamp((speed - 35) / 70, 0, 1) * (SPEED_FX[this.mode] ?? 0)
+    this.speedFx += (sfx - this.speedFx) * (this.first ? 1 : 1-Math.exp(-dt*5))
     const t = performance.now() * 0.001
     switch (this.mode) {
       case 'cockpit': case 'tcam': {
@@ -94,6 +98,8 @@ export class CameraRig {
           if (this.first) { this.hp[0] = tx; this.hp[1] = tz; this.hv[0] = this.hv[1] = 0 }
         }
         this.tmp2.copy(ck ? eye : tcam); if (ck) { this.tmp2.x += this.hp[0]; this.tmp2.z += this.hp[1] }
+        // Dégager le bord du carénage au bas de la vue embarquée.
+        if (!ck) { this.tmp2.z -= .085; this.tmp2.y += .035 }
         if (e > 0) this.tmp2.lerp(tcam, e)
         this.pos.copy(this.tmp2).applyMatrix4(car.matrixWorld)
         // vibrations : moteur (haute fréquence, très faible), revêtement (vitesse), vibreurs/herbe/chocs (this.shake)
@@ -124,7 +130,7 @@ export class CameraRig {
         else c.rotateX(-0.05 + this.tg[1] * fx)   // plongée au freinage, léger cabré à l'accélération (horizon toujours lisible : ±0,7°)
         if (e > 0) c.rotateY(Math.PI * e)
         // FOV vertical de 52° (≈ 92° horizontal en paysage 19,5:9) : moins grand-angle, sans copier les curseurs propres à un autre jeu
-        fov = ck ? this.cockpitFov + 3 * sp ** 1.4 : 62 + 3.5 * fx * THREE.MathUtils.smoothstep(speed, 45, 88) // l’élargissement de la vitesse reste propre au cockpit ; T-cam revient à 62°
+        fov = ck ? this.cockpitFov + 3 * sp ** 1.4 : 62 + 7 * fx * this.flow * (1-e) // l’élargissement de la vitesse reste propre au cockpit ; T-cam revient à 62°
         break
       }
       case 'cine': {

@@ -39,7 +39,7 @@ export class AiDriver {
   private offT = 0
   private trT2 = -1
 
-  reset() { this.event = null; this.yaw = 0; this.dev = 0; this.devInit = false; this.bScale = 1; this.gS = 1; this.spinT = 0; this.stuckT = 0; this.beachT = 0; this.idleT = 0; this.side = 0; this.offT = 0 }
+  reset() { this.event = null; this.yaw = 0; this.dev = 0; this.devInit = false; this.hardB = 0; this.bScale = 1; this.gS = 1; this.spinT = 0; this.stuckT = 0; this.beachT = 0; this.idleT = 0; this.side = 0; this.offT = 0 }
 
   control(sim: RaceSim, r: Racer, car: Vehicle, cmd: DriveCmd, dt: number): Controls {
     const L = sim.line, T = sim.track, N = sim.N, ds = sim.ds
@@ -66,7 +66,7 @@ export class AiDriver {
       const io = o.idx ?? i, mine = L.e[io % N] + this.dev
       // voiture bien plus lente (accident, retour de piste, épingle bouchée) : couloir élargi, on lève le pied tôt
       const lane = +(XP.LANE ?? 2.1) + Math.min(1.6, Math.max(0, v - o.v - 6) * 0.06)
-      if (g > 0 && (ad < lane || Math.abs(o.d - mine) < lane) && g < leadG) { leadG = g; leadV = o.v; leadS = o.s }
+      if (g > 0 && (ad < lane || (!(r.laps === 0 && sim.ctrl.goT >= 0 && sim.t - sim.ctrl.goT < 1.6) && Math.abs(o.d - mine) < lane)) && g < leadG) { leadG = g; leadV = o.v; leadS = o.s }
       // de près, dans les virages lents (épingle), l'écart latéral (s, d) trompe : test géométrique dans MON repère (capot vers l'avant)
       if (!XP.NOGEO && Math.abs(g) < 22) {
         const wx = o.wx - car.pos[0], wz = o.wz - car.pos[2], fwd = -(wx * R[6] + wz * R[8]), lat = wx * R[0] + wz * R[2]
@@ -86,7 +86,7 @@ export class AiDriver {
     const j = (i + Math.round(look / ds)) % N
     // marge au bord : demi-voie (0,8 m) + pneu + sécurité → les 4 roues restent sur la piste (à 0,9 m, deux roues mordaient l'herbe)
     const edge = XP.EDGE ? +XP.EDGE : 1.35
-    const dAbs = clamp(L.e[j] + this.dev + this.side, -(T.wlR[j] - edge), T.wrR[j] - edge)
+    const dAbs = clamp(L.e[j] + this.dev + this.side, -(Math.min(T.wlR[j], T.wl[j] + .15) - edge), Math.min(T.wrR[j], T.wr[j] + .15) - edge)
     const tx = L.x[j] - T.tz[j] * (dAbs - L.e[j]) - car.pos[0]
     const tz = L.z[j] + T.tx[j] * (dAbs - L.e[j]) - car.pos[2]
     const lx = tx * R[0] + tz * R[2], lz = tx * R[6] + tz * R[8]
@@ -121,6 +121,13 @@ export class AiDriver {
     // retour du gouverneur : lent en courbe (là où l'on a décroché), rapide en ligne droite où il n'y a rien à perdre
     else this.gS = Math.min(1, this.gS + dt * (XP.GSLOW ? 0.05 : curveAhead < 0.0025 ? 0.5 : +(XP.GSR ?? 0.05)))
     let vt = vCmd * this.gS
+    const film = car.env?.wetness ?? 0
+    if (film > .55 && vCmd > 45) {
+      const wetSpeed = clamp((film - .55) / .85, 0, 1) * clamp((vCmd - 45) / 20, 0, 1)
+      const corner = clamp((vCmd * vCmd * curveAhead - 4) / 14, 0, 1)
+      const traffic = clamp(1 - leadG / 65, 0, 1)
+      vt *= 1 - wetSpeed * corner * (.08 + .04 * traffic + .02 * Math.min(2, latErr))
+    }
     // hors trajectoire en courbe : rayon effectif plus court (ou ligne plus longue) → vitesse de virage réduite (≈ √(1 − k·écart))
     if (!XP.NOCURVE) { const off = Math.abs(this.dev + this.side); if (off > 0.8) vt *= Math.sqrt(Math.max(0.55, 1 - curveAhead * (off - 0.8) * 1.1)) }
     // freinage à deux de front : celui qui est un peu derrière cède et se range derrière (pas de plongeon à l'aveugle)
@@ -133,7 +140,7 @@ export class AiDriver {
       // 1er virage du 1er tour : peloton compact → on garde plus d'air au freinage (le leader freine plus fort que la voiture qui
       // suit dans son aspiration : sans marge, le peloton se compresse, les voitures se touchent et s'arrêtent dans l'épingle)
       const t1 = r.laps === 0 && r.dist < +(XP.T1D ?? 600) ? +(XP.T1K ?? 1) : 0
-      const free = leadG - 5.6 - (rel ? 1.6 : 2.5) - v * ((rel ? 0.08 : 0.12) + 0.10 * t1)
+      const free = leadG - 5.6 - (rel ? 1.6 : (car.env?.wetness ?? 0) > .3 ? Math.min(2.5, .8+.15*v) : 2.5) - v * ((rel ? 0.08 : 0.12) + 0.10 * t1)
       const dec = ((rel ? 16 : 13) + 0.2 * v) * (1 - 0.15 * t1)                       // décélération sûre (m/s²) : l'appui aéro chute derrière une voiture
       // trajectoire prédite (essai PT) : la voiture de devant va suivre la consigne de vitesse de la ligne ; on vise la vitesse
       // qu'elle aura dans PT secondes (elle freine bientôt → on lève avant qu'elle ne freine, au lieu de réagir à ses feux stop)
@@ -144,13 +151,16 @@ export class AiDriver {
     }
     // file du 1er tour dans une épingle : sans voisin à côté et sans chevauchement, la voiture qui suit garde au moins la vitesse
     // de celle de devant (bornée à la vitesse de virage) au lieu de freiner un peu plus qu'elle → la file roule au lieu de s'arrêter
-    if (XP.CF && r.laps === 0 && alongV > 1e8 && leadG < 1e8 && leadG > 7.5 && v < 22) vt = Math.max(vt, Math.min(vCmd, leadV * +(XP.CF)))
+    if (r.laps === 0 && alongV > 1e8 && leadG < 24 && leadG > 8.5 && v < 22 && leadV > v && car.wheelsOut === 0) vt = Math.max(vt, Math.min(vCmd, leadV * +(XP.CF ?? .94)))
     if (car.wheelsOut >= 2 && vCmd < v - 3 && !XP.NOOUTB) vt *= 0.9   // freinage avec des roues dans l'herbe : adhérence moindre, on freine plus tôt
     // 3-4 roues hors piste : on ralentit jusqu'à ~90 km/h puis on rejoint (avant : min(45, v − 3) recalculé à chaque pas → spirale jusqu'à 50 km/h)
     // roues hors piste : passage bref (vibreur extérieur, dégagement en haut du Raidillon) ≠ vraie sortie → plafond seulement après OFFT s
     this.offT = car.wheelsOut >= 3 ? this.offT + dt : 0
     if (car.wheelsOut >= 3 && this.offT > +(XP.OFFT ?? 0)) vt = Math.min(vt, XP.OUTOLD ? Math.max(14, Math.min(45, v - 3)) : Math.min(45, Math.max(25, v - 3)))
     if (XP.TRACE && XP.TRACE.includes(r.code) && ((sim.t * 2) | 0) !== this.trT) { this.trT = (sim.t * 2) | 0; console.log('TR', r.code, sim.t.toFixed(1), 's', r.s.toFixed(0), 'v', (v * 3.6).toFixed(0), 'cmd', (vCmd * 3.6).toFixed(0), 'vt', (vt * 3.6).toFixed(0), 'gS', this.gS.toFixed(2), 'lead', leadG < 1e8 ? leadG.toFixed(1) + '/' + (leadV * 3.6).toFixed(0) : '-', 'along', alongV < 1e8 ? (alongV * 3.6).toFixed(0) : '-', 'dev', this.dev.toFixed(1), 'side', this.side.toFixed(1), 'out', car.wheelsOut, 'gear', car.gear, 'mode', r.mode, r.err?.kind ?? '') }
+    // Correct on measured wheel slip, not an increase in grip. Experienced
+    // drivers can release brakes sooner when the front wheels recover.
+    const precision = clamp((sim.difficulty-70)/40,0,1) * r.sk.craft
     const err = vt - v
     let throttle = 0, brake = 0
     if (r.mode === 'spun' || r.err?.kind === 'launch') brake = 1
@@ -161,7 +171,7 @@ export class AiDriver {
     // modulation pilote : pas de blocage et budget d'adhérence combiné en courbe
     const kF = Math.max(-fl.kappa, -fr.kappa)
     if (brake > 0 && kF > W11.tyre.kPeak * 0.85) this.bScale = Math.max(0.35, this.bScale - 0.01 * k240 * (kF / (W11.tyre.kPeak * 0.85)))
-    else this.bScale = Math.min(1, this.bScale + 0.015 * k240)
+    else this.bScale = Math.min(1, this.bScale + (.015 + precision*.007) * k240)
     const lat = Math.min(1, slipF)
     brake *= this.bScale * Math.sqrt(Math.max(0.08, 1 - lat * lat * 0.9))
     const latR = Math.min(1, slipR)
@@ -169,6 +179,20 @@ export class AiDriver {
     if (latErr > 1.2 && lat > 0.8) throttle = Math.min(throttle, Math.max(0.15, 0.6 - 0.08 * latErr))
     // dérive arrière : on dose l'accélérateur ; à très basse vitesse l'angle de dérive n'a plus de sens (épingle bouchée, voiture qui repart)
     { const tc0 = +(XP.TCM ?? 0.6); if (latR > tc0 && (v > 10 || XP.LOWOLD)) throttle *= Math.max(0.3, 1 - (latR - tc0) * 1.5) }
+    if (v > 6 && throttle > 0) {
+      const slip = Math.max(rl.kappa, rr.kappa) / W11.tyre.kPeak
+      const reserve = Math.sqrt(Math.max(.12, 1-latR*latR))
+      const excess = Math.max(0, slip - reserve*(.95+.12*precision))
+      throttle *= 1 - Math.min(.72, excess*(.19+.13*precision))
+    }
+    // Smooth rear torque demand on a wet track, especially before the first tyre change.
+    if (film > .04 && throttle > 0) {
+      const slick = rl.tyre.kind === 'slick'
+      const rain = Math.min(1, (film - .04) / .46)
+      const spin = Math.max(0, Math.max(rl.kappa, rr.kappa) / W11.tyre.kPeak - .65)
+      const load = Math.min(1, latR + Math.max(0, 1 - v / 55))
+      throttle *= 1 - rain * Math.min(.82, load * (slick ? .58 : .32) + .38 * spin)
+    }
     if (r.mode === 'out' || r.mode === 'cool' || r.mode === 'in') throttle = Math.min(throttle, 0.6)
 
     if (XP.TRACE && XP.TRACE.includes(r.code) && this.trT === ((sim.t * 2) | 0) && this.trT2 !== this.trT) { this.trT2 = this.trT; console.log('TR2', r.code, 'thr', throttle.toFixed(2), 'brk', brake.toFixed(2), 'slipF', slipF.toFixed(2), 'slipR', slipR.toFixed(2), 'latErr', latErr.toFixed(1), 'steer', steer.toFixed(2)) }

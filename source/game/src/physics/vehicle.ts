@@ -1,3 +1,5 @@
+import { rollTransfer, relaxSlip, WHEEL_LOAD_LIMIT } from './contact.ts'
+import { gravelDrag } from './gravel.ts'
 /**
  * Dynamique du véhicule W11 : corps rigide 6 DDL + 4 suspensions à rayon + pneus Pacejka (glissement combiné),
  * groupe propulseur hybride (V6 + MGU-K/MGU-H + batterie), boîte 8 rapports, différentiel autobloquant,
@@ -12,6 +14,17 @@ import { ERS, GEAR_RATIOS, REVERSE_RATIO, icePower, engineBrakeTorque, type Engi
 import { newSample, type Surface, type SurfaceSample } from '../track/surface.ts'
 import { BARRIER_KIND, type Barriers } from '../track/barriers.ts'
 import { TunnelSurface, type Tunnel } from '../track/tunnel.ts'
+
+// Caller-owned scratch buffers keep the implicit tyre solve allocation-free.
+function tyreForce(out: Float64Array, om: number, radius: number, vx: number, v0: number, sy: number, limit: number) {
+  const kap = (om * radius - vx) / v0
+  const sx = kap / W11.tyre.kPeak, slip = Math.hypot(sx, sy)
+  out[2] = kap
+  if (slip < 1e-9) { out[0] = out[1] = 0; return }
+  const mag = limit * mf(slip)
+  out[0] = mag * sx / slip * W11.tyre.muX
+  out[1] = -mag * sy / slip
+}
 
 export interface Controls {
   throttle: number; brake: number; steer: number        // 0..1, 0..1, -1 (gauche) .. 1 (droite)
@@ -130,6 +143,8 @@ export class Vehicle {
   /** Monte un train de pneus neufs du composé choisi (couvertures chauffantes réglables, E/P). */
   /** multiplicateur d'usure de la séance (course courte compressée comme pour les IA : RaceSim.wearScale), 1 hors course */
   wearMul = 1
+  private tyreResult = new Float64Array(3)
+  private tyreProbe = new Float64Array(3)
   private wearCtx: WearCtx = { mul: 1, kerb: false, off: false, kappa: 0 }
   fitTyres(c = this.setup.compound, blanketF?: number, blanketR?: number) {
     this.setup.compound = c
@@ -375,6 +390,9 @@ export class Vehicle {
     const vair = SVA; vair[0] = this.vel[0] - this.wind[0]; vair[1] = this.vel[1] - this.wind[1]; vair[2] = this.vel[2] - this.wind[2]
     const va = Math.hypot(vair[0], vair[1], vair[2])
     const rho = this.env ? this.env.rho : W11.rho
+    // Axial flow feeds the floor. A sideways slide must not produce full downforce.
+    const axial = Math.max(0, -(vair[0]*R[6] + vair[1]*R[7] + vair[2]*R[8]))
+    const qLift = .5 * rho * axial * axial
     const qd = 0.5 * rho * va * va
     const cFront = (fl.c + fr.c) / 2, cRear = (rl.c + rr.c) / 2
     // sensibilité hauteur de caisse (E) : plus bas → plus d'appui jusqu'au contact du plancher
@@ -398,7 +416,7 @@ export class Vehicle {
     const ClA = (W11.ClA + W11.drsClA * this.drsPos) * wingCl * rh * (1 - 0.22 * Dm.frontWing - 0.3 * Dm.rearWing - 0.3 * Dm.floor - 0.05 * (epL + epR) - 0.04 * (bgL + bgR)) * (1 - 0.015 * flexS) * (1 - dirty)
     const CdA = (W11.CdA + W11.drsCdA * this.drsPos) * wingCd * (1 + 0.06 * Dm.frontWing + 0.08 * Dm.rearWing + 0.015 * (epL + epR + bgL + bgR)) * (1 - 0.025 * flexS) * (1 - tow)
     const bal = W11.aeroBalF + 0.006 * (wF - wR) + 0.5 * (cFront - cRear) - 0.06 * this.drsPos - 0.1 * Dm.frontWing + 0.08 * Dm.rearWing - 0.03 * (epL + epR) - 0.08 * dirty
-    const down = qd * ClA, drag = qd * CdA
+    const down = qLift * ClA, drag = qd * CdA
     this.downforce = down; this.drag = drag
     if (va > 0.1) { for (let k = 0; k < 3; k++) F[k] -= vair[k] / va * drag }
     const dF = down * bal, dR = down * (1 - bal)
@@ -443,7 +461,7 @@ export class Vehicle {
       let c = (gh + rEff / Math.max(0.5, smp.ny) - hy) / uy
       // anti-catapulte : une marche brutale (talus, bordure haute, retombée) est absorbée par le flanc du pneu et
       // la structure au lieu d'être vue instantanément par la butée (2,2 MN/m) → plus de voiture « lancée en l'air »
-      if (w.contact && c - w.c > 0.02) c = w.c + 0.02
+      if (w.contact) c = Math.min(c, w.c + 4.8 * dt) // m/s, same limit at 120 and 240 Hz
       w.cPrev = w.c
       const k = w.front ? W11.springF : W11.springR, dmp = w.front ? W11.dampF : W11.dampR
       const Wst = this.mass * G * (w.front ? W11.frontMassMin : 1 - W11.frontMassMin) / 2
@@ -455,13 +473,16 @@ export class Vehicle {
         const kn = W11.damperKnee, ca = Math.abs(w.cdot), cd = ca <= kn ? w.cdot : Math.sign(w.cdot) * (kn + (ca - kn) * W11.damperBlow)
         let f = Wst + k * c + dmp * (cd > 0 ? cd : cd * 0.75)
         if (c > W11.bumpTravel) f += W11.bumpK * (c - W11.bumpTravel) + dmp * 2 * Math.max(0, cd)
-        w.fz = Math.max(0, Math.min(f, 26_000)) // plafond ≈ 3,5 g de charge par roue (charge réelle max ≈ 12–15 kN)
+        w.fz = Math.max(0, Math.min(f, WHEEL_LOAD_LIMIT)) // plafond ≈ 3,5 g de charge par roue (charge réelle max ≈ 12–15 kN)
       }
       w.px = hx + up[0] * w.c - smp.nx * rEff; w.py = hy + up[1] * w.c - smp.ny * rEff; w.pz = hz + up[2] * w.c - smp.nz * rEff
     }
     // barres antiroulis
     for (let ai = 0; ai < 2; ai++) { const a = ai ? rl : fl, b = ai ? rr : fr, karb = ai ? W11.arbR : W11.arbF
-      if (a.contact && b.contact) { const df = karb * (a.c - b.c); a.fz = Math.max(0, a.fz + df); b.fz = Math.max(0, b.fz - df) }
+      if (a.contact && b.contact) {
+        const df = rollTransfer(a.fz, b.fz, karb * (a.c - b.c))
+        a.fz += df; b.fz -= df
+      }
     }
 
     // ---- direction (volant → roues), pincement, Ackermann léger
@@ -483,6 +504,7 @@ export class Vehicle {
     for (const w of this.wheels) {
       if (!w.contact || w.fz <= 0) {
         // roue en l'air : rotation libre
+        w.kappa = 0; w.alpha = relaxSlip(w.alpha, 0, speed, dt, TY.relax)
         w.omega += (w.driveTq - Math.sign(w.omega) * Math.min(Math.abs(w.omega) * w.I / dt, w.brakeTq * 0.5)) / w.I * dt
         w.fx = 0; w.fy = 0; w.slipVel = 0; continue
       }
@@ -522,20 +544,14 @@ export class Vehicle {
       const aRaw = Math.atan2(vy, Math.max(Math.abs(vx), 2.5))
       w.alpha += (aRaw - w.alpha) * Math.min(1, dt * Math.max(Math.abs(vx), 3) / TY.relax)
       const v0 = Math.max(Math.abs(vx), 3)
-      const force = (om: number) => {
-        const kap = (om * w.r - vx) / v0
-        const sx = kap / TY.kPeak, sy = Math.tan(w.alpha) / TY.aPeak
-        const s = Math.hypot(sx, sy)
-        if (s < 1e-9) return [0, 0, kap]
-        const mag = Dmax * mf(s)
-        return [mag * sx / s * TY.muX, -mag * sy / s, kap]
-      }
+      const sy = Math.tan(w.alpha) / TY.aPeak
+      const fxy = this.tyreResult, f1 = this.tyreProbe
       // rotation implicite (2 sous-pas)
       const sub = 2, h = dt / sub
-      let fxy = force(w.omega)
+      tyreForce(fxy, w.omega, w.r, vx, v0, sy, Dmax)
       for (let k = 0; k < sub; k++) {
         const eps = 0.05
-        const f1 = force(w.omega + eps)
+        tyreForce(f1, w.omega + eps, w.r, vx, v0, sy, Dmax)
         const dFdw = Math.max(0, (f1[0] - fxy[0]) / eps)
         let om = w.omega + h / w.I * (w.driveTq - w.r * fxy[0]) / (1 + h / w.I * w.r * dFdw)
         // frein : frottement sec (peut bloquer la roue)
@@ -543,15 +559,20 @@ export class Vehicle {
         if (Math.abs(om) <= dB) om = 0; else om -= Math.sign(om) * dB
         // ABS
         w.omega = om
-        fxy = force(w.omega)
+        tyreForce(fxy, w.omega, w.r, vx, v0, sy, Dmax)
       }
       // différentiel traité après la boucle
       w.kappa = fxy[2]
       let Fx = fxy[0], Fy = fxy[1]
-      // résistance au roulement
-      // résistance au roulement : gravier et herbe croissent avec la vitesse (labourage du lit de gravier ≈ 0,6–1 g à 200 km/h)
-      const rrv = w.type === 5 ? sf.rr * (1 + Math.abs(vx) / 35) + (w.sink ?? 0) * 4 : w.type === 4 ? sf.rr * (1 + Math.abs(vx) / 60) : sf.rr
-      Fx -= Math.sign(vx) * Math.min(Math.abs(vx) * 50, rrv * w.fz)
+      // Le gravier déplacé résiste aussi au glissement transversal.
+      if (w.type === 5) {
+        const k = gravelDrag(vx, vy, w.fz, w.sink ?? 0, w.r, sf.rr)
+        Fx -= k * vx
+        Fy -= k * vy
+      } else {
+        const rrv = w.type === 4 ? sf.rr * (1 + Math.abs(vx) / 60) : sf.rr
+        Fx -= Math.sign(vx) * Math.min(Math.abs(vx) * 50, rrv * w.fz)
+      }
       // maintien basse vitesse (évite la dérive à l'arrêt, stable car < 1/2 de l'annulation par pas)
       if (latHold > 0) {
         const mq = this.mass / 4

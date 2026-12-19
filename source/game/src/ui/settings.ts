@@ -5,7 +5,9 @@ import { defaultInput, type InputSettings } from '../controls/input.ts'
 import { defaultQuality, type QualityName, type ResName } from '../quality/quality.ts'
 import type { CamMode } from '../render/cameras.ts'
 import { defaultProfile, type Profile } from './menu.ts'
+import type { FrameRate } from '../quality/pacer.ts'
 export interface Settings {
+  frameRate: FrameRate
   setup: Setup; ersMode: ErsMode; input: InputSettings; quality: QualityName; adaptive: boolean
   /** résolution de rendu (auto = celle du préréglage) */
   res: ResName
@@ -17,7 +19,7 @@ export interface Settings {
 }
 const KEY = 'w11.settings.v1'
 export function loadSettings(): Settings {
-  const d: Settings = { setup: defaultSetup(), ersMode: 'hotlap', input: defaultInput(), quality: defaultQuality(), adaptive: true, res: 'auto',
+  const d: Settings = { setup: defaultSetup(), ersMode: 'hotlap', input: defaultInput(), quality: defaultQuality(), adaptive: true, frameRate: 'auto', res: 'auto',
     volume: 0.8, muted: false, music: true, musicVol: 0.7, weather: 'dry', weatherMode: 'dynamic', blanketF: 100, blanketR: 80, damage: 'real', mirrors: 'off', radio: true, radioVol: 0.9, camera: 'chase', perf: false, autoDrs: false, haptics: true, tcamFx: 0.6, wheelMirror: true, profile: defaultProfile() }
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || 'null') as Partial<Settings> | null
