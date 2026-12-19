@@ -1,0 +1,67 @@
+/** Road-aligned layers in metres. Both periods divide the lap exactly,
+ * including the negative, unwrapped distances of the start tile. */
+export function pavement57(mobile:boolean) {
+  return /* glsl */ `
+  {
+    vec3 loc = ${mobile ? 'vRoad52' : 'vASD'};
+    float wear = clamp(${mobile ? 'wear52' : 'aRub+.45*aPolish'},0.,1.);
+    float water = ${mobile ? 'wetM' : 'aWetM'};
+    float contact = ${mobile ? 'valid52' : 'clamp(vASD.z,0.,1.)*smoothstep(.70,.95,vAUp)*uATP.w'};
+    float loose = clamp(${mobile ? 'fragments52+surface52.a*valid52' : 'aMb+aDirt'},0.,1.);
+    float metres = length(vViewPosition);
+    float amount = contact*uRoute57.w*(1.-smoothstep(8.,10.,abs(loc.y)))*
+      (1.-smoothstep(50.,155.,metres));
+    // Preserve coloured runoff and regulatory paint in mixed atlases.
+    float hi = max(max(diffuseColor.r,diffuseColor.g),diffuseColor.b);
+    float lo = min(min(diffuseColor.r,diffuseColor.g),diffuseColor.b);
+    amount *= (1.-smoothstep(.055,.15,hi-lo))*(1.-smoothstep(.23,.41,hi));
+    vec2 uv = vec2(loc.y*.125,loc.x*uRoute57.x);
+    vec3 grit = texture2D(uFinish57,uv*vec2(1.,uFinishScale57.x)+vec2(.198,.73)).rgb;
+    vec2 bed = vec2(.5);
+    if (uQuality57<1.5) bed = texture2D(uFinish57,uv*vec2(-.61,uFinishScale57.y)+vec2(.48,.35)).rg;
+    float binder = (grit.g-.5)*.81+(bed.g-.5)*.44;
+    float rock = (grit.r-.5)*.76+(bed.r-.5)*.48;
+    float seal = grit.b*smoothstep(.22,.63,bed.r)*(1.-smoothstep(12.,38.,metres));
+    float polished = clamp(wear*(1.08-.84*binder),0.,1.);
+    float dry = amount*(1.-water)*(1.-loose);
+    float value = 1.+rock*.70+binder*(.45+.32*polished)-seal*.54-.085*polished;
+    diffuseColor.rgb *= mix(1.,value,amount*(1.-.78*water));
+    float dryR = mix(roughnessFactor,uFinishScale57.z,.44)+.21*rock+.15*binder;
+    dryR = mix(dryR,.54+.11*binder,polished);
+    roughnessFactor = mix(roughnessFactor,clamp(dryR-seal*.21,.46,.95),dry);
+    // Partially filled pores keep a broken sheen. A continuous pool
+    // submerges the aggregate and uses the existing water normal alone.
+    float pool57 = ${mobile ? 'pool' : 'aPud'};
+    float film57 = amount*water*(1.-pool57);
+    roughnessFactor = clamp(roughnessFactor+film57*(rock*.18+binder*.12),.04,1.);
+    metalnessFactor *= 1.-amount;
+  }
+  `
+}
+
+// Marker joints, water streaks and a broken band of tyre rub. Only the vertical
+// faces of identified bare precast walls participate. No UVs on sponsor panels.
+export const castWall57 = /* glsl */ `
+{
+  vec3 nWall = inverseTransformDirection(nonPerturbedNormal,viewMatrix);
+  float span = abs(nWall.x) > abs(nWall.z) ? vGW.z : vGW.x;
+  vec2 panelUV = vec2(span,vGW.y);
+  vec2 footprint = fwidth(panelUV);
+  float amt = (1.-smoothstep(.13,.5,abs(nWall.y)))*(1.-smoothstep(30.,96.,length(vViewPosition)));
+  float panel = abs(fract(span/3.65+.5)-.5)*3.65;
+  float width57 = max(footprint.x,.003);
+  float joint = (1.-smoothstep(.006,.026+width57*.55,panel))*min(1.,.04/width57);
+  vec2 runoff = texture2D(uFinish57,panelUV*vec2(.21,.084)).rg-.5;
+  float dark = smoothstep(.10,.4,runoff.y+.51*runoff.x);
+  float scuffs = texture2D(uFinish57,panelUV.yx*vec2(.64,.32)).g;
+  float rubber = dark*smoothstep(.57,.84,scuffs);
+  float rel = (.34*runoff.y+.24*runoff.x-.38*joint-.46*rubber)*amt;
+  diffuseColor.rgb *= 1.+rel;
+  roughnessFactor = clamp(roughnessFactor+amt*(.05*joint-.12*rubber),.36,.98);
+  vec3 dx57 = dFdx(-vViewPosition), dy57 = dFdy(-vViewPosition);
+  vec3 s57 = cross(dy57,normal), t57 = cross(normal,dx57);
+  float det57 = dot(dx57,s57);
+  vec3 slope = (s57*dFdx(rel)+t57*dFdy(rel))*sign(det57)/max(abs(det57),1e-6);
+  normal = normalize(normal-.006*slope);
+}
+`

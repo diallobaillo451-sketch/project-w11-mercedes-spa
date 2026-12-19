@@ -1,3 +1,4 @@
+import { filterBloom } from './bloomFilter.ts'
 import { finishArchitecture } from './architecture.ts'
 import { gridPaint } from './gridPaint.ts'
 import { finishStructure } from './finish.ts'
@@ -64,6 +65,7 @@ import { Mirrors, type MirrorPass } from './mirrors.ts'
 import { loadAsphalt, applyAsphalt, annotateSD, TrackState, asphaltU, setAsphaltFull, type AsphaltSet } from './asphalt.ts'
 import { applyBakedAO, stripBakedAO, BAKED_AO_DEFAULT } from './bakedAO.ts'
 import { ReflectionProbe } from './probe.ts'
+import { RouteLighting } from './routeLighting.ts'
 import { TrackProbes } from './trackProbes.ts'
 import { applyLightmap, lmUniforms, LM_TILES, LM_NEUTRAL, type LMUniforms } from './lightmap.ts'
 /** luminance moyenne d'environnement « plein jour, terrain dégagé » (sondes de piste, linéaire) : au-dessous, l'œil s'ouvre */
@@ -291,9 +293,12 @@ export class Renderer {
   probeSize = 0
   lastTile = '—'
   private parked = new Map<string, THREE.Object3D>()
+  routeLight: RouteLighting | null = null
+  private useRouteCar = false
+  private readonly routeAllowed: boolean
   probe: ReflectionProbe | null = null
   tprobes: TrackProbes | null = null
-  patchProbes(root: THREE.Object3D) { const tp = this.tprobes; if (!tp) return; root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
+  patchProbes(root: THREE.Object3D) { const tp = this.useRouteCar ? this.routeLight : this.tprobes; if (!tp) return; root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
     for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) if (mt.isMeshStandardMaterial) tp.patch(mt) }) }
   bakedAO: { meshes: number; materials: number } | null = null
   look: ReturnType<typeof resolveLook>
@@ -332,6 +337,8 @@ export class Renderer {
     // Cutout coverage needs real samples. Use the alpha-test path when a
     // requested canvas or half-float MSAA configuration was unavailable.
     this.q.msaa = (this.q.gtao || this.q.bloom ? this.mainSamples : this.canvasSamples) > 1
+    this.routeAllowed = !opt.safe && (opt.memTier ?? 0)<2 && this.r.capabilities.maxTextureSize >= 4096 &&
+      this.r.capabilities.maxTextures >= 16 && typeof createImageBitmap === 'function' && urlQ().get('transfer')!=='0'
     this.mobile = !!opt.mobile
     this.memTier = Math.max(0, Math.min(3, opt.memTier ?? 0))
     LAZY = false // plus de textures grises provisoires : une tuile n'entre dans la scène qu'avec ses vraies textures
@@ -448,6 +455,8 @@ vec3 w11ACES_orig( vec3 color ) {`,dlog) }
   async load(game: Game, track: TrackSurface, prog: Progress) {
     // ciel photographique HDRI (CC0) ; repli : ciel physique Preetham (?sky=0 pour comparer)
     const P0 = urlQ(), n0 = (k: string, d: number) => P0.has(k) ? Number(P0.get(k)) : d
+    const baked = this.routeAllowed ? RouteLighting.load(this.circuit.id,track,!!this.circuit.night)
+      .catch(e=>{dlog('Éclairage de piste indisponible · '+String(e));return null}) : null
     let skyOk = false
     if (P0.get('sky') !== '0') {
       try {
@@ -537,6 +546,8 @@ vec3 w11ACES_orig( vec3 color ) {`,dlog) }
     }
     // asphalte 2.0 : grain PBR + état de piste de la physique envoyé au GPU ; chargé avant les tuiles pour être appliqué dès la première
     this.surf = track
+    this.routeLight = await baked
+    if (this.routeLight) dlog('Éclairage de piste · '+this.routeLight.uniforms.uRoute57.value.y+' panoramas')
     if (q.name === 'low' && urlQ().get('grain') !== '0') {
       this.grain47 = mobileGrain()
       this.trkState = new TrackState(game.env, s2 => game.track.centre(s2))
@@ -589,12 +600,15 @@ vec3 w11ACES_orig( vec3 color ) {`,dlog) }
     // Playwright WebKit, cause interne non trouvée) → reflets de l'IBL du ciel HDRI, propres. ?probe=128 pour forcer.
     const webkit = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Firefox|Edg\//.test(navigator.userAgent)
     const hdr = this.r.extensions.has('EXT_color_buffer_float') || this.r.extensions.has('EXT_color_buffer_half_float')
-    const requested = P.has('probe') ? Number(P.get('probe')) : webkit ? 0 : q.probe
+    this.useRouteCar = !!this.routeLight && (q.name !== 'ultra' || webkit || !hdr || P.get('transfer')==='full')
+      && !P.has('probe') && !P.has('tprobe')
+    const requested = this.useRouteCar ? 0 : P.has('probe') ? Number(P.get('probe')) : webkit ? 0 : q.probe
     const ps = hdr && requested >= 16 && P.get('tprobe') !== '1' ? Math.min(256, requested) : 0
     this.probeSize = ps
     // Safari / iPhone (sonde dynamique coupée) : sondes fixes le long de la piste (trackProbes.ts)
     const tp = P.get('tprobe')
-    if (this.surf && (tp === '1' || (ps === 0 && tp !== '0'))) { this.tprobes = new TrackProbes(this.surf, 1.05 / Math.max(0.05, this.scene.environmentIntensity || 1)); this.patchProbes(this.rig.root) }
+    if (this.useRouteCar) this.patchProbes(this.rig.root)
+    else if (this.surf && (tp === '1' || (ps === 0 && tp !== '0'))) { this.tprobes = new TrackProbes(this.surf, 1.05 / Math.max(0.05, this.scene.environmentIntensity || 1)); this.patchProbes(this.rig.root) }
 
     this.cgOff.set(game.car.cg[0], game.car.cg[1], game.car.cg[2])
     this.cams = new CameraRig(innerWidth / innerHeight, q.drawDistance, track)
@@ -651,6 +665,7 @@ vec3 w11ACES_orig( vec3 color ) {`,dlog) }
   }
   private bindCarEnvironment() {
     if (!this.rig) return
+    this.routeLight?.setStudio(this.show.active)
     this.tprobes?.setStudio(this.show.active)
     const env = this.show.active ? null : this.probe?.texture ?? null
     const intensity = this.look.env * this.q.envIntensity
@@ -685,6 +700,7 @@ vec3 w11ACES_orig( vec3 color ) {`,dlog) }
       if (!geos.has(m.geometry)) { geos.add(m.geometry); for (const a of Object.values(m.geometry.attributes)) geo += (a as THREE.BufferAttribute).array?.byteLength ?? 0; geo += m.geometry.index?.array.byteLength ?? 0 }
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) for (const v of Object.values(mt)) {
         const t = v as THREE.Texture; if (!t || !(t as THREE.Texture).isTexture || t.isRenderTargetTexture || src.has(t.source)) continue; src.add(t.source); tex += texBytes(t) } })
+    tex += this.routeLight?.bytes ?? 0
     const c = this.canvas, px = c.width * c.height
     const canvasBytes = px * 8 * Math.max(1,this.canvasSamples)
     const rt = canvasBytes + (this.composer ? px * 8 + px * 12 * (1+this.mainSamples) + (this.gtao ? this.gtao.width * this.gtao.height * 28 : 0) + (this.bloom ? px * 7.3 : 0) : 0)
@@ -821,6 +837,15 @@ vec3 w11ACES_orig( vec3 color ) {`,dlog) }
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyGlass(mt as THREE.MeshStandardMaterial, cid) })
     if (this.nlmP) { const nlm = await this.nlmP; if (nlm) applyNightTile(root, nlm, this.surf ?? null, this.circuit.id === 'yas') }   // nuit : lightmap d'émission; vibreurs rayés Marina uniquement
     if (useLM && this.lmU) { const e = this.lmTiles.get(t.id)!, r = applyLightmap(root, e.U); this.lmStat = { tiles: this.lmTiles.size, meshes: (this.lmStat?.meshes ?? 0) + r.meshes, materials: (this.lmStat?.materials ?? 0) + r.materials }; dlog(`lightmap ${t.id} : ${r.meshes} maillages, ${r.materials} matériaux`) }
+    const light = this.routeLight
+    if (light) root.traverse(o => {
+      const m = o as THREE.Mesh
+      if (!m.isMesh) return
+      for (const mat of [m.material].flat()) {
+        if (m.geometry.hasAttribute('aSD')) light.patch(mat as THREE.MeshStandardMaterial,true)
+        light.patchStructure(mat as THREE.MeshStandardMaterial)
+      }
+    })
     root.name = 'tile_' + t.id + (lod ? '_lod' : '')
     root.updateMatrixWorld(true)
     if (this.cams) { // streaming en jeu : shaders compilés et textures envoyées au GPU avant l'ajout (pas de saccade visible)
@@ -1229,14 +1254,10 @@ vec3 w11ACES_orig( vec3 color ) {`,dlog) }
     // (seules les vraies sources : feux arrière, lampes, LED, soleil sur le vernis) ; ?bloom=0 pour comparer
     const night = !!this.circuit.night, PB = urlQ()
     if ((q.bloom || q.name === 'ultra' || (q.name === 'high' && night)) && PB.get('bloom') !== '0') {
-      // jour : seuil 2,2 / force 0,14 — le ciel HDR et le disque solaire ne voilent plus la voiture (cause du « glare » en Haute qualité) ; nuit inchangée
+      // jour : seuil 2,2 / force 0,14 — de nuit, filtrage des reflets isolés avant diffusion
       this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), night ? 0.3 : 0.14, night ? 0.42 : 0.3, night ? 1.5 : 2.2)
-      // DOK-6 · voile blanc face au soleil bas : tout le ciel lumineux autour du soleil (juste au-dessus du seuil, sur une grande
-      // surface) entrait EN ENTIER dans le bloom → halo géant qui délavait tribunes et voiture. Le jour, seul l'EXCÈS au-dessus du
-      // seuil est diffusé, plafonné à 3 : les reflets du vernis, feux et LED gardent leur éclat. ?bcap= pour régler (0 = comme avant).
-      { const cap = PB.has('bcap') ? Number(PB.get('bcap')) : night ? 0 : 3
-        if (cap > 0) { const M = (this.bloom as unknown as { materialHighPassFilter: THREE.ShaderMaterial }).materialHighPassFilter
-          M.fragmentShader = M.fragmentShader.replace('gl_FragColor = mix( outputColor, texel, alpha );', 'float wl = max(luminance(texel.rgb), 1e-4); float we = clamp(wl - luminosityThreshold, 0.0, ' + cap.toFixed(2) + '); gl_FragColor = vec4(texel.rgb * (we / wl), 1.0);'); M.needsUpdate = true } }
+      const highPass = (this.bloom as unknown as { materialHighPassFilter: THREE.ShaderMaterial }).materialHighPassFilter
+      filterBloom(highPass,night,PB.get('bcap'))
       const bs = this.bloom.setSize.bind(this.bloom); this.bloom.setSize = (w: number, h: number) => bs(Math.max(64, w / 2), Math.max(64, h / 2))   // la passe divise déjà par 2 → ¼
       this.composer.addPass(this.bloom)
     }
@@ -1437,6 +1458,7 @@ vec3 w11ACES_orig( vec3 color ) {`,dlog) }
       this.postFx.frame(performance.now() / 1000, cam.aspect, this.hazeU.x > 0 && !inside ? this.hazeU.x * 0.9 * Math.min(1, c.speed / 25) : 0, tvm ? 1 : 0)
     }
     if (this.speedPass) { const k = this.cams.speedFx; this.speedPass.enabled = k > 0.03 && this.fxLevel < 2; this.speedPass.uniforms.uK.value = k; this.speedPass.uniforms.uAsp.value = this.cams.cam.aspect }
+    this.routeLight?.update(this.car.position,game.env.cloud,this.fxLevel)
     this.night?.update(this.car.position, this.cams.cam, this.canvas.height, dt)
     if (this.flare) this.flare.update(this.cams.cam.position, this.sunDir, 1 - Math.min(1, Math.max(0, (game.env.cloud - 0.5) / 0.4)))
     if (this.outputGrade || this.grade) (this.outputGrade ?? this.grade)!.update(WeatherGrade.mood(game.env, !!this.circuit.night))
@@ -1479,6 +1501,7 @@ vec3 w11ACES_orig( vec3 color ) {`,dlog) }
     if (this.w11Rig && this.w11Rig.root.parent !== this.car) disposeTree(this.w11Rig.root)
     for (const root of this.parked.values()) disposeTree(root)
     this.parked.clear(); this.lodIn.clear()
+    this.routeLight?.dispose(); this.routeLight = null
     this.probe?.dispose(); this.probe = null
     this.tprobes?.dispose(); this.tprobes = null
     this.scene.environment = null

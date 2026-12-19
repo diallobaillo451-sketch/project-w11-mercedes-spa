@@ -1,0 +1,239 @@
+import * as THREE from 'three'
+import { newSample, type TrackSurface } from '../track/surface.ts'
+import { pavement57, castWall57 } from './routeSurface.ts'
+import { roadFinish } from './roadFinish.ts'
+import { matRole, probeGain } from './livery.ts'
+
+/** Geometry-only interception and diffuse return, baked at 24 m intervals.
+ * Open directions retain Three's current sky PMREM and weather. The sampler
+ * replaces part of the incoming light, before the BRDF and planar water pass. */
+export function routeLayout(length:number) {
+  const count = Math.max(2,Math.round(length/24))
+  return {count, width:16*98, height:76*Math.ceil(count/16)}
+}
+
+const common = /* glsl */ `
+uniform sampler2D uPanorama57, uVisibility57, uFinish57;
+uniform vec3 uFinishScale57;
+uniform float uQuality57; // 0 = full, 1..3 = existing adaptive steps
+uniform vec4 uAnchor57;
+uniform vec4 uRoute57; // inverse length, probes, weather brightness, enabled
+uniform vec2 uCarSD57;
+uniform vec2 uAtlasStep57;
+
+vec4 hit57(vec2 uv, float k) {
+  vec2 origin = vec2(mod(k,16.)*98., floor(k/16.)*76.);
+  vec4 p = textureLod(uPanorama57, (origin+uv)*uAtlasStep57,0.);
+  return vec4(2.*p.rgb*p.rgb*p.a,p.a);
+}
+vec4 sector57(vec2 coord, vec3 w) {
+  return mix(hit57(coord,w.x),hit57(coord,w.y),w.z);
+}
+vec3 local57(vec3 sky, vec3 n, vec3 v, float rough, float along, float power, float strength) {
+  vec3 d = inverseTransformDirection(reflect(-v,n),viewMatrix);
+  vec2 uv = vec2(.5+atan(d.z,d.x+1.e-7)*.15915494,.5+asin(clamp(d.y,-1.,1.))*.31830989);
+  float s = fract(along*uRoute57.x)*uRoute57.y;
+  vec3 w = vec3(floor(s),mod(floor(s)+1.,uRoute57.y),smoothstep(0.,1.,fract(s)));
+  vec2 sharpUV = vec2(1.) + uv*vec2(96.,48.);
+  vec2 midUV = vec2(1.,51.) + uv*vec2(48.,24.);
+  vec2 broadUV = vec2(51.,51.) + uv*vec2(24.,12.);
+  vec4 p;
+  if (rough >= .47) p = sector57(broadUV,w);
+  else if (rough > .265) p = mix(sector57(midUV,w),sector57(broadUV,w),smoothstep(.265,.47,rough));
+  else p = mix(sector57(sharpUV,w),sector57(midUV,w),smoothstep(.08,.265,rough));
+  // No second Fresnel term. Reduce directional contrast as the specular
+  // footprint becomes hemispherical. Coverage remains continuous at lap zero.
+  float a = strength*(1.-.55*smoothstep(.35,.91,rough))*uRoute57.w;
+  return sky*(1.-a*p.a) + a*uRoute57.z*power*p.rgb;
+}
+`
+
+// A single sample shared by direct visibility, ambient sky and short-range contact.
+// Track UVs remain unwrapped when computing gradients across the start line.
+function lighting(road:boolean, mobile:boolean, lm:boolean, gain:number, night:boolean, track:boolean) {
+  const sd = road ? mobile ? 'vRoad52' : 'vASD' : 'vec3(uCarSD57,1.)'
+  const coverage = road ? 'smoothstep(.66,.93,inverseTransformDirection(nonPerturbedNormal,viewMatrix).y)' : '1.'
+  return /* glsl */ `
+  {
+    vec3 loc57 = ${sd};
+    float valid57 = clamp(loc57.z,0.,1.)*(1.-smoothstep(9.,11.9,abs(loc57.y)))*${coverage}*uRoute57.w;
+    vec2 uv57 = vec2(loc57.y/24.+.5,loc57.x*uRoute57.x);
+    vec3 vis57 = mix(vec3(1.),texture2D(uVisibility57,uv57).rgb,valid57);
+    ${!lm && !night ? `
+    float shadow57 = mix(${road ? '.29' : '.50'},1.,vis57.g);
+    reflectedLight.directDiffuse *= shadow57;
+    reflectedLight.directSpecular *= shadow57;
+    ` : ''}
+    #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+      float occ57 = mix(1.,vis57.r,${lm ? '.14' : '.55'})*mix(1.,vis57.b,${lm ? '.08' : '.35'});
+      iblIrradiance *= occ57;
+      ${track && !night ? `
+      // The visible cloud deck replaces the sun, but the PMREM still holds
+      // the original clear-sky horizon. Only couple the missing, broad skylight
+      // into a film of water. Local occluders and planar pools take precedence.
+      float film57 = smoothstep(.08,1.35,${mobile ? 'waterMm' : 'aWmm'});
+      float cloud57 = 1.-smoothstep(.52,.77,uRoute57.z);
+      float open57 = valid57*vis57.r*cloud57*film57;
+      vec3 overcast57 = vec3(.34,.385,.43)*(.65+.35*film57);
+      radiance = mix(radiance,max(radiance,overcast57),open57);
+      ` : ''}
+      float power57 = ${gain.toFixed(3)};
+      float strength57 = valid57*${road ? '.84*(1.-smoothstep(65.,185.,length(vViewPosition)*(1.+uQuality57)))' : '.93'};
+      // Retain the water and polished-metal lobes under sustained load.
+      // Dry, broad surfaces can rely on the filtered sky at the last step.
+      ${road ? 'if (uQuality57>2.5 && material.roughness>.5) strength57=0.;' : ''}
+      if (strength57>.001) {
+        radiance = local57(radiance,geometryNormal,geometryViewDir,material.roughness,loc57.x,power57,strength57);
+        #ifdef USE_CLEARCOAT
+          clearcoatRadiance = local57(clearcoatRadiance,geometryClearcoatNormal,geometryViewDir,material.clearcoatRoughness,loc57.x,power57,strength57);
+        #endif
+      }
+    #endif
+  }`
+}
+
+// Anchor reflections on short vertical surfaces along the local track tangent.
+// The incidence is computed from the actual fragment, including in the mirrors.
+// Only glossy window texels in a merged garage atlas receive a sharp lobe.
+const facade = /* glsl */ `
+#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+{
+  vec3 worldPos = cameraPosition - vViewPosition*mat3(viewMatrix);
+  vec2 rel = worldPos.xz-uAnchor57.xy;
+  float nearby57 = 1.-smoothstep(24.,69.,length(rel));
+  float reflect57 = (1.-smoothstep(.38,.62,material.roughness))*nearby57*uRoute57.w;
+  if (uQuality57<1.5 && reflect57>.001) {
+    float station = uCarSD57.x+dot(rel,uAnchor57.zw);
+    radiance = local57(radiance,geometryNormal,geometryViewDir,material.roughness,station,1.,.84*reflect57);
+  }
+}
+#endif
+`
+
+async function map(url:string, signal:AbortSignal, vis:boolean, finish=false) {
+  const response = await fetch(url,{signal})
+  if (!response.ok) throw Error(url+' '+response.status)
+  const blob = await response.blob()
+  const image = await createImageBitmap(blob,{premultiplyAlpha:'none',colorSpaceConversion:'none'})
+  if (signal.aborted) { image.close(); throw Error('aborted') }
+  const t = new THREE.Texture(image)
+  t.name = url
+  t.colorSpace = THREE.NoColorSpace
+  t.flipY = false
+  if(finish) {
+    t.wrapS=THREE.RepeatWrapping
+    t.anisotropy=4
+  }
+  t.generateMipmaps = vis
+  t.minFilter = vis ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter
+  t.wrapT = vis ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping
+  t.onUpdate = () => { image.close(); t.onUpdate=null }
+  t.needsUpdate = true
+  return t
+}
+
+export class RouteLighting {
+  readonly uniforms
+  readonly bytes:number
+  private readonly sample = newSample()
+  private readonly night:boolean
+  private readonly surface:TrackSurface
+  constructor(surface:TrackSurface,night:boolean,panorama:THREE.Texture,vis:THREE.Texture,finish:THREE.Texture,id:string) {
+    const {count,width,height} = routeLayout(surface.length)
+    this.surface=surface
+    this.night=night
+    this.bytes=width*height*4 + Math.ceil((64*4096+512*768)*4*4/3)
+    const [frequency,roughness]=roadFinish(id)
+    const cycles=frequency*surface.length/24
+    this.uniforms = {
+      uQuality57:{value:0},
+      uAnchor57:{value:new THREE.Vector4()},
+      uFinish57:{value:finish},
+      uFinishScale57:{value:new THREE.Vector3(Math.max(1,Math.round(cycles)),Math.max(1,Math.round(cycles*.43)),roughness)},
+      uPanorama57:{value:panorama}, uVisibility57:{value:vis},
+      uRoute57:{value:new THREE.Vector4(1/surface.length,count,1,1)},
+      uCarSD57:{value:new THREE.Vector2()},
+      uAtlasStep57:{value:new THREE.Vector2(1/width,1/height)},
+    }
+  }
+  static async load(id:string,surf:TrackSurface,night:boolean) {
+    const abort = new AbortController()
+    const timer=setTimeout(()=>abort.abort(),6000)
+    try {
+      const [a,b,c]=await Promise.allSettled([
+        map('./lighting/'+id+'.webp',abort.signal,false),
+        map('./lighting/'+id+'-vis.webp',abort.signal,true),
+        map('./lighting/pavement.webp',abort.signal,true,true)
+      ])
+      if (a.status==='fulfilled' && b.status==='fulfilled' && c.status==='fulfilled') {
+        const {width,height}=routeLayout(surf.length)
+        if(a.value.image.width===width && a.value.image.height===height && b.value.image.width===64 && b.value.image.height===4096 &&
+          c.value.image.width===512 && c.value.image.height===768)
+          return new RouteLighting(surf,night,a.value,b.value,c.value,id)
+      }
+      for(const result of [a,b,c]) if(result.status==='fulfilled') { result.value.image.close(); result.value.dispose() }
+      throw Error('atlas incomplet ou incompatible')
+    } finally { clearTimeout(timer) }
+  }
+  update(position:THREE.Vector3,cloud:number,fxLevel:number) {
+    this.uniforms.uQuality57.value=fxLevel
+    const sm=this.surface.sample(position.x,position.z,this.sample.i,this.sample)
+    this.uniforms.uCarSD57.value.set(sm.s,sm.d)
+    this.uniforms.uAnchor57.value.set(position.x,position.z,this.surface.tx[sm.i],this.surface.tz[sm.i])
+    this.uniforms.uRoute57.value.z = this.night ? .82 : 1-.56*THREE.MathUtils.clamp(cloud,0,1)
+  }
+  setStudio(active:boolean) { this.uniforms.uRoute57.value.w=active?0:1 }
+  patch(m:THREE.MeshStandardMaterial,road=false) {
+    if (!m.isMeshStandardMaterial || m.userData.route57 || m.transparent) return
+    const mobile=!!m.userData.mobileGround
+    const role=road ? (m.userData.asph || m.userData.mobileGround) : matRole(m.name)
+    if (road ? !['track','kerb'].includes(role) : !['paint','carbon','hub','glass','tyre'].includes(role)) return
+    if (road && role==='track') {
+      // Some source glTFs have a Fresnel multiplier of 0.047 even at grazing incidence.
+      const p=m as THREE.MeshPhysicalMaterial
+      if (p.isMeshPhysicalMaterial && !p.specularIntensityMap) p.specularIntensity=Math.max(p.specularIntensity,.83)
+    }
+    const prev=m.onBeforeCompile,key=m.customProgramCacheKey(),lm=!!m.userData.lm
+    const gain=road ? .85 : probeGain(m.name)*.83
+    const surface=road && role==='track' ? pavement57(mobile) : ''
+    const body=lighting(road,mobile,lm,gain,this.night,role==='track')
+    m.onBeforeCompile=(sh,r)=>{
+      prev.call(m,sh,r)
+      if (surface) sh.fragmentShader=sh.fragmentShader.replace('#include <normal_fragment_begin>',surface+'\n#include <normal_fragment_begin>')
+      Object.assign(sh.uniforms,this.uniforms)
+      sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\n'+common)
+        .replace('#include <lights_fragment_maps>','#include <lights_fragment_maps>\n'+body)
+    }
+    m.customProgramCacheKey=()=>key+'|route57:'+role+':'+Number(mobile)+':'+Number(lm)+':'+Number(this.night)+':'+gain
+    m.userData.route57=role
+    m.needsUpdate=true
+  }
+  patchStructure(m:THREE.MeshStandardMaterial) {
+    const finish=m.userData.finish52 || m.userData.finish
+    if (!m.isMeshStandardMaterial || !finish || m.userData.route57 || m.userData.mobileGround || m.userData.asph || m.alphaTest) return
+    const wall=finish==='concrete' && m.userData.wetg && !m.normalMap && !m.userData.detail
+    if (!wall && !['glass','suite','garage','cladding','steel'].includes(finish)) return
+    const prev=m.onBeforeCompile,key=m.customProgramCacheKey()
+    m.onBeforeCompile=(sh,r)=>{
+      prev.call(m,sh,r)
+      Object.assign(sh.uniforms,this.uniforms)
+      if (wall) {
+        sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nuniform sampler2D uFinish57;')
+          .replace('#include <lights_physical_fragment>',castWall57+'\n#include <lights_physical_fragment>')
+      } else {
+        sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\n'+common)
+          .replace('#include <lights_fragment_maps>','#include <lights_fragment_maps>\n'+facade)
+      }
+    }
+    m.customProgramCacheKey=()=>key+(wall?'|cast57':'|building57')
+    m.userData.route57=finish
+    m.needsUpdate=true
+  }
+  dispose(){
+    for(const t of [this.uniforms.uPanorama57.value,this.uniforms.uVisibility57.value,this.uniforms.uFinish57.value]){
+      const image=t.image as ImageBitmap | null
+      image?.close?.()
+      t.dispose()
+    }
+  }
+}
