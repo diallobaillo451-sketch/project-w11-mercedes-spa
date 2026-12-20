@@ -1,3 +1,5 @@
+import { airTransfer } from '../src/render/air.ts'
+import { DirectResolve } from '../src/render/edgeResolve.ts'
 import { attachHistory } from '../src/render/temporal.ts'
 import type { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'
 import * as T from 'three'
@@ -51,6 +53,10 @@ export function testOutput(renderer:T.WebGLRenderer){
   sceneGrade.bind(scene)
   output.material.needsUpdate=true
   renderer.toneMapping=T.ACESFilmicToneMapping
+  const oldFog=T.ShaderChunk.fog_fragment,oldMap=T.ShaderChunk.tonemapping_fragment
+  const air=airTransfer(oldMap,oldFog)
+  T.ShaderChunk.fog_fragment=air.fog
+  T.ShaderChunk.tonemapping_fragment=air.tone
   const results=[]
   for(const rain of [0,6]){
     const mood=WeatherGrade.mood({rainRate:rain,cloud:rain?1:.2},false)
@@ -60,11 +66,22 @@ export function testOutput(renderer:T.WebGLRenderer){
     const primary=[[1,0,0],[0,1,0],[0,0,1],[.05,1,1.4],[2.5,.1,0]].map(both)
     results.push({ramp,primary})
   }
+  // Same air path for direct and HDR output. Above one exercises
+  // conversion of the sky radiance provided in the renderer output space.
+  scene.fog=new T.FogExp2(new T.Color(.7,.82,1.3),.00052)
+  cam.far=2000
+  cam.updateProjectionMatrix()
+  const fog=[2,80,240,1000].map(distance=>{
+    cam.position.z=distance
+    return both([.022,.028,.031])
+  })
+  T.ShaderChunk.fog_fragment=oldFog
+  T.ShaderChunk.tonemapping_fragment=oldMap
   T.ShaderChunk.tonemapping_pars_fragment=oldTone
   T.ShaderChunk.colorspace_fragment=oldOut
   renderer.toneMapping=T.NoToneMapping
   for(const t of [input,filtered,resolve,output,mesh.material,mesh.geometry,check,lut])t.dispose()
-  return {identity,lutPixel,results}
+  return {identity,lutPixel,results,fog}
 }
 
 /** Change the centre pixel inside a fixed neighbourhood. A stale depth,
@@ -80,6 +97,8 @@ export function testTemporal(renderer:T.WebGLRenderer){
   const history=attachHistory(resolve,camera,ao as unknown as GTAOPass)
   const previous=renderer.getClearColor(new T.Color())
   const samples=[]
+  const matrix=camera.projectionMatrix.clone(),inverse=camera.projectionMatrixInverse.clone()
+  const pattern:number[][]=[]
   function run(center:number) {
     camera.updateMatrixWorld()
     renderer.setRenderTarget(input)
@@ -115,7 +134,19 @@ export function testTemporal(renderer:T.WebGLRenderer){
   run(.23)
   renderer.setRenderTarget(null)
   renderer.setClearColor(previous)
+  for(let n=0;n<4;n++){
+    history.begin(33,33,1/60)
+    pattern.push(camera.projectionMatrix.elements.slice(8,10))
+    history.restore()
+    if(!matrix.equals(camera.projectionMatrix) || !inverse.equals(camera.projectionMatrixInverse))
+      throw Error('Jitter leaked outside the race pass')
+  }
+  if(pattern.some(([x,y])=>!x||!y)||pattern.flat().some(v=>Math.abs(v)>.02) ||
+     pattern.reduce((a,p)=>a+p[0],0)!==0 || pattern.reduce((a,p)=>a+p[1],0)!==0)throw Error('Unbalanced sample pattern')
+  history.begin(33,33,.5)
+  if(!matrix.equals(camera.projectionMatrix))throw Error('Stale camera jitter')
   for(const item of [resolve,input,output,z])item.dispose()
+  if(history.bytes)throw Error('History not released')
   return samples
 }
 
@@ -165,4 +196,51 @@ export function testCarMotion(renderer:T.WebGLRenderer){
   renderer.setClearColor(clear)
   for(const item of [panel.geometry,panel.material,ao.normalMaterial,pass,g,input,output])item.dispose()
   return {first,moved,fresh}
+}
+
+
+/** Read the real framebuffer. The ramp has both a one-pixel diagonal
+ * staircase and an axis-aligned step. A flat patch must not pick up a tint. */
+export function testDirect(renderer:T.WebGLRenderer){
+  const edge=new DirectResolve()
+  const gl=renderer.getContext()
+  const sample=()=>{
+    const pixels=new Uint8Array(32*32*4)
+    gl.readPixels(0,0,32,32,gl.RGBA,gl.UNSIGNED_BYTE,pixels)
+    return pixels
+  }
+  const old=renderer.getClearColor(new T.Color())
+  renderer.setRenderTarget(null)
+  renderer.setClearColor(0x252525)
+  renderer.clear()
+  renderer.setScissorTest(true)
+  renderer.setClearColor(0xededed)
+  for(let y=0;y<32;y++){
+    const x=y<16?y+2:18
+    renderer.setScissor(x,y,32-x,1)
+    renderer.clear()
+  }
+  renderer.setScissorTest(false)
+  const before=sample()
+  edge.render(renderer,0,.1)
+  const after=sample()
+  let changed=0,flat=0,line=0
+  for(let i=0;i<32*32;i++){
+    const d=Math.abs(before[4*i]-after[4*i])
+    if(d>1)changed++
+    if(i%32>21)flat=Math.max(flat,d)
+    if(i>=20*32)line=Math.max(line,d)
+  }
+  const bytes=[edge.bytes]
+  edge.render(renderer,3,.1)
+  bytes.push(edge.bytes)
+  renderer.setSize(33,32)
+  renderer.clear()
+  edge.render(renderer,0,.1)
+  bytes.push(edge.bytes)
+  edge.dispose()
+  bytes.push(edge.bytes)
+  renderer.setSize(32,32)
+  renderer.setClearColor(old)
+  return {changed,flat,line,bytes}
 }

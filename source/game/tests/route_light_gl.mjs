@@ -21,11 +21,17 @@ try {
   assert.equal(data.error,0)
   const [red,blue,off]=data.reflected
   assert.ok(red[0]>red[2] && blue[2]>blue[0] && off[0]===off[2], JSON.stringify(data.reflected))
+  const {changed,flat,line,bytes}=data.direct
+  assert.ok(changed>12 && flat<=1 && line<=1,JSON.stringify(data.direct))
+  assert.deepEqual(bytes,[4096,0,4224,0])
+  const fog=data.colors.fog
+  for(const [a,b] of fog)for(let k=0;k<3;k++)assert.ok(Math.abs(a[k]-b[k])<=2,JSON.stringify(fog))
+  assert.ok(fog[0][0][1]+12<fog[2][0][1] && fog[2][0][1]<fog[3][0][1],JSON.stringify(fog))
   const samples=data.temporal
   assert.deepEqual([data.motion.first[0],data.motion.moved[0],data.motion.fresh[0]],[0,1,0])
   assert.ok(data.motion.moved[1]>data.motion.fresh[1]+2,JSON.stringify(data.motion))
   assert.deepEqual(samples.map(s=>s[0]),[false,true,true,false,false,false,false,true])
-  assert.deepEqual(samples.map(s=>s[1]),[8192,8192,8192,8192,8712,0,8712,8712])
+  assert.deepEqual(samples.map(s=>s[1]),[8192,16384,16384,16384,8712,0,8712,17424])
   assert.ok(samples[1][2]>samples[2][2],JSON.stringify(samples))
   assert.equal(samples[2][2],samples[3][2])
   const {identity,lutPixel,results}=data.colors

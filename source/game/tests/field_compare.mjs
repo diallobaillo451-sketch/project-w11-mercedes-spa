@@ -80,7 +80,8 @@ try {
     ren.irradiance?.update(w.game.env.cloud,0,false)
     const C=ren.composer
     const render=()=>{
-      if(C){C.readBuffer=C.renderTarget1;C.writeBuffer=C.renderTarget2;C.render(1/60)}else r.render(ren.scene,cam)
+      if(C && ren.renderComposer)ren.renderComposer(1/60)
+      else if(C){C.readBuffer=C.renderTarget1;C.writeBuffer=C.renderTarget2;C.render(1/60)}else {r.render(ren.scene,cam);ren.directResolve?.render(r,ren.fxLevel,.10)}
     }
     const before=performance.now()
     render()
@@ -92,7 +93,7 @@ try {
     const cavity=[]
     v.obj.traverseVisible(m=>{if(m.geometry?.attributes.cavity59)cavity.push(m.geometry.attributes.cavity59.count)})
     const summary=[...materials].filter(m=>/paint|tyre/i.test(m.name)).map(m=>[m.name,m.map?.image?.width,m.userData.irradiance58,m.userData.shell58,m.userData.route57,m.roughness,m.clearcoat])
-    return {data,ms,submit,atlas:ren.reflections?.uniforms.uAtlasReady63?.value,apple:ren.appleGPU,vehicles:ren.history?.vehicles,reflections:ren.reflections?.uniforms.uCount60.value,summary,cavity,compound:v.r.tyre.c,pattern:v.tw[0]?.u.uPattern?.value,wet:w.game.env.wetness,history:ren.history?.bytes||0,reuse:!!ren.resolvePass?.uniforms.uReuse59?.value,camera:cam.position.toArray(),level:v.obj.getCurrentLevel(),draws:r.info.render.calls,tris:r.info.render.triangles,memory:ren.gpuEstimate(),quality:ren.q.name}
+    return {data,ms,submit,edgeBytes:ren.directResolve?.bytes||0,atlas:ren.reflections?.uniforms.uAtlasReady63?.value,apple:ren.appleGPU,vehicles:ren.history?.vehicles,reflections:ren.reflections?.uniforms.uCount60.value,summary,cavity,compound:v.r.tyre.c,pattern:v.tw[0]?.u.uPattern?.value,wet:w.game.env.wetness,history:ren.history?.bytes||0,reuse:!!ren.resolvePass?.uniforms.uReuse59?.value,camera:cam.position.toArray(),level:v.obj.getCurrentLevel(),draws:r.info.render.calls,tris:r.info.render.triangles,memory:ren.gpuEstimate(),quality:ren.q.name}
   },{team,eye,target,fov,label})
   const {data,...record}=shot
   console.log(team,label,JSON.stringify(record))
@@ -111,8 +112,9 @@ try {
         const start=performance.now()
         window.place(w.game.field,1/60,R.cams.cam)
         R.reflections?.update(R.scene,R.car,R.carId,R.cams.cam,R.fxLevel)
-        if(C){C.readBuffer=C.renderTarget1;C.writeBuffer=C.renderTarget2;C.render(1/60)}
-        else r.render(R.scene,R.cams.cam)
+        if(C && R.renderComposer)R.renderComposer(1/60)
+        else if(C){C.readBuffer=C.renderTarget1;C.writeBuffer=C.renderTarget2;C.render(1/60)}
+        else {r.render(R.scene,R.cams.cam);R.directResolve?.render(r,R.fxLevel,.10)}
         const submit=performance.now()-start
         if(q)gl.endQuery(ext.TIME_ELAPSED_EXT)
         const sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)

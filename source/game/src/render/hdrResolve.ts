@@ -1,3 +1,4 @@
+import { edgeResolve } from './edgeResolve.ts'
 import { Vector4 } from 'three'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
 
@@ -6,17 +7,21 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
  * transition instead of clipping the brightest channel independently. */
 export const filmic58 = /* glsl */ `
 vec3 ACESFilmicToneMapping( vec3 color ) {
-  vec3 hdr58 = clamp(color*(toneMappingExposure*1.15),0.,65504.);
+  vec3 hdr58 = clamp(color*(toneMappingExposure*1.12),0.,65504.);
   float y58 = dot(hdr58,vec3(.2126,.7152,.0722));
-  // Meter the shoulder between luminance and peak. A saturated cyan
-  // mirror and a blue sky retain headroom even near display white.
-  float toe58 = .47+.53*smoothstep(0.,.20,y58);
-  float meter58 = mix(y58,max(hdr58.r,max(hdr58.g,hdr58.b)),.61);
-  float x58 = max(0.,meter58-.39)/.61;
-  float shoulder58 = 1.-.61/(1.+x58+.15*x58*x58);
-  float gain58 = toe58*min(1.,shoulder58/max(meter58,1e-6));
-  float mapped58 = y58*gain58;
-  vec3 chroma58 = (hdr58-y58)*gain58;
+  float p64=max(hdr58.r,max(hdr58.g,hdr58.b));
+  // Roll the toe smoothly into diffuse grey. Use a longer, unit-slope
+  // shoulder so texture in sunlit clouds and wet reflections survives.
+  float toe58=.54+.46*smoothstep(.018,.218,y58);
+  float meter58=mix(y58,p64,.55);
+  float knee64=max(0.,meter58-.32);
+  float shoulder58=.32+knee64/(1.+knee64/.68);
+  float gain58=toe58*min(1.,shoulder58/max(meter58,1e-6));
+  // A glint takes on the illuminant at high radiance. Compress towards
+  // neutral before the gamut boundary to avoid hue twists on bright inks.
+  float white64=smoothstep(1.4,8.,p64);
+  float mapped58=mix(y58,meter58,.78*white64)*gain58;
+  vec3 chroma58=(hdr58-y58)*gain58*(1.-.78*white64);
   float peak58 = max(chroma58.x,max(chroma58.y,chroma58.z));
   float room58 = max(1e-5,1.-mapped58);
   float ratio58 = peak58/room58;
@@ -49,42 +54,7 @@ export function hdrResolve(saturation:number,contrast:number,sharpness:number,ha
         vec3 s=texture2D(tDiffuse,uv).rgb;
         return bad58(s)?fallback:clamp(s,0.,48.);
       }
-      #ifdef HISTORY59
-      uniform sampler2D uHistory59,uDepth59;
-      uniform mat4 uReproject59;
-      uniform vec2 uClip59;
-      uniform bool uReuse59;
-      #ifdef CAR_MOTION60
-        uniform sampler2D uNormals60;
-        uniform mat4 uChassis60[CAR_MOTION60];
-      #endif
-      vec3 stabilize59(vec3 c,vec2 uv,vec2 px,vec3 lower,vec3 upper,float range){
-        float depth=texture2D(uDepth59,uv).r;
-        vec4 clip60=vec4(uv*2.-1.,depth*2.-1.,1.);
-        vec4 old=uReproject59*clip60;
-        bool car60=false;
-        #ifdef CAR_MOTION60
-          int id60=int(-textureLod(uNormals60,uv,0.).a)-1;
-          car60=id60>=0 && id60<CAR_MOTION60;
-          if(car60)old=uChassis60[id60]*clip60;
-        #endif
-        if(old.w<=0.)return c;
-        vec2 sampleUV=old.xy*(.5/old.w)+.5;
-        float motion=length((sampleUV-uv)/px);
-        if(motion>(car60?48.:18.)||any(lessThan(sampleUV,px))||any(greaterThan(sampleUV,1.-px)))return c;
-        vec4 raw=textureLod(uHistory59,sampleUV,0.);
-        float predicted=old.w*uClip59.x*uClip59.y/mix(uClip59.y,uClip59.x,depth);
-        float disagreement=abs(raw.a-predicted)/max(predicted,.25);
-        if(disagreement>.035||bad58(raw.rgb))return c;
-        vec3 prev=clamp(raw.rgb,lower,upper);
-        float delta=length(prev-c)/(.09+length(c)+length(prev));
-        float trust=(1.-smoothstep(.007,.035,disagreement))*(1.-smoothstep(.14,.46,delta));
-        // Limit history when an independently moving foreground object crosses an edge.
-        trust*=1.-smoothstep(1.,car60?48.:mix(5.,18.,smoothstep(4.,25.,predicted)),motion);
-        if(car60)trust*=1.-smoothstep(.007,.023,disagreement);
-        return mix(c,prev,trust*mix(.24,.48,smoothstep(.04,.44,range)));
-      }
-      #endif
+      ${edgeResolve}
       void main(){
         vec2 px=1./vec2(textureSize(tDiffuse,0));
         vec2 uv=vUv;
@@ -121,25 +91,13 @@ export function hdrResolve(saturation:number,contrast:number,sharpness:number,ha
           float lo=min(yc,min(min(y.x,y.y),min(y.z,y.w)));
           float range=(hi-lo)/(hi+.035);
           float edge=smoothstep(.42,.91,range);
-          #ifdef HISTORY59
-          if(uReuse59 && speed58<.10){
-            c=stabilize59(c,uv,px,min(c,min(min(l,r),min(t,b))),max(c,max(max(l,r),max(t,b))),range);
-            yc=luma58(c);
-          }
-          #endif
           // Sharpen luminance only, bounded by the local HDR range. Protect
           // white paint and glints, where sharpening would amplify shimmer.
           float gain=cas*(1.-edge)*(1.-smoothstep(.10,.50,speed58));
           float sharp=clamp(yc+gain*(4.*yc-dot(y,vec4(1.))),lo,hi);
           c*=clamp(sharp/max(yc,1e-5),.84,1.17);
-          vec2 gradient=abs(y.xz-y.yw);
-          float diagonal=min(gradient.x,gradient.y)/max(max(gradient.x,gradient.y),.001);
-          if(edge*diagonal>.06){
-            vec2 along=vec2(y.z-y.w,y.x-y.y);
-            along*=.6*px/max(length(along),.001);
-            vec3 pair=(read58(uv-along,c)+read58(uv+along,c))*.5;
-            c=mix(c,pair,.46*edge*diagonal*(1.-smoothstep(1.4,4.,hi)));
-          }
+          // Keep HDR light sources compact. Tone mapping happens later.
+          if(hi<3.)c=mix(c,resolveEdge64(uv,px,c,yc,y,(l+r+t+b)*.25,hi,lo),1.-smoothstep(1.2,3.,hi));
         }
         c=max(mix(vec3(luma58(c)),c,sat),0.);
         gl_FragColor=vec4(min(.22*pow(c/.22,vec3(con)),48.),1.);

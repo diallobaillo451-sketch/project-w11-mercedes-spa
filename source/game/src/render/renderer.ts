@@ -1,4 +1,6 @@
+import { airTransfer } from './air.ts'
 import { GridReflections, appleDevice } from './gridReflections.ts'
+import { DirectResolve } from './edgeResolve.ts'
 import { attachHistory } from './temporal.ts'
 import { repairWheelNormals } from './wheelSurface.ts'
 import { bindFieldOcclusion, fieldTeams, loadFieldOcclusion, shadeShell } from './fieldOcclusion.ts'
@@ -123,6 +125,7 @@ const NURBURGRING_ALBEDO_FIX: Record<string, [number, number]> = {
 const FRESNEL_FLOOR: Record<string, number> = { low: 0.45, medium: 0.75, high: 0.75, ultra: 0.85 }
 const q0Name = (n: string) => n === 'high' || n === 'ultra'
 const HOT: Record<string, number> = { bahrain: 1, sepang: 0.8, hungaroring: 0.6, barcelona: 0.6, interlagos: 0.5, albertpark: 0.5, monza: 0.5, imola: 0.4, shanghai: 0.4, montreal: 0.4, magnycours: 0.45 }
+const BASE_FOG = THREE.ShaderChunk.fog_fragment
 const BASE_OUTPUT = THREE.ShaderChunk.colorspace_fragment
 const BASE_TONEMAPPING = THREE.ShaderChunk.tonemapping_fragment
 const BASE_TONE_FUNCTIONS = THREE.ShaderChunk.tonemapping_pars_fragment
@@ -421,6 +424,8 @@ export class Renderer {
     // réglages d'éclairage surchargeables par l'URL (?tm=aces|agx&exp=&sun=&env=&hemi=) pour les comparaisons
     const P = urlQ(), NT = this.circuit.night
     this.look = resolveLook(this.circuit,P)
+    if (!this.q.gtao && !this.q.bloom && !opt.safe && this.memTier < 2 && !leger() && P.get('aa') !== '0')
+      this.directResolve = new DirectResolve()
     if (!this.q.gtao && !this.q.bloom && P.get('lut')!=='0')
       this.outputGrade = this.directWeather = new DirectWeatherGrade(!!NT)
     this.sun.color.setHex(this.look.tint)
@@ -431,6 +436,9 @@ export class Renderer {
       C.colorspace_fragment = BASE_OUTPUT + (P.get('lut') === '0' ? '' : directGrade(!!NT))
       C.tonemapping_fragment = patchChunk(BASE_TONEMAPPING,'gl_FragColor.rgb = toneMapping( gl_FragColor.rgb );',
         `/*w11grade*/ { vec3 gc = max(gl_FragColor.rgb, 0.0); float gl = dot(gc, vec3(0.2126, 0.7152, 0.0722)); gc = max(mix(vec3(gl), gc, ${f(this.look.sat)}), 0.0); gl_FragColor.rgb = 0.22 * pow(gc / 0.22, vec3(${f(this.look.con)})); }\n\tgl_FragColor.rgb = toneMapping( gl_FragColor.rgb );`,dlog) }
+    const air=airTransfer(THREE.ShaderChunk.tonemapping_fragment,BASE_FOG)
+    THREE.ShaderChunk.fog_fragment=air.fog
+    THREE.ShaderChunk.tonemapping_fragment=air.tone
     // ?curve=57 : ancienne courbe de tons « GT » (Uchimura, Gran Turismo Sport / GT7) à la place d'ACES : section linéaire autour du gris moyen,
     // pied et épaule doux ; appliquée à la luminance (la teinte est gardée : plus de rouges qui virent à l'orange ni de bleus cyan) puis
     // mélangée à 40 % avec la version par canal (les très hautes lumières blanchissent naturellement). Gris moyen calé sur ACES (× 1,15).
@@ -786,7 +794,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     tex += this.reflections.bytes
     const c = this.canvas, px = c.width * c.height
     const canvasBytes = px * 8 * Math.max(1,this.canvasSamples)
-    const rt = canvasBytes + (this.history?.bytes ?? 0) + (this.composer ? px * 8 + px * 12 * (1+this.mainSamples) + (this.gtao ? this.gtao.width * this.gtao.height * 28 : 0) + (this.bloom ? px * 7.3 : 0) : 0)
+    const rt = canvasBytes + (this.directResolve?.bytes ?? 0) + (this.history?.bytes ?? 0) + (this.composer ? px * 8 + px * 12 * (1+this.mainSamples) + (this.gtao ? this.gtao.width * this.gtao.height * 28 : 0) + (this.bloom ? px * 7.3 : 0) : 0)
     const sh = this.sun.shadow.mapSize.x ** 2 * 4, probe = (this.probe?.bytes ?? 0) + (this.tprobes?.bytes() ?? 0)
     const targets = rt + (this.planar?.bytes ?? 0) + (this.mirrors?.bytes ?? 0)
     return { tex, geo, rt: targets, sh: sh + probe, total: tex + geo + targets + sh + probe }
@@ -1026,6 +1034,9 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       const low = 0.45 + 0.55 * (1 - THREE.MathUtils.smoothstep(this.sunDir.y, 0.15, 0.8)), k = Math.min(0.3, hg * 2.4) * low * (1 - co)
       fog.color.lerp(this.aerialC.setRGB(1.0, 0.86, 0.66).multiplyScalar(Math.max(fog.color.r, fog.color.g, fog.color.b) * 1.05), k)
     }
+    // Weather changes the colour of the air at the horizon as well as
+    // the track. Keep the two in linear light, including night venues.
+    if (fog && this.dome) this.dome.mat.uniforms.uFog.value.set(fog.color.r,fog.color.g,fog.color.b)
     this.sun.intensity = B.sun * (1 - 0.9 * co); this.scene.environmentIntensity = B.env * (1 - 0.5 * co); this.hemi.intensity = B.hemi * (1 + 1.1 * co) * (1 - 0.2 * dl)
     { const q = urlQ(), f = q.get('treefill'), sp = q.get('treespec')
       TreesOrig.treeUniforms.uFill.value = 0.1 * this.scene.environmentIntensity
@@ -1097,7 +1108,10 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       try { C.readBuffer=C.renderTarget1;C.writeBuffer=C.renderTarget2;C.render(dt) }
       finally {rp.scene=scene;rp.camera=camera;if(this.gtao)this.gtao.enabled=!!ao}
     }
-    else this.r.render(S.scene, S.cam)
+    else {
+      this.r.render(S.scene, S.cam)
+      this.directResolve?.render(this.r,this.fxLevel,CAS)
+    }
   }
   private drvKtx: KTX2Loader | null = null
   /** textures pilote (KTX2 dans tous les cas : les fichiers PNG ne sont pas publiés) */
@@ -1184,6 +1198,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   detail: DetailSet | null = null
   /** asphalte 2.0 (grain PBR + état de piste simulé : gomme, eau, gravillons) ; ?asph=0 pour comparer */
   history: ReturnType<typeof attachHistory> | null = null
+  directResolve: DirectResolve | null = null
   resolvePass: ShaderPass | null = null
   edge: THREE.Group | null = null;
   postFx: PostFx | null = null; private exBox: THREE.Box3 | null = null; private exP = new THREE.Vector3(); private exQ = new THREE.Vector3()
@@ -1607,9 +1622,21 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     const visibility = this.tightCull && this.track ? this.trackVisibility : null
     try {
       if (visibility) visibility.begin(this.track!, this.cams.cam)
-      if (this.composer) { const C = this.composer; C.readBuffer = C.renderTarget1; C.writeBuffer = C.renderTarget2; C.render(dt) }
-      else this.r.render(this.scene, this.cams.cam)
+      if (this.composer) this.renderComposer(dt)
+      else {
+        this.r.render(this.scene, this.cams.cam)
+        this.directResolve?.render(this.r,this.fxLevel,CAS)
+      }
     } finally { visibility?.end() }
+  }
+  /** Apply the subpixel pattern only to the race camera. */
+  renderComposer(dt:number) {
+    const C=this.composer!
+    C.readBuffer=C.renderTarget1
+    C.writeBuffer=C.renderTarget2
+    this.history?.begin(C.readBuffer.width,C.readBuffer.height,dt)
+    try { C.render(dt) }
+    finally { this.history?.restore() }
   }
   /** libère une piste entière avant de réutiliser le même canvas et son contexte WebGL. */
   async dispose() {
@@ -1651,6 +1678,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       this.composer.dispose(); this.composer = null
     }
     this.carSpray?.dispose(); this.carSpray = null
+    this.directResolve?.dispose(); this.directResolve=null
     this.mirrors?.dispose()
     disposeTree(this.scene); this.scene.clear()
     clearSharedAssets(this.cacheNamespace); this.ctex.clear()

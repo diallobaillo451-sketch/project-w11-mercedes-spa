@@ -22,10 +22,10 @@ const sm = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max
 // and vary the midtones without clipping the graphite paint or white ink.
 type Grade = readonly [saturation: number, contrast: number, shadowR: number, shadowB: number, highR: number, highB: number]
 const grades: Record<keyof Mood, Grade> = {
-  sun: [1.035, .08, -.009, .012, .021, -.016],
-  cloud: [.975, -.03, -.006, .010, .002, .005],
-  rain: [.91, -.09, -.009, .019, -.004, .011],
-  night: [1.035, .045, -.012, .024, .027, -.015],
+  sun: [1.013, .105, .002, .002, .015, -.013],
+  cloud: [.985, .006, -.002, .007, .005, .002],
+  rain: [.945, -.015, -.007, .012, -.006, .015],
+  night: [1.014, .062, -.007, .014, .021, -.012],
 }
 const moods = ['sun','cloud','rain','night'] as const
 function blendedGrade(mood: Mood,out = new Float32Array(6)) {

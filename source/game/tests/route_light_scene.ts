@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { GridReflections } from '../src/render/gridReflections.ts'
-import { testOutput,testTemporal,testCarMotion } from './hdr_scene.ts'
+import { testOutput,testTemporal,testCarMotion,testDirect } from './hdr_scene.ts'
 import { RouteLighting,routeLayout } from '../src/render/routeLighting.ts'
 import { applyMobileGround,mobileGrain } from '../src/render/mobileGround.ts'
 import { applyAsphalt,asphaltU } from '../src/render/asphalt.ts'
@@ -157,5 +157,5 @@ for(const night of [true,false]){
 }
 single.dispose()
 src.dispose()
-Object.assign(window,{probeResult:{reflected,colors:testOutput(renderer),temporal:testTemporal(renderer),motion:testCarMotion(renderer),materials,structures,seam,bloom,error:renderer.getContext().getError()}})
+Object.assign(window,{probeResult:{reflected,direct:testDirect(renderer),colors:testOutput(renderer),temporal:testTemporal(renderer),motion:testCarMotion(renderer),materials,structures,seam,bloom,error:renderer.getContext().getError()}})
 for(const item of [g,field,grain,state,target,env,pm,renderer])item.dispose()
