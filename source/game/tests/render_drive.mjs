@@ -25,6 +25,16 @@ try {
       if (/reflets du ciel/.test(m.text())) console.log(m.text())
     })
     try {
+      // Reproduce a slow boot without changing the app. Lighting is ready
+      // before the manifest, but later than the former absolute 6 s deadline.
+      if (env.SLOW_LIGHT_TEST === '1') {
+        await page.route(/\/(lighting\/[^/]+|tiles\.json)$/, async route => {
+          const url = route.request().url()
+          if (!url.endsWith('-sides.webp'))
+            await new Promise(resolve => setTimeout(resolve, url.endsWith('tiles.json') ? 7400 : 6600))
+          await route.continue()
+        })
+      }
       const url = new URL(base)
       url.search = new URLSearchParams({ q: env.QUALITY ?? 'low', circuit, auto: env.SESSION ?? 'timetrial', wx: 'fixed', wxseed:env.SEED ?? '1' })
       for (const [k,v] of new URLSearchParams(env.FLAGS)) url.searchParams.set(k,v)
@@ -182,6 +192,11 @@ try {
             distance:Number(env.DISTANCE ?? 95), speed:Number(env.SPEED ?? 0), step:Number(env.STEP ?? 1/60),
             capture:env.SHOTS ? env.CAPTURE ?? 'last' : '' })
           const {raw,stills,...stats} = result
+          if (env.SLOW_LIGHT_TEST === '1') {
+            const r = raw.runtime
+            if (!r.transferBytes || !r.volumeBytes || !r.irradiated || !r.shell)
+              errors.push('Lost track or body lighting during slow bootstrap')
+          }
           const row = { circuit, weather, camera, coldBootMs, bootMs, mode:env.MODE ?? 'poses', captures:stills.length, ...stats, errors }
           console.log(JSON.stringify(row))
           samples.push({...row, raw})

@@ -299,6 +299,7 @@ export class Renderer {
   irradiance: Irradiance | null = null
   routeLight: RouteLighting | null = null
   private useRouteCar = false
+  private readonly lightingRequest = new AbortController()
   private readonly routeAllowed: boolean
   probe: ReflectionProbe | null = null
   tprobes: TrackProbes | null = null
@@ -473,11 +474,12 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   async load(game: Game, track: TrackSurface, prog: Progress) {
     // ciel photographique HDRI (CC0) ; repli : ciel physique Preetham (?sky=0 pour comparer)
     const P0 = urlQ(), n0 = (k: string, d: number) => P0.has(k) ? Number(P0.get(k)) : d
-    const baked = this.routeAllowed ? RouteLighting.load(this.circuit.id,track,!!this.circuit.night)
+    const signal = this.lightingRequest.signal
+    const baked = this.routeAllowed ? RouteLighting.load(this.circuit.id,track,!!this.circuit.night,signal)
       .catch(e=>{dlog('Éclairage de piste indisponible · '+String(e));return null}) : null
-    const shell = this.routeAllowed && P0.get('shell')!=='0' ? loadBodyVisibility() : null
+    const shell = this.routeAllowed && P0.get('shell')!=='0' ? loadBodyVisibility(signal) : null
     const bounce = this.routeAllowed && P0.get('volume')!=='0'
-      ? Irradiance.load(this.circuit.id,!!this.circuit.night,this.circuit.night?.lampColor)
+      ? Irradiance.load(this.circuit.id,!!this.circuit.night,signal,this.circuit.night?.lampColor)
         .catch(e=>{dlog('Éclairage indirect indisponible · '+String(e));return null}) : null
     let skyOk = false
     if (P0.get('sky') !== '0') {
@@ -568,8 +570,18 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     }
     // asphalte 2.0 : grain PBR + état de piste de la physique envoyé au GPU ; chargé avant les tuiles pour être appliqué dès la première
     this.surf = track
-    this.irradiance = await bounce
-    this.routeLight = await baked
+    // Fetch during sky preparation, but charge only time actually waiting
+    // for the maps. A long first PMREM compilation can block bitmap callbacks.
+    const deadline = setTimeout(()=>this.lightingRequest.abort(),6000)
+    const [volume,route,bodyData] = await Promise.all([bounce,baked,shell])
+      .finally(()=>clearTimeout(deadline))
+    if (this.disposed) {
+      volume?.dispose()
+      route?.dispose()
+      return
+    }
+    this.irradiance = volume
+    this.routeLight = route
     this.routeLight?.prepareWet(game.env.wetness,this.fxLevel)
     if (this.routeLight) dlog('Éclairage de piste · '+this.routeLight.uniforms.uRoute57.value.y+' panoramas')
     if (q.name === 'low' && urlQ().get('grain') !== '0') {
@@ -613,7 +625,6 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       const ld = await loadLamps(this.circuit.trackDir + 'lamps.json')
       if (ld) { this.night = new NightLamps(ld, this.circuit.night, q.name === 'low' ? 1 : this.mobile ? 3 : 6); this.scene.add(this.night.group); dlog(`lampadaires : ${this.night.n} sources, ${this.night.lights.length} lumières`) }
     }
-    const bodyData = await shell
     const bodyCount = bodyData ? bindBodyVisibility(cg,bodyData) : 0
     if (bodyCount) dlog('Visibilité carrosserie · '+bodyCount+' sommets')
     this.rig = new CarRig(cg, an); this.w11G = cg; this.w11Rig = this.rig
@@ -1539,6 +1550,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     if (this.disposed) return
     await this.stopStreaming()
     this.disposed = true
+    this.lightingRequest.abort()
     if (this.contextLostHandler) this.canvas.removeEventListener('webglcontextlost', this.contextLostHandler)
     if (this.show.active) this.exitShowroom()
     else { this.studioEnv?.dispose(); this.studioEnv = null }

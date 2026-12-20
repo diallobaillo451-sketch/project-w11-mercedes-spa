@@ -167,24 +167,20 @@ export class RouteLighting {
       uAtlasStep57:{value:new THREE.Vector2(1/width,1/height)},
     }
   }
-  static async load(id:string,surf:TrackSurface,night:boolean) {
-    const abort = new AbortController()
-    const timer=setTimeout(()=>abort.abort(),6000)
-    try {
-      const [a,b,c]=await Promise.allSettled([
-        lightingMap('./lighting/'+id+'.webp',abort.signal,false),
-        lightingMap('./lighting/'+id+'-vis.webp',abort.signal,true),
-        lightingMap('./lighting/pavement.webp',abort.signal,true,true)
-      ])
-      if (a.status==='fulfilled' && b.status==='fulfilled' && c.status==='fulfilled') {
-        const {width,height}=routeLayout(surf.length)
-        if(a.value.image.width===width && a.value.image.height===height && b.value.image.width===64 && b.value.image.height===4096 &&
-          c.value.image.width===512 && c.value.image.height===768)
-          return new RouteLighting(surf,night,a.value,b.value,c.value,id)
-      }
-      for(const result of [a,b,c]) if(result.status==='fulfilled') { result.value.image.close(); result.value.dispose() }
-      throw Error('atlas incomplet ou incompatible')
-    } finally { clearTimeout(timer) }
+  static async load(id:string,surf:TrackSurface,night:boolean,signal:AbortSignal) {
+    const [a,b,c]=await Promise.allSettled([
+      lightingMap('./lighting/'+id+'.webp',signal,false),
+      lightingMap('./lighting/'+id+'-vis.webp',signal,true),
+      lightingMap('./lighting/pavement.webp',signal,true,true)
+    ])
+    if (a.status==='fulfilled' && b.status==='fulfilled' && c.status==='fulfilled') {
+      const {width,height}=routeLayout(surf.length)
+      if(a.value.image.width===width && a.value.image.height===height && b.value.image.width===64 && b.value.image.height===4096 &&
+        c.value.image.width===512 && c.value.image.height===768)
+        return new RouteLighting(surf,night,a.value,b.value,c.value,id)
+    }
+    for(const result of [a,b,c]) if(result.status==='fulfilled') { result.value.image.close(); result.value.dispose() }
+    throw Error('atlas incomplet ou incompatible')
   }
   // No fetch, allocation or extra pass on a dry start. Keep angular IBL if
   // offline, interrupted during a track switch or missing the optional file.

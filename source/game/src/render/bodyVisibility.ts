@@ -1,14 +1,11 @@
 import * as THREE from 'three'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 
-export async function loadBodyVisibility() {
-  const request=new AbortController()
-  const timer=setTimeout(()=>request.abort(),6000)
+export async function loadBodyVisibility(signal:AbortSignal) {
   try {
-    const res=await fetch('./lighting/body.bin',{signal:request.signal})
+    const res=await fetch('./lighting/body.bin',{signal})
     return res.ok ? await res.arrayBuffer() : null
   } catch { return null }
-  finally {clearTimeout(timer)}
 }
 
 // Bind the static shell before CarRig separates the detachable aero parts.

@@ -60,10 +60,10 @@ try {
   let closed=0
   globalThis.fetch=async input=>String(input).endsWith('-vis.webp')?new Response(null,{status:404}):new Response('tile')
   globalThis.createImageBitmap=async ()=>({width:1,height:1,close(){ closed++ }}) as ImageBitmap
-  await assert.rejects(RouteLighting.load('spa',fake,false),/atlas/)
+  await assert.rejects(RouteLighting.load('spa',fake,false,new AbortController().signal),/atlas/)
   assert.equal(closed,2)
   globalThis.fetch=async ()=>new Response('tile')
-  await assert.rejects(RouteLighting.load('spa',fake,false),/atlas/)
+  await assert.rejects(RouteLighting.load('spa',fake,false,new AbortController().signal),/atlas/)
   assert.equal(closed,5)
 
   // The wet atlas is optional. Decode it once, even across many updates.

@@ -122,19 +122,15 @@ export class Irradiance {
       uBanks58:{value:Array.from({length:4},()=>new THREE.Vector4(0,0,0,0))},
     }
   }
-  static async load(id:string,night:boolean,lampColor?:number) {
-    const controller=new AbortController()
-    const timer=setTimeout(()=>controller.abort(),6000)
-    try {
-      const t=await lightingMap('./lighting/'+id+'-light.webp',controller.signal,false)
-      const {width,height}=t.image
-      if(width!==1024 || height<113 || height>2048 || (height-64)%49!==0){
-        t.image.close()
-        t.dispose()
-        throw Error('Format du volume incompatible')
-      }
-      return new Irradiance(t,night,lampColor)
-    }finally{clearTimeout(timer)}
+  static async load(id:string,night:boolean,signal:AbortSignal,lampColor?:number) {
+    const t=await lightingMap('./lighting/'+id+'-light.webp',signal,false)
+    const {width,height}=t.image
+    if(width!==1024 || height<113 || height>2048 || (height-64)%49!==0){
+      t.image.close()
+      t.dispose()
+      throw Error('Format du volume incompatible')
+    }
+    return new Irradiance(t,night,lampColor)
   }
   update(cloud:number,fx:number,studio:boolean) {
     this.uniforms.uState58.value.set(studio?0:1,THREE.MathUtils.clamp(cloud,0,1),fx)
