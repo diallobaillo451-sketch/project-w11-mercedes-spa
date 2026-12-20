@@ -1,4 +1,4 @@
-import type * as THREE from 'three'
+import * as THREE from 'three'
 import type { Vehicle } from '../physics/vehicle.ts'
 import { collectWheels } from './wheelRig.ts'
 import { applyWearState, installTyreWear, newWearUniforms, tyreDims, type TyreWearUniforms } from './tyreWearAi.ts'
@@ -6,15 +6,16 @@ import { applyWearState, installTyreWear, newWearUniforms, tyreDims, type TyreWe
 type Material = THREE.MeshStandardMaterial
 export interface FieldTyre { index: number; u: TyreWearUniforms; flat: number; zSign: number }
 
-/** Only the nearest LOD needs independent rubber. Do not edit the prototype
+/** Share each individual wheel across the two articulated levels. Do not edit the prototype
  * or install a wheel-local shader on a distant merged chassis. */
-export function bindFieldTyres(root: THREE.Object3D, materials: Material[], detail: number) {
+export function bindFieldTyres(root: THREE.Object3D, materials: Material[], detail: number, mid?:THREE.Object3D) {
   const result: FieldTyre[] = []
   const wheels = collectWheels(root)
   if (wheels.length !== 4) return result
+  const second=mid ? collectWheels(mid) : []
   wheels.forEach(({ spin }, index) => {
     const copies = new Map<Material, Material>()
-    spin.traverse(o => {
+    const bind=(o:THREE.Object3D)=>{
       const mesh = o as THREE.Mesh
       if (!mesh.isMesh || Array.isArray(mesh.material)) return
       const src = mesh.material as Material
@@ -29,6 +30,10 @@ export function bindFieldTyres(root: THREE.Object3D, materials: Material[], deta
       if (!mat) {
         const d = tyreDims(mesh), u = newWearUniforms(d.halfW, detail)
         u.uRad.value = d.rad
+        // Ground the flattened footprint on the fixed-height AI axle.
+        const centre=root.worldToLocal(mesh.getWorldPosition(new THREE.Vector3()))
+        const radius=d.rad * mesh.getWorldScale(new THREE.Vector3()).y / root.getWorldScale(new THREE.Vector3()).y
+        u.uSeatDepth.value=THREE.MathUtils.clamp(centre.y/radius-1,0,.045)
         u.uSide.value = index % 2 ? 1 : -1
         mat = src.clone()
         installTyreWear(mat, u)
@@ -37,7 +42,9 @@ export function bindFieldTyres(root: THREE.Object3D, materials: Material[], deta
         result.push({ index, u, flat: 0, zSign: Math.sign(mesh.scale.z) })
       }
       mesh.material = mat
-    })
+    }
+    spin.traverse(bind)
+    if(second.length===4)second[index].spin.traverse(bind)
   })
   return result
 }

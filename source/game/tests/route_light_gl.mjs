@@ -19,6 +19,11 @@ try {
   assert.deepEqual(errors,[])
   const data=await page.evaluate(()=>window.probeResult)
   assert.equal(data.error,0)
+  const samples=data.temporal
+  assert.deepEqual(samples.map(s=>s[0]),[false,true,true,false,false,false,false,true])
+  assert.deepEqual(samples.map(s=>s[1]),[8192,8192,8192,8192,8712,0,8712,8712])
+  assert.ok(samples[1][2]>samples[2][2],JSON.stringify(samples))
+  assert.equal(samples[2][2],samples[3][2])
   const {identity,lutPixel,results}=data.colors
   for(const rgb of identity)for(const channel of rgb)assert.ok(Math.abs(channel-118)<=1,JSON.stringify(identity))
   for(const channel of lutPixel)assert.ok(Math.abs(channel-46)<=1,JSON.stringify(lutPixel))

@@ -10,7 +10,7 @@ import { W11, type Compound } from '../physics/params.ts'
 import { glossPaint, trackWetMaterial } from './livery.ts'
 import { cloneTyreMaterials, setTyreCompoundColor, tyreCompoundColor } from './tyreColor.ts'
 import { applyCarDirt, updateCarDirt } from './carDirt.ts'
-import { installTyreWear, newWearUniforms, applyWearState, tyreDims, type TyreWearUniforms } from './tyreWearAi.ts'
+import { treadPattern, installTyreWear, newWearUniforms, applyWearState, tyreDims, type TyreWearUniforms } from './tyreWearAi.ts'
 
 const WN = ['FL', 'FR', 'RL', 'RR'] as const
 export class CarRig {
@@ -278,7 +278,7 @@ export class CarRig {
   /** wheels : états interpolés (compression, angle, braquage). */
   update(car: Vehicle, wheels: { c: number; angle: number; steer: number }[], dt: number) {
     this.root.updateWorldMatrix(true, false); updateCarDirt(car, dt, this.root.matrixWorld.elements[13])
-    if (this.tyreCompound !== car.setup.compound) { this.tyreCompound = car.setup.compound; setTyreCompoundColor(this.tyreMaterials, this.tyreCompound); for (const U of this.wearU) U.uPaintC.value.set(tyreCompoundColor(this.tyreCompound)) }
+    if (this.tyreCompound !== car.setup.compound) { this.tyreCompound = car.setup.compound; setTyreCompoundColor(this.tyreMaterials, this.tyreCompound); for (const U of this.wearU) { U.uPaintC.value.set(tyreCompoundColor(this.tyreCompound)); U.uPattern.value=treadPattern(this.tyreCompound) } }
     const fw = car.wheels
     this.updateWear(car, dt)
     for (let i = 0; i < 4; i++) {

@@ -1,7 +1,11 @@
+import { repairWheelNormals, projectSidewalls } from './wheelSurface.ts'
+import { treadPattern } from './tyreWearAi.ts'
+import { loadPaintDetail, restorePaintDetail } from './paintDetail.ts'
 /** Plateau : 19 IA + safety car, livrées réelles à toute distance, roues et suspension visuelles partout,
  *  physique hybride (quaternion) pour les 3–4 voitures autour du joueur.
  *  Les prototypes d'équipe sont chargés pendant l'écran de démarrage (preload) : la grille est pleine
  *  avant les feux. Ancres Ty consommées si elles sont dans la scène, ignorées sinon. */
+import { bindFieldOcclusion, fieldTeams, shadeShell } from './fieldOcclusion.ts'
 import { absent, fieldBudget, rejectBrokenParts } from './fieldLod.ts'
 import { capMips, dropTopMip, shrinkUncompressed } from './texCap.ts'
 import { urlQ } from '../urlq.ts'
@@ -25,7 +29,7 @@ import { matRole } from './livery.ts'
 
 type Mat = THREE.MeshStandardMaterial
 interface CarView { tw: FieldTyre[]; brk: boolean; r: Racer; obj: THREE.LOD; wheels: WheelRef[]; tyreMaterials: THREE.MeshStandardMaterial[]; tyreCompound: Racer['tyre']['c']; blob: THREE.Mesh; pitch: number; roll: number; spin: number; steerVis: number; hasHi: boolean; drsPivots: THREE.Object3D[]; drsPos: number ; fw: THREE.Object3D[]; rw: THREE.Object3D[]; dmgK: number; rl: RearLightMats; harv: number }
-const TEAMS = ['mercedes', 'ferrari', 'redbull', 'mclaren', 'renault', 'alphatauri', 'racingpoint', 'alfaromeo', 'haas', 'williams']
+const TEAMS = fieldTeams
 /** Distances (m). Les voitures les plus proches de la caméra utilisent le modèle HD (≈ 47 k tris, UV et textures d'origine,
  *  livrée complète) ; ensuite LOD1 (≈ 21 k) puis LOD2 (≈ 6 k). Le LOD1/LOD2 n'a pas d'UV propres : sa livrée est approximée,
  *  donc on le garde pour les voitures éloignées, où l'approximation ne se voit plus. */
@@ -379,20 +383,43 @@ export class FieldView {
   private shared = new Set<THREE.Material>()
   stats = { tris0: 0, tris1: 0, tris2: 0, texMB: 0 }
   constructor(ren: Renderer) { this.ren = ren; this.root.name = 'field'; ren.scene.add(this.root) }
-  rebindRenderer(ren: Renderer) { this.ren = ren; ren.scene.add(this.root) }
+  // Prototypes outlive a circuit. Save only their circuit-independent shader
+  // chain, so a new track never samples a disposed panorama or the old grade.
+  private unbindLights=new Map<Mat,()=>void>()
+  private lightTeam(mat:Mat) {
+    if(this.unbindLights.has(mat) || matRole(mat.name)==='tyre')return
+    const compile=mat.onBeforeCompile,key=mat.customProgramCacheKey
+    this.unbindLights.set(mat,()=>{
+      mat.onBeforeCompile=compile
+      mat.customProgramCacheKey=key
+      delete mat.userData.route57
+      delete mat.userData.irradiance58
+      mat.needsUpdate=true
+    })
+    this.ren.lightRival(mat)
+  }
+  rebindRenderer(ren: Renderer) {
+    for(const reset of this.unbindLights.values())reset()
+    this.unbindLights.clear()
+    this.ren=ren
+    ren.scene.add(this.root)
+  }
 
   /** modèle HD au repos (pas la voiture du joueur, qui a déjà bougé) : sert d'atlas d'UV puis sa géométrie est jetée */
-  private async teamHi(team: string): Promise<THREE.Object3D> {
+  private async teamHi(team: string) {
     // v43 : W11 de l'IA = variante KTX2 (textures compressées GPU, 1 octet/pixel). La variante WebP se décode en RGBA8 non compressé :
     // 4 × 2048² + 17 × 1024² + … ≈ 128 Mo de mémoire GPU, plus autant de copies CPU, pour UNE seule voiture IA (la 2e Mercedes) au moment
     // où la grille devient visible = pic mémoire du départ de course (onglet iPhone tué). ?aiw11=webp pour comparer.
     const kt = this.ren.ktxAny()
     const url = team === 'mercedes' ? (kt && urlQ().get('aiw11') !== 'webp' ? './assets/w11_lh2020_high_ktx2.glb' : './assets/w11_lh2020_high.glb') : `./cars/${carOfTeam(team)}_hi.glb`
     const g = await loadGLB(url, () => {}, kt)
-    return g.scene
+    return g
   }
+  private paintDetail:Promise<ArrayBuffer|null>|null=null
   private async proto(team: string) {
-    const hi = await this.teamHi(team)
+    if(team!=='mercedes' && urlQ().get('paintLOD')!=='0')this.paintDetail??=loadPaintDetail()
+    const source = await this.teamHi(team), hi=source.scene
+    repairWheelNormals(hi)
     mirrorLeftTyres(hi)
     // résolution des textures d'équipe : Basse = comme avant (−1 mip), Moyenne = 512 px conservés, Haute/Ultra = pleine résolution.
     // Mercedes (modèle W11 à 59 textures) garde −1 mip partout : la mémoire GPU reste sous contrôle.
@@ -429,10 +456,18 @@ export class FieldView {
     const id = team === 'mercedes' ? 'mercedes' : carOfTeam(team)
     const [g1, g2] = await Promise.all([loadGLB(`./cars/${id}_lod1.glb`, () => {}), loadGLB(`./cars/${id}_lod2.glb`, () => {})])
     for (const g of [g1, g2]) {
+      repairWheelNormals(g.scene)
       mirrorLeftTyres(g.scene)
       rejectBrokenParts(g.scene)
     }
+    const [field,paint]=await Promise.all([this.ren.fieldBake,this.paintDetail])
+    if(field) {
+      if(team!=='mercedes')bindFieldOcclusion(source,team,0,field)
+      bindFieldOcclusion(g1,team,1,field)
+    }
+    if(paint)restorePaintDetail(hi,g1.scene,team,paint)
     transferUVs(hi, [g1.scene, g2.scene])
+    projectSidewalls(g1.scene)
     for (const g of [g1, g2]) {
       const r = bindLivery(g.scene, mats, this.shared)
       g.scene.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.frustumCulled = true; m.castShadow = false; m.receiveShadow = false })
@@ -446,6 +481,11 @@ export class FieldView {
     const noHi = team === 'mercedes' || (this.ren.mobile && lite() && urlQ().get('aihi') !== '1')
     if (noHi) hi.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose() })
     else { l0 = hi; hi.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.frustumCulled = true; m.castShadow = false; m.receiveShadow = false }) }
+    if(field) {
+      if(l0)shadeShell(l0)
+      shadeShell(g1.scene)
+    }
+    for(const mat of mats)this.lightTeam(mat)
     let seat = [0, 0, 0]
     if (id !== 'mercedes') { try { const meta = await (await fetch(`./cars/${id}.json`)).json() as { seat_gltf?: number[] }; seat = meta.seat_gltf ?? seat } catch { /* casque au défaut */ } }
     const hm = new THREE.MeshStandardMaterial({ color: teamAccent(team), roughness: 0.35, metalness: 0.1 })
@@ -503,6 +543,13 @@ export class FieldView {
     const batchSize = this.ren.mobile ? 1 : 2
     for (let i = 0; i < teams.length; i += batchSize) await Promise.all(teams.slice(i, i + batchSize).map(t => this.proto(t).catch(e => dlog('IA ' + t + ' : ' + (e as Error).message))))
     if (token !== this.circuitToken) return
+    // When switching circuits the renderer was rebound before its lights loaded.
+    for(const p of this.protos.values()){
+      for(const root of [p.l0,p.l1,p.l2])root?.traverse(o=>{
+        const mesh=o as THREE.Mesh
+        if(mesh.isMesh)for(const m of [mesh.material].flat() as Mat[])if(m.isMeshStandardMaterial)this.lightTeam(m)
+      })
+    }
     const tP = performance.now()
     this.buildViews(sim)
     const tB = performance.now()
@@ -567,9 +614,10 @@ export class FieldView {
       for (const q of parts) q.traverse(o => { if (o.name === 'dmg_fw') fw.push(o); else if (o.name === 'dmg_rw' || o.name === 'rear_light_endplates') rw.push(o) })
       const rl = makeRearLightMats(); for (const q of parts) bindRearLightMats(q, rl)
       const top = h ?? a
-      const tw = urlQ().get('tyre2') === '0' ? [] : bindFieldTyres(top, tyreMaterials, this.ren.q.name === 'low' ? 0 : 1)
+      const tw = urlQ().get('tyre2') === '0' ? [] : bindFieldTyres(top, tyreMaterials, this.ren.q.name === 'low' ? 0 : 1, h ? a : undefined)
       setTyreCompoundColor(tyreMaterials, r.tyre.c)
-      for (const t of tw) t.u.uPaintC.value.set(tyreCompoundColor(r.tyre.c))
+      for(const m of tyreMaterials)this.ren.lightRival(m)
+      for (const t of tw) { t.u.uPaintC.value.set(tyreCompoundColor(r.tyre.c)); t.u.uPattern.value = treadPattern(r.tyre.c) }
       const blob = new THREE.Mesh(bg, bm); blob.matrixAutoUpdate = false; blob.renderOrder = 1
       this.attachHelmet(top, r)
       this.root.add(lod, blob); this.views.push({ tw, brk: false, r, obj: lod, wheels, tyreMaterials, tyreCompound: r.tyre.c, blob, pitch: 0, roll: 0, spin: 0, steerVis: 0, hasHi: !!h, drsPivots, drsPos: 0, fw, rw, dmgK: -1, rl, harv: 0 })
@@ -683,7 +731,7 @@ export class FieldView {
     }
     for (const v of this.views) {
       const r = v.r
-      if (v.tyreCompound !== r.tyre.c) { v.tyreCompound = r.tyre.c; setTyreCompoundColor(v.tyreMaterials, v.tyreCompound); for (const t of v.tw) t.u.uPaintC.value.set(tyreCompoundColor(r.tyre.c)) }
+      if (v.tyreCompound !== r.tyre.c) { v.tyreCompound = r.tyre.c; setTyreCompoundColor(v.tyreMaterials, v.tyreCompound); for (const t of v.tw) { t.u.uPaintC.value.set(tyreCompoundColor(r.tyre.c)); t.u.uPattern.value = treadPattern(r.tyre.c) } }
       { const pv = (r as Racer & { _bv?: number })._bv; v.brk = pv != null && (pv - r.v) / Math.max(0.016, dt) > 3; (r as Racer & { _bv?: number })._bv = r.v } // décélération > 3 m/s² = freinage (feux plus vifs)
       { // feu de pluie : fixe sur piste mouillée, clignote en récupération (décélération) et au limiteur des stands
         const pv2 = (r as Racer & { _hv?: number })._hv, dec = pv2 != null ? (pv2 - r.v) / Math.max(0.016, dt) : 0; (r as Racer & { _hv?: number })._hv = r.v
@@ -718,7 +766,7 @@ export class FieldView {
       v.obj.update(cam)
       v.blob.visible = v.obj.getCurrentLevel() < v.obj.levels.length - 1
       v.spin -= r.v / 0.33 * dt
-      if (v.tw.length && v.obj.getCurrentLevel() === 0) {
+      if (v.tw.length && v.obj.getCurrentLevel() <= (v.hasHi ? 1 : 0)) {
         const car = sim.hybridOn && sim.drives(r) ? sim.vehicleOf(r) : null
         updateFieldTyres(v.tw, car, sim.wearOf(r), r.tyre.flat, r.v, v.spin, jacked, dt)
       }
@@ -794,7 +842,7 @@ export class FieldView {
   dispose() {
     this.root.removeFromParent(); disposeTree(this.root)
     for (const p of this.protos.values()) { if (p.l0) disposeTree(p.l0); disposeTree(p.l1); disposeTree(p.l2) }
-    this.protos.clear(); this.shared.clear(); this.rank.length = 0; this.hidden.clear()
+    this.unbindLights.clear(); this.protos.clear(); this.shared.clear(); this.rank.length = 0; this.hidden.clear()
     this.views = []; this.ready = false
   }
 }

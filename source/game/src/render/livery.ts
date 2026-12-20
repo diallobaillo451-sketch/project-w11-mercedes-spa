@@ -74,7 +74,7 @@ export function paintFinish(name: string) {
   if (/^(racingpoint|alfaromeo|mclaren)_paint/i.test(name)) return finishes.pearl
   return finishes.gloss
 }
-const beadWet = { value: 0 }
+export const beadWet = { value: 0 }
 
 /** Rain beads in clearcoat UV coordinates, locked to the moving bodywork.
  * Fade when a cell occupies less than a few pixels. No extra texture unit. */
@@ -155,9 +155,20 @@ export function glossPaint(mt: Pbr) {
         // Bright coloured sponsor inks also cover the metallic base. They
         // share the continuous upper clearcoat but not the graphite lobe.
         float pigment = smoothstep(.065,.24,inkHi-inkLo)*smoothstep(.15,.43,inkHi);
-        float coverage = max(ink,pigment);
+        // Vivid base paint is not automatically an ink. Keep the satin
+        // diffuse lobe on red and the pearl reflection on papaya.
+        float coverage = max(ink,pigment*${graphite ? '1.' : '.18'});
         metalnessFactor *= 1.0 - coverage;
         roughnessFactor = mix(roughnessFactor, 0.43, coverage);`)
+        .replace('#include <lights_physical_fragment>', `
+          // Broaden highlights where the normal varies faster than a pixel.
+          vec3 nx59=dFdx(normal),ny59=dFdy(normal);
+          float variance59=min(.11,.18*(dot(nx59,nx59)+dot(ny59,ny59)));
+          roughnessFactor=sqrt(roughnessFactor*roughnessFactor+variance59);
+          #include <lights_physical_fragment>
+          #ifdef USE_CLEARCOAT
+            material.clearcoatRoughness=min(1.,sqrt(material.clearcoatRoughness*material.clearcoatRoughness+variance59));
+          #endif`)
         .replace('#include <opaque_fragment>', `
           // Compress the specular lobe continuously without tinting the base print.
           vec3 shine = max(outgoingLight - totalDiffuse - totalEmissiveRadiance, vec3(0.0));
@@ -166,7 +177,7 @@ export function glossPaint(mt: Pbr) {
           outgoingLight -= shine * (excessShine / (1.46 + excessShine)) * (excessShine / max(peakShine, 0.001));
           #include <opaque_fragment>`)
     }
-    mt.customProgramCacheKey = () => priorKey.call(mt) + '|paint-ink5'
+    mt.customProgramCacheKey = () => priorKey.call(mt) + (graphite ? '|paint-ink6g' : '|paint-ink6')
   }
   mt.envMapIntensity = TIER === 'low' ? .74 : .8
   if (p.isMeshPhysicalMaterial) {
@@ -186,8 +197,29 @@ function rim(mt: Pbr) {
   else mt.roughness = THREE.MathUtils.clamp(mt.roughness, 0.22, 0.45)
   // Generic team atlases contain a bright silver wheel face.
   const teamHub = /_wheel_hub$/i.test(mt.name) && !/merc/i.test(mt.name)
-  mt.color.multiplyScalar(teamHub ? .28 : .94)
-  mt.envMapIntensity = teamHub ? .7 : 1
+  mt.color.multiplyScalar(teamHub ? .12 : .94)
+  mt.envMapIntensity = teamHub ? .56 : 1
+  if (teamHub && !/alphatauri/i.test(mt.name)) {
+    mt.metalness=.16; mt.roughness=.41
+    const prior=mt.onBeforeCompile,key=mt.customProgramCacheKey()
+    mt.onBeforeCompile=(sh,r)=>{
+      prior.call(mt,sh,r)
+      sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec2 vRim59;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRim59=vec2(length(position.yz),abs(position.x));')
+      sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nvarying vec2 vRim59;')
+        .replace('#include <metalnessmap_fragment>',`#include <metalnessmap_fragment>
+          float lock59=1.-smoothstep(.026,.034,vRim59.x);
+          float lip59=smoothstep(.147,.154,vRim59.x)*(1.-smoothstep(.161,.167,vRim59.x));
+          float recess59=(1.-smoothstep(.04,.15,vRim59.y))*(1.-smoothstep(.166,.19,vRim59.x));
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.29,.268,.24),lock59)*(.96+.46*lip59);
+          metalnessFactor=mix(metalnessFactor,.81,lock59);
+          roughnessFactor=mix(roughnessFactor+.09*recess59,.31,max(lock59,lip59));`)
+        .replace('#include <aomap_fragment>',`#include <aomap_fragment>
+          reflectedLight.indirectDiffuse*=1.-.71*recess59;
+          reflectedLight.indirectSpecular*=1.-.82*recess59;`)
+    }
+    mt.customProgramCacheKey=()=>key+'|forged59'
+  }
   if (p.isMeshPhysicalMaterial && TIER !== 'low') { p.clearcoat = 0.35; p.clearcoatRoughness = 0.18 }
 }
 function carbon(mt: Pbr) {

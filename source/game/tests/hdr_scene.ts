@@ -1,3 +1,5 @@
+import { attachHistory } from '../src/render/temporal.ts'
+import type { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'
 import * as T from 'three'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { LUTPass } from 'three/addons/postprocessing/LUTPass.js'
@@ -63,4 +65,56 @@ export function testOutput(renderer:T.WebGLRenderer){
   renderer.toneMapping=T.NoToneMapping
   for(const t of [input,filtered,resolve,output,mesh.material,mesh.geometry,check,lut])t.dispose()
   return {identity,lutPixel,results}
+}
+
+/** Change the centre pixel inside a fixed neighbourhood. A stale depth,
+ * camera cut, resize, or an adaptive quality drop must reject history. */
+export function testTemporal(renderer:T.WebGLRenderer){
+  const camera=new T.PerspectiveCamera(45,1,.1,100)
+  const resolve=hdrResolve(1,1,.10,new T.Vector4())
+  const input=new T.WebGLRenderTarget(32,32)
+  const output=input.clone()
+  const z = new T.DataTexture(new Uint8Array([128,0,0,255]),1,1)
+  z.needsUpdate=true
+  const ao={depthTexture:z,enabled:true}
+  const history=attachHistory(resolve,camera,ao as unknown as GTAOPass)
+  const previous=renderer.getClearColor(new T.Color())
+  const samples=[]
+  function run(center:number) {
+    camera.updateMatrixWorld()
+    renderer.setRenderTarget(input)
+    renderer.setClearColor(new T.Color(.36,.36,.36))
+    renderer.clear()
+    // Centre is on an edge, not a local minimum pinned by the CAS clamp.
+    renderer.setScissor(16,15,1,3)
+    renderer.setScissorTest(true)
+    renderer.setClearColor(new T.Color(.12,.12,.12))
+    renderer.clear()
+    renderer.setScissor(16,16,1,1)
+    renderer.setClearColor(new T.Color(center,center,center))
+    renderer.clear()
+    renderer.setScissorTest(false)
+    resolve.render(renderer,output,input,1/60,false)
+    const rgba=new Uint8Array(4)
+    renderer.readRenderTargetPixels(output,16,16,1,1,rgba)
+    samples.push([resolve.uniforms.uReuse59.value,history.bytes,rgba[0]])
+  }
+  run(.29)
+  run(.23)
+  z.image.data[0]=222
+  z.needsUpdate=true
+  run(.23)
+  camera.position.x=60
+  run(.23)
+  input.setSize(33,33);output.setSize(33,33)
+  run(.23)
+  ao.enabled=false
+  run(.23)
+  ao.enabled=true
+  run(.23)
+  run(.23)
+  renderer.setRenderTarget(null)
+  renderer.setClearColor(previous)
+  for(const item of [resolve,input,output,z])item.dispose()
+  return samples
 }

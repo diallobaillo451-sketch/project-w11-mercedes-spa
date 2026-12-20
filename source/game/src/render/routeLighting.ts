@@ -251,6 +251,39 @@ export class RouteLighting {
     m.userData.route57=role
     m.needsUpdate=true
   }
+  /** A shared team material can appear on both cars in one draw list. Project
+   * the fragment onto the local straight, fading to the world-space volume
+   * before the track tangent becomes unreliable through a corner. */
+  patchRival(m:THREE.MeshStandardMaterial) {
+    const role=matRole(m.name)
+    if(m.transparent || m.userData.route57 || !['paint','carbon','glass','hub'].includes(role))return
+    const prev=m.onBeforeCompile,key=m.customProgramCacheKey()
+    const gain=probeGain(m.name)*.83
+    m.onBeforeCompile=(sh,r)=>{
+      prev.call(m,sh,r)
+      Object.assign(sh.uniforms,this.uniforms)
+      sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\n'+common)
+        .replace('#include <lights_fragment_maps>',`#include <lights_fragment_maps>
+          #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+          {
+            vec3 world59=cameraPosition-vViewPosition*mat3(viewMatrix);
+            vec2 rel59=world59.xz-uAnchor57.xy;
+            float radius59=max(length(rel59),length(vViewPosition));
+            float weight59=(1.-smoothstep(14.,42.,radius59*(1.+uQuality57*.6)))*uRoute57.w;
+            if(weight59>.001 && uQuality57<2.5) {
+              float along59=uCarSD57.x+dot(rel59,uAnchor57.zw);
+              radiance=local57(radiance,geometryNormal,geometryViewDir,material.roughness,along59,${gain.toFixed(3)},.88*weight59);
+              #ifdef USE_CLEARCOAT
+                clearcoatRadiance=local57(clearcoatRadiance,geometryClearcoatNormal,geometryViewDir,material.clearcoatRoughness,along59,${gain.toFixed(3)},.92*weight59);
+              #endif
+            }
+          }
+          #endif`)
+    }
+    m.customProgramCacheKey=()=>key+'|rival59:'+role
+    m.userData.route57=role
+    m.needsUpdate=true
+  }
   patchStructure(m:THREE.MeshStandardMaterial) {
     const finish=m.userData.finish52 || m.userData.finish
     if (!m.isMeshStandardMaterial || !finish || m.userData.route57 || m.userData.mobileGround || m.userData.asph || m.alphaTest) return

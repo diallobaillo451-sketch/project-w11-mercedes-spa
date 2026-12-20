@@ -49,6 +49,30 @@ export function hdrResolve(saturation:number,contrast:number,sharpness:number,ha
         vec3 s=texture2D(tDiffuse,uv).rgb;
         return bad58(s)?fallback:clamp(s,0.,48.);
       }
+      #ifdef HISTORY59
+      uniform sampler2D uHistory59,uDepth59;
+      uniform mat4 uReproject59;
+      uniform vec2 uClip59;
+      uniform bool uReuse59;
+      vec3 stabilize59(vec3 c,vec2 uv,vec2 px,vec3 lower,vec3 upper,float range){
+        float depth=texture2D(uDepth59,uv).r;
+        vec4 old=uReproject59*vec4(uv*2.-1.,depth*2.-1.,1.);
+        if(old.w<=0.)return c;
+        vec2 sampleUV=old.xy*(.5/old.w)+.5;
+        float motion=length((sampleUV-uv)/px);
+        if(motion>18.||any(lessThan(sampleUV,px))||any(greaterThan(sampleUV,1.-px)))return c;
+        vec4 raw=textureLod(uHistory59,sampleUV,0.);
+        float predicted=old.w*uClip59.x*uClip59.y/mix(uClip59.y,uClip59.x,depth);
+        float disagreement=abs(raw.a-predicted)/max(predicted,.25);
+        if(disagreement>.035||bad58(raw.rgb))return c;
+        vec3 prev=clamp(raw.rgb,lower,upper);
+        float delta=length(prev-c)/(.09+length(c)+length(prev));
+        float trust=(1.-smoothstep(.007,.035,disagreement))*(1.-smoothstep(.14,.46,delta));
+        // Limit history when an independently moving foreground object crosses an edge.
+        trust*=1.-smoothstep(1.,mix(5.,18.,smoothstep(4.,25.,predicted)),motion);
+        return mix(c,prev,trust*mix(.24,.48,smoothstep(.04,.44,range)));
+      }
+      #endif
       void main(){
         vec2 px=1./vec2(textureSize(tDiffuse,0));
         vec2 uv=vUv;
@@ -85,6 +109,12 @@ export function hdrResolve(saturation:number,contrast:number,sharpness:number,ha
           float lo=min(yc,min(min(y.x,y.y),min(y.z,y.w)));
           float range=(hi-lo)/(hi+.035);
           float edge=smoothstep(.42,.91,range);
+          #ifdef HISTORY59
+          if(uReuse59 && speed58<.10){
+            c=stabilize59(c,uv,px,min(c,min(min(l,r),min(t,b))),max(c,max(max(l,r),max(t,b))),range);
+            yc=luma58(c);
+          }
+          #endif
           // Sharpen luminance only, bounded by the local HDR range. Protect
           // white paint and glints, where sharpening would amplify shimmer.
           float gain=cas*(1.-edge)*(1.-smoothstep(.10,.50,speed58));

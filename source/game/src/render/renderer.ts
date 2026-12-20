@@ -1,3 +1,6 @@
+import { attachHistory } from './temporal.ts'
+import { repairWheelNormals } from './wheelSurface.ts'
+import { bindFieldOcclusion, fieldTeams, loadFieldOcclusion, shadeShell } from './fieldOcclusion.ts'
 import { filmic58, hdrResolve } from './hdrResolve.ts'
 import { filterBloom } from './bloomFilter.ts'
 import { finishArchitecture } from './architecture.ts'
@@ -50,7 +53,7 @@ import { loadKerbs, buildKerbs } from './kerbs.ts'
 import { loadDetail, applyDetail, type DetailSet } from './detail.ts'
 import { classifyGround, resetGround, tintGround, GROUND_KEEP, setTexMeans } from './groundRoles.ts'
 import { RearGlow } from './rearGlow.ts'
-import { probeGain, setPaintTier } from './livery.ts'
+import { matRole, probeGain, setPaintTier } from './livery.ts'
 import { makeSkylineGlow } from './skyline.ts'
 import { WeatherGrade, OutputGrade, DirectWeatherGrade, directGrade, patchChunk } from './grade.ts'
 import { SunFlare } from './sunflare.ts'
@@ -301,6 +304,16 @@ export class Renderer {
   private useRouteCar = false
   private readonly lightingRequest = new AbortController()
   private readonly routeAllowed: boolean
+  fieldBake:Promise<ArrayBuffer|null>|null=null
+  lightRival(m:THREE.MeshStandardMaterial) {
+    // On compact GPUs reserve the extra local panorama reads for the shell.
+    // Wheels keep volume lighting, including night lamps.
+    const compact=this.mobile || this.q.name==='low'
+    const role=matRole(m.name)
+    if(!compact || role==='paint')this.routeLight?.patchRival(m)
+    if(!compact || role==='paint' || role==='hub' || role==='tyre')this.irradiance?.patch(m,true)
+    this.directWeather?.patch(m)
+  }
   probe: ReflectionProbe | null = null
   tprobes: TrackProbes | null = null
   patchProbes(root: THREE.Object3D) {
@@ -475,6 +488,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     // ciel photographique HDRI (CC0) ; repli : ciel physique Preetham (?sky=0 pour comparer)
     const P0 = urlQ(), n0 = (k: string, d: number) => P0.has(k) ? Number(P0.get(k)) : d
     const signal = this.lightingRequest.signal
+    // Shared by both drivers of each team and the selectable player cars.
+    if(this.routeAllowed && P0.get('fieldAO')!=='0') this.fieldBake=loadFieldOcclusion(signal)
     const baked = this.routeAllowed ? RouteLighting.load(this.circuit.id,track,!!this.circuit.night,signal)
       .catch(e=>{dlog('Éclairage de piste indisponible · '+String(e));return null}) : null
     const shell = this.routeAllowed && P0.get('shell')!=='0' ? loadBodyVisibility(signal) : null
@@ -573,7 +588,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     // Fetch during sky preparation, but charge only time actually waiting
     // for the maps. A long first PMREM compilation can block bitmap callbacks.
     const deadline = setTimeout(()=>this.lightingRequest.abort(),6000)
-    const [volume,route,bodyData] = await Promise.all([bounce,baked,shell])
+    const [volume,route,bodyData] = await Promise.all([bounce,baked,shell,this.fieldBake])
       .finally(()=>clearTimeout(deadline))
     if (this.disposed) {
       volume?.dispose()
@@ -749,7 +764,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     tex += this.irradiance?.bytes ?? 0
     const c = this.canvas, px = c.width * c.height
     const canvasBytes = px * 8 * Math.max(1,this.canvasSamples)
-    const rt = canvasBytes + (this.composer ? px * 8 + px * 12 * (1+this.mainSamples) + (this.gtao ? this.gtao.width * this.gtao.height * 28 : 0) + (this.bloom ? px * 7.3 : 0) : 0)
+    const rt = canvasBytes + (this.history?.bytes ?? 0) + (this.composer ? px * 8 + px * 12 * (1+this.mainSamples) + (this.gtao ? this.gtao.width * this.gtao.height * 28 : 0) + (this.bloom ? px * 7.3 : 0) : 0)
     const sh = this.sun.shadow.mapSize.x ** 2 * 4, probe = (this.probe?.bytes ?? 0) + (this.tprobes?.bytes() ?? 0)
     const targets = rt + (this.planar?.bytes ?? 0) + (this.mirrors?.bytes ?? 0)
     return { tex, geo, rt: targets, sh: sh + probe, total: tex + geo + targets + sh + probe }
@@ -1099,6 +1114,11 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     } else {
       const meta = await (await fetch(`./cars/${id}.json`)).json() as { seat_gltf: number[]; tcam_gltf: number[]; driver?: boolean; eye_gltf?: number[] }
       const g = await loadGLB(`./cars/${id}_hi.glb`, () => {}, this.ktxAny())
+      if(fieldTeams.includes(id)){
+        repairWheelNormals(g.scene)
+        const bake=await this.fieldBake
+        if(bake && bindFieldOcclusion(g,id,0,bake))shadeShell(g.scene)
+      }
       seat = meta.seat_gltf
       // GT : le modèle a son propre casque / volant (meta.driver === false) → pas de pilote F1 greffé, œil de la caméra cockpit sur le casque
       const mk = () => new CarRig({ scene: g.scene, animations: this.w11G!.animations }, this.an, { tcam: meta.tcam_gltf, eye: meta.eye_gltf, noDriver: meta.driver === false })
@@ -1130,6 +1150,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   releaseCarCache() { for (const [, v] of this.park) disposeTree(v.rig.root); this.park.clear() }
   detail: DetailSet | null = null
   /** asphalte 2.0 (grain PBR + état de piste simulé : gomme, eau, gravillons) ; ?asph=0 pour comparer */
+  history: ReturnType<typeof attachHistory> | null = null
   resolvePass: ShaderPass | null = null
   edge: THREE.Group | null = null;
   postFx: PostFx | null = null; private exBox: THREE.Box3 | null = null; private exP = new THREE.Vector3(); private exQ = new THREE.Vector3()
@@ -1296,6 +1317,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     // ultra #3/#10 : brume d'échappement, miroitement d'asphalte, profondeur de champ et étalonnage TV (Haute / Haute qualité)
     if ((q.name === 'ultra' || urlQ().get('postfx') === '1') && urlQ().get('postfx') !== '0') { this.postFx = new PostFx(); this.composer.addPass(this.postFx.pass) }
     this.resolvePass = hdrResolve(this.look.sat,this.look.con,CAS,this.hazeU)
+    if (!this.mobile && this.gtao && CAS>0 && urlQ().get('temporal')!=='0')
+      this.history=attachHistory(this.resolvePass,this.cams.cam,this.gtao)
     this.composer.addPass(this.resolvePass)
     // plan PBR 17 · bloom HDR au quart de résolution : Ultra toujours, Haute la nuit seulement (feux, projecteurs, façades) ; seuil HDR
     // (seules les vraies sources : feux arrière, lampes, LED, soleil sur le vernis) ; ?bloom=0 pour comparer
