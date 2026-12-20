@@ -131,6 +131,28 @@ let rendererSerial = 0
 const CANCELLED_CACHES = new Set<string>()
 /** tuiles chargées avant le départ : décor global + celles dont la sphère englobante passe à moins de NEAR_M m de la voiture (au moins 3) ; E */
 const NEAR_M = 150
+// Les rayons englobants incluent souvent des tribunes ou un autre virage.
+// Secteurs relevés sur les maillages de la chaussée, de l'approche du départ
+// jusqu'à la sortie de grille, avec les stands visibles depuis les voitures.
+// À revoir lors d'un redécoupage des pistes. Spa et Sepang gardent le tri spatial.
+const GRID_TILES: Partial<Record<Circuit['id'], string[]>> = {
+  redbull: ['t07', 't02', 't05', 't01', 't03'],
+  montreal: ['t08', 't09', 't00'],
+  magnycours: ['t12', 't13', 't00'],
+  hungaroring: ['t04', 't01'],
+  interlagos: ['t01', 't05', 't06', 't09'],
+  albertpark: ['t07', 't04'],
+  imola: ['t12', 't10', 't09'],
+  nurburgring: ['t56', 't57', 't65', 't66'],
+  shanghai: ['t26', 't27', 't19', 't20'],
+  silverstone: ['t05', 't06'],
+  yas: ['t15', 't00'],
+  bahrain: ['t13', 't11'],
+  marina: ['t12', 't00'],
+  barcelona: ['t11', 't00', 't07'],
+  monza: ['t01', 't13', 't06', 't10'],
+}
+
 export interface TileInfo { id: string; file: string; nodes: number; tris: number; cx: number; cz: number; r: number; geoBytes: number; tex: string[] }
 export interface TileManifest { version: number; tiles: TileInfo[]; texSizes: Record<string, number> }
 /** matériaux partagés entre tuiles (extras.mid) → chaque texture n'est décodée et envoyée au GPU qu'une fois */
@@ -506,6 +528,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     const bounce = this.routeAllowed && P0.get('volume')!=='0'
       ? Irradiance.load(this.circuit.id,!!this.circuit.night,signal,this.circuit.night?.lampColor)
         .catch(e=>{dlog('Éclairage indirect indisponible · '+String(e));return null}) : null
+    prog('Préparation du ciel',.035)
     let skyOk = false
     if (P0.get('sky') !== '0') {
       try {
@@ -539,6 +562,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     // voiture : version KTX2 (59 textures en ASTC, ~60 Mo GPU au lieu de ~235 Mo de WebP décodé) dès que KTX2 est actif
     const cu = `./assets/w11_lh2020_${q.car}.glb`, cuK = `./assets/w11_lh2020_${q.car}_ktx2.glb`
     const sceneDir = this.circuit.sceneDir
+    prog('Géométrie du circuit',.115)
     const man = await (await fetch(sceneDir + 'tiles.json')).json() as TileManifest
     this.tiles = { man, loaded: new Set(), total: man.tiles.length, bytes: 0 }
     // couleurs moyennes précalculées des textures (tools/tex_means.py) : teinte du sol sans lire les pixels (KTX2 / copie CPU libérée)
@@ -558,31 +582,16 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     const pos = game.pose(this.pose).pos, d = (t: TileInfo) => t.id === 'base' ? -1e9 : Math.hypot(t.cx - pos[0], t.cz - pos[2]) - t.r
     const srt = [...man.tiles].sort((a, b) => d(a) - d(b))
     const first = srt.filter((t, i) => this.mobile ? i < 3 : (i < 4 || d(t) < NEAR_M))
-    // Les grosses sphères voisines peuvent exclure la grille. Les deux tuiles
-    // de la ligne des stands sont connues sur ces tracés découpés par secteur.
-    if (this.mobile && this.circuit.night) {
-      const finish = this.circuit.id === 'yas' ? 't15' : 't12'
-      const grid = man.tiles.filter(t => t.id === 'base' || t.id === 't00' || t.id === finish)
-      if (grid.length === 3 && grid.some(t => t.id !== 'base' && d(t) < 0)) first.splice(0, first.length, ...grid)
-    }
-    // La grille de Monza chevauche quatre quadrants. Les sphères des deux
-    // secteurs arrière recouvrent le départ mais leur chaussée s'arrête à z=0.
-    // Avancer les deux chargements déjà requis par streamNear, sans doubler
-    // les géométries avec un LOD temporaire ni augmenter le parallélisme.
-    // À Barcelone la chaussée sous la grille (-43, 61) appartient à t07.
-    const gridIds = this.circuit.id === 'monza' && Math.abs(pos[0]) < 45 && Math.abs(pos[2]) < 240
-      ? ['t01', 't13', 't06', 't10']
-      : this.circuit.id === 'barcelona' && first.some(t => t.id === 't00' || t.id === 't11')
-        ? ['t00', 't07', 't11'] : []
-    if (this.mobile && gridIds.length) {
-      for (const tile of srt) {
-        if (gridIds.includes(tile.id) && !first.includes(tile)) first.push(tile)
-      }
+    const gridIds = this.mobile && GRID_TILES[this.circuit.id]
+    if (gridIds) {
+      const grid = srt.filter(t => t.id === 'base' || gridIds.includes(t.id))
+      if (grid.length === gridIds.length + 1 && grid.some(t => t.id !== 'base' && d(t) < NEAR_M))
+        first.splice(0, first.length, ...grid)
     }
     const w = (t: TileInfo) => t.geoBytes + t.tex.reduce((a, u) => a + (man.texSizes[u] ?? 0), 0)
     const W = first.reduce((a, t) => a + w(t), 0) * 1.15
     let ft = 0, fc = 0
-    const upd = () => prog('Chargement de la piste', Math.min(1, ft / W) * 0.88 + fc * 0.12)
+    const upd = () => prog('Voiture et piste',.17+.72*(Math.min(1,ft/W)*.84+fc*.16))
     this.track = new THREE.Group(); this.track.name = 'track'
     const an = Math.min(this.r.capabilities.getMaxAnisotropy(), q.anisotropy); this.an = an
     // détail gravier / herbe de près (CC0) : chargé avant les tuiles pour être appliqué dès la première ; ?det=0 pour comparer
@@ -626,7 +635,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         await Promise.all(Array.from({ length: Math.min(lim, queue.length) }, async () => { for (let t = queue.shift(); t; t = queue.shift()) { await this.loadTile(t); ft += w(t); upd() } })) })()])
     // v41 : téléphone → textures de la voiture du joueur plafonnées à 1024 px (4 × 2048² compressées = 21 Mo → 5 Mo ; casque idem)
     if (this.mobile && leger() && urlQ().get('carcap') !== '0') await capModelTextures(cg.scene, 1024)
-    prog('Préparation des décors', 1)
+    prog('Préparation des décors', .91)
     this.memLog('piste + voiture analysées')
     this.tilesAtStart = this.tiles.loaded.size
     this.scene.add(this.track)
@@ -661,7 +670,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     })
     this.car.add(this.rig.root)
     { // ombre de contact sous la voiture du joueur (même texture que les IA) : occlusion du plancher et des pneus
-      const cs = new THREE.Mesh(new THREE.PlaneGeometry(CONTACT_WIDTH, CONTACT_LENGTH).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTex(), transparent: true, depthWrite: false, opacity: 0.85, polygonOffset: true, polygonOffsetFactor: -2 }))
+      const cs = new THREE.Mesh(new THREE.PlaneGeometry(CONTACT_WIDTH, CONTACT_LENGTH).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTex(), color:0x000000, transparent: true, depthWrite: false, opacity: 0.85, polygonOffset: true, polygonOffsetFactor: -2 }))
       cs.position.set(0, 0.025, 0); cs.renderOrder = 1; cs.name = 'contact_shadow'; this.car.add(cs) }
     // reflets réels de l'environnement sur la voiture (sonde cube dynamique), sinon IBL du ciel seul
     const P = urlQ()
@@ -1064,16 +1073,27 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   /** studio : environnement « boîtes à lumière » (RoomEnvironment → PMREM, ~3 Mo) créé à l'entrée du menu, libéré avant la course */
   enterShowroom() {
     if (!this.rig) return
-    if (!this.studioEnv) { const pm = new THREE.PMREMGenerator(this.r); const room = new RoomEnvironment(); this.studioEnv = pm.fromScene(room, 0.04); pm.dispose(); room.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose() } }) }
-    this.show.enter(this.car, this.studioEnv.texture); this.bindCarEnvironment(); this.rig.setCockpit(false); this.ckPrev = false
+    if (!this.studioEnv) { const pm = new THREE.PMREMGenerator(this.r); const room = new RoomEnvironment(); this.studioEnv = pm.fromScene(room, .035, .1, 100, {size:this.mobile?64:128}); pm.dispose(); room.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose() } }) }
+    this.show.enter(this.car, this.studioEnv.texture); this.bindCarEnvironment(); this.rig.setCockpit(false); this.ckPrev = false; this.resize()
   }
-  exitShowroom() { this.show.exit(this.car); this.bindCarEnvironment(); this.studioEnv?.dispose(); this.studioEnv = null }
+  exitShowroom() { this.show.exit(this.car); this.resize(); this.bindCarEnvironment(); this.studioEnv?.dispose(); this.studioEnv = null }
   /** image du menu : studio seul (la piste n'est pas dessinée), même chaîne de rendu que la course */
   showroomFrame(dt: number) {
-    const S = this.show; S.update(dt, innerWidth / innerHeight, this.showPanel)
+    const S = this.show
+    S.update(dt, innerWidth / innerHeight, this.showPanel)
+    this.reflections.uniforms.uCount60.value=0
+    this.irradiance?.update(0,0,true)
     this.r.info.reset()
-    if (this.composer) { const C = this.composer, rp = C.passes[0] as unknown as { scene: THREE.Scene; camera: THREE.Camera }
-      const s0 = rp.scene, c0 = rp.camera; rp.scene = S.scene; rp.camera = S.cam; C.readBuffer = C.renderTarget1; C.writeBuffer = C.renderTarget2; C.render(dt); rp.scene = s0; rp.camera = c0 }
+    if (this.composer) {
+      // The race AO and temporal buffer belong to the track camera. Rendering
+      // them here would also draw the entire circuit behind the showroom.
+      const C=this.composer,rp=C.passes[0] as unknown as {scene:THREE.Scene;camera:THREE.Camera}
+      const scene=rp.scene,camera=rp.camera,ao=this.gtao?.enabled
+      rp.scene=S.scene;rp.camera=S.cam
+      if(this.gtao)this.gtao.enabled=false
+      try { C.readBuffer=C.renderTarget1;C.writeBuffer=C.renderTarget2;C.render(dt) }
+      finally {rp.scene=scene;rp.camera=camera;if(this.gtao)this.gtao.enabled=!!ao}
+    }
     else this.r.render(S.scene, S.cam)
   }
   private drvKtx: KTX2Loader | null = null
@@ -1455,7 +1475,12 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   }
   resize() {
     const w = Math.max(1,innerWidth), h = Math.max(1,innerHeight)
-    const pr = this.basePR() * this.scale
+    const base = this.basePR() * this.scale
+    // Supersample a small low-DPI showroom without growing race targets.
+    // Retina devices already exceed this density. Keep system limits intact.
+    const pr=this.show.active && !this.composer && !diag.safe
+      ? Math.max(base,Math.min(1.65,Math.sqrt(1000000/(w*h)),this.maxBuffer/w,this.maxBuffer/h))
+      : base
     const width = Math.max(1,Math.floor(w*pr)), height = Math.max(1,Math.floor(h*pr))
     if (this.canvas.width !== width || this.canvas.height !== height) this.r.setDrawingBufferSize(w,h,pr)
     if (this.cams) { this.cams.cam.aspect = w / h; this.cams.cam.updateProjectionMatrix() }

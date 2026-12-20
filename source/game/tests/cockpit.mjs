@@ -7,7 +7,7 @@ const p = await ctx.newPage(); const errs = []
 p.on('pageerror', e => errs.push(String(e))); p.on('console', m => { if (m.type() === 'error') errs.push(m.text()) })
 await p.goto(url); await p.waitForFunction(() => window.__w11 && !document.getElementById('bootGo')?.hidden, null, { timeout: 300000 })
 await p.click('#bootGo'); await p.waitForTimeout(1000)
-await p.click('[data-act=timetrial]'); await p.waitForTimeout(500)
+await p.click('#menu [data-act=mode]'); await p.click('[data-act=timetrial]'); await p.waitForTimeout(500)
 await p.evaluate(() => { const w = window.__w11; w.setCam('cockpit') })
 // gaz pendant 4 s (rapport, vitesse, LEDs)
 await p.evaluate(() => { const w = window.__w11; w.input.st.throttle = 1 })

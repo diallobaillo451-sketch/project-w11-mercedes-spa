@@ -11,7 +11,7 @@ const career = {
   points: Object.fromEntries(data.drivers.map(d => [d.id, 0])),
   constructors: Object.fromEntries(Object.keys(data.teams).map(id => [id, 0])),
 }
-const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
 const page = await context.newPage()
 try {
@@ -45,8 +45,15 @@ try {
   assert.ok(!standings.text.includes('Points 2020 :'), 'l’ancien texte points/calendrier est retiré')
   const homeText = await page.locator('#menu .ap-page').first().evaluate(el => el.textContent || '')
   assert.ok(homeText.includes('météo au choix') && !homeText.includes('la météo n’est pas choisie'), 'l’accueil présente la météo comme un choix disponible')
+  const board = page.locator('#championship')
+  await careerPage.getByText('Voir le classement complet').click()
+  assert.equal(await board.locator('.rankRow61 .team-mark svg').count(),20)
+  await board.getByRole('button',{name:'Constructeurs'}).click()
+  assert.equal(await board.locator('.rankRow61 .team-mark svg').count(),10)
+  await board.getByRole('button',{name:'Fermer'}).click()
+  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('w11.career.v2'))),career)
   const weatherButtons = careerPage.locator('.ap-seg').last().locator('button')
-  assert.deepEqual(await weatherButtons.allTextContents(), ['Variable', 'Sec', 'Humide', 'Pluie légère', 'Forte pluie'], 'la carrière propose météo dynamique et presets fixes')
+  assert.deepEqual(await weatherButtons.allTextContents(), ['Variable', 'Sec', 'Humide', 'Pluie légère', 'Forte pluie', 'Déluge'], 'la carrière propose météo dynamique et presets fixes')
   assert.equal(await weatherButtons.first().evaluate(el => el.classList.contains('on')), true, 'la météo dynamique est sélectionnée par défaut')
   await weatherButtons.nth(1).click()
   assert.equal(await page.evaluate(() => window.__careerProfileForTest.careerWeather), 'dry', 'le choix fixe est enregistré dans le profil')

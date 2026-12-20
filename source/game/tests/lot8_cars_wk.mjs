@@ -22,7 +22,7 @@ for (const id of IDS) {
 await p.evaluate(() => window.__w11.ren.show.setShot('driver')); await settle(); await p.waitForTimeout(2000); await shot('pilote_' + IDS.at(-1))
 await p.evaluate(() => window.__w11.ren.show.setShot('rear')); await settle(); await p.waitForTimeout(2000); await shot('arriere_' + IDS.at(-1))
 // menu Voiture : choisir Ferrari → pilote Ferrari
-await p.click('.ap-tile >> nth=0'); await p.waitForTimeout(1200)
+await p.click('#menu [data-act=race]'); await p.waitForTimeout(1200)
 await p.click('.ap-foot .ap-btn'); await settle(); await p.waitForTimeout(800); await p.click('.ap-foot .ap-btn'); await settle(); await p.waitForTimeout(1500)
 await p.evaluate(() => { const r = [...document.querySelectorAll('.ap-row')].find(x => /Ferrari SF1000/.test(x.textContent)); r?.click() })
 await p.waitForTimeout(4000); await settle(); await p.waitForTimeout(1500); await shot('menu_voiture')

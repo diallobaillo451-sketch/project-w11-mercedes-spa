@@ -53,14 +53,14 @@ for (const V of VIEWS) {
   await p.click('#bootGo'); await p.waitForTimeout(700)
   check(r, 'menu visible', await p.isVisible('#menu'))
   await shot('02_menu')
-  await p.click('[data-act=setup]'); await p.waitForTimeout(300); await shot('03_reglages'); await p.click('#panelClose')
-  await p.click('[data-act=options]'); await p.waitForTimeout(300); await shot('04_options')
+  await p.click('#menu [data-act=setup]'); await p.waitForTimeout(300); await shot('03_reglages'); await p.click('#panelClose')
+  await p.click('#menu [data-act=options]'); await p.waitForTimeout(300); await shot('04_options')
   // panneau Diagnostic (Options → Diagnostic → Ouvrir)
   await p.locator('#panelBody .f', { hasText: 'Diagnostic' }).locator('button').click(); await p.waitForTimeout(1200); await shot('04b_diagnostic')
   const dg = await p.evaluate(() => { const d = window.__w11diag; return { ktx: d.ktx, safe: d.safe, preset: d.preset, bootMs: d.bootMs, texMB: Math.round(d.texBytes / 1048576), err: d.lastError, rows: document.querySelectorAll('#dT tr').length } })
   check(r, `diagnostic : panneau + textures (${dg.ktx ? 'KTX2' : 'repli WebP'}) + aucune erreur`, dg.rows >= 8 && !dg.err && (tl?.src ?? 0) > 0, JSON.stringify(dg)); r.diag = dg
   await p.click('#panelClose')
-  await p.click('[data-act=about]'); await p.waitForTimeout(300); await shot('05_apropos'); await p.click('#panelClose')
+  await p.click('#menu [data-act=mode]'); await p.click('[data-act=about]'); await p.waitForTimeout(300); await shot('05_apropos'); await p.click('#panelClose')
   // --- contre-la-montre piloté au doigt : pédale d'accélérateur tenue
   await p.click('[data-act=timetrial]')
   await p.evaluate(() => { window.__w11.fixedDt = 1 / 30 })

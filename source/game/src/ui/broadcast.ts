@@ -1,3 +1,4 @@
+import {glyph,emblem} from './paddock.ts'
 /** Habillage TV (phase 7) : carton d'ouverture façon retransmission, classement final animé, barre du replay.
  *  DOM pur, CSS injectée une fois ; aucune dépendance au rendu 3D. */
 const CSS = `
@@ -39,14 +40,14 @@ export function titleCard(eyebrow: string, title: string, sub: string, ms = 7000
   return c
 }
 
-export interface ClsRow { pos: number | string; code: string; time: string; me: boolean; color?: string }
+export interface ClsRow { pos: number | string; code: string; time: string; me: boolean; team?:string; color?: string }
 /** classement de fin de course : les lignes entrent une à une (cascade façon TV) pendant le tour d'honneur */
 export function finishClassification(rows: ClsRow[], title = 'Classement · arrivée', ms = 7000) {
   sheet()
   const c = el('div', 'bc-cls'), h = el('div', 'bc-h', title); c.append(h)
   const R = rows.slice(0, 10)
   const mine = rows.find(r => r.me); if (mine && !R.includes(mine)) R.push(mine)
-  const nodes = R.map(r => { const d = el('div', 'bc-row' + (r.me ? ' me' : '')); const t = el('div', 'tm'); t.style.background = r.color ?? '#888'; d.append(el('b', '', String(r.pos)), t, el('i', '', r.code), el('span', '', r.time)); c.append(d); return d })
+  const nodes = R.map(r => { const d = el('div', 'bc-row' + (r.me ? ' me' : '')); const t = el('div', r.team?'badge61':'tm'); if(r.team)t.innerHTML=emblem(r.team);else t.style.background = r.color ?? '#888'; d.append(el('b', '', String(r.pos)), t, el('i', '', r.code), el('span', '', r.time)); c.append(d); return d })
   document.body.append(c)
   setTimeout(() => c.classList.add('on'), 300)
   nodes.forEach((n, i) => setTimeout(() => n.classList.add('on'), 600 + i * 160))
@@ -63,9 +64,18 @@ export function replayBar(h: { toggle(): void; seek(dt: number): void; scrub(u: 
   scrub.addEventListener('input', () => h.scrub(+scrub.value / 1000))
   const b = (t: string, f: () => void, cls = '') => { const x = el('button', cls, t) as HTMLButtonElement; x.addEventListener('click', e => { e.stopPropagation(); f() }); root.append(x); return x }
   root.append(scrub)
-  b('−10 s', () => h.seek(-10)); const play = b('❚❚', () => h.toggle()); b('+10 s', () => h.seek(10))
+  scrub.setAttribute('aria-label','Position de lecture')
+  const icon=(name:string,label:string,fn:()=>void)=>{
+    const button=b('',fn)
+    button.innerHTML=glyph(name)
+    button.setAttribute('aria-label',label)
+    return button
+  }
+  b('−10 s', () => h.seek(-10))
+  const play=icon('pause','Pause',h.toggle)
+  b('+10 s', () => h.seek(10))
   const spd = b('×1', () => h.speed())
-  b('◀', () => h.car(-1)); b('▶', () => h.car(1))
+  icon('prev','Voiture précédente',()=>h.car(-1)); icon('next','Voiture suivante',()=>h.car(1))
   const cam = b('Caméra', () => h.cam())
   b('Quitter', () => h.exit(), 'x')
   document.body.append(root, tag)

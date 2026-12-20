@@ -1,8 +1,9 @@
+import { action, championshipBoard, emblem, glyph, outline, wordmark } from './paddock.ts'
 /** Menu principal « style Apple » : panneau de verre + navigation en pile (ressorts), vitrine 3D à droite.
  *  Accueil → Mode → Pilote → Circuit → Voiture → Réglages de session → Départ. */
 import { CARS, CIRCUITS, DRIVERS, TEAMS, driverById, teamAccent, carOfTeam } from '../data/drivers.ts'
 import { GT_CARS, isGT } from '../physics/cars2020.ts'
-import { BACK, CHEV, alertBox, ctl, ctlCol, footnote, fmtTime, group, h, haptic, header, row, seg, stepper, toggle } from './kit.ts'
+import { BACK, alertBox, ctl, ctlCol, footnote, fmtTime, group, h, haptic, header, row, seg, stepper, toggle } from './kit.ts'
 import { REAL_MIN, WK_LABEL, WK_SHORT, type Weather } from '../core/weekend.ts'
 import { loadCareer, playerPos, table, leaders, careerCalendar, type CareerWeather } from '../core/career.ts'
 import type { ShowShot } from '../render/showroom.ts'
@@ -50,21 +51,69 @@ export class Menu {
     this.panel = h('div', 'ap-panel'); this.nav = h('div', 'ap-nav'); this.stack = h('div', 'ap-stack'); this.foot = h('div', 'ap-foot')
     this.panel.append(this.nav, this.stack, this.foot)
     this.hero = h('div', 'ap-hero'); this.top = h('div', 'ap-top')
-    root.append(this.panel, this.hero, this.top, h('div', 'ap-hint', 'Glisse pour faire tourner la voiture'))
+    root.append(this.panel, this.hero, this.top)
     this.reset()
   }
   /** retour à l'accueil (sans animation) */
-  reset() { this.stack.innerHTML = ''; this.pages = []; this.flow = null; this.push('home', false); this.updHero() }
-  refresh() { const p = this.pages[this.pages.length - 1]; if (!p) return; const n = this.build(p.id); p.el.replaceWith(n.el); p.el = n.el; this.chrome(); this.updHero() }
+  reset() { this.stack.innerHTML = ''; this.pages = []; this.flow = null; this.push('home', false) }
+  refresh() { const p = this.pages[this.pages.length - 1]; if (!p) return; const y = p.el.scrollTop, n = this.build(p.id); p.el.replaceWith(n.el); p.el = n.el; n.el.scrollTop=y; this.chrome() }
   private updHero() {
-    const d = driverById(this.H.profile.driver), t = TEAMS[d.team], tc = teamAccent(d.team)
-    this.root.style.setProperty('--tc', tc)
-    this.hero.innerHTML = `<div class="num">${d.num}</div><div class="first">${flagEmoji(d.nat)} ${d.first}</div><div class="last">${d.last}</div><div class="team"><i></i>${t.name}</div>`
-    this.hero.style.animation = 'none'; void this.hero.offsetWidth; this.hero.style.animation = ''
-    const b = this.H.bestLap()
-    this.top.innerHTML = ''
-    const circuit = CIRCUITS.find(x => x.id === this.H.profile.circuit)
-    const c = h('div', 'ap-chip'); c.textContent = b ? `Record ${circuit?.name ?? 'Spa'} · ` + fmtTime(b) : 'Saison 2020'; this.top.append(c)
+    const P=this.H.profile,d=driverById(P.driver),team=TEAMS[d.team],gt=isGT(P.car)
+    const car=P.car==='w11'?'Mercedes W11':gt?GT_CARS[P.car]?.name:CARS.find(c=>c.id===P.car)?.name
+    const c=CIRCUITS.find(c=>c.id===P.circuit)??CIRCUITS[0]
+    const id=this.pages.at(-1)?.id??'home'
+    this.root.dataset.page=id
+    this.root.style.setProperty('--tc',teamAccent(d.team))
+    this.hero.replaceChildren()
+    const badge=h('button','driver61',`${emblem(gt?'ferrari':d.team)}<span><small>${gt?'GT3':team.short}</small><b>${gt?car:d.first+' '+d.last}</b></span>${gt?'':'<i>'+d.num+'</i>'}`)
+    badge.onclick=()=>this.push(gt?'car':'driver')
+    const circuit=h('button','track61',`${outline(trackForGrandPrix(c.id)??'')}<span><small>Grand Prix · ${c.gp}</small><b>${c.name}</b></span>`)
+    circuit.onclick=()=>this.push('circuit')
+    const best=this.H.bestLap()
+    if(best)circuit.title='Record · '+fmtTime(best)
+    const detail=h('div','model61',`${emblem(gt?'ferrari':d.team)}<span><small>${gt?'GT3':d.first+' '+d.last+' · '+d.num}</small><b>${car}</b></span>`)
+    this.hero.append(badge,circuit,detail)
+    const controls=h('div','angles61')
+    for(const [shot,label] of [['hero','3/4'],['side','Profil'],['rear','Arrière']] as const){
+      const b=h('button','',label)
+      b.setAttribute('aria-pressed',String(shot===this.pages.at(-1)?.shot))
+      b.onclick=()=>{this.H.shot(shot);for(const el of controls.children)el.setAttribute('aria-pressed',String(el===b))}
+      controls.append(b)
+    }
+    const expand=action('view','Voir la voiture en plein écran',()=>{
+      const open=this.root.classList.toggle('expanded61')
+      expand.innerHTML=glyph(open?'close':'view')
+      expand.setAttribute('aria-label',open?'Fermer la vue 3D':'Voir la voiture en plein écran')
+      this.H.shot('hero')
+      for(const b of controls.children)b.setAttribute('aria-pressed',String(b===controls.firstChild))
+    })
+    this.hero.append(controls,expand)
+    this.top.replaceChildren()
+    const logo=h('button','logo61',wordmark)
+    logo.title='Accueil';logo.onclick=()=>this.reset()
+    const tabs=h('div','tabs61')
+    for(const [target,label,icon] of [['home','Accueil','race'],['car','Voitures','car'],['driver','Pilotes','pilot'],['circuit','Circuits','road']] as const) {
+      const b=h('button','',`${target==='circuit'?outline(trackForGrandPrix(c.id)??'spa'):glyph(icon)}<span>${label}</span>`)
+      b.setAttribute('aria-pressed',String(id===target));b.setAttribute('aria-label',label)
+      b.onclick=()=>{if(id===target)return;this.reset();if(target!=='home')this.push(target,false)}
+      tabs.append(b)
+    }
+    const tools=h('div','tools61')
+    tools.append(action('tune','Réglages voiture',()=>this.H.openPanel('setup')),action('gear','Options',()=>this.H.openPanel('options')))
+    tools.children[0].setAttribute('data-act','setup')
+    tools.children[1].setAttribute('data-act','options')
+    this.top.append(logo,tabs,tools)
+    if(id==='circuit')this.previewTrack(c)
+  }
+  private previewTrack(c:typeof CIRCUITS[number]) {
+    const track=trackForGrandPrix(c.id)
+    if(!track)return
+    const card=h('div','preview61')
+    card.style.backgroundImage=`linear-gradient(180deg,#071222b0,#09132773 35%,#050a12eb),url("./shots/${track}.webp")`
+    card.innerHTML=`<div><small>Grand Prix · ${c.gp}</small><h2>${c.name}</h2></div>${outline(track)}
+       <div class="km61"><b>${c.km.toFixed(3).replace('.',',')} km</b><span>${c.laps} tours</span><span>${c.night?'Nuit':'Jour'}</span></div>`
+    this.hero.querySelector('.preview61')?.remove()
+    this.hero.append(card)
   }
   private chrome() {
     const n = this.pages.length, cur = this.pages[n - 1]
@@ -75,6 +124,9 @@ export class Menu {
     cur.el.onscroll = () => this.nav.classList.toggle('sc', cur.el.scrollTop > 40)
     this.footer(cur.id)
     this.H.shot(cur.shot)
+    this.root.classList.remove('expanded61')
+    this.root.classList.toggle('flow61',!!this.flow)
+    this.updHero()
   }
   private footer(id: PageId) {
     const F = this.foot; F.innerHTML = ''
@@ -109,74 +161,77 @@ export class Menu {
   }
   push(id: PageId, anim = true) {
     const p = this.build(id), prev = this.pages[this.pages.length - 1]
+    if(prev){prev.el.inert=true;prev.el.hidden=true}
     this.pages.push(p); this.stack.append(p.el)
-    if (anim && prev) { p.el.classList.add('out-r'); void p.el.offsetWidth; p.el.classList.remove('out-r'); prev.el.classList.add('out-l') }
-    else if (prev) prev.el.classList.add('out-l')
+    if (anim && prev && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      p.el.animate?.([{opacity:.55,transform:'translateX(15px)'},{opacity:1,transform:'none'}],{duration:220,easing:'ease-out'})
+    }
+
     this.chrome()
   }
   pop() {
     if (this.pages.length < 2) return
     const p = this.pages.pop()!, prev = this.pages[this.pages.length - 1]
-    if (prev.id === 'home' || prev.id === 'career') this.flow = null
-    p.el.classList.add('out-r'); prev.el.classList.remove('out-l')
-    setTimeout(() => p.el.remove(), 550)
+    if (prev.id === 'home' || prev.id === 'career' || prev.id === 'mode') this.flow = null
+    p.el.inert=true;p.el.hidden=true; prev.el.inert=false;prev.el.hidden=false
+    p.el.remove()
     // la page précédente reflète les choix faits (pilote, circuit…)
-    const n = this.build(prev.id); n.el.className = prev.el.className; prev.el.replaceWith(n.el); prev.el = n.el
-    this.chrome(); this.updHero()
+    const n = this.build(prev.id); prev.el.replaceWith(n.el); prev.el = n.el
+    this.chrome()
   }
   private build(id: PageId): Page {
-    const el = h('div', 'ap-page'), P = this.H.profile, H = this.H
+    const el = h('div', 'ap-page page-'+id), P = this.H.profile, H = this.H
     const title = (eye: string, t: string, sub?: string) => { el.append(h('div', 'ap-eyebrow', eye)); const l = h('div', 'ap-large'); l.textContent = t; el.append(l); if (sub) { const s = h('div', 'ap-subtitle'); s.textContent = sub; el.append(s) } }
     const save = () => H.save()
     switch (id) {
       case 'home': {
-        const selected = CIRCUITS.find(x => x.id === P.circuit) ?? CIRCUITS.find(x => x.id === 'bel')!
-        const event = selected.gp === '70e anniversaire' ? 'du 70e anniversaire' : `de ${selected.gp}`
-        title(`Saison 2020 · Manche ${selected.round}`, `Grand Prix ${event}`, `${selected.name} · ${selected.km.toFixed(3).replace('.', ',')} km · ${selected.laps} tours`)
-        const tiles = h('div', 'ap-tiles')
-        const t1 = h('button', 'ap-tile', `<div class="k">Course rapide</div><div class="n">Départ arrêté</div><div class="d">${P.laps} tour${P.laps > 1 ? 's' : ''} · feux rouges · drapeau à damier</div>${ICON_BG.flag}`)
-        t1.style.setProperty('--c1', '#0f5a52'); t1.style.setProperty('--c2', '#062320')
-        const wk = H.weekendInProgress()
-        const t2 = h('button', 'ap-tile', `<div class="k">${wk ? 'Reprendre' : 'Week-end complet'}</div><div class="n">${wk ? wk : 'Week-end de GP'}</div><div class="d">${wk ? 'Ton programme t’attend au garage' : 'Essais · réglages avec l’ingénieur · qualifs · course'}</div>${ICON_BG.cal}`)
-        t2.style.setProperty('--c1', '#3a2a6e'); t2.style.setProperty('--c2', '#120c26')
-        t1.addEventListener('click', () => { haptic(); P.mode = 'quick'; save(); this.flow = ['driver', 'circuit', 'car', 'quick']; this.push('driver') })
-        t2.addEventListener('click', () => { haptic(); if (wk) H.startWeekend(false); else { P.mode = 'weekend'; save(); this.flow = ['driver', 'circuit', 'car', 'weekend']; this.push('driver') } })
-        const gtSel = isGT(P.car) // GT : essais et chrono seulement (le plateau d’adversaires est F1)
-        if (gtSel) for (const t of [t1, t2]) { (t as HTMLButtonElement).disabled = true; t.style.opacity = '0.4'; const d = t.querySelector('.d'); if (d) d.textContent = 'Pas encore en GT. Essais et chrono : « Autres modes »' }
-        tiles.append(t1, t2); el.append(tiles)
-        el.append(header('Championnat'), group(row({
-          icon: 'flag', color: '#00d2be', title: 'Carrière 2020',
-          sub: gtSel ? 'Monoplaces 2020 uniquement' : H.careerLabel() ?? 'Toute la saison · météo au choix',
-          chev: !gtSel, disabled: gtSel, onTap: () => { this.flow = null; this.push('career') },
-        })))
-        if (wk && !gtSel) el.append(group(row({ icon: 'cal', color: '#5e5ce6', title: 'Nouveau week-end', sub: 'Recommencer au début', chev: true, onTap: () => { P.mode = 'weekend'; save(); this.flow = ['driver', 'circuit', 'car', 'weekend']; this.push('driver') } })))
-        const d = driverById(P.driver), c = CIRCUITS.find(x => x.id === P.circuit)!, car = CARS.find(x => x.id === P.car)
-        const carLabel = isGT(P.car) ? GT_CARS[P.car]?.name ?? 'Ferrari 296 GT3' : car!.name.split(' ').slice(-3).join(' ').replace('EQ Performance', 'W11')
-        el.append(header('Ta sélection'), group(
-          row({ icon: 'helmet', color: teamAccent(d.team), title: 'Pilote', value: `${d.first[0]}. ${d.last} #${d.num}`, chev: true, onTap: () => this.push('driver') }),
-          row({ icon: 'pin', color: '#ff9f0a', title: 'Circuit', value: c.name, chev: true, onTap: () => this.push('circuit') }),
-          row({ icon: 'car', color: '#30b0c7', title: 'Voiture', value: carLabel, chev: true, onTap: () => this.push('car') })))
-        el.append(header('Autres modes'), group(
-          row({ icon: 'timer', color: '#ff375f', act: 'timetrial', title: 'Contre-la-montre', sub: 'Un tour, le plus vite possible', chev: true, onTap: () => H.startLegacy('timetrial') }),
-          row({ icon: 'road', color: '#34c759', act: 'practice', title: 'Essais libres', sub: 'Roule librement, sans limite de temps', chev: true, onTap: () => H.startLegacy('practice') }),
-          row({ icon: 'eye', color: '#8e8e93', act: 'demo', title: 'Tour de démonstration', sub: 'La voiture roule seule, vue TV', chev: true, onTap: () => H.startLegacy('demo') })))
-        el.append(header('Réglages'), group(
-          row({ icon: 'wrench', color: '#636366', act: 'setup', title: 'Réglages voiture', chev: true, onTap: () => H.openPanel('setup') }),
-          row({ icon: 'gear', color: '#636366', act: 'options', title: 'Options', sub: 'Commandes, qualité, son, aides', chev: true, onTap: () => H.openPanel('options') }),
-          row({ icon: 'info', color: '#636366', act: 'about', title: 'À propos', chev: true, onTap: () => H.openPanel('about') })))
-        return { id, el, title: 'Accueil', shot: 'hero' }
+        const wk=H.weekendInProgress(), gt=isGT(P.car)
+        const launch=(quick:boolean)=>{
+          P.mode=quick?'quick':'weekend';save()
+          this.flow=['driver','circuit','car',P.mode]
+          this.push('driver')
+        }
+        const modes=h('section','mode-list')
+        const item=(icon:string,name:string,sub:string,tap:()=>void,locked=false)=>{
+          const b=action(icon,name,()=>{haptic();tap()},'mode61')
+          b.dataset.act=icon==='timer'?'mode':icon
+          b.disabled=locked
+          const text=h('span','',`<b>${name}</b><small></small>`)
+          text.querySelector('small')!.textContent=locked?'Monoplaces uniquement':sub
+          b.append(text);b.insertAdjacentHTML('beforeend',glyph('next'));modes.append(b)
+        }
+        el.append(h('div','welcome61','<small>Saison 2020</small><h1>En piste</h1>'))
+        item('race','Course rapide',`${P.laps} tour${P.laps>1?'s':''} · Départ arrêté`,()=>launch(true),gt)
+        item('calendar',wk?'Reprendre':'Week-end',wk||'Essais, qualifs et course',()=>wk?H.startWeekend(false):launch(false),gt)
+        item('trophy','Championnat',H.careerLabel()||`${careerCalendar().length} GP · météo au choix`,()=>this.push('career'),gt)
+        item('timer','Autres modes','Chrono, essais et démo',()=>this.push('mode'))
+        el.append(modes)
+        return {id,el,title:'Accueil',shot:'hero'}
+      }
+      case 'mode': {
+        title('En piste','Autres modes')
+        el.append(group(
+          row({icon:'timer',title:'Contre-la-montre',chev:true,act:'timetrial',onTap:()=>H.startLegacy('timetrial')}),
+          row({icon:'road',title:'Essais libres',chev:true,act:'practice',onTap:()=>H.startLegacy('practice')}),
+          row({icon:'eye',title:'Tour de démonstration',chev:true,act:'demo',onTap:()=>H.startLegacy('demo')}),
+        ))
+        if(H.weekendInProgress()&&!isGT(P.car))el.append(group(row({icon:'cal',title:'Nouveau week-end',chev:true,onTap:()=>{
+          P.mode='weekend';save();this.flow=['driver','circuit','car','weekend'];this.push('driver')
+        }})))
+        el.append(group(row({icon:'info',title:'À propos',chev:true,act:'about',onTap:()=>H.openPanel('about')})))
+        return {id,el,title:'Modes',shot:'side'}
       }
       case 'driver': {
         title(this.flow ? 'Étape 1 sur 4' : 'Grille 2020', 'Choisis ton pilote', '20 pilotes · casques et combinaisons 2020')
         const teams = Object.keys(TEAMS)
         for (const tk of teams) {
           const T = TEAMS[tk], tc = teamAccent(tk)
-          el.append(header(T.name, tc))
+          const heading=header(T.name);heading.insertAdjacentHTML('afterbegin',emblem(tk));el.append(heading)
           const g = h('div', 'ap-drivers')
           for (const d of DRIVERS.filter(x => x.team === tk)) {
             const b = h('button', 'ap-drv' + (d.id === P.driver ? ' sel' : ''))
             b.style.setProperty('--tc', tc)
-            b.innerHTML = `<img alt="" loading="lazy" src="./drivers/thumb/${d.id}.webp"><span class="nm"><small>${flagEmoji(d.nat)} ${d.first}</small><b></b></span><span class="no">${d.num}</span>`
+            b.innerHTML = `<img alt="" decoding="async" src="./drivers/thumb/${d.id}.webp"><span class="nm"><small>${flagEmoji(d.nat)} ${d.first}</small><b></b></span><span class="no">${d.num}</span>`
             b.querySelector('b')!.textContent = d.last
             b.addEventListener('click', () => {
               haptic(); P.driver = d.id; P.car = carOfTeam(d.team); save(); H.setDriver(d.id); H.setCar(P.car)
@@ -191,24 +246,33 @@ export class Menu {
         return { id, el, title: 'Pilote', shot: 'driver' }
       }
       case 'circuit': {
-        title(this.flow ? 'Étape 2 sur 4' : 'Calendrier', 'Circuit', 'Calendrier 2020 · 17 manches')
-        const g = group(...CIRCUITS.map(c => {
-          const selectable = isGrandPrixSelectable(c.id)
-          return row({ title: c.gp === c.name ? c.name : `${c.name}`, sub: `M${c.round} · GP ${c.gp === '70e anniversaire' ? 'du 70e anniversaire' : 'de ' + c.gp} · ${c.km.toFixed(3).replace('.', ',')} km · ${c.laps} tours`,
-            img: selectable ? './shots/' + trackForGrandPrix(c.id) + '.webp' : undefined,
-            check: c.id === P.circuit, disabled: !selectable, badge: selectable ? undefined : 'Piste à venir', onTap: () => {
-              if (!selectable) return
-              P.circuit = c.id; save()
-              if (!H.selectCircuit(c.id)) this.refresh()
-            } })
-        }))
-        const playable = [...new Set(CIRCUITS.filter(c => isGrandPrixSelectable(c.id)).map(c => c.name))].join(', ')
-        el.append(g, footnote(`${playable} : pistes jouables. Les autres courses sont simulées pour l’instant.`))
+        const circuits=CIRCUITS.filter(c=>isGrandPrixSelectable(c.id))
+        title(this.flow?'Étape 2 sur 4':'Calendrier','Circuits',new Set(circuits.map(c=>trackForGrandPrix(c.id))).size+' tracés disponibles')
+        const list=group()
+        for(const c of circuits) {
+          const track=trackForGrandPrix(c.id)!
+          const b=h('button','mapRow61',`<img loading="lazy" decoding="async" alt="" src="./shots/${track}.webp">
+            <span><b>${c.name}</b><small>${c.gp} · ${c.km.toFixed(3).replace('.',',')} km</small></span>${outline(track)}`)
+          b.setAttribute('aria-pressed',String(c.id===P.circuit))
+          b.onpointerenter=e=>{if(e.pointerType==='mouse')this.previewTrack(c)}
+          b.onfocus=()=>this.previewTrack(c)
+          b.onclick=()=>{
+            haptic()
+            for(const r of list.children)r.setAttribute('aria-pressed',String(r===b))
+            this.previewTrack(c)
+            if(P.circuit!==c.id)this.H.selectCircuit(c.id)
+          }
+          list.append(b)
+        }
+        list.onpointerleave=()=>this.previewTrack(circuits.find(c=>c.id===P.circuit)??circuits[0])
+        el.append(list)
+        const chosen=list.querySelector<HTMLElement>('[aria-pressed=true]')
+        if(chosen)requestAnimationFrame(()=>{if(el.isConnected && chosen.offsetTop>el.clientHeight-70)el.scrollTop=chosen.offsetTop-64})
         return { id, el, title: 'Circuit', shot: 'side' }
       }
       case 'car': {
         title(this.flow ? 'Étape 3 sur 4' : 'Garage', 'Voiture', 'Monoplaces 2020')
-        el.append(group(...CARS.map(c => row({ title: c.name, sub: TEAMS[c.team].name, check: c.id === P.car, disabled: !c.available, badge: c.available ? undefined : 'Bientôt', onTap: () => { P.car = c.id; if (driverById(P.driver).team !== c.team) { P.driver = DRIVERS.find(d => d.team === c.team)!.id; H.setDriver(P.driver) } save(); H.setCar(c.id); this.refresh() } }))))
+        el.append(group(...CARS.map(c => row({ team:c.team, title: c.name, sub: TEAMS[c.team].name, check: c.id === P.car, disabled: !c.available, badge: c.available ? undefined : 'Bientôt', onTap: () => { P.car = c.id; if (driverById(P.driver).team !== c.team) { P.driver = DRIVERS.find(d => d.team === c.team)!.id; H.setDriver(P.driver) } save(); H.setCar(c.id); this.refresh() } }))))
         if (!this.flow) el.append(header('GT3'), group(...Object.values(GT_CARS).map(g => row({ title: g.name, sub: g.chassis, check: g.id === P.car, onTap: () => { P.car = g.id; save(); H.setCar(g.id); this.refresh() } }))),
           footnote('GT3 : essais, chrono et démo, sans adversaires pour l’instant.'))
         el.append(footnote('Chaque pilote a la voiture de son équipe. Crédits des modèles 3D : « À propos ».'))
@@ -216,12 +280,7 @@ export class Menu {
       }
       case 'quick': {
         title('Étape 4 sur 4', 'Course rapide', 'Tu pars en tête, aux feux')
-        const presets = h('div'); presets.style.cssText = 'display:flex;gap:6px'
-        const circuit = CIRCUITS.find(x => x.id === P.circuit)
-        let st: HTMLElement & { set?: (x: number) => void }
-        const setLaps = (v: number) => { P.laps = v; save(); st.set?.(v); this.footer('quick') }
-        st = stepper(P.laps, LAP_STEPS, v => `${v} tour${v > 1 ? 's' : ''}`, v => { P.laps = v; save(); this.footer('quick') })
-        el.append(header('Course'), group(ctl('Tours', st), ctlCol('Distance', seg<number>([[3, 'Sprint'], [11, '25 %'], [22, '50 %'], [44, '100 %']], P.laps, setLaps), `${(P.laps * (circuit?.km ?? 7.004)).toFixed(1).replace('.', ',')} km`)))
+        el.append(header('Course'), this.distanceControls('quick'))
         this.conditions(el)
         el.append(header('Adversaires'), group(
           row({ title: 'Plateau', sub: '19 adversaires', value: '20 voitures' }),
@@ -241,9 +300,7 @@ export class Menu {
         el.append(header('Samedi — Qualifications'), group(
           ctlCol('Format', seg<string>([['short', 'Court'], ['mid', 'Moyen'], ['real', 'Réel'], ['custom', 'Perso']], qFmt, v => { const m: Record<string, number[]> = { short: [6, 5, 4], mid: [12, 10, 8], real: [18, 15, 12] }; if (m[v]) { P.qMin = m[v] as [number, number, number]; qs.forEach((s, i) => s.set?.(P.qMin[i])); save() } })),
           ...(['Q1', 'Q2', 'Q3'] as const).map((q, i) => ctl(q, qs[i], `réel ${REAL_MIN[q]}`))))
-        let rs: HTMLElement & { set?: (x: number) => void }
-        rs = stepper(P.raceLaps, LAP_STEPS, v => `${v} tour${v > 1 ? 's' : ''}`, v => { P.raceLaps = v; save(); this.footer('weekend') })
-        el.append(header('Dimanche — Course'), group(ctl('Tours', rs), ctlCol('Distance', seg<number>([[5, 'Courte'], [11, '25 %'], [22, '50 %'], [44, '100 %']], P.raceLaps, v => { P.raceLaps = v; save(); rs.set?.(v); this.footer('weekend') }), 'réel 44 tours')))
+        el.append(header('Dimanche — Course'), this.distanceControls('weekend'))
         this.conditions(el)
         el.append(footnote('Entre les séances, tu rentres au garage. L’ingénieur te propose des réglages, les mécaniciens les montent. Le temps de séance continue de tourner.'))
         void WK_SHORT
@@ -254,7 +311,7 @@ export class Menu {
         const teams = Object.entries(TEAMS).map(([team, T]) => {
           const drivers = DRIVERS.filter(d => d.team === team).map(d => `${d.first} ${d.last}`).join(' · ')
           const car = CARS.find(c => c.team === team)
-          return row({ title: T.name, sub: `${drivers}${car ? ` · ${car.name}` : ''}`, value: T.short, check: team === this.careerTeam, onTap: () => {
+          return row({ team, title: T.name, sub: `${drivers}${car ? ` · ${car.name}` : ''}`, check: team === this.careerTeam, onTap: () => {
             this.careerTeam = team
             const d = DRIVERS.find(x => x.team === team && x.id === P.driver) ?? DRIVERS.find(x => x.team === team)
             if (d) { P.driver = d.id; P.car = carOfTeam(team); save(); H.setDriver(d.id); H.setCar(P.car); this.updHero() }
@@ -271,7 +328,7 @@ export class Menu {
         for (const d of DRIVERS.filter(x => x.team === team)) {
           const b = h('button', 'ap-drv' + (d.id === P.driver ? ' sel' : ''))
           b.style.setProperty('--tc', teamAccent(team))
-          b.innerHTML = `<img alt="" loading="lazy" src="./drivers/thumb/${d.id}.webp"><span class="nm"><small>${flagEmoji(d.nat)} ${d.first}</small><b></b></span><span class="no">${d.num}</span>`
+          b.innerHTML = `<img alt="" decoding="async" src="./drivers/thumb/${d.id}.webp"><span class="nm"><small>${flagEmoji(d.nat)} ${d.first}</small><b></b></span><span class="no">${d.num}</span>`
           b.querySelector('b')!.textContent = d.last
           b.addEventListener('click', () => {
             haptic(); P.driver = d.id; P.car = carOfTeam(team); save(); H.setDriver(d.id); H.setCar(P.car)
@@ -292,8 +349,8 @@ export class Menu {
           const nx = cal[done], lead = sv ? leaders(sv.points)[0] : undefined, gapLead = sv && lead ? lead[1] - pts : 0
           const card = h('div', 'cr-card')
           card.style.setProperty('--tc', tc)
-          card.innerHTML = `<div class="cr-top"><span class="cr-num">${me.num}</span><div class="cr-who"><b>${me.first} ${me.last}</b><small>${TEAMS[me.team]?.name ?? ''}</small></div>
-            <div class="cr-pos"><b>${sv ? 'P' + pos : '—'}</b><small>${sv ? pts + ' pt' + (pts === 1 ? '' : 's') : 'saison à lancer'}</small></div></div>
+          card.innerHTML = `<div class="cr-top">${emblem(me.team)}<div class="cr-who"><b>${me.first} ${me.last}</b><small>${TEAMS[me.team]?.name ?? ''}</small></div>
+            <div class="cr-pos"><b>${sv ? 'P' + pos : '—'}</b><small>${sv ? pts + ' pt' + (pts === 1 ? '' : 's') : 'début'}</small></div></div>
             <div class="cr-prog"><i style="width:${(done / Math.max(1, cal.length) * 100).toFixed(1)}%"></i></div>
             <div class="cr-meta"><span>Manche ${Math.min(done + 1, cal.length)}/${cal.length}</span><span>${sv && gapLead > 0 ? `${gapLead} pts du leader` : sv && pos === 1 ? 'Leader du championnat' : `Difficulté ${P.difficulty} %`}</span></div>
             ${nx ? `<div class="cr-next"><small>${sv ? 'Prochaine manche' : 'Première manche'}</small><b>GP ${nx.gp}</b><span>${nx.name} · ${nx.km.toFixed(3).replace('.', ',')} km · ${nx.laps} tours</span></div>` : '<div class="cr-next"><b>Saison terminée</b></div>'}`
@@ -314,6 +371,9 @@ export class Menu {
         ], P.careerWeather, v => { P.careerWeather = v; save() }))), footnote('Variable : la météo change comme sur place, averses comprises. Sinon, la même tout le week-end.'))
         const saved = loadCareer()
         if (saved) {
+          const view=h('button','ap-btn sec','Voir le classement complet')
+          view.onclick=()=>championshipBoard(saved)
+          el.prepend(view)
           const pilots = table(saved.points)
           const teams = table(saved.constructors)
           const completed = saved.round >= cal.length
@@ -327,9 +387,9 @@ export class Menu {
             ))
           }
           el.append(header('Pilotes'))
-          el.append(group(...pilots.map(([id, pts], i) => { const d = driverById(id); return row({ title: `${i + 1}. ${d.first} ${d.last}`, sub: TEAMS[d.team].name, value: `${pts} pt${pts === 1 ? '' : 's'}`, check: id === saved.driver }) })))
+          el.append(group(...pilots.map(([id, pts], i) => { const d = driverById(id); return row({ team:d.team, title: `${i + 1}. ${d.first} ${d.last}`, sub: TEAMS[d.team].name, value: `${pts} pt${pts === 1 ? '' : 's'}`, check: id === saved.driver }) })))
           el.append(header('Constructeurs'))
-          el.append(group(...teams.map(([id, pts], i) => row({ title: `${i + 1}. ${TEAMS[id]?.name ?? id}`, value: `${pts} pt${pts === 1 ? '' : 's'}`, check: id === leaders(saved.constructors)[0]?.[0] }))))
+          el.append(group(...teams.map(([id, pts], i) => row({ team:id, title: `${i + 1}. ${TEAMS[id]?.name ?? id}`, value: `${pts} pt${pts === 1 ? '' : 's'}`, check: id === leaders(saved.constructors)[0]?.[0] }))))
           const nxt = cal[saved.round]
           if (nxt) el.append(footnote(`Prochaine manche : ${nxt.gp} · ${saved.round + 1}/${cal.length} · toi P${playerPos(saved)}.`))
         }
@@ -339,11 +399,12 @@ export class Menu {
           resume.addEventListener('click', () => { haptic(); H.startCareer() })
           const fresh = h('button', 'ap-btn sec', 'Nouvelle carrière · choisir une équipe')
           fresh.addEventListener('click', openNewCareer)
-          el.append(resume, fresh)
+          el.prepend(resume);el.append(fresh)
         } else {
           const fresh = h('button', 'ap-btn', 'Choisir une équipe et commencer')
           fresh.addEventListener('click', openNewCareer)
-          el.append(fresh)
+          el.querySelector('.cr-card')?.after(fresh)
+          if(!fresh.parentElement)el.append(fresh)
         }
         return { id, el, title: 'Carrière', shot: 'side' }
       }
@@ -351,6 +412,29 @@ export class Menu {
     }
   }
   private shotT = 0
+  private distanceControls(mode:'quick'|'weekend') {
+    const p=this.H.profile, c=CIRCUITS.find(x=>x.id===p.circuit)??CIRCUITS[0]
+    const key=mode==='quick'?'laps':'raceLaps'
+    const preset:[number,string][]=[
+      mode==='quick'?[3,'Sprint']:[5,'Courte'],
+      [Math.round(c.laps*.25),'25 %'],[Math.round(c.laps*.5),'50 %'],[c.laps,'100 %'],
+    ]
+    const steps=Array.from(new Set([...LAP_STEPS,...preset.map(x=>x[0]),p[key]])).sort((a,b)=>a-b)
+    const update=(v:number)=>{
+      p[key]=v
+      this.H.save()
+      laps.set(v)
+      buttons.set(v)
+      distance.textContent=(v*c.km).toFixed(1).replace('.',',')+' km'
+      this.footer(mode)
+    }
+    const laps=stepper(p[key],steps,v=>v+(v>1?' tours':' tour'),update)
+    const buttons=seg<number>(preset,p[key],update)
+    const summary=ctlCol('Distance',buttons,' ')
+    const distance=summary.querySelector('small')!
+    distance.textContent=(p[key]*c.km).toFixed(1).replace('.',',')+' km'
+    return group(ctl('Tours',laps),summary)
+  }
   private conditions(el: HTMLElement) {
     const H = this.H
     el.append(header('Conditions'), group(
@@ -359,8 +443,3 @@ export class Menu {
       ctlCol('Dégâts', seg<'off' | 'visual' | 'real'>([['off', 'Aucun'], ['visual', 'Visuels'], ['real', 'Réalistes']], H.damage, v => { H.damage = v; H.save() }))))
   }
 }
-const ICON_BG = {
-  flag: '<svg class="bg" viewBox="0 0 24 24"><path d="M5 21V4h13l-2.5 4.5L18 13H5" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>',
-  cal: '<svg class="bg" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3" fill="none" stroke="#fff" stroke-width="2"/><path d="M3.5 10h17M8 3v4M16 3v4" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>',
-}
-void CHEV

@@ -3,7 +3,7 @@ import { treadPattern } from './tyreWearAi.ts'
 import { loadPaintDetail, restorePaintDetail } from './paintDetail.ts'
 /** Plateau : 19 IA + safety car, livrées réelles à toute distance, roues et suspension visuelles partout,
  *  physique hybride (quaternion) pour les 3–4 voitures autour du joueur.
- *  Les prototypes d'équipe sont chargés pendant l'écran de démarrage (preload) : la grille est pleine
+ *  Les prototypes d'équipe sont chargés en arrière-plan (preload) : la grille est pleine
  *  avant les feux. Ancres Ty consommées si elles sont dans la scène, ignorées sinon. */
 import { bindFieldOcclusion, fieldTeams, shadeShell } from './fieldOcclusion.ts'
 import { absent, fieldBudget, rejectBrokenParts } from './fieldLod.ts'
@@ -11,7 +11,7 @@ import { capMips, dropTopMip, shrinkUncompressed } from './texCap.ts'
 import { urlQ } from '../urlq.ts'
 import * as THREE from 'three'
 import type { RearGlow } from './rearGlow.ts'
-import { blobTex, CONTACT_WIDTH, CONTACT_LENGTH } from './contactShadow.ts'
+import { gridShadow, CONTACT_WIDTH, CONTACT_LENGTH } from './contactShadow.ts'
 import { measureRear, buildRearLights, makeRearLightMats, bindRearLightMats, setRearLights, rainLightState, type RearLightMats } from './rearLightUnit.ts'
 import type { RaceSim, Racer } from '../race/sim.ts'
 import { disposeTree, loadGLB, type Renderer } from './renderer.ts'
@@ -511,7 +511,7 @@ export class FieldView {
     }
     this.protos.set(team, { l0, l1: g1.scene, l2: g2.scene })
   }
-  /** pendant l'écran de chargement : toutes les équipes, avant les feux */
+  /** En arrière-plan : toutes les équipes, avant les feux */
   async preload(on?: (done: number, total: number, team: string) => void) {
     const todo = TEAMS.filter(t => !this.protos.has(t))
     const batchSize = this.ren.mobile ? 1 : 2
@@ -592,7 +592,7 @@ export class FieldView {
     for (const v of this.views) { v.obj.removeFromParent(); v.blob.removeFromParent(); for (const m of v.tyreMaterials) m.dispose() }
     this.rank.length = 0; this.hidden.clear(); this.denseGrid = false
     this.views = []
-    const bt = blobTex(), bm = new THREE.MeshBasicMaterial({ map: bt, transparent: true, depthWrite: false })
+    const bm = gridShadow(this.ren.sunDir,this.ren.sun,!!this.ren.circuit.night)
     const bg = new THREE.PlaneGeometry(CONTACT_WIDTH, CONTACT_LENGTH).rotateX(-Math.PI / 2)
     for (const r of sim.cars) {
       if (r.player) continue
@@ -761,7 +761,18 @@ export class FieldView {
       }
       m4.setPosition(r.wx, r.wy + (jacked ? 0.09 : 0), r.wz)
       v.obj.matrix.copy(m4); v.obj.matrixWorldNeedsUpdate = true
-      v.blob.matrix.copy(m4); v.blob.matrix.elements[13] = r.wy + 0.03; v.blob.matrixWorldNeedsUpdate = true
+      // Keep projected contact on the banked road when the body pitches,
+      // rolls or rises on the jacks. Preserve yaw from the actual pose.
+      vy.set(r.nx,r.ny,r.nz)
+      if (vy.lengthSq() > .5) {
+        vy.normalize()
+        vz.setFromMatrixColumn(m4,2)
+        vx.crossVectors(vy,vz).normalize()
+        vz.crossVectors(vx,vy)
+        v.blob.matrix.makeBasis(vx,vy,vz)
+      } else v.blob.matrix.copy(m4)
+      v.blob.matrix.setPosition(r.wx,r.wy+.021,r.wz)
+      v.blob.matrixWorldNeedsUpdate=true
       v.obj.updateWorldMatrix(true, false)
       v.obj.update(cam)
       v.blob.visible = v.obj.getCurrentLevel() < v.obj.levels.length - 1

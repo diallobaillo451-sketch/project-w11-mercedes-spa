@@ -11,7 +11,7 @@ p.on('pageerror', e => console.log('PAGEERR', e.message))
 await p.goto('http://127.0.0.1:5199/?q=low')
 await p.waitForSelector('#bootGo:not([hidden])', { timeout: 240000 })
 await p.click('#bootGo'); await p.waitForTimeout(500)
-await p.click('[data-act=demo]'); await p.waitForTimeout(500)
+await p.click('#menu [data-act=mode]'); await p.click('[data-act=demo]'); await p.waitForTimeout(500)
 const res = await p.evaluate(async ({ T, DT, SR }) => {
   const w = window.__w11, g = w.game, frames = []; let laps = []
   w.audio.suspend()

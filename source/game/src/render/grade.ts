@@ -48,9 +48,13 @@ function gradeRGB(r: number, g: number, b: number, grade: Float32Array, out: num
   const contrast = (grade[1]+.065)*shape*(y-.5)+.013*toe*shape
   const warmR = shape*(toe*grade[2]+shoulder*grade[4])
   const warmB = shape*(toe*grade[3]+shoulder*grade[5])
-  out[0] = y + (r-y)*chroma + contrast + warmR
-  out[1] = y + (g-y)*chroma + contrast - (.2126*warmR + .0722*warmB)/.7152
-  out[2] = y + (b-y)*chroma + contrast + warmB
+  const l=y+contrast+.018*shape*toe-.033*shape*shoulder
+  const dr=(r-y)*chroma+warmR, db=(b-y)*chroma+warmB
+  const dg=(g-y)*chroma-(.2126*warmR+.0722*warmB)/.7152
+  const gamut=Math.min(1,(1-l)/Math.max(.0001,dr,dg,db),-l/Math.min(-.0001,dr,dg,db))
+  out[0]=l+gamut*dr
+  out[1]=l+gamut*dg
+  out[2]=l+gamut*db
 }
 export class WeatherGrade {
   pass: LUTPass
@@ -90,13 +94,20 @@ function displayCurve(levels: string, tones: string) {
     vec3 input56 = clamp(gl_FragColor.rgb,0.,1.);
     float y56 = dot(input56,vec3(.2126,.7152,.0722));
     float shape56 = 4.*y56*(1.-y56);
-    vec2 tint56 = shape56*((1.-smoothstep(.03,.46,y56))*tones56.xy + smoothstep(.38,.94,y56)*tones56.zw);
+    float toe61=1.-smoothstep(.03,.46,y56);
+    float shoulder61=smoothstep(.38,.94,y56);
+    vec2 tint56 = shape56*(toe61*tones56.xy + shoulder61*tones56.zw);
     vec3 delta56 = vec3(tint56.x,-dot(tint56,vec2(.2126,.0722))/.7152,tint56.y);
     // Preserve coloured inks in the midtones and desaturate specular peaks.
     float sat60=levels56.x*(1.-.15*smoothstep(.68,.99,y56));
-    float tone60=(levels56.y+.065)*shape56*(y56-.5)+.013*(1.-smoothstep(.03,.46,y56))*shape56;
-    vec3 color56 = mix(vec3(y56),input56,sat60) + tone60 + delta56;
-    gl_FragColor.rgb = clamp(color56,0.,1.);
+    // Reduce chroma along a single ray when a saturated livery would
+    // exceed the display gamut. Keep the hue even in shoulder highlights.
+    float l61=y56+shape56*((levels56.y+.065)*(y56-.5)+.031*toe61-.033*shoulder61);
+    vec3 diff61=(input56-y56)*sat60+delta56;
+    float hi61=max(.0001,max(max(diff61.x,diff61.y),diff61.z));
+    float lo61=min(-.0001,min(min(diff61.x,diff61.y),diff61.z));
+    float chroma61=min(1.,min((1.-l61)/hi61,-l61/lo61));
+    gl_FragColor.rgb = l61+diff61*chroma61;
   }`
 }
 export function directGrade(night: boolean) {

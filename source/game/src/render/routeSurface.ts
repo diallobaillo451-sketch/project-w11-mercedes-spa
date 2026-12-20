@@ -36,17 +36,42 @@ export function pavement57(mobile:boolean) {
     float dust58 = smoothstep(2.1,4.6,swath58+.45*rock)*(1.-water)*amount;
     float polished = clamp(wear*(1.17-.84*binder)+pass58*.53,0.,1.);
     float dry = amount*(1.-water)*(1.-loose);
+    // Longitudinal joints between asphalt passes. Retain the track's
+    // own patches, bend both edges with the existing coarse noise and fade
+    // sub-pixel cracks before they can crawl across the road.
+    float paver61=loc.y*.282+.014*(bed.r-.5)+.004*rock;
+    float pixel61=fwidth(paver61);
+    float seam61=abs(fract(paver61+.5)-.5);
+    float joint61=(1.-smoothstep(.001,.008+pixel61,seam61))
+      *(.006/(.006+pixel61))*smoothstep(.14,.66,grit.g);
+    float stripe61=fract(paver61);
+    float pass61=smoothstep(.04,.44,stripe61)*(1.-smoothstep(.51,.96,stripe61));
+    // Pressure and braking produce two broken narrow streaks inside the worn
+    // swath. Use the existing periodic texture in lap coordinates. The only
+    // extra lookup is near the camera on the first two effect tiers.
+    float ridge61=rock;
+    if (uQuality57<1.5) {
+      vec2 flake61=texture2D(uFinish57,uv*vec2(4.7,uFinishScale57.x*2.)).rg-.5;
+      ridge61+=dot(flake61,vec2(.96,-.41))*(1.-smoothstep(8.,34.,metres));
+    }
+    float print61=(1.-smoothstep(.075,.19+width58,abs(edge58+.085*binder)))
+      *(1.-smoothstep(.075,.35,width58))*lane58.b*(.25+.75*lane58.r);
+    float skid61=clamp(print61*(.76+ridge61*1.6),0.,1.);
+    float grit61=(1.-smoothstep(9.,42.,metres))*(1.-polished*.67);
     float value = 1.+rock*.85+binder*(.53+.47*polished)-seal*.60-.17*polished;
     value *= 1.-pass58*(.26+.32*binder);
+    value *= max(.38,1.+(.5-pass61)*.073-.41*joint61-.34*skid61
+      +grit61*(ridge61*.74-.043));
     // Keep fine aggregate neutral. Warm dust collects off-line, too sparse
     // to change the underlying colour of regulatory markings or runoff.
     diffuseColor.rgb *= mix(vec3(1.),vec3(1.115,1.043,.95),dust58);
-    relief58 = amount*(1.-water*.91)*(rock*.0034-seal*.0027-binder*.0012)
+    relief58 = amount*(1.-water*.91)*(rock*.0037-seal*.0027-binder*.0012-joint61*.004+ridge61*.0015)
        *(1.-.52*polished)*(1.-smoothstep(8.,34.,metres));
     diffuseSpread58 = (1.-.84*water)*(.94-.57*polished);
     diffuseColor.rgb *= mix(1.,value,amount*(1.-.78*water));
     float dryR = mix(roughnessFactor,uFinishScale57.z,.44)+.21*rock+.15*binder;
-    dryR = mix(dryR,.51+.11*binder,polished);
+    dryR = mix(dryR,.49+.11*binder,polished);
+    dryR += .107*ridge61*grit61-.09*skid61-.145*joint61;
     roughnessFactor = mix(roughnessFactor,clamp(dryR-seal*.21,.46,.95),dry);
     // Partially filled pores keep a broken sheen. A continuous pool
     // submerges the aggregate and uses the existing water normal alone.
