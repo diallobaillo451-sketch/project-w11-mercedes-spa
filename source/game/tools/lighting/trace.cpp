@@ -67,8 +67,10 @@ bool trace(V o,V d,float farT,Hit &out){
   }
   return false;
 }
+#include "volume.h"
+#include "reflect.h"
 int main(int argc,char **argv){
-  if(argc!=2) return 1;
+  if(argc!=2 && argc!=3) return 1;
   string file=argv[1];
   ifstream f(file,ios::binary);
   unsigned header[4];get(f,header,4);
@@ -106,6 +108,16 @@ int main(int argc,char **argv){
   rtcCommitGeometry(g);rtcAttachGeometry(scene,g);rtcReleaseGeometry(g);rtcCommitScene(scene);
   if(rtcGetDeviceError(device)!=RTC_ERROR_NONE)throw runtime_error("BVH failed");
   cerr<<indices.size()/3<<" triangles"<<endl;
+  if(argc==3 && string(argv[2])=="--sides"){
+    bakeSides(file,centre,N,lamps,night);
+    rtcReleaseScene(scene);rtcReleaseDevice(device);
+    return 0;
+  }
+  if(argc==3 && string(argv[2])=="--volume"){
+    bakeVolume(file,x,y,z,lamps,sun,night);
+    rtcReleaseScene(scene);rtcReleaseDevice(device);
+    return 0;
+  }
   constexpr int W=96,H=48,cols=16,width=cols*98;
   vector<byte_t> atlas(width*76*((probes+cols-1)/cols)*4);
   #pragma omp parallel for schedule(dynamic)

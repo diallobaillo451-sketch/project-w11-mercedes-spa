@@ -95,7 +95,7 @@ export class NightLamps {
     this.slot = new Int32Array(lightCount).fill(-1); this.lvl = new Float32Array(lightCount)
   }
 
-  update(focus: THREE.Vector3, cam: THREE.PerspectiveCamera, heightPx: number, dt = 1 / 60) {
+  update(focus: THREE.Vector3, cam: THREE.PerspectiveCamera, heightPx: number, dt = 1 / 60, banks?: THREE.Vector4[]) {
     const k = heightPx / 1080, scale = heightPx / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2))
     for (const mt of this.mats) { const u = mt.uniforms; u.uScale.value = scale; u.uMinPx.value = Math.max(3, 5 * k); u.uMaxPx.value = 200 * k }
     const K = this.lights.length; if (!K) return
@@ -109,12 +109,25 @@ export class NightLamps {
       const t = THREE.MathUtils.clamp(((fx-a[0])*x+(fz-a[2])*z) / Math.max(1,x*x+z*z), 0, 1)
       P[this.n*3] = a[0]+x*t; P[this.n*3+1] = a[1]+(b[1]-a[1])*t; P[this.n*3+2] = a[2]+z*t
     }
+    const limit = banks ? Math.max(K,banks.length+1) : K
     for (let i = 0; i < P.length / 3; i++) {
       const dx = P[i * 3] - fx, dy = P[i * 3 + 1] - fy, dz = P[i * 3 + 2] - fz, d = (dx * dx + dy * dy + dz * dz)
-      if (best.length === K && d >= bd[K - 1]) continue
-      let j = best.length < K ? best.length : K - 1
-      while (j > 0 && bd[j - 1] > d) { if (j < K) { best[j] = best[j - 1]; bd[j] = bd[j - 1] } j-- }
+      if (best.length === limit && d >= bd[limit - 1]) continue
+      let j = best.length < limit ? best.length : limit - 1
+      while (j > 0 && bd[j - 1] > d) { if (j < limit) { best[j] = best[j - 1]; bd[j] = bd[j - 1] } j-- }
       best[j] = i; bd[j] = d
+    }
+    // Fade to zero at the next closest emitter, so swapping slots does not
+    // cause a moving specular highlight to jump. Reuse the punctual sort.
+    if (banks) {
+      const cutoff = Math.min(42*42,bd[banks.length] ?? Infinity)
+      for (let j=0;j<banks.length;j++) {
+        const i=best[j]
+        if (i===undefined) { banks[j].set(0,0,0,0); continue }
+        const attenuation = 1-THREE.MathUtils.smoothstep(bd[j],cutoff*.42,Math.max(1,cutoff))
+        banks[j].set(P[3*i],P[3*i+1],P[3*i+2],attenuation*Math.min(.8,100/Math.max(1,bd[j])))
+      }
+      best.length=Math.min(best.length,K)
     }
     // les sources déjà éclairées gardent leur lumière ; les nouvelles prennent les lumières libres (pas de saut de lumière, pas d'allocation)
     // phase 14 : plus de saut de lumière. Une source qui sort des plus proches s'éteint en fondu (≈ 0,4 s) avant de libérer sa lumière ;

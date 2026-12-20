@@ -2,6 +2,8 @@
  * including the negative, unwrapped distances of the start tile. */
 export function pavement57(mobile:boolean) {
   return /* glsl */ `
+  float relief58 = 0.;
+  float diffuseSpread58 = 1.;
   {
     vec3 loc = ${mobile ? 'vRoad52' : 'vASD'};
     float wear = clamp(${mobile ? 'wear52' : 'aRub+.45*aPolish'},0.,1.);
@@ -22,12 +24,29 @@ export function pavement57(mobile:boolean) {
     float binder = (grit.g-.5)*.81+(bed.g-.5)*.44;
     float rock = (grit.r-.5)*.76+(bed.r-.5)*.48;
     float seal = grit.b*smoothstep(.22,.63,bed.r)*(1.-smoothstep(12.,38.,metres));
-    float polished = clamp(wear*(1.08-.84*binder),0.,1.);
+    // The line comes from the current rubber grid. The shoulders of the
+    // racing line hold fine residue well beyond a single tyre footprint.
+    vec3 lane58 = ${mobile ? 'stop52' : 'texture2D(uABrk,vec2(.5,loc.x*uATP.z)).rgb'};
+    float offset58 = loc.y-(lane58.g-.5)*20.;
+    float width58 = max(.01,fwidth(offset58));
+    float swath58 = abs(offset58+.19*(bed.r-.5));
+    float edge58 = abs(swath58-.86);
+    float pass58 = lane58.b*(1.-smoothstep(.07,.57+width58,edge58))
+      *(.48+.52*lane58.r)*(1.-smoothstep(.25,1.10,width58));
+    float dust58 = smoothstep(2.1,4.6,swath58+.45*rock)*(1.-water)*amount;
+    float polished = clamp(wear*(1.17-.84*binder)+pass58*.53,0.,1.);
     float dry = amount*(1.-water)*(1.-loose);
-    float value = 1.+rock*.70+binder*(.45+.32*polished)-seal*.54-.085*polished;
+    float value = 1.+rock*.85+binder*(.53+.47*polished)-seal*.60-.17*polished;
+    value *= 1.-pass58*(.26+.32*binder);
+    // Keep fine aggregate neutral. Warm dust collects off-line, too sparse
+    // to change the underlying colour of regulatory markings or runoff.
+    diffuseColor.rgb *= mix(vec3(1.),vec3(1.115,1.043,.95),dust58);
+    relief58 = amount*(1.-water*.91)*(rock*.0034-seal*.0027-binder*.0012)
+       *(1.-.52*polished)*(1.-smoothstep(8.,34.,metres));
+    diffuseSpread58 = (1.-.84*water)*(.94-.57*polished);
     diffuseColor.rgb *= mix(1.,value,amount*(1.-.78*water));
     float dryR = mix(roughnessFactor,uFinishScale57.z,.44)+.21*rock+.15*binder;
-    dryR = mix(dryR,.54+.11*binder,polished);
+    dryR = mix(dryR,.51+.11*binder,polished);
     roughnessFactor = mix(roughnessFactor,clamp(dryR-seal*.21,.46,.95),dry);
     // Partially filled pores keep a broken sheen. A continuous pool
     // submerges the aggregate and uses the existing water normal alone.
@@ -38,6 +57,19 @@ export function pavement57(mobile:boolean) {
   }
   `
 }
+
+// Differentiate a millimetre-scale height in metres. Clamp the slope in
+// screen-degenerate triangles, and let the existing GGX variance filter
+// absorb detail that the projected footprint no longer resolves.
+export const aggregateNormal = /* glsl */ `
+{
+  vec3 dx58=dFdx(-vViewPosition),dy58=dFdy(-vViewPosition);
+  vec3 sx58=cross(dy58,normal),sy58=cross(normal,dx58);
+  float det58=dot(dx58,sx58);
+  vec3 slope58=(sx58*dFdx(relief58)+sy58*dFdy(relief58))*sign(det58)/max(abs(det58),1e-7);
+  normal=normalize(normal-slope58*min(1.,.12*inversesqrt(max(1.e-6,dot(slope58,slope58)))));
+}
+`
 
 // Marker joints, water streaks and a broken band of tyre rub. Only the vertical
 // faces of identified bare precast walls participate. No UVs on sponsor panels.

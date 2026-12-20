@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { testOutput } from './hdr_scene.ts'
 import { RouteLighting,routeLayout } from '../src/render/routeLighting.ts'
 import { applyMobileGround,mobileGrain } from '../src/render/mobileGround.ts'
 import { applyAsphalt,asphaltU } from '../src/render/asphalt.ts'
@@ -64,6 +65,7 @@ for(const tier of ['low','medium','high','ultra']) for(const name of ['asph_new'
     else applyAsphalt(m,'spa')
     applyWet(m)
   }
+  if(road && (tier==='high'||tier==='ultra'))m.diffuseRoughness=.46
   field.patch(m,road)
   field.setStudio(false)
   const on=read()[1]
@@ -120,5 +122,5 @@ for(const night of [true,false]){
 }
 single.dispose()
 src.dispose()
-Object.assign(window,{probeResult:{materials,structures,seam,bloom,error:renderer.getContext().getError()}})
+Object.assign(window,{probeResult:{colors:testOutput(renderer),materials,structures,seam,bloom,error:renderer.getContext().getError()}})
 for(const item of [g,field,grain,state,target,env,pm,renderer])item.dispose()

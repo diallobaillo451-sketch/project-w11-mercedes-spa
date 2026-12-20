@@ -152,17 +152,21 @@ export function glossPaint(mt: Pbr) {
         float inkHi = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b);
         float inkLo = min(min(diffuseColor.r, diffuseColor.g), diffuseColor.b);
         float ink = smoothstep(0.24, 0.74, inkLo) * (1.0 - smoothstep(0.06, 0.25, inkHi - inkLo));
-        metalnessFactor *= 1.0 - ink;
-        roughnessFactor = mix(roughnessFactor, 0.43, ink);`)
+        // Bright coloured sponsor inks also cover the metallic base. They
+        // share the continuous upper clearcoat but not the graphite lobe.
+        float pigment = smoothstep(.065,.24,inkHi-inkLo)*smoothstep(.15,.43,inkHi);
+        float coverage = max(ink,pigment);
+        metalnessFactor *= 1.0 - coverage;
+        roughnessFactor = mix(roughnessFactor, 0.43, coverage);`)
         .replace('#include <opaque_fragment>', `
           // Compress the specular lobe continuously without tinting the base print.
           vec3 shine = max(outgoingLight - totalDiffuse - totalEmissiveRadiance, vec3(0.0));
           float peakShine = max(max(shine.r, shine.g), shine.b);
-          float excessShine = max(peakShine - 0.20, 0.0);
-          outgoingLight -= shine * (excessShine / (0.50 + excessShine)) * (excessShine / max(peakShine, 0.001));
+          float excessShine = max(peakShine - 0.29, 0.0);
+          outgoingLight -= shine * (excessShine / (1.46 + excessShine)) * (excessShine / max(peakShine, 0.001));
           #include <opaque_fragment>`)
     }
-    mt.customProgramCacheKey = () => priorKey.call(mt) + '|paint-ink4'
+    mt.customProgramCacheKey = () => priorKey.call(mt) + '|paint-ink5'
   }
   mt.envMapIntensity = TIER === 'low' ? .74 : .8
   if (p.isMeshPhysicalMaterial) {

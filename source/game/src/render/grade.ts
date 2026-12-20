@@ -1,5 +1,5 @@
 /** Display-space grade shared by the direct shader and the HDR OutputPass.
- * Direct uses the circuit's day/night anchor. HDR also blends with live weather.
+ * Both adapt to the live weather, with a static fallback for third-party shaders.
  * The 24³ LUT remains available via ?lut=legacy. */
 import * as THREE from 'three'
 import { LUTPass } from 'three/addons/postprocessing/LUTPass.js'
@@ -77,8 +77,7 @@ export class WeatherGrade {
 }
 
 // Same display-domain curve for direct rendering and the final HDR resolve.
-// The direct route specializes constants at compile time. The composer can
-// continuously interpolate them without rebuilding a LUT or copying the frame.
+// Both paths consume the same six coefficients, without copying the frame.
 function displayCurve(levels: string, tones: string) {
   return `{
     vec2 levels56 = ${levels};
@@ -94,24 +93,60 @@ function displayCurve(levels: string, tones: string) {
 }
 export function directGrade(night: boolean) {
   const v = grades[night ? 'night' : 'sun'].map(value => value.toFixed(5))
-  return '\n#ifdef TONE_MAPPING\n' + displayCurve('vec2('+v.slice(0,2)+')','vec4('+v.slice(2)+')') + '\n#endif\n'
+  return `
+    #ifdef TONE_MAPPING
+      #ifdef W11_WEATHER58
+        ${displayCurve('uLevels56','uTones56')}
+      #else
+        ${displayCurve('vec2('+v.slice(0,2)+')','vec4('+v.slice(2)+')')}
+      #endif
+    #endif
+  `
 }
-export class OutputGrade {
-  private levels = new THREE.Vector2()
-  private tones = new THREE.Vector4()
+
+class DisplayGrade {
+  protected levels = new THREE.Vector2()
+  protected tones = new THREE.Vector4()
   private values = new Float32Array(6)
+  constructor(night:boolean) { this.update(WeatherGrade.mood({rainRate:0,cloud:0},night)) }
+  update(mood: Mood) {
+    const v = blendedGrade(mood,this.values)
+    this.levels.fromArray(v)
+    this.tones.fromArray(v,2)
+  }
+}
+export class DirectWeatherGrade extends DisplayGrade {
+  private installed = new WeakSet<THREE.Material>()
+  patch(m:THREE.Material) {
+    if (!m.toneMapped || this.installed.has(m) || (m as THREE.RawShaderMaterial).isRawShaderMaterial) return
+    const prev=m.onBeforeCompile,key=m.customProgramCacheKey()
+    m.onBeforeCompile=(sh,r)=>{
+      prev.call(m,sh,r)
+      if(!sh.fragmentShader.includes('#include <colorspace_fragment>'))return
+      sh.uniforms.uLevels56={value:this.levels}
+      sh.uniforms.uTones56={value:this.tones}
+      sh.fragmentShader='#define W11_WEATHER58\nuniform vec2 uLevels56; uniform vec4 uTones56;\n'+sh.fragmentShader
+    }
+    m.customProgramCacheKey=()=>key+'|grade58'
+    this.installed.add(m)
+    m.needsUpdate=true
+  }
+  bind(root:THREE.Object3D) {
+    root.traverse(o=>{
+      const mat=(o as THREE.Mesh).material
+      if(Array.isArray(mat)) for(const m of mat)this.patch(m)
+      else if(mat)this.patch(mat)
+    })
+  }
+}
+export class OutputGrade extends DisplayGrade {
   constructor(mat: THREE.RawShaderMaterial, night: boolean) {
+    super(night)
     const anchor = 'gl_FragColor = sRGBTransferOETF( gl_FragColor );'
     if (mat.fragmentShader.split(anchor).length !== 2) throw new Error('OutputPass sRGB incompatible')
     mat.uniforms.uLevels56 = {value:this.levels}
     mat.uniforms.uTones56 = {value:this.tones}
     mat.fragmentShader = mat.fragmentShader.replace('void main()', 'uniform vec2 uLevels56; uniform vec4 uTones56;\nvoid main()')
       .replace(anchor,anchor + displayCurve('uLevels56','uTones56'))
-    this.update(WeatherGrade.mood({rainRate:0,cloud:0},night))
-  }
-  update(mood: Mood) {
-    const v = blendedGrade(mood,this.values)
-    this.levels.fromArray(v)
-    this.tones.fromArray(v,2)
   }
 }

@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { newSample, type TrackSurface } from '../track/surface.ts'
-import { pavement57, castWall57 } from './routeSurface.ts'
+import { pavement57, castWall57, aggregateNormal } from './routeSurface.ts'
+import { reflectedRoad } from './roadReflection.ts'
 import { roadFinish } from './roadFinish.ts'
 import { matRole, probeGain } from './livery.ts'
 
@@ -88,6 +89,7 @@ function lighting(road:boolean, mobile:boolean, lm:boolean, gain:number, night:b
           clearcoatRadiance = local57(clearcoatRadiance,geometryClearcoatNormal,geometryViewDir,material.clearcoatRoughness,loc57.x,power57,strength57);
         #endif
       }
+      ${track?reflectedRoad(mobile,night):''}
     #endif
   }`
 }
@@ -110,7 +112,7 @@ const facade = /* glsl */ `
 #endif
 `
 
-async function map(url:string, signal:AbortSignal, vis:boolean, finish=false) {
+export async function lightingMap(url:string, signal:AbortSignal, vis:boolean, finish=false) {
   const response = await fetch(url,{signal})
   if (!response.ok) throw Error(url+' '+response.status)
   const blob = await response.blob()
@@ -134,7 +136,13 @@ async function map(url:string, signal:AbortSignal, vis:boolean, finish=false) {
 
 export class RouteLighting {
   readonly uniforms
-  readonly bytes:number
+  private readonly baseBytes:number
+  private readonly circuit:string
+  private sideAbort?:AbortController
+  private sideReady=0
+  private sideRetryAt=0
+  private sideAttempts=0
+  get bytes(){return this.baseBytes+(this.uniforms.uSides58.value?Math.ceil(128*4096*4*4/3):0)}
   private readonly sample = newSample()
   private readonly night:boolean
   private readonly surface:TrackSurface
@@ -142,11 +150,14 @@ export class RouteLighting {
     const {count,width,height} = routeLayout(surface.length)
     this.surface=surface
     this.night=night
-    this.bytes=width*height*4 + Math.ceil((64*4096+512*768)*4*4/3)
+    this.circuit=id
+    this.baseBytes=width*height*4 + Math.ceil((64*4096+512*768)*4*4/3)
     const [frequency,roughness]=roadFinish(id)
     const cycles=frequency*surface.length/24
     this.uniforms = {
       uQuality57:{value:0},
+      uSides58:{value:null as THREE.Texture|null},
+      uSideBlend58:{value:0},
       uAnchor57:{value:new THREE.Vector4()},
       uFinish57:{value:finish},
       uFinishScale57:{value:new THREE.Vector3(Math.max(1,Math.round(cycles)),Math.max(1,Math.round(cycles*.43)),roughness)},
@@ -161,9 +172,9 @@ export class RouteLighting {
     const timer=setTimeout(()=>abort.abort(),6000)
     try {
       const [a,b,c]=await Promise.allSettled([
-        map('./lighting/'+id+'.webp',abort.signal,false),
-        map('./lighting/'+id+'-vis.webp',abort.signal,true),
-        map('./lighting/pavement.webp',abort.signal,true,true)
+        lightingMap('./lighting/'+id+'.webp',abort.signal,false),
+        lightingMap('./lighting/'+id+'-vis.webp',abort.signal,true),
+        lightingMap('./lighting/pavement.webp',abort.signal,true,true)
       ])
       if (a.status==='fulfilled' && b.status==='fulfilled' && c.status==='fulfilled') {
         const {width,height}=routeLayout(surf.length)
@@ -175,7 +186,36 @@ export class RouteLighting {
       throw Error('atlas incomplet ou incompatible')
     } finally { clearTimeout(timer) }
   }
-  update(position:THREE.Vector3,cloud:number,fxLevel:number) {
+  // No fetch, allocation or extra pass on a dry start. Keep angular IBL if
+  // offline, interrupted during a track switch or missing the optional file.
+  private async loadSides() {
+    const abort=this.sideAbort=new AbortController()
+    // Loading is asynchronous. A long first frame must never cancel an
+    // otherwise healthy decode. Track teardown is the cancellation boundary.
+    this.sideAttempts++
+    try{
+      const t=await lightingMap('./lighting/'+this.circuit+'-sides.webp',abort.signal,true)
+      if(abort.signal.aborted || t.image.width!==128 || t.image.height!==4096){
+        t.image.close()
+        t.dispose()
+        return
+      }
+      this.uniforms.uSides58.value=t
+      this.sideReady=performance.now()
+    }catch{
+      if(!abort.signal.aborted && this.sideAttempts<2) {
+        this.sideRetryAt=performance.now()+15000
+        this.sideAbort=undefined
+      }
+    }
+  }
+  prepareWet(wetness:number,fxLevel:number) {
+    if(wetness>.16 && fxLevel<2 && !this.sideAbort && performance.now()>=this.sideRetryAt)
+      void this.loadSides()
+  }
+  update(position:THREE.Vector3,cloud:number,fxLevel:number,wetness=0) {
+    this.prepareWet(wetness,fxLevel)
+    if(this.sideReady) this.uniforms.uSideBlend58.value=Math.min(1,(performance.now()-this.sideReady)/350)
     this.uniforms.uQuality57.value=fxLevel
     const sm=this.surface.sample(position.x,position.z,this.sample.i,this.sample)
     this.uniforms.uCarSD57.value.set(sm.s,sm.d)
@@ -196,12 +236,19 @@ export class RouteLighting {
     const prev=m.onBeforeCompile,key=m.customProgramCacheKey(),lm=!!m.userData.lm
     const gain=road ? .85 : probeGain(m.name)*.83
     const surface=road && role==='track' ? pavement57(mobile) : ''
+    const extra=surface?'\nuniform sampler2D uSides58; uniform float uSideBlend58;':''
     const body=lighting(road,mobile,lm,gain,this.night,role==='track')
     m.onBeforeCompile=(sh,r)=>{
       prev.call(m,sh,r)
-      if (surface) sh.fragmentShader=sh.fragmentShader.replace('#include <normal_fragment_begin>',surface+'\n#include <normal_fragment_begin>')
+      if (surface) sh.fragmentShader=sh.fragmentShader
+        .replace('#include <normal_fragment_begin>',surface+'\n#include <normal_fragment_begin>')
+        .replace('#include <lights_physical_fragment>',aggregateNormal+`
+          #include <lights_physical_fragment>
+          #ifdef USE_DIFFUSE_ROUGHNESS
+            material.diffuseRoughness *= diffuseSpread58;
+          #endif`)
       Object.assign(sh.uniforms,this.uniforms)
-      sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\n'+common)
+      sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\n'+common+extra)
         .replace('#include <lights_fragment_maps>','#include <lights_fragment_maps>\n'+body)
     }
     m.customProgramCacheKey=()=>key+'|route57:'+role+':'+Number(mobile)+':'+Number(lm)+':'+Number(this.night)+':'+gain
@@ -230,6 +277,15 @@ export class RouteLighting {
     m.needsUpdate=true
   }
   dispose(){
+    this.sideAbort?.abort()
+    this.sideRetryAt=Infinity
+    const side=this.uniforms.uSides58.value
+    if(side) {
+      const bitmap=side.image as ImageBitmap
+      bitmap.close()
+      side.dispose()
+      this.uniforms.uSides58.value=null
+    }
     for(const t of [this.uniforms.uPanorama57.value,this.uniforms.uVisibility57.value,this.uniforms.uFinish57.value]){
       const image=t.image as ImageBitmap | null
       image?.close?.()

@@ -19,6 +19,18 @@ try {
   assert.deepEqual(errors,[])
   const data=await page.evaluate(()=>window.probeResult)
   assert.equal(data.error,0)
+  const {identity,lutPixel,results}=data.colors
+  for(const rgb of identity)for(const channel of rgb)assert.ok(Math.abs(channel-118)<=1,JSON.stringify(identity))
+  for(const channel of lutPixel)assert.ok(Math.abs(channel-46)<=1,JSON.stringify(lutPixel))
+  for(const {ramp,primary} of results){
+    for(const [a,b] of [...ramp,...primary]){
+      for(let k=0;k<3;k++)assert.ok(Math.abs(a[k]-b[k])<=2,JSON.stringify({a,b}))
+    }
+    for(let i=1;i<ramp.length;i++)assert.ok(ramp[i][0][1]>=ramp[i-1][0][1])
+    assert.ok(ramp[1][0][1]>0 && ramp[9][0][1]<255)
+    assert.ok(primary[4][0][0]>primary[4][0][1]+80)
+  }
+  assert.notDeepEqual(results[0].ramp,results[1].ramp)
   const [dim,spark,lamp,dayDim,,dayLamp]=data.bloom
   assert.ok(dim===0 && spark>0 && spark<lamp && dayDim===0 && dayLamp===255,JSON.stringify(data.bloom))
   assert.equal(data.materials.length,40)

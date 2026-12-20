@@ -65,6 +65,35 @@ try {
   globalThis.fetch=async ()=>new Response('tile')
   await assert.rejects(RouteLighting.load('spa',fake,false),/atlas/)
   assert.equal(closed,5)
+
+  // The wet atlas is optional. Decode it once, even across many updates.
+  const route=()=>new RouteLighting(fake,false,new T.Texture(),new T.Texture(),new T.Texture(),'spa')
+  const requests:string[]=[]
+  globalThis.fetch=async input=>{ requests.push(String(input)); return new Response('sides') }
+  globalThis.createImageBitmap=async ()=>({width:128,height:4096,close(){ closed++ }}) as ImageBitmap
+  const wet=route(), bytes=wet.bytes
+  wet.prepareWet(0,0)
+  wet.prepareWet(1,2)
+  assert.equal(requests.length,0)
+  wet.prepareWet(.8,0)
+  wet.prepareWet(1,1)
+  await new Promise(resolve=>setTimeout(resolve,0))
+  assert.deepEqual(requests,['./lighting/spa-sides.webp'])
+  assert.ok(wet.uniforms.uSides58.value && wet.bytes>bytes)
+  wet.dispose()
+  assert.equal(wet.bytes,bytes)
+  assert.equal(closed,6)
+
+  // A track switch can race createImageBitmap, which ignores AbortSignal.
+  const switched=route()
+  globalThis.createImageBitmap=async ()=>{
+    switched.dispose()
+    return {width:128,height:4096,close(){ closed++ }} as ImageBitmap
+  }
+  switched.prepareWet(1,0)
+  await new Promise(resolve=>setTimeout(resolve,0))
+  assert.equal(switched.uniforms.uSides58.value,null)
+  assert.equal(closed,7)
 }finally{
   globalThis.fetch=fetch
   globalThis.createImageBitmap=createImageBitmap

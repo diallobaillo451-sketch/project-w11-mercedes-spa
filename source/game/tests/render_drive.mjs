@@ -141,22 +141,25 @@ try {
               worstStreak = Math.max(streak,worstStreak)
             })
             const finishes = new Map()
+            let shell=0, irradiated=0
             ren.rig.root.traverse(o => {
+              if (o.geometry?.hasAttribute('bodyCone58'))shell++
+              if (o.material?.userData?.irradiance58)irradiated++
               for (const m of [o.material].flat()) if (m?.userData.w11Paint) finishes.set(m.name, [m.type,m.roughness,m.clearcoat,m.envMapIntensity])
             })
             const order = ren.composer?.passes.filter(p=>p.enabled).map(p=>
-              p === ren.gtao ? 'gtao' : p === ren.bloom ? 'bloom' : p === ren.speedPass ? 'speed' :
+              p === ren.gtao ? 'gtao' : p === ren.bloom ? 'bloom' : p === ren.resolvePass ? 'hdr-resolve' :
               p === ren.postFx?.pass ? 'postfx' : p === ren.grade?.pass ? 'lut' :
               p.uniforms?.cas ? 'contrast' : p.uniforms?.toneMappingExposure ? 'output' :
               p.scene === ren.scene ? 'scene' : 'other') ?? ['direct']
             const memory = ren.gpuEstimate()
             const runtime = {
-              css:[innerWidth,innerHeight], dpr:devicePixelRatio, flags:location.search, order,
+              shell,irradiated,css:[innerWidth,innerHeight], dpr:devicePixelRatio, flags:location.search, order,
               worker:navigator.serviceWorker?.controller?.scriptURL ?? null, userAgent:navigator.userAgent,
               context:gl.getContextAttributes(), halfFloatSamples:Array.from(gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES) ?? []),
               maxTextures:gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), anisotropy:ren.an,
               activeProbe:ren.probe?.rt.width ?? ren.tprobes?.state ?? ren.routeLight?.uniforms.uRoute57.value.y,
-              transferBytes:ren.routeLight?.bytes ?? 0, probeError:ren.tprobes?.err,
+              transferBytes:ren.routeLight?.bytes ?? 0, volumeBytes:ren.irradiance?.bytes ?? 0, sides:ren.routeLight?.uniforms.uSideBlend58?.value, probeError:ren.tprobes?.err,
               probeFallback:w.diag.log.filter(line=>line.includes('reflets du ciel')),
               memory, counts:{...ren.r.info.memory}, programs:ren.r.info.programs?.length,
               safe:w.diag.safe, reason:w.diag.safeReason || w.diag.limit, adaptive:w.settings.adaptive,

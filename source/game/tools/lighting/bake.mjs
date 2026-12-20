@@ -12,6 +12,9 @@ import { Matrix4, Vector3 } from 'three'
 import sharp from 'sharp'
 import { CIRCUITS } from '../../src/core/circuit.ts'
 
+// --volume rebuilds only the sparse irradiance volumes.
+const sides = process.argv.includes('--sides')
+const volume = process.argv.includes('--volume')
 const assets = process.env.W11_ASSETS || 'public'
 const dest = 'public/lighting'
 const scratch = mkdtempSync(join(tmpdir(),'w11-light-'))
@@ -90,6 +93,21 @@ async function bake(c) {
   }
   word(0)
   closeSync(fd)
+  if(sides) {
+    execFileSync(ray,[out,'--sides'],{stdio:'inherit'})
+    await sharp(readFileSync(out+'.sides'),{raw:{width:128,height:4096,channels:4}})
+      .webp({quality:93,alphaQuality:96,effort:3}).toFile(join(dest,c.id+'-sides.webp'))
+    console.log(c.id,'reflection profiles')
+    return
+  }
+  if(volume) {
+    execFileSync(ray,[out,'--volume'],{stdio:'inherit'})
+    const data=readFileSync(out+'.volume')
+    await sharp(data,{raw:{width:1024,height:data.length/4096,channels:4}})
+      .webp({lossless:true,effort:3}).toFile(join(dest,c.id+'-light.webp'))
+    console.log(c.id,'irradiance',data.length,'GPU bytes')
+    return
+  }
   execFileSync(ray,[out],{stdio:'inherit'})
   const read = suffix => readFileSync(out+suffix)
   // Levels packed with a wrapping gutter around each panorama. Alpha is the
@@ -103,6 +121,6 @@ async function bake(c) {
 try {
   mkdirSync(dest,{recursive:true})
   execFileSync('c++',['-std=c++17','-O3','-fopenmp','tools/lighting/trace.cpp','-o',ray,process.env.EMBREE_LIB || '-lembree4'],{stdio:'inherit'})
-  const ids = process.argv.slice(2)
+  const ids = process.argv.slice(2).filter(x=>x!=='--volume'&&x!=='--sides')
   for(const id of ids.length ? ids : Object.keys(CIRCUITS)) await bake(CIRCUITS[id])
 } finally { rmSync(scratch,{recursive:true,force:true}) }
