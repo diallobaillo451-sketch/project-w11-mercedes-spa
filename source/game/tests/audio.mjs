@@ -20,8 +20,8 @@ const res = await p.evaluate(async ({ T, DT, SR }) => {
     let kerb = 0, gravel = 0, slip = 0
     for (const wh of c.wheels) { if (!wh.contact) continue; if (wh.type === 2) kerb += 0.25; if (wh.type >= 4) gravel += 0.25; slip = Math.max(slip, Math.abs(wh.slipVel ?? 0)) }
     if (g.events?.lap) laps.push(+t.toFixed(2))
-    frames.push({ rpm: c.rpmVis, throttle: c.throttleApplied ?? 0, speed: c.speed, slip, kerb, gravel, scrape: g.maxScrape, impact: g.maxImpact,
-      shift: g.shifts, gear: c.gear, limiter: c.limiter, ers: (c.ers.kPower ?? 0) / 120000, inside: true, pan: 0, dist: 1, radialV: 0 })
+    frames.push({ rpm: c.rpmVis, throttle: c.throttleApplied ?? 0, speed: c.speed, slip, kerb, gravel, scrape: g.maxScrape, impact: g.impactEvent, hitKind: g.impactKind,
+      shift: g.shifts ? c.lastShiftDir : 0, gear: c.gear, limiter: c.limiter, ers: (c.ers.kPower ?? 0) / 120000, inside: true, pan: 0, dist: 1, radialV: 0 })
   }
   const oc = new OfflineAudioContext(2, Math.ceil(SR * (frames.length * DT + 0.3)), SR)
   const ae = new w.AudioEngine(); await ae.init('./audio/engine/', oc)

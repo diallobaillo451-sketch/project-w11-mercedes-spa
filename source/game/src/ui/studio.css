@@ -311,3 +311,9 @@ body .rp-bar button .symbol{width:18px;height:18px}
 #hud .dash{border-radius:20px}
 @media(max-height:400px){body .bc-row{padding:1px 9px}body .bc-cls{top:3vh}}
 @media(max-width:710px){body .rp-bar button{font-size:12px;padding:6px 10px;min-width:32px}#hud #bCam{padding:0 8px}#hud #bCam .symbol{display:none}.timebox{min-width:130px}}
+
+#panel .pbody .driving label{align-items:center;gap:6px;font-weight:650}
+#panel .pbody .driving .btn{font-size:13px;min-height:34px;padding:4px 12px;color:var(--a-tint)}
+#panel .pbody .driving .btn:disabled{opacity:.45}
+#panel .pbody .driving .seg button{min-height:38px}
+#panel .pbody .driving small{line-height:1.35}

@@ -19,6 +19,8 @@ import { CAM_LABEL, CAM_ORDER, REPLAY_CAMS, type CamMode } from './render/camera
 import { ReplayRec } from './replay/recorder.ts'
 import { titleCard, finishClassification, replayBar, type ReplayUi } from './ui/broadcast.ts'
 import { Input } from './controls/input.ts'
+import { haptics } from './controls/haptics.ts'
+import { W11 } from './physics/params.ts'
 import { CrowdAudio } from './audio/crowdAudio.ts'
 import { AudioEngine, type AudioFrame } from './audio/audio.ts'
 import type { RaceSim } from './race/sim.ts'
@@ -246,7 +248,8 @@ function applySettings() {
   game.car.damageMode = settings.damage
   game.car.ers.mode = settings.ersMode
   input.set = settings.input
-  document.body.classList.toggle('gyro', settings.input.steerMode === 'gyro')
+  document.body.classList.toggle('gyro', settings.input.steerMode === 'gyro' && input.gyroOK)
+  haptics.configure(settings.haptics, settings.hapticGain, settings.hapticMotor)
   document.body.classList.toggle('autogear', settings.setup.autoGear)
   show('bDas', settings.setup.dasEnabled)
   show('perf', settings.perf)
@@ -319,13 +322,6 @@ function setupField(k: SessionKind | 'demo') {
     ren.memLog('plateau IA chargé'); crumb('plateau IA chargé', memBrief())
   }).catch(e => { dlog('plateau IA : ' + (e as Error).message); crumb('plateau IA : ERREUR ' + (e as Error).message) })
 }
-let rumbleT = 0
-function rumble(k: number, impact: number) {
-  const now = performance.now(); if (now - rumbleT < 90) return; rumbleT = now
-  const pads = navigator.getGamepads ? navigator.getGamepads() : []
-  for (const gp of pads) { const a = (gp as (Gamepad & { vibrationActuator?: { playEffect?: (t: string, o: object) => Promise<unknown> } }) | null)?.vibrationActuator
-    a?.playEffect?.('dual-rumble', { duration: 100, strongMagnitude: Math.min(1, impact * 0.6 + k * 0.3), weakMagnitude: Math.min(1, k) })?.catch?.(() => {}) }
-}
 function skipFormation() { const F = game.field; if (!F) return; F.ctrl.skipFormation(); hud.toast('Tour de formation passé · tout le monde en grille', 2000) }
 /** classement complet (plateau IA) pour l'écran de résultats */
 function fieldTable(race: boolean) {
@@ -392,13 +388,14 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
 }
 function setScreen(s: Screen) {
   screen = s
+  if (s !== 'drive') haptics.stop()
   // écran Garage : le vrai garage 3D du joueur (voiture à sa place, caméra à l'intérieur) ; sans garage 3D, la vitrine studio
   const g3d = s === 'garage' && !!game?.garage
   const studio = s === 'menu' || s === 'results' || (s === 'garage' && !g3d)
   if (studio && !ren.show.active) ren.enterShowroom(); else if (!studio && s !== 'boot' && ren.show.active) ren.exitShowroom()
   if (g3d) { game.parkInGarage(); setCam('garage') }
   else if (s === 'drive' && ren.cams.mode === 'garage' && !game.garageExit) setCam(settings.camera)
-  if (s !== 'boot') audio.setMuted(studio || g3d || settings.muted)
+  if (s !== 'boot') audio.setMuted(studio || g3d || s === 'pause' || settings.muted)
   document.body.dataset.screen=s
   menuMusic.setInMenu(s === 'menu') // musique : menu principal uniquement (ni garage, ni résultats, ni course)
   show('boot', s === 'boot'); show('menu', s === 'menu'); show('pause', s === 'pause'); show('garage', s === 'garage'); show('results', s === 'results')
@@ -411,6 +408,19 @@ function setScreen(s: Screen) {
   if (s === 'menu') menu?.refresh()
   if (game) game.paused = s !== 'drive'
 }
+let gyroRequest = 0
+let gyroHint = 'Tiens le téléphone comme un volant'
+async function setGyro(enabled: boolean) {
+  const request = ++gyroRequest
+  if (!enabled) input.disableGyro()
+  const ok = enabled && await input.enableGyro()
+  if (request !== gyroRequest) return false
+  settings.input.steerMode = ok ? 'gyro' : 'touch'
+  gyroHint = !enabled ? 'Tiens le téléphone comme un volant' : ok ? 'Gyroscope actif · position droite calibrée'
+    : input.gyroDenied ? 'Accès aux mouvements refusé par le navigateur' : 'Aucune donnée de mouvement reçue'
+  applySettings()
+  return ok
+}
 let panelBack: Screen = 'menu', panelQ = '', panelR = ''
 function openPanel(which: 'setup' | 'options' | 'about' | 'diag') {
   panelBack = screen; panelQ = settings.quality; panelR = settings.res ?? 'auto'
@@ -422,10 +432,11 @@ function openPanel(which: 'setup' | 'options' | 'about' | 'diag') {
     applySettings()
     if (settings.quality !== prevQ || (settings.res ?? 'auto') !== panelR) hud.toast('Qualité appliquée au prochain chargement', 2600)
   }, {
-    calibrate: () => { input.calibrate(); hud.toast('Gyroscope calibré') },
-    enableGyro: async () => { const ok = await input.enableGyro(); if (!ok) hud.toast('Gyroscope refusé ou indisponible', 2600); return ok },
+    calibrate: () => input.calibrate(),
+    direction: setGyro,
+    gyroReady: () => input.gyroOK && settings.input.steerMode === 'gyro',
+    gyroState: () => gyroHint,
     diag: () => openPanel('diag'),
-    gyroState: () => input.gyroOK ? 'Gyroscope autorisé' : input.gyroDenied ? 'Gyroscope refusé (Réglages Safari)' : 'Le gyroscope demandera une autorisation',
   })
   else if (which === 'diag') diagPanel(body, () => ren, () => adapt, reloadSafe)
   else aboutPanel(body)
@@ -523,7 +534,7 @@ function wireUi() {
   }
   watchDensity()
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { audio.suspend(); if (screen === 'drive') setScreen('pause') } else { audio.resume(); pacer.reset(); adapt.resetWindow(); fieldSafety.resetWindow(); fpsN = fpsAcc = cpuSum = 0 }
+    if (document.hidden) { haptics.stop(); audio.suspend(); if (screen === 'drive') setScreen('pause') } else { audio.resume(); pacer.reset(); adapt.resetWindow(); fieldSafety.resetWindow(); fpsN = fpsAcc = cpuSum = 0 }
   })
   // iOS : empêcher le zoom / défilement par geste
   document.addEventListener('gesturestart', e => e.preventDefault())
@@ -627,8 +638,6 @@ function frame(now: number) {
   for (const w of c.wheels) { if (!w.contact) continue; if (w.type === 2) kerb += 0.25; if (w.type >= 4) gravel += 0.25; slip = Math.max(slip, Math.abs(w.slipVel ?? 0)) }
   const spd = c.speed
   const shake = Math.min(1, kerb * Math.min(1, spd / 30) * 0.8 + gravel * Math.min(1, spd / 20) + game.maxImpact * 0.3)
-  // § 8.2 n° 10 : retour haptique des manettes compatibles (Gamepad API, vibrationActuator) : vibreurs, gravier, chocs. iPhone : Safari n'expose pas le moteur Taptic
-  if (settings.haptics !== false && shake > 0.05) rumble(shake, game.maxImpact)
   ren.cams.tcamFx = params.get('tcamfx') !== null ? +params.get('tcamfx')! : settings.tcamFx ?? 0.6
   ren.frame(game, dt, shake)
   tvChrome()
@@ -654,7 +663,7 @@ function frame(now: number) {
   for (const w of c.wheels) { if (!w.contact) continue; if (w.type === 4) grassA += 0.25; else if (w.type === 5) gravelA += 0.25 }
   camF.set(0, 0, -1).applyQuaternion(cam.quaternion); camU.set(0, 1, 0).applyQuaternion(cam.quaternion); carF.set(0, 0, -1).applyQuaternion(ren.car.quaternion)
   aFrame.rpm = c.rpmVis; aFrame.throttle = c.throttleApplied ?? st.throttle; aFrame.speed = spd; aFrame.slip = slip; aFrame.kerb = kerb; aFrame.gravel = gravelA; aFrame.grass = grassA
-  aFrame.scrape = game.maxScrape; aFrame.impact = game.maxImpact; if (c.hitKind) aFrame.hitKind = c.hitKind; aFrame.shift = game.shifts; aFrame.gear = c.gear; aFrame.limiter = c.limiter; aFrame.brake = c.brakeApplied; aFrame.wheelW = (c.wheels[2].omega + c.wheels[3].omega) / 2; aFrame.ers = (c.ers.kPower ?? 0) / 120_000
+  aFrame.scrape = game.maxScrape; aFrame.impact = game.impactEvent; aFrame.hitKind = game.impactKind; aFrame.shift = game.shifts ? c.lastShiftDir : 0; aFrame.gear = c.gear; aFrame.limiter = c.limiter; aFrame.brake = c.brakeApplied; aFrame.wheelW = (c.wheels[2].omega + c.wheels[3].omega) / 2; aFrame.ers = (c.ers.kPower ?? 0) / 120_000
   aFrame.inside = inside; aFrame.pan = inside ? 0 : THREE.MathUtils.clamp(tmp.dot(right), -1, 1); aFrame.dist = inside ? 1 : dist; aFrame.radialV = inside ? 0 : radialV; aFrame.cam = ren.cams.mode === 'garage' ? 'chase' : ren.cams.mode === 'helmet' ? 'cockpit' : ren.cams.mode === 'heli' || ren.cams.mode === 'trackside' ? 'tv' : ren.cams.mode
   aFrame.src![0] = carW.x; aFrame.src![1] = carW.y + 0.5; aFrame.src![2] = carW.z; aFrame.fwd![0] = carF.x; aFrame.fwd![1] = carF.y; aFrame.fwd![2] = carF.z
   aFrame.lis![0] = cam.position.x; aFrame.lis![1] = cam.position.y; aFrame.lis![2] = cam.position.z
@@ -663,6 +672,8 @@ function frame(now: number) {
     let lk = 0; if (game.car.brakeApplied > 0.1 && game.car.speed > 6) for (const w of cw) if (w.contact && Math.abs(w.omega * w.r) < game.car.speed * 0.5) lk = 1
     aFrame.lock = lk }
   audio.update(aFrame, dt)
+  if (screen === 'drive' && !game.paused && !game.autopilot && !game.spectate && !document.hidden && !waitingField)
+    haptics.update(aFrame, W11.rpmIdle, W11.upshiftRpm, performance.now())
   if (audio.crowd && screen === 'drive') crowdTick(inside, dt)
   if (game.field && screen === 'drive') {
     gridRev = game.field.ctrl.phase === 'lights' || game.field.ctrl.phase === 'gridding'; aiClock += Math.min(0.1, dt)
@@ -1140,7 +1151,7 @@ function endSession() {
     const gp: Record<string, number> = {}; for (const x of F.cars) if (x.gridPen) gp[x.id] = x.gridPen; r.gridPen = gp
     if (run.id === 'Q2') r.q2tyre = settings.setup.compound
   }
-  game.paused = true; audio.setMuted(true)
+  game.paused = true; haptics.stop(); audio.setMuted(true)
   if (run.kind === 'quick') {
     showResults($('results'), { title: 'Course rapide', eyebrow: `${activeCircuit.name} · ${run.laps} tour${run.laps > 1 ? 's' : ''}`, r, driver: settings.profile.driver, race: true, table,
       actions: [...replayAction(), { label: 'Rejouer', on: () => startQuick() }, { label: 'Menu', sec: true, on: () => { run = null; menu.reset(); setScreen('menu') } }] })
@@ -1564,10 +1575,9 @@ async function main() {
       dlog('toucher pour démarrer')
       void audio.init().then(() => { audio.setVolume(settings.volume); dlog('audio prêt'); if (audio.ctx && audio.radioIn) { radio.attach(audio.ctx, audio.radioIn); radio.setVolume(settings.radioVol) } }).catch(e => derr(e, 'audio'))
       menuMusic.arm()
-      const gp = !automatic && settings.input.steerMode === 'gyro' ? input.enableGyro() : null
+      const gp = !automatic && settings.input.steerMode === 'gyro' ? setGyro(true) : null
       setScreen('menu')
-      // iPhone : démarrage léger, puis montée en qualité si aucune perte de contexte après 12 s
-      if (gp && !(await gp)) { settings.input.steerMode = 'touch'; applySettings() }
+      if (gp) await gp
     }
     const bootClick = () => { void go() }
     $('bootGo').addEventListener('click', bootClick)

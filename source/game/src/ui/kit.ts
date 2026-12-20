@@ -1,3 +1,4 @@
+import { haptics } from '../controls/haptics.ts'
 import { emblem } from './identity.ts'
 /** Petits composants « UIKit » en DOM pur : listes groupées, contrôle segmenté, stepper, interrupteur, alerte. */
 export const h = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''): HTMLElementTagNameMap[K] => { const e = document.createElement(tag); if (cls) e.className = cls; if (html) e.innerHTML = html; return e }
@@ -17,8 +18,7 @@ export const ICON: Record<string, string> = {
   eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>',
 }
 export const BACK = '<svg viewBox="0 0 12 20"><path d="M10 2L2 10l8 8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>'
-/** retour « haptique » : vibration courte quand le navigateur la propose (Android), petit clic visuel partout */
-export function haptic() { try { (navigator as Navigator & { vibrate?: (n: number) => boolean }).vibrate?.(8) } catch { /* */ } }
+export function haptic() { haptics.menuTap() }
 export function group(...rows: HTMLElement[]) { const g = h('div', 'ap-group'); g.append(...rows); return g }
 export function header(t: string, color?: string) { const e = h('div', 'ap-h'); if (color) { const i = h('i'); i.style.background = color; e.append(i) } e.append(t); return e }
 export function footnote(t: string) { return h('div', 'ap-f', t) }

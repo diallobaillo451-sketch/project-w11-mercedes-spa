@@ -39,6 +39,9 @@ export class Game {
   storedBest: number | null = null
   private stuckT = 0
   shifts = 0; maxScrape = 0; maxImpact = 0
+  impactEvent = 0; impactKind = 0
+  private previousImpact = 0
+  private lastStrike = -1
   /** bus d'événements de course (radio, HUD, volant ; plus tard tout le plateau) */
   bus = new EventBus()
   /** voie des stands (limiteur automatique 80 km/h, pénalité d'excès de vitesse) */
@@ -186,7 +189,7 @@ export class Game {
   sessionId = 0
   start(kind: SessionKind = this.session.kind) {
     this.sessionId++; this.garageExit = null
-    this.time = 0; this.envAcc = 0
+    this.time = 0; this.envAcc = 0; this.previousImpact = 0; this.lastStrike = -1
     if (this.autopilot) {
       this.ctl.throttle = 0; this.ctl.brake = 0; this.ctl.steer = 0
       this.ctl.drs = false; this.ctl.das = false; this.ctl.pitLim = false; this.ctl.noReverse = false; this.ctl.shiftUp = false; this.ctl.shiftDown = false
@@ -239,9 +242,16 @@ export class Game {
       ctl.brake = Math.max(ctl.brake, Math.min(1, 0.2 + (safe - lead.gap) * 0.08 + closing * 0.08))
     }
   }
+  private captureImpact() {
+    // hitKind is cleared on the very next physics step.
+    if (this.car.impact > this.maxImpact) {
+      this.maxImpact = this.car.impact
+      this.impactKind = this.car.hitKind
+    }
+  }
   /** Avance la simulation du temps réel écoulé (s). */
   advance(realDt: number) {
-    this.events = {}; this.shifts = 0; this.maxScrape = 0; this.maxImpact = 0
+    this.events = {}; this.shifts = 0; this.maxScrape = 0; this.maxImpact = 0; this.impactEvent = 0; this.impactKind = 0
     if (this.paused) { this.alpha = 1; return }
     this.acc += Math.min(realDt, 0.1)
     this.car.wearMul = this.field && this.field.kind === 'race' ? this.field.wearScale : 1
@@ -257,7 +267,8 @@ export class Game {
       if (this.field && (this.field.ctrl.phase === 'lights' || this.field.ctrl.phase === 'gridding') && this.car.speed < 3) { ctl.throttle = Math.min(ctl.throttle, 0.25); ctl.brake = Math.max(ctl.brake, this.field.ctrl.phase === 'lights' ? 1 : 0); ctl.noReverse = true }
       this.car.step(DT, ctl)
       if (this.car.shiftEvent) { this.shifts++; this.ctl.shiftUp = false; this.ctl.shiftDown = false }
-      this.maxScrape = Math.max(this.maxScrape, this.car.scrape); this.maxImpact = Math.max(this.maxImpact, this.car.impact)
+      this.maxScrape = Math.max(this.maxScrape, this.car.scrape)
+      this.captureImpact()
       this.time += DT
       this.session.update(this.car, this.time, DT)
       const ev = this.session.timing.events
@@ -275,6 +286,7 @@ export class Game {
     if (this.field && n > 0) {
       const F = this.field, C = F.ctrl
       F.update(n * DT)
+      this.captureImpact() // contacts entre voitures appliqués après les sous-pas
       // DRS : règle 2020 (course : < 1 s au point de détection, à partir du 3e tour ; jamais sous SC / VSC / drapeau rouge / pluie)
       if (this.car.drsAvailable) this.car.drsAvailable = C.drsGlobal() && (this.session.kind !== 'race' || (F.player.drs && C.phase === 'racing'))
       const f = C.playerFlag() as Flag | ''
@@ -296,7 +308,16 @@ export class Game {
     if (!this.garageExit) this.updatePit(realDt)
     const c0 = this.car, ses = this.session
     if (ses.flag !== this.lastFlag) { this.lastFlag = ses.flag; this.bus.emit({ t: 'flag', car: 0, flag: ses.flag }) }
-    if (this.maxImpact > 0.3) this.bus.emit({ t: 'impact', car: 0, k: this.maxImpact, kind: c0.hitKind })
+    if (n > 0) {
+      // The physics peak decays for ~250 ms. Only its leading edge is a hit.
+      const rise = this.maxImpact - this.previousImpact
+      if (this.maxImpact > .075 && rise > .015 && (this.time - this.lastStrike >= .09 || rise > .32)) {
+        this.lastStrike = this.time
+        this.impactEvent = this.maxImpact
+      }
+      this.previousImpact = this.maxImpact
+    }
+    if (this.impactEvent > 0.3) this.bus.emit({ t: 'impact', car: 0, k: this.impactEvent, kind: this.impactKind })
     if (c0.damage.total > this.lastDmg + 0.05) { this.lastDmg = c0.damage.total; this.bus.emit({ t: 'damage', car: 0, total: c0.damage.total }) }
     if (this.events.lap) this.bus.emit({ t: 'lap', car: 0, ...this.events.lap })
     if (this.events.sector) this.bus.emit({ t: 'sector', car: 0, n: this.events.sector })

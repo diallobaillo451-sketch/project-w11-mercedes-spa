@@ -11,6 +11,7 @@
  *  - Sol : asphalte (roulement), vibreurs (battement selon l'espacement des bandes), herbe (frottement sourd),
  *    gravier (crépitement granulaire + cailloux sur la coque), frottement du plancher, chocs (sourd + métal + débris),
  *    passage de rapport, vent. Déverrouillage iOS au premier geste, reprise auto après interruption (appel, Siri). */
+import { W11 } from '../physics/params.ts'
 import { GtEngine } from './gtEngine.ts'
 import { AiEngines, type AiEngineCar } from './aiEngines.ts'
 interface Sample { id: string; load: 'on' | 'off'; rpm_measured: number; file: string }
@@ -18,9 +19,10 @@ interface Loop { rpm: number; src: AudioBufferSourceNode; g: GainNode }
 export type AudioCam = 'cockpit' | 'tcam' | 'nose' | 'wheel' | 'rear' | 'close' | 'chase' | 'tv' | 'free' | 'cine'
 export interface AudioFrame {
   rpm: number; throttle: number; speed: number; slip: number; kerb: number; gravel: number; scrape: number; impact: number
-  /** type de barrière touchée (1 pneus, 2 rail, 3 béton, 4 objet) */
+  /** Single strike from physics. 1 tyres, 2 rail, 3 concrete, 4 object, 5 car. */
   hitKind?: number
   /** ers : puissance MGU-K normalisée −1…1 (fraction des 120 kW ; − = récupération). */
+  /** Actual engagement, +1 up, -1 down, zero between shifts. */
   shift: number; gear: number; limiter: boolean; ers: number; inside: boolean; pan: number; dist: number; radialV: number
   /** v2 (facultatifs) : herbe séparée du gravier, caméra, positions monde (spatialisation HRTF) */
   grass?: number; cam?: AudioCam
@@ -82,7 +84,7 @@ export class AudioEngine {
   private ambG!: GainNode; private noise!: AudioBuffer
   private rainG!: GainNode; private rainLowG!: GainNode; private hissG!: GainNode; private mguh!: OscillatorNode; private mguhG!: GainNode; private lockG!: GainNode
   private spool = 0; private crackT = 0
-  private cut = 0; private dop = 1; private lastThr = 0; private pebT = 0; private popT = 0
+  private cut = 0; private blip = 0; private dop = 1; private lastThr = 0; private pebT = 0; private popT = 0
   pu: 'mercedes' | 'ferrari' | 'honda' | 'renault' = 'mercedes'
   private bankBase = './audio/engine/'
   async init(base?: string, offline?: BaseAudioContext) {
@@ -292,16 +294,18 @@ export class AudioEngine {
     const t = this.ctx.currentTime
     const e = this.wantSim ? 0 : 1 // F1 uniquement : boucles et synthèses F1 coupées pour la GT
     const cam: AudioCam = a.cam ?? (a.inside ? 'cockpit' : 'chase'), P = PROFILE[cam]
-    if (a.shift) this.cut = 0.045
-    this.cut = Math.max(0, this.cut - dt)
+    // Give the shift a full attack even on a 30 Hz or late frame.
+    this.cut = a.shift > 0 ? W11.shiftCut : Math.max(0, this.cut - dt)
+    this.blip = a.shift < 0 ? W11.downShiftTime : Math.max(0, this.blip - dt)
     const lim = a.limiter ? ((Math.floor(t * 24) & 1) ? 0.08 : 1) : 1
-    const load = clamp(a.throttle, 0, 1) * (this.cut > 0 ? 0.15 : 1) * lim
+    const revMatch = (.36 + .24 * (a.brake ?? 0)) * (this.blip / Math.max(.001, W11.downShiftTime))
+    const load = Math.max(revMatch, clamp(a.throttle, 0, 1) * (this.cut > 0 ? .15 : 1)) * lim
     const dTarget = a.inside ? 1 : clamp(343 / (343 - clamp(a.radialV, -120, 120)), 0.7, 1.4)
     this.dop += (dTarget - this.dop) * Math.min(1, dt * 6)
     const rpm = Math.max(3800, a.rpm)
     if (this.wantSim && !this.gtEng && !this.simLoading) void this.loadSim()
     else if (!this.wantSim && this.gtEng) { this.gtEng.dispose(); this.gtEng = null }
-    if (this.gtEng) this.gtEng.update({ throttle: clamp(a.throttle, 0, 1) * (this.cut > 0 ? 0.15 : 1), brake: clamp(a.brake ?? 0, 0, 1), gear: a.gear, wheelW: a.wheelW ?? 0 }, dt)
+    if (this.gtEng) this.gtEng.update({ throttle: load, brake: clamp(a.brake ?? 0, 0, 1), gear: a.gear, wheelW: a.wheelW ?? 0 }, dt)
     // spatialisation : moteur ~1,2 m derrière le CdG, roues/sol au CdG ; sinon distance/pan simplifiés (tests hors ligne)
     const spatial = this.spatial && !!a.src && !!a.lis
     let dist = a.inside ? 1 : clamp(18 / Math.max(6, a.dist), 0.04, 1)
@@ -374,16 +378,13 @@ export class AudioEngine {
     this.crackT -= dt
     if (e && a.throttle < 0.08 && rpm > 8500 && a.speed > 25 && this.crackT <= 0) { this.crackT = 0.08 + Math.random() * 0.35; this.burst(0.018 + Math.random() * 0.02, 500 + Math.random() * 900, 'bandpass', (0.04 + Math.random() * 0.05) * dist * (cam === 'cockpit' ? 0.6 : 1), this.engP) }
     this.lastThr = a.throttle
-    // un seul son par choc (le pic d'impact décroît sur ~0,2 s) ; timbre selon la barrière (pneus sourds, rail métallique, béton sec)
-    this.crashT -= dt
-    if (a.impact > 0.3 && (a.impact > this.lastImp + 0.15 || this.crashT <= 0) && a.impact >= this.lastImp) { this.crash(Math.min(1, a.impact), dist, a.hitKind ?? 0); this.crashT = 0.35 }
-    this.lastImp = a.impact
-    if (a.shift) this.click(a.inside)
+    if (a.impact > 0) this.crash(Math.min(1, a.impact), dist, a.hitKind ?? 0)
+    if (a.shift) this.gearEngagement(a, dist)
   }
-  private burst(dur: number, f: number, type: BiquadFilterType, gain: number, dest?: AudioNode) {
+  private burst(dur: number, f: number, type: BiquadFilterType, gain: number, dest?: AudioNode, delay = 0) {
     const ctx = this.ctx!, s = ctx.createBufferSource(); s.buffer = this.noise
     const fl = ctx.createBiquadFilter(); fl.type = type; fl.frequency.value = f
-    const g = ctx.createGain(); const t = ctx.currentTime
+    const g = ctx.createGain(); const t = ctx.currentTime + delay
     g.gain.setValueAtTime(Math.max(1e-4, gain), t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur)
     s.connect(fl); fl.connect(g); g.connect(dest ?? this.master); s.start(t, Math.random()); s.stop(t + dur + 0.02)
   }
@@ -392,13 +393,21 @@ export class AudioEngine {
     o.frequency.value = f; o.type = 'sine'; g.gain.setValueAtTime(0.08, t); g.gain.exponentialRampToValueAtTime(1e-4, t + 0.12); o.connect(g); g.connect(this.master); o.start(t); o.stop(t + 0.14) }
   /** radio équipe : souffle + double bip (pas de voix enregistrée : texte affiché à l'écran) */
   radio() { if (!this.ready) return; this.burst(0.25, 2000, 'bandpass', 0.05); this.beep(1500); setTimeout(() => this.beep(1900), 140) }
-  private click(inside: boolean) { this.burst(0.05, 2500, 'bandpass', inside ? 0.2 : 0.1, inside ? this.master : this.engP) }
-  /** choc : sourd (masse) + froissement carbone/métal (aigus) + débris */
-  private crashT = 0; private lastImp = 0
+  private gearEngagement(a: AudioFrame, dist: number) {
+    const down = a.shift < 0
+    const level = (a.inside ? 1 : .65 * dist) * (.8 + .2 * (down ? a.brake ?? 0 : a.throttle))
+    const bus = a.inside ? this.master : this.engP
+    this.burst(.034, down ? 1650 : 2780, 'bandpass', .17 * level, bus)
+    this.burst(down ? .095 : .067, down ? 270 : 360, 'bandpass', .28 * level, bus, .008)
+  }
   private crash(k: number, dist: number, kind: number) {
-    const tyre = kind === 1, rail = kind === 2
-    this.burst(tyre ? 0.45 : 0.35, tyre ? 110 : 160, 'lowpass', (tyre ? 1.0 : 0.9) * k * dist, this.wheelP)
-    this.burst(rail ? 0.5 : 0.22, rail ? 1800 : 2400, rail ? 'bandpass' : 'highpass', (tyre ? 0.12 : rail ? 0.4 : 0.35) * k * dist, this.wheelP)
-    for (let i = 0; i < 4; i++) setTimeout(() => this.burst(0.04, 3000 + Math.random() * 4000, 'bandpass', 0.12 * k * dist, this.wheelP), 60 + i * 70 + Math.random() * 60)
+    const tyre = kind === 1, rail = kind === 2, car = kind === 5
+    const level = k * dist
+    this.burst(tyre ? .45 : .35, tyre ? 110 : 160, 'lowpass', (tyre ? 1 : .9) * level, this.wheelP)
+    this.burst(rail ? .5 : .22, rail ? 1800 : 2400, rail ? 'bandpass' : 'highpass', (tyre ? .12 : rail ? .4 : .35) * level, this.wheelP)
+    if (car) this.burst(.13, 750, 'bandpass', .48 * level, this.wheelP, .018)
+    // Schedule debris on the audio clock. A brush against a wall has no debris.
+    if (!tyre && k > .32) for (let i = 0; i < Math.ceil(k * 4); i++)
+      this.burst(.04, 3000 + Math.random() * 4000, 'bandpass', .12 * level, this.wheelP, .06 + i * .07 + Math.random() * .06)
   }
 }
