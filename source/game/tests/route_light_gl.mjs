@@ -20,6 +20,8 @@ try {
   const data=await page.evaluate(()=>window.probeResult)
   assert.equal(data.error,0)
   const samples=data.temporal
+  assert.deepEqual([data.motion.first[0],data.motion.moved[0],data.motion.fresh[0]],[0,1,0])
+  assert.ok(data.motion.moved[1]>data.motion.fresh[1]+2,JSON.stringify(data.motion))
   assert.deepEqual(samples.map(s=>s[0]),[false,true,true,false,false,false,false,true])
   assert.deepEqual(samples.map(s=>s[1]),[8192,8192,8192,8192,8712,0,8712,8712])
   assert.ok(samples[1][2]>samples[2][2],JSON.stringify(samples))

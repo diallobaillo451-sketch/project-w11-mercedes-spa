@@ -1,12 +1,22 @@
 import { HalfFloatType, Matrix4, Quaternion, Vector2, Vector3, WebGLRenderTarget } from 'three'
-import type { PerspectiveCamera } from 'three'
+import { CarMotion } from './carMotion.ts'
+import type { Object3D, PerspectiveCamera } from 'three'
 import type { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
 
 /** One raw linear frame, before CAS, bloom, exposure and display grade. No
  * recursive feedback. The depth already rendered by CircuitAO is sufficient
  * for conservative rejection. Never draw the scene or cars a second time. */
-export function attachHistory(pass: ShaderPass, camera: PerspectiveCamera, ao: GTAOPass) {
+export function attachHistory(pass: ShaderPass, camera: PerspectiveCamera, ao: GTAOPass, player?:Object3D) {
+  const cars=player && ao.normalMaterial ? new CarMotion(player) : null
+  if(cars) {
+    // GTAOPass owns and disposes its override. Keep the stock geometry shader.
+    ao.normalMaterial.dispose()
+    Object.assign(ao,{normalMaterial:cars.normals})
+    pass.material.defines.CAR_MOTION60=cars.transforms.length
+    Object.assign(pass.uniforms,{uNormals60:{value:ao.normalTexture},uChassis60:{value:cars.transforms}})
+  }
+  const inverseVP=new Matrix4()
   const history=new WebGLRenderTarget(1,1,{type:HalfFloatType,depthBuffer:false})
   history.texture.name='Previous linear radiance and eye depth'
   const previous=new Matrix4(), current=new Matrix4(), reprojection=new Matrix4()
@@ -37,6 +47,7 @@ export function attachHistory(pass: ShaderPass, camera: PerspectiveCamera, ao: G
   let valid=false, fov=0
   const clear=()=>{
     if(valid)history.dispose()
+    cars?.reset()
     valid=false
     U.uReuse59.value=false
     U.uHistory59.value=null
@@ -55,9 +66,11 @@ export function attachHistory(pass: ShaderPass, camera: PerspectiveCamera, ao: G
     U.uDepth59.value=save.uniforms.uDepth.value=ao.depthTexture
     clip.set(camera.near,camera.far)
     current.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
-    reprojection.multiplyMatrices(previous,camera.matrixWorld).multiply(camera.projectionMatrixInverse)
+    inverseVP.multiplyMatrices(camera.matrixWorld,camera.projectionMatrixInverse)
+    reprojection.multiplyMatrices(previous,inverseVP)
+    cars?.resolve(previous,inverseVP)
     render(renderer,write,read,dt,mask)
-    // Keep an unfiltered two-frame window. Dynamic cars have no motion vectors.
+    // Keep an unfiltered two-frame window. The motion field is regenerated for each pair.
     save.render(renderer,history,read,dt,false)
     renderer.setRenderTarget(write)
     previous.copy(current)
@@ -67,5 +80,5 @@ export function attachHistory(pass: ShaderPass, camera: PerspectiveCamera, ao: G
     valid=true
   }
   pass.dispose=()=>{clear();save.dispose();dispose()}
-  return {get bytes(){return valid ? history.width*history.height*8 : 0},clear}
+  return {get vehicles(){return cars?.vehicles??0},get bytes(){return valid ? history.width*history.height*8 : 0},clear}
 }

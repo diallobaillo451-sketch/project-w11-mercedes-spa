@@ -606,7 +606,7 @@ export class FieldView {
       lod.addLevel(new THREE.Object3D(), LOD2)
       // Single LOD decision per frame, shared by main view and mirror passes.
       lod.autoUpdate = false
-      lod.matrixAutoUpdate = false; lod.name = 'ai_' + r.id
+      lod.matrixAutoUpdate = false; lod.name = 'ai_' + r.id; lod.userData.team60=r.team
       const parts = h ? [h, a, b] : [a, b]
       const wheels = parts.flatMap(collectWheels), drsPivots = parts.flatMap(collectDrs)
       const tyreMaterials = cloneTyreMaterials(parts)

@@ -2,6 +2,7 @@
 export interface AIDifficultyTuning {
   value: number
   level: number
+  racecraft: number
   pace: number
   overtakeMargin: number
   attackDuration: number
@@ -28,6 +29,7 @@ function aiDifficultyTuningRaw(rawDifficulty: number): AIDifficultyTuning {
   return {
     value,
     level,
+    racecraft: Math.max(0,(value-70)/40),
     pace: 0.94 + 0.09 * (1 - (1 - level) ** 1.65),
     overtakeMargin: 1.25 - 1.12 * level - .08 * pro,
     attackDuration: 1.2 + 0.6 * level + .25 * pro,

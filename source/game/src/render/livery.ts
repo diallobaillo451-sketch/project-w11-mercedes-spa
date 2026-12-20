@@ -141,6 +141,20 @@ export function glossPaint(mt: Pbr) {
   const finish = paintFinish(mt.name)
   const lacquer = urlQ().get('lacquer') !== '0'
   const graphite = finish === finishes.graphite
+  const grain=TIER!=='low' ? `
+        #ifdef USE_MAP
+          // Metallic flakes in atlas space. Cut the modulation before its
+          // footprint becomes subpixel so the highlight stays stable.
+          vec2 cell60=vMapUv*3072.;
+          vec2 footprint60=fwidth(cell60);
+          float detail60=(1.-smoothstep(.7,1.85,max(footprint60.x,footprint60.y)))*
+            (1.-smoothstep(2.,6.,length(vViewPosition)))*(1.-coverage);
+          vec3 hash60=fract(floor(cell60).xyx*vec3(.1031,.103,.0973));
+          hash60+=dot(hash60,hash60.yzx+33.33);
+          float flake60=(fract((hash60.x+hash60.y)*hash60.z)-.5)*detail60;
+          roughnessFactor=clamp(roughnessFactor-.085*flake60,.15,1.);
+          diffuseColor.rgb*=1.+.085*flake60;
+        #endif` : ''
   mt.metalness = finish.metal
   mt.roughness = Math.max(finish.rough, TIER === 'low' ? .4 : 0)
   if (mt.map) {
@@ -159,7 +173,8 @@ export function glossPaint(mt: Pbr) {
         // diffuse lobe on red and the pearl reflection on papaya.
         float coverage = max(ink,pigment*${graphite ? '1.' : '.18'});
         metalnessFactor *= 1.0 - coverage;
-        roughnessFactor = mix(roughnessFactor, 0.43, coverage);`)
+        roughnessFactor = mix(roughnessFactor, 0.43, coverage);
+        ${grain}`)
         .replace('#include <lights_physical_fragment>', `
           // Broaden highlights where the normal varies faster than a pixel.
           vec3 nx59=dFdx(normal),ny59=dFdy(normal);
@@ -177,7 +192,7 @@ export function glossPaint(mt: Pbr) {
           outgoingLight -= shine * (excessShine / (1.46 + excessShine)) * (excessShine / max(peakShine, 0.001));
           #include <opaque_fragment>`)
     }
-    mt.customProgramCacheKey = () => priorKey.call(mt) + (graphite ? '|paint-ink6g' : '|paint-ink6')
+    mt.customProgramCacheKey = () => priorKey.call(mt) + '|flakes60:'+Number(graphite)+':'+Number(!!grain)
   }
   mt.envMapIntensity = TIER === 'low' ? .74 : .8
   if (p.isMeshPhysicalMaterial) {
@@ -236,10 +251,15 @@ function carbon(mt: Pbr) {
         #ifdef USE_NORMALMAP
           vec2 fibrePx = fwidth(vNormalMapUv) * 8.;
           float unresolved = smoothstep(.23,.82,max(fibrePx.x,fibrePx.y));
+          vec3 yarn60=normal-nonPerturbedNormal;
+          float strand60=(1.-unresolved)*(1.-smoothstep(2.,5.,length(vViewPosition)));
+          float resin60=clamp(8.*dot(yarn60,yarn60),0.,1.)*strand60;
+          roughnessFactor=clamp(roughnessFactor-.085*resin60,.24,1.);
+          diffuseColor.rgb*=1.+.24*resin60;
           normal = normalize(mix(normal,nonPerturbedNormal,unresolved));
         #endif`)
     }
-    mt.customProgramCacheKey = () => key + '|carbon-filter'
+    mt.customProgramCacheKey = () => key + '|carbon60'
   }
   // Resin over woven carbon has a broader highlight than polished bodywork.
   if (p.isMeshPhysicalMaterial) {

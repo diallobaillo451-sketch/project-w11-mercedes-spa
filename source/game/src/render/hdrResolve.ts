@@ -54,13 +54,24 @@ export function hdrResolve(saturation:number,contrast:number,sharpness:number,ha
       uniform mat4 uReproject59;
       uniform vec2 uClip59;
       uniform bool uReuse59;
+      #ifdef CAR_MOTION60
+        uniform sampler2D uNormals60;
+        uniform mat4 uChassis60[CAR_MOTION60];
+      #endif
       vec3 stabilize59(vec3 c,vec2 uv,vec2 px,vec3 lower,vec3 upper,float range){
         float depth=texture2D(uDepth59,uv).r;
-        vec4 old=uReproject59*vec4(uv*2.-1.,depth*2.-1.,1.);
+        vec4 clip60=vec4(uv*2.-1.,depth*2.-1.,1.);
+        vec4 old=uReproject59*clip60;
+        bool car60=false;
+        #ifdef CAR_MOTION60
+          int id60=int(-textureLod(uNormals60,uv,0.).a)-1;
+          car60=id60>=0 && id60<CAR_MOTION60;
+          if(car60)old=uChassis60[id60]*clip60;
+        #endif
         if(old.w<=0.)return c;
         vec2 sampleUV=old.xy*(.5/old.w)+.5;
         float motion=length((sampleUV-uv)/px);
-        if(motion>18.||any(lessThan(sampleUV,px))||any(greaterThan(sampleUV,1.-px)))return c;
+        if(motion>(car60?48.:18.)||any(lessThan(sampleUV,px))||any(greaterThan(sampleUV,1.-px)))return c;
         vec4 raw=textureLod(uHistory59,sampleUV,0.);
         float predicted=old.w*uClip59.x*uClip59.y/mix(uClip59.y,uClip59.x,depth);
         float disagreement=abs(raw.a-predicted)/max(predicted,.25);
@@ -69,7 +80,8 @@ export function hdrResolve(saturation:number,contrast:number,sharpness:number,ha
         float delta=length(prev-c)/(.09+length(c)+length(prev));
         float trust=(1.-smoothstep(.007,.035,disagreement))*(1.-smoothstep(.14,.46,delta));
         // Limit history when an independently moving foreground object crosses an edge.
-        trust*=1.-smoothstep(1.,mix(5.,18.,smoothstep(4.,25.,predicted)),motion);
+        trust*=1.-smoothstep(1.,car60?48.:mix(5.,18.,smoothstep(4.,25.,predicted)),motion);
+        if(car60)trust*=1.-smoothstep(.007,.023,disagreement);
         return mix(c,prev,trust*mix(.24,.48,smoothstep(.04,.44,range)));
       }
       #endif

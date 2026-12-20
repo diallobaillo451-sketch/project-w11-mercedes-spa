@@ -49,9 +49,12 @@ try {
  ]
  if(env.COMPOUND)shots.push(['redbull','tread',[-1.40,.56,-2.91],[-.83,.32,-1.82],35])
  for(let n=0;n<Number(env.PAN||0);n++) shots.push(['ferrari','pan'+n,[-3.85,1.05,-5.18],[0,.44,-.48],29])
+ if(env.PAIR)shots.push(['redbull','mirrorOff',[1.28,1.04,-3.04],[.52,.46,.36],39],['redbull','duel',[1.28,1.04,-3.04],[.52,.46,.36],39])
+ if(env.PAIR)shots.push(['mclaren','nose',[.92,.76,-2.62],[.25,.25,-1.7],31],['ferrari','wing',[.96,.79,3.54],[.46,.74,2.38],31])
+ for(let i=0;i<Number(env.MOVE||0);i++)shots.push(['redbull','move'+i,[-3.7,1.29,4.87],[0,.48,.41],29])
  const records=[]
  for (const [team,label,eye,target,fov] of shots) {
-  if(env.ONLY&&!env.ONLY.split(',').includes(label)&&!label.startsWith('pan'))continue
+  if(env.ONLY&&!env.ONLY.split(',').includes(label)&&!label.startsWith('pan')&&!label.startsWith('move'))continue
   const shot=await page.evaluate(async({team,eye,target,fov,label})=>{
     const w=window.__w11,ren=w.ren, f=w.fview, r=ren.r, cam=ren.cams.cam
     const v=f.views.find(x=>x.r.team===team)
@@ -59,6 +62,20 @@ try {
     cam.position.copy(p(eye));cam.up.set(0,1,0);cam.lookAt(p(target));cam.fov=fov;cam.updateProjectionMatrix();cam.updateMatrixWorld()
     if(label.startsWith('pan'))cam.setViewOffset(r.domElement.width,r.domElement.height,+label.slice(3)*.25,0,r.domElement.width,r.domElement.height)
     window.place(w.game.field,1/60,cam)
+    if(label==='duel'||label==='mirrorOff') {
+      const other=f.views.find(x=>x.r.team==='ferrari')
+      const shift=v.obj.matrix.clone().makeTranslation(2.42,0,-.16)
+      other.obj.matrix.multiplyMatrices(v.obj.matrix,shift)
+      other.obj.updateWorldMatrix(true,false)
+      other.obj.update(cam)
+      other.blob.matrix.multiplyMatrices(v.blob.matrix,shift)
+      other.blob.matrixWorldNeedsUpdate=true
+    }
+    if(label.startsWith('move')){
+      const shift=v.obj.matrix.clone().makeTranslation(.026*Number(label.slice(4)),0,0)
+      for(const obj of [v.obj,v.blob]){obj.matrix.multiply(shift);obj.updateWorldMatrix(true,false)}
+    }
+    ren.reflections?.update(ren.scene,ren.car,ren.carId,cam,label==='mirrorOff'?3:0)
     ren.routeLight?.update(v.obj.matrixWorld?cam.position.clone().setFromMatrixPosition(v.obj.matrixWorld):v.obj.position,w.game.env.cloud,0)
     ren.irradiance?.update(w.game.env.cloud,0,false)
     const C=ren.composer
@@ -75,7 +92,7 @@ try {
     const cavity=[]
     v.obj.traverseVisible(m=>{if(m.geometry?.attributes.cavity59)cavity.push(m.geometry.attributes.cavity59.count)})
     const summary=[...materials].filter(m=>/paint|tyre/i.test(m.name)).map(m=>[m.name,m.map?.image?.width,m.userData.irradiance58,m.userData.shell58,m.userData.route57,m.roughness,m.clearcoat])
-    return {data,ms,submit,summary,cavity,compound:v.r.tyre.c,pattern:v.tw[0]?.u.uPattern?.value,wet:w.game.env.wetness,history:ren.history?.bytes||0,reuse:!!ren.resolvePass?.uniforms.uReuse59?.value,camera:cam.position.toArray(),level:v.obj.getCurrentLevel(),draws:r.info.render.calls,tris:r.info.render.triangles,memory:ren.gpuEstimate(),quality:ren.q.name}
+    return {data,ms,submit,apple:ren.appleGPU,vehicles:ren.history?.vehicles,reflections:ren.reflections?.uniforms.uCount60.value,summary,cavity,compound:v.r.tyre.c,pattern:v.tw[0]?.u.uPattern?.value,wet:w.game.env.wetness,history:ren.history?.bytes||0,reuse:!!ren.resolvePass?.uniforms.uReuse59?.value,camera:cam.position.toArray(),level:v.obj.getCurrentLevel(),draws:r.info.render.calls,tris:r.info.render.triangles,memory:ren.gpuEstimate(),quality:ren.q.name}
   },{team,eye,target,fov,label})
   const {data,...record}=shot
   console.log(team,label,JSON.stringify(record))
@@ -93,6 +110,7 @@ try {
         if(q)gl.beginQuery(ext.TIME_ELAPSED_EXT,q)
         const start=performance.now()
         window.place(w.game.field,1/60,R.cams.cam)
+        R.reflections?.update(R.scene,R.car,R.carId,R.cams.cam,R.fxLevel)
         if(C){C.readBuffer=C.renderTarget1;C.writeBuffer=C.renderTarget2;C.render(1/60)}
         else r.render(R.scene,R.cams.cam)
         const submit=performance.now()-start

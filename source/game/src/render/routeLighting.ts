@@ -39,9 +39,14 @@ vec3 local57(vec3 sky, vec3 n, vec3 v, float rough, float along, float power, fl
   vec2 midUV = vec2(1.,51.) + uv*vec2(48.,24.);
   vec2 broadUV = vec2(51.,51.) + uv*vec2(24.,12.);
   vec4 p;
+  #ifdef COMPACT_RIVAL60
+    // One prefiltered band, still interpolate continuously along the lap.
+    p = sector57(rough>.44 ? broadUV : rough>.205 ? midUV : sharpUV,w);
+  #else
   if (rough >= .47) p = sector57(broadUV,w);
   else if (rough > .265) p = mix(sector57(midUV,w),sector57(broadUV,w),smoothstep(.265,.47,rough));
   else p = mix(sector57(sharpUV,w),sector57(midUV,w),smoothstep(.08,.265,rough));
+  #endif
   // No second Fresnel term. Reduce directional contrast as the specular
   // footprint becomes hemispherical. Coverage remains continuous at lap zero.
   float a = strength*(1.-.55*smoothstep(.35,.91,rough))*uRoute57.w;
@@ -254,7 +259,7 @@ export class RouteLighting {
   /** A shared team material can appear on both cars in one draw list. Project
    * the fragment onto the local straight, fading to the world-space volume
    * before the track tangent becomes unreliable through a corner. */
-  patchRival(m:THREE.MeshStandardMaterial) {
+  patchRival(m:THREE.MeshStandardMaterial,compact=false) {
     const role=matRole(m.name)
     if(m.transparent || m.userData.route57 || !['paint','carbon','glass','hub'].includes(role))return
     const prev=m.onBeforeCompile,key=m.customProgramCacheKey()
@@ -262,7 +267,7 @@ export class RouteLighting {
     m.onBeforeCompile=(sh,r)=>{
       prev.call(m,sh,r)
       Object.assign(sh.uniforms,this.uniforms)
-      sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\n'+common)
+      sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\n'+(compact?'#define COMPACT_RIVAL60\n':'')+common)
         .replace('#include <lights_fragment_maps>',`#include <lights_fragment_maps>
           #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
           {
@@ -280,7 +285,7 @@ export class RouteLighting {
           }
           #endif`)
     }
-    m.customProgramCacheKey=()=>key+'|rival59:'+role
+    m.customProgramCacheKey=()=>key+'|rival60:'+role+':'+Number(compact)
     m.userData.route57=role
     m.needsUpdate=true
   }

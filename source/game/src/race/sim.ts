@@ -1,3 +1,4 @@
+import { GRID_END, GRID_MERGE, LAUNCH_SECONDS, launchLine, trafficLimit } from './pursuit.ts'
 import { filmGrip, dryBlocks } from '../physics/tread.ts'
 import { gridSlot } from './grid.ts'
 /** Lot 8 C — plateau IA 2020 (19 adversaires + le joueur) : simulation « espace piste » (abscisse s, écart latéral d,
@@ -55,6 +56,7 @@ export interface Racer {
   mode: AiMode; prevMode: AiMode; out: string | null
   /** gestion des pneus (lift & coast) : ≈ +0,35 s au tour, usure × 0,78 */
   manage: boolean
+  boxD?: number; column?: number; mergeAt?: number
   kq: number; prof: TeamProf
   off: number | null; side: number; attackT: number; defMoved: boolean; yieldT: number; weave: number
   err: { kind: string; t: number } | null; stopT: number
@@ -214,6 +216,9 @@ export class RaceSim {
   }
   placeOnGrid(r: Racer) {
     const g = this.gridPos(r.slot); r.s = g.s; r.d = g.d; r.v = 0; r.dist = -this.road(g.s, 0); r.lastS = r.s; r.mode = r.player ? 'race' : 'grid'; r.idx = this.idxOf(r.s)
+    r.boxD=g.d
+    r.mergeAt=GRID_MERGE
+    r.column=Math.sign(g.d-this.gridPos(r.slot^1).d) || (r.slot%2 ? 1 : -1)
     this.lastE.delete(r.i) // the starting straight can lie on either side of the timing line
     this.pose(r)
   }
@@ -347,6 +352,9 @@ export class RaceSim {
     if (r.wantPit && r.mode !== 'formation' && this.pit && this.road(r.s, this.pitEntryS) > 0 && this.road(r.s, this.pitEntryS) < r.v * dt + 0.5 && C.pitOpenFor(r)) { this.enterPit(r); return }
     // ─ vitesse cible
     const phys = this.drives(r)
+    const ability=aiDifficultyTuning(this.difficulty).racecraft
+    const elapsed=C.goT<0 ? Infinity : this.t-C.goT
+    const opening=this.kind==='race' && r.mode==='race' && r.laps===0 && elapsed<GRID_END && !C.sc.active && !C.vsc && !C.red
     const late = !phys && r.attackT > 0 ? Math.round((3 + r.sk.craft * 7) / this.ds) : 0
     const useD = r.drs && this.inZone(r.s)
     const P = useD ? r.prof.vD : r.prof.v
@@ -371,13 +379,14 @@ export class RaceSim {
     if (r.mode === 'spun') vt = 0
     if (r.err) vt *= r.err.kind === 'lock' ? 0.94 : r.err.kind === 'wide' ? 0.9 : r.err.kind === 'mech' ? 0.55 : 1
     // ─ voisins : devant (même voie), à côté, derrière
+    let nearest=Infinity
     let ahead: Racer | null = null, gA = 1e9, behind: Racer | null = null, gB = 1e9
     for (const o of this.cars) {
       if (o === r || !this.onTrack(o)) continue
       const g = this.road(r.s, o.s)
       // « devant dans ma voie » : chevauchement latéral maintenant, ou sur la trajectoire que je vais reprendre
-      const holdingGridLane = r.laps === 0 && C.goT >= 0 && this.t - C.goT < 1.6
-      const lane = Math.abs(o.d - r.d) < CW + 0.2 || (!holdingGridLane && r.off === null && o.mode !== 'grid' && r.mode !== 'formation' && g > CL && Math.abs(o.d - ln.e[(i + Math.round(g / this.ds)) % this.N]) < CW + 0.1 && Math.abs(o.d - r.d) < 4.5)
+      if(opening)nearest=Math.min(nearest,Math.abs(g))
+      const lane = Math.abs(o.d - r.d) < CW + 0.2 || (!opening && r.off === null && o.mode !== 'grid' && r.mode !== 'formation' && g > CL && Math.abs(o.d - ln.e[(i + Math.round(g / this.ds)) % this.N]) < CW + 0.1 && Math.abs(o.d - r.d) < 4.5)
       if (g > 0 && g < 160 && lane && g < gA) { gA = g; ahead = o }
       if (g < 0 && g > -120 && -g < gB) { gB = -g; behind = o }
     }
@@ -388,14 +397,20 @@ export class RaceSim {
     if ((r as Racer).mode === 'grid') return // RaceControl completed formation at the exact box
     if (C.vsc && r.mode === 'race') C.vscOver(r, r.v, r.prof.v[i] * 0.62, dt)
     // ─ suivre (pas de place à côté) : on ne rentre pas dans la voiture devant
-    if (ahead) { const v0 = ahead.v, gmin = phys ? (film > .3 ? Math.min(3.5, 1 + .2*r.v) : 3.5) + r.v * 0.14 : 2.5 + r.v * 0.09, gg = gA - CL; vt = Math.min(vt, Math.max(phys && gg >= 1 && !XP_SIM.SIOFF ? v0 * 0.75 : 0, v0 + (gg - gmin) * 0.9)); if (gg < 1) vt = Math.min(vt, v0 - 2)   // plancher 75 % : sans lui, chaque voiture freinait un peu plus que celle de devant et la file s'arrêtait (instabilité en chaîne)
-      // freinage d'urgence (le pilote voit la voiture devant ralentir) : jamais de rapprochement sous la marge
-      if (gg < gmin * 0.6 && r.v > v0 && !r.err) vt = Math.min(vt, v0) }
+    if(ahead) {
+      const limit=trafficLimit(r.v,ahead.v,gA,ability,Math.min(1,film),opening && elapsed<LAUNCH_SECONDS)
+      vt=Math.min(vt,limit)
+    }
     // ─ tactique (attaque, défense, bleus, trafic) toutes les ~0,2 s
     // qualif / essais : tour de sortie ou de refroidissement = on prépare le tour lancé → écart propre (≈ 3 s) à la voiture qui précède, pas de train de voitures
     if (this.kind !== 'race' && ahead && (r.mode === 'out' || r.mode === 'cool') && (ahead.mode === 'out' || ahead.mode === 'cool' || ahead.mode === 'push' || ahead.player) && gA < Math.max(45, r.v * 3.2)) vt = Math.min(vt, Math.max(6, ahead.v * 0.94))
     this.tk = 1
-    this.tactics(r, ahead, gA, behind, gB, dt)
+    // Do not mistake every stationary car on the grid for a passing opportunity.
+    // A genuinely stalled car is an exception once there is room to change lanes.
+    const stalled=ahead && ahead.v<3 && gA>12
+    if(!opening || elapsed>2.5 && stalled || elapsed>8 && gA>24)
+      this.tactics(r, ahead, gA, behind, gB, dt)
+    else { r.attackT=0; r.defMoved=false; r.off=null }
     vt *= this.tk
     vt = Math.min(vt, cap[i], rainProfile?.[i] ?? Infinity)
     // ─ intégration longitudinale
@@ -423,12 +438,11 @@ export class RaceSim {
     if (r.off !== null && r.off !== rk._offP) rk._offE = e0
     rk._offP = r.off
     let dT = r.off === null ? e0 : (XP_SIM.ABSOFF ? r.off : e0 + (r.off - (rk._offE ?? e0)))
-    // Keep distinct launch lanes before merging onto the racing line.
-    if (this.kind === 'race' && r.mode === 'race' && r.laps === 0 && C.goT >= 0 && this.t - C.goT < (film > .3 ? 5.5 : 4) && r.off === null) {
-      // Do not converge into one lane while still struggling for traction.
-      const blend = film > .3 ? Math.min(1, Math.max(0, (this.t-C.goT-2.5)/3))
-        : Math.min(1,Math.max(0,(this.t-C.goT-1.6)/2.4))
-      dT = r.d + (dT-r.d)*blend
+    if(opening && r.off===null) {
+      // A driver who has cleared the pack can use the whole width again.
+      // Commit once, otherwise a pursuing car can make the target oscillate.
+      if(elapsed>=10 && nearest>32 && elapsed<(r.mergeAt??GRID_MERGE))r.mergeAt=elapsed
+      dT=launchLine(e0,eL,eR,r.boxD??r.d,r.column??1,elapsed,r.mergeAt)
     }
     if (r.mode === 'formation' || C.weave(r)) { if (k < 0.0025 && r.v > 12 && r.off === null) dT = e0 * 0.3 + Math.sin(this.t * 3.1 + r.weave) * 2.2 }
     if (r.err?.kind === 'wide') dT = r.side > 0 ? eR + 0.9 : -(eL + 0.9) // sortie large : deux roues sur le vibreur, jamais dans l'herbe
@@ -440,7 +454,7 @@ export class RaceSim {
     const avM = Number(XP_SIM.AVM ?? 2.9)
     for (const o of this.cars) { if (o === r || !this.onTrack(o)) continue; const g = this.road(r.s, o.s); if (Math.abs(g) > CL + 0.8 + Math.max(0, (o.v - r.v) * (g > 0 ? -0.25 : 0.25), (r.v - o.v) * (g > 0 ? 0.25 : -0.25))) continue
       const sd = o.d - r.d; if (Math.abs(sd) < 3.4) { if (sd > 0 && dT > o.d - avM) dT = o.d - avM; if (sd <= 0 && dT < o.d + avM) dT = o.d + avM } }
-    const devT = dT - e0, dev0 = r.d - (this.lastE.get(r.i) ?? e0)
+    const devT = dT - e0, dev0 = r.d - (opening && elapsed<2.2 ? e0 : this.lastE.get(r.i) ?? e0)
     const combat = (r.attackT > 0 || r.defMoved) && !C.sc.active && !C.vsc && this.wetness() < .15
     const rate = (1.0 + 0.035 * r.v) * (combat ? 1 + .18 * r.sk.craft * aiDifficultyTuning(this.difficulty).level : 1)
     const dl = Math.max(-rate * dt, Math.min(rate * dt, (devT - dev0) * Math.min(1, dt * 2.5)))
@@ -449,16 +463,24 @@ export class RaceSim {
     const inBand = r.d >= -(eL + 0.55) && r.d <= eR + 0.55
     const ndc = r.err?.kind === "wide" || r.mode === "spun" || !inBand ? nd : Math.max(-(eL + 0.1), Math.min(eR + 0.1, nd))
     if (ghost) {
-      // consigne au pilote physique : vitesse plafonnée à ce que la voiture sait tenir, vitesse 0,25 s plus loin (freinage anticipé), trajectoire voulue (lissée par le pilote)
+      // Physical driver receives current and previewed speed limits and a smoothed lateral target.
       const NN = this.N
-      const precision = aiDifficultyTuning(this.difficulty).level * (DRIVING[r.id]?.braking ?? r.sk.craft)
-      const free = gA > Math.max(40,r.v*.75) && r.mode === 'race' && film < .08 && r.tyre.flat < .2 && !r.err
+      const precision = ability * (DRIVING[r.id]?.braking ?? r.sk.craft)
+      const inPack=ahead && r.laps===0 && gA<22 && elapsed<24 && r.v-ahead.v>4
+      const free = !inPack && gA > Math.max(18,r.v*.34) && r.mode === 'race' && film < .08 && r.tyre.flat < .2 && !r.err
       const pro = Math.max(0, Math.min(1, (this.difficulty-100)/10))
-      const leadTime = free ? .22 - (.08 + .04 * pro) * precision + .065 * this.wearOf(r) : .22
+      const leadTime = free ? .205 - (.095 + .038 * pro) * precision + .065 * this.wearOf(r)
+        : .22 - (!inPack && film<.08 && r.mode==='race' ? .062*precision : 0)
       const anticipation = rainProfile ? Math.min(.25, film * .42) : 0
-      const iL = (i + Math.ceil((r.v * (leadTime + anticipation + Math.max(0, this.physK - 1.06) * 6) + 3) / this.ds)) % NN
-      const bH = Math.max(1, Math.min(P[i], P[(i + nx) % NN])), bL = P[iL]
-      const vH = Math.min(vt, cap[i]), vL = Math.min(vH, vt * Math.min(1, bL / bH), cap[iL], rainProfile?.[iL] ?? Infinity)
+      // Resolve the braking point continuously between profile samples.
+      const offset=(r.s/this.ds-i)+(r.v*(leadTime+anticipation)+3-(free?1.8*precision:0))/this.ds
+      const steps=Math.floor(offset), blend=offset-steps
+      const iL=(i+steps+NN)%NN, iNext=(iL+1)%NN
+      const bL=P[iL]+(P[iNext]-P[iL])*blend
+      // Apply the preview to the free-track speed, never to an already
+      // reduced following speed. Otherwise every car compounds the lift.
+      const vH=Math.min(vt,cap[i])
+      const vL=Math.min(vH,bL*this.paceKCache(r)*modeK,rainProfile?.[iL]??Infinity)
       { const c = this.cmd.get(r.i); if (c) { c.vt = vH; c.vtLook = vL; c.dT = dT; c.cap = undefined } else this.cmd.set(r.i, { vt: vH, vtLook: vL, dT }) } // objet réutilisé (phase 17 : pas d'allocation par voiture et par pas)
     }
     else { r.lat = (ndc - r.d) / dt * 0.3 + r.lat * 0.7; r.d = ndc }
@@ -572,23 +594,47 @@ export class RaceSim {
     if (ahead && gA < 1.2 * Math.max(20, r.v) && C.mayOvertake(r, ahead) && !(brakeAhead && gA > CL * 0.9)) {
       const qi = (i + Math.round(gA / this.ds)) % this.N, pot = Math.min(r.prof.v[qi] * this.paceKCache(r), r.prof.vP[qi]) * (r.drs ? 1.03 : 1)
       if (pot > ahead.v + difficulty.overtakeMargin + .45 * (1 - (DRIVING[r.id]?.commitment ?? r.sk.craft)) || C.isBlue(ahead, r) || ahead.mode === 'out' || ahead.mode === 'cool' || ahead.mode === 'in' || ahead.err) {
+        let room=true
         if (r.attackT === 0) {
           // côté : intérieur du prochain virage (point de corde de la trajectoire)
           let apex = i, vmin = 1e9; for (let j = 0; j < 300 / this.ds; j += 4) { const q = (i + j) % this.N; if (ln.v[q] < vmin) { vmin = ln.v[q]; apex = q } }
           let side = Math.sign(ln.e[apex]) || 1
           if (Math.abs(ahead.d - (side < 0 ? -edgeL : edgeR)) < 2.4) side = -side
           if (ahead.off !== null && (C.isBlue(ahead, r) || ahead.mode !== 'push')) side = ahead.off > ahead.d - 0.01 + (ln.e[i] - ahead.d) * 0 && ahead.off > 0 ? -1 : 1
-          r.side = side
+          // A move needs a car width at the apex AND space along the
+          // approach. A rapidly closing third car owns its existing lane.
+          const space=(sign:number)=>{
+            const target=ahead.d+sign*2.65
+            if(target < -edgeL+.35 || target > edgeR-.35)return false
+            const later=(i+Math.round(.7*r.v/this.ds))%this.N
+            const shifted=target+ln.e[later]-ln.e[i]
+            if(shifted<1.17-this.track.wlR[later] || shifted>this.track.wrR[later]-1.17)return false
+            for(const other of this.cars) {
+              if(other===r || other===ahead || !this.onTrack(other))continue
+              const gap=this.road(r.s,other.s), predicted=gap+.7*(other.v-r.v)
+              if(Math.max(gap,predicted)<-7 || Math.min(gap,predicted)>gA+7)continue
+              if(Math.abs(other.d-target)<2.28 || Math.abs(gap)<6.5 && (other.d-r.d)*(other.d-target)<0)return false
+            }
+            return true
+          }
+          if(!space(side)) {
+            room=space(-side)
+            side=-side
+          }
+          if(room)r.side = side
         }
-        r.attackT = difficulty.attackDuration * (.9 + .2 * (DRIVING[r.id]?.commitment ?? r.sk.craft))
-        r.off = Math.max(-edgeL, Math.min(edgeR, ahead.d + r.side * 2.3))
-        return
+        if(room) {
+          r.attackT = difficulty.attackDuration * (.9 + .2 * (DRIVING[r.id]?.commitment ?? r.sk.craft))
+          r.off = Math.max(-edgeL, Math.min(edgeR, ahead.d + r.side * 2.65))
+          return
+        }
+        // A blocked attack must still allow the normal return to the line.
       }
     }
     // défense : la voiture derrière attaque d'un côté → on couvre l'intérieur une seule fois, hors freinage
     if (behind && this.kind === 'race' && behind.attackT > 0 && gB < 30 && !r.defMoved && C.mayOvertake(behind, r)) {
       const braking = r.prof.v[(i + Math.round(60 / this.ds)) % this.N] < r.v - 6
-      if (!braking && this.rng.next() < r.sk.craft * 0.04) { r.off = Math.max(-edgeL, Math.min(edgeR, r.d + behind.side * 1.6)); r.defMoved = true }
+      if (!braking && gB>CL+2 && this.rng.next() < 1-Math.pow(1-r.sk.craft*.04,60*dt)) { r.off = Math.max(-edgeL, Math.min(edgeR, r.d + behind.side * 1.6)); r.defMoved = true }
     }
     if (!behind || gB > 60) r.defMoved = false
     // ordre d'équipe : en fin de course, l'équipier le plus lent laisse passer une fois

@@ -1,3 +1,4 @@
+import { aiDifficultyTuning } from './ai-difficulty.ts'
 import { DRIVING } from './data.ts'
 /** Lot 8 C — direction de course 2020 : départ (tour de formation, places de grille, 5 feux, faux départ),
  *  drapeaux par poste de commissaires (jaune / double jaune / bleu / rouge / vert, panneaux SC et VSC), safety car
@@ -187,7 +188,8 @@ export class RaceControl {
       r.dist = -S.road(r.s, 0); r.laps = 0; r.lapT0 = r.secT0 = r.dist >= 0 ? S.t : NaN; r.lastS = r.s; (r as Racer & { _pd?: number })._pd = r.dist
       if (r.player || r.out) continue
       r.mode = 'race'
-      const react = (DRIVING[r.id]?.reaction ?? .18) + S.rng.next() * (.04 + .08 * (1 - r.sk.cons)) + (S.rng.next() < 0.003 ? 4 : 0)
+      const skill=aiDifficultyTuning(S.difficulty).racecraft
+      const react = (DRIVING[r.id]?.reaction ?? .18) + .075*(1-skill) + S.rng.next() * (.018 + .065*(1-skill) + .04 * (1 - r.sk.cons)) + (S.rng.next() < 0.003 ? 4 : 0)
       r.err = { kind: 'launch', t: react }; r.v = 0
       if (react > 3) { this.msg(`${r.code} a calé sur la grille !`, 'info'); this.incident(r, r.s, 'stopped', 6) }
     }

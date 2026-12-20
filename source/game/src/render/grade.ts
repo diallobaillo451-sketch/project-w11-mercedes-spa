@@ -36,16 +36,21 @@ function blendedGrade(mood: Mood,out = new Float32Array(6)) {
   }
   return out
 }
+/** Asymmetric light adaptation in stops. Same response at 30, 60 and 120 Hz. */
+export function adaptExposure(ev:number,target:number,dt:number,open:number,close:number) {
+  return ev+(target-ev)*-Math.expm1(-Math.max(0,dt)/(target>ev?open:close))
+}
 function gradeRGB(r: number, g: number, b: number, grade: Float32Array, out: number[]) {
   const y = .2126*r + .7152*g + .0722*b
   const shoulder = sm(.38, .94, y), toe = 1 - sm(.03,.46,y)
   const shape = 4*y*(1-y)
-  const contrast = grade[1]*shape*(y-.5)
+  const chroma=grade[0]*(1-.15*sm(.68,.99,y))
+  const contrast = (grade[1]+.065)*shape*(y-.5)+.013*toe*shape
   const warmR = shape*(toe*grade[2]+shoulder*grade[4])
   const warmB = shape*(toe*grade[3]+shoulder*grade[5])
-  out[0] = y + (r-y)*grade[0] + contrast + warmR
-  out[1] = y + (g-y)*grade[0] + contrast - (.2126*warmR + .0722*warmB)/.7152
-  out[2] = y + (b-y)*grade[0] + contrast + warmB
+  out[0] = y + (r-y)*chroma + contrast + warmR
+  out[1] = y + (g-y)*chroma + contrast - (.2126*warmR + .0722*warmB)/.7152
+  out[2] = y + (b-y)*chroma + contrast + warmB
 }
 export class WeatherGrade {
   pass: LUTPass
@@ -87,7 +92,10 @@ function displayCurve(levels: string, tones: string) {
     float shape56 = 4.*y56*(1.-y56);
     vec2 tint56 = shape56*((1.-smoothstep(.03,.46,y56))*tones56.xy + smoothstep(.38,.94,y56)*tones56.zw);
     vec3 delta56 = vec3(tint56.x,-dot(tint56,vec2(.2126,.0722))/.7152,tint56.y);
-    vec3 color56 = mix(vec3(y56),input56,levels56.x) + levels56.y*shape56*(y56-.5) + delta56;
+    // Preserve coloured inks in the midtones and desaturate specular peaks.
+    float sat60=levels56.x*(1.-.15*smoothstep(.68,.99,y56));
+    float tone60=(levels56.y+.065)*shape56*(y56-.5)+.013*(1.-smoothstep(.03,.46,y56))*shape56;
+    vec3 color56 = mix(vec3(y56),input56,sat60) + tone60 + delta56;
     gl_FragColor.rgb = clamp(color56,0.,1.);
   }`
 }

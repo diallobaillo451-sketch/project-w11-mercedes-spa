@@ -59,7 +59,7 @@ const VERT = /* glsl */`
 const FRAG_PARS = /* glsl */`
 uniform float uTyreWater, uPattern; uniform float uWear, uGrain, uBlister, uPickup, uFlat, uDirt, uZone, uSide, uHalfW, uRad, uDetail, uSpin; uniform vec2 uFlatDir; uniform sampler2D uWearTex; uniform vec3 uPaintC;
 varying float vGround59; varying vec3 vTyP; varying vec3 vTyN; varying vec3 vTyR;
-float tyGroove; float tyTread; vec4 tyS; float tyH; float tyPaint;
+float tyRubber60; float tyGroove; float tyTread; vec4 tyS; float tyH; float tyPaint;
 vec3 tyBump(vec3 sp, vec3 sn, float h, float fd) {
   vec3 sx = dFdx(sp), sy = dFdy(sp), r1 = cross(sy, sn), r2 = cross(sn, sx);
   float det = dot(sx, r1) * fd; vec2 dh = vec2(dFdx(h), dFdy(h));
@@ -159,7 +159,11 @@ const FRAG_SIDE = /* glsl */`
   float lip=(1.-smoothstep(.001,.008+dr*.42,rings))*side*fade*(1.-smoothstep(.009,.028,dr));
   float mould=(sS.g-.5)*side*(1.-tyPaint);
   tyH+=fade*(lip*.28+tyPaint*.105+mould*.09+tyTread*(tyS.a-.5)*.11) - tyGroove*.7;
-  c*=1.+.21*lip+fade*mould*.19;
+  // Rubber tear and mould texture use the existing filtered wear samples.
+  float crisp60=(1.-smoothstep(.004,.016,dr))*fade*(1.-tyPaint);
+  tyRubber60=crisp60*mix((sS.g-.5)*.8,(tyS.a-.5)+.33*(tyS.r-tyS.g),tyTread);
+  tyH+=.22*tyRubber60;
+  c*=1.+.21*lip+fade*mould*.19+.22*tyRubber60;
   c*=1.-tyGroove*.76;
   c*=1.-.26*uTyreWater*tyTread;
   diffuseColor.rgb = c; }`
@@ -167,7 +171,7 @@ const FRAG_ROUGH = /* glsl */`
 roughnessFactor = mix(roughnessFactor, mix(0.61, 0.92, smoothstep(0.0, 0.68, uWear)), tyTread);
 roughnessFactor = mix(roughnessFactor, mix(0.7, 0.64, tyPaint), 1.0 - tyTread);   // flanc : caoutchouc moulé satiné, peinture un peu plus lisse
 roughnessFactor = mix(roughnessFactor, 0.42, uFlat * tyTread * smoothstep(0.98, 1.0, dot(normalize(vTyP.yz), uFlatDir)));
-roughnessFactor=clamp(roughnessFactor+.1*(tyS.a-.5)+.17*tyGroove
+roughnessFactor=clamp(roughnessFactor+.14*tyRubber60+.1*(tyS.a-.5)+.17*tyGroove
   -uTyreWater*mix(.17,.28,tyTread)*(1.-tyGroove),.28,.97);`
 const FRAG_NORMAL = /* glsl */`
 // Smooth split normals on the low-poly slicks. Preserve authored player normals.

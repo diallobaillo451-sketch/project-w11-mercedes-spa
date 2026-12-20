@@ -118,3 +118,51 @@ export function testTemporal(renderer:T.WebGLRenderer){
   for(const item of [resolve,input,output,z])item.dispose()
   return samples
 }
+
+/** One screen-space feature moves three pixels with a car while the camera
+ * stays still. A camera-only reprojection samples the dark background. */
+export function testCarMotion(renderer:T.WebGLRenderer){
+  const scene=new T.Scene(), camera=new T.PerspectiveCamera(45,1,.1,100)
+  const car=new T.Group(), panel=new T.Mesh(new T.PlaneGeometry(1.2,1.2))
+  car.position.z=-2
+  car.add(panel)
+  scene.add(car)
+  const g=new T.WebGLRenderTarget(32,32,{
+    type:T.HalfFloatType,depthTexture:new T.DepthTexture(32,32),
+    minFilter:T.NearestFilter,magFilter:T.NearestFilter,
+  })
+  const ao={normalMaterial:new T.MeshNormalMaterial(),normalTexture:g.texture,depthTexture:g.depthTexture,enabled:true}
+  const pass=hdrResolve(1,1,.1,new T.Vector4())
+  const history=attachHistory(pass,camera,ao as unknown as GTAOPass,car)
+  const input=new T.WebGLRenderTarget(32,32),output=input.clone()
+  scene.overrideMaterial=ao.normalMaterial
+  const clear=renderer.getClearColor(new T.Color())
+  const bytes=new Uint8Array(4)
+  function run(x:number) {
+    car.position.x=(x-16)*4*Math.tan(Math.PI/8)/32
+    renderer.setRenderTarget(g)
+    renderer.render(scene,camera)
+    renderer.setRenderTarget(input)
+    renderer.setClearColor(new T.Color(.12,.12,.12))
+    renderer.clear()
+    renderer.setScissorTest(true)
+    renderer.setScissor(x,15,1,3)
+    renderer.setClearColor(new T.Color(.36,.36,.36))
+    renderer.clear()
+    renderer.setScissor(x,16,1,1)
+    const v=x===13?.295:.23
+    renderer.setClearColor(new T.Color(v,v,v))
+    renderer.clear()
+    renderer.setScissorTest(false)
+    pass.render(renderer,output,input,1/60,false)
+    renderer.readRenderTargetPixels(output,x,16,1,1,bytes)
+    return [history.vehicles,bytes[0]]
+  }
+  const first=run(13),moved=run(16)
+  history.clear()
+  const fresh=run(16)
+  renderer.setRenderTarget(null)
+  renderer.setClearColor(clear)
+  for(const item of [panel.geometry,panel.material,ao.normalMaterial,pass,g,input,output])item.dispose()
+  return {first,moved,fresh}
+}

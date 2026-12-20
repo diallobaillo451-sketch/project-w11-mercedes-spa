@@ -1,3 +1,4 @@
+import { GridReflections, appleDevice } from './gridReflections.ts'
 import { attachHistory } from './temporal.ts'
 import { repairWheelNormals } from './wheelSurface.ts'
 import { bindFieldOcclusion, fieldTeams, loadFieldOcclusion, shadeShell } from './fieldOcclusion.ts'
@@ -55,7 +56,7 @@ import { classifyGround, resetGround, tintGround, GROUND_KEEP, setTexMeans } fro
 import { RearGlow } from './rearGlow.ts'
 import { matRole, probeGain, setPaintTier } from './livery.ts'
 import { makeSkylineGlow } from './skyline.ts'
-import { WeatherGrade, OutputGrade, DirectWeatherGrade, directGrade, patchChunk } from './grade.ts'
+import { adaptExposure, WeatherGrade, OutputGrade, DirectWeatherGrade, directGrade, patchChunk } from './grade.ts'
 import { SunFlare } from './sunflare.ts'
 import { PlanarWet } from './planarWet.ts'
 import { blobTex, CONTACT_WIDTH, CONTACT_LENGTH } from './contactShadow.ts'
@@ -305,12 +306,15 @@ export class Renderer {
   private readonly lightingRequest = new AbortController()
   private readonly routeAllowed: boolean
   fieldBake:Promise<ArrayBuffer|null>|null=null
+  readonly reflections=new GridReflections()
+  appleGPU=false
   lightRival(m:THREE.MeshStandardMaterial) {
     // On compact GPUs reserve the extra local panorama reads for the shell.
     // Wheels keep volume lighting, including night lamps.
     const compact=this.mobile || this.q.name==='low'
     const role=matRole(m.name)
-    if(!compact || role==='paint')this.routeLight?.patchRival(m)
+    this.reflections.patch(m)
+    if(!compact || role==='paint')this.routeLight?.patchRival(m,this.appleGPU)
     if(!compact || role==='paint' || role==='hub' || role==='tyre')this.irradiance?.patch(m,true)
     this.directWeather?.patch(m)
   }
@@ -318,12 +322,13 @@ export class Renderer {
   tprobes: TrackProbes | null = null
   patchProbes(root: THREE.Object3D) {
     const tp = this.useRouteCar ? this.routeLight : this.tprobes
-    if (!tp && !this.irradiance) return
+    if (!tp && !this.irradiance && !this.reflections.limit) return
     root.traverse(o => {
       const m = o as THREE.Mesh
       if (!m.isMesh) return
       for (const mt of [m.material].flat() as THREE.MeshStandardMaterial[]) {
         if (!mt.isMeshStandardMaterial) continue
+        this.reflections.patch(mt)
         tp?.patch(mt)
         this.irradiance?.patch(mt,true)
       }
@@ -355,6 +360,11 @@ export class Renderer {
     const post = this.q.bloom || this.q.gtao
     this.r = new THREE.WebGLRenderer({ canvas, antialias: this.q.msaa && !post, depth: true, powerPreference: 'high-performance', alpha: false, stencil: false })
     const gl = this.r.getContext() as WebGL2RenderingContext
+    const apple=urlQ().get('appleGpu')
+    const debug=gl.getExtension('WEBGL_debug_renderer_info')
+    this.appleGPU=apple==='1'||(apple!=='0' && appleDevice(navigator.userAgent,navigator.platform,navigator.maxTouchPoints,
+      debug ? String(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : ''))
+    this.reflections.limit=urlQ().get('gridReflection')==='0'?0:opt.mobile||this.appleGPU||this.q.name==='low'?2:5
     this.maxBuffer = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), this.r.capabilities.maxTextureSize)
     this.canvasSamples = gl.getParameter(gl.SAMPLES)
     if (post && !gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) {
@@ -1318,7 +1328,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     if ((q.name === 'ultra' || urlQ().get('postfx') === '1') && urlQ().get('postfx') !== '0') { this.postFx = new PostFx(); this.composer.addPass(this.postFx.pass) }
     this.resolvePass = hdrResolve(this.look.sat,this.look.con,CAS,this.hazeU)
     if (!this.mobile && this.gtao && CAS>0 && urlQ().get('temporal')!=='0')
-      this.history=attachHistory(this.resolvePass,this.cams.cam,this.gtao)
+      this.history=attachHistory(this.resolvePass,this.cams.cam,this.gtao,this.car)
     this.composer.addPass(this.resolvePass)
     // plan PBR 17 · bloom HDR au quart de résolution : Ultra toujours, Haute la nuit seulement (feux, projecteurs, façades) ; seuil HDR
     // (seules les vraies sources : feux arrière, lampes, LED, soleil sur le vernis) ; ?bloom=0 pour comparer
@@ -1368,12 +1378,16 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       const el = this.tprobes?.envLum ?? -1
       if (!night && el > 0 && adapt === 0) adapt = ( THREE.MathUtils.clamp(0.5 * Math.log2(ADAPT_REF / el), -0.25, 0.7))
     }
-    this.adaptEV += (adapt - this.adaptEV) * Math.min(1, dt / (adapt > this.adaptEV ? 2.5 : 0.7))
+    this.adaptEV=adaptExposure(this.adaptEV,adapt,dt,2.5,.7)
     if (night || P.get('tvexp') === '0') { this.r.toneMappingExposure = this.look.exp * Math.pow(2, this.adaptEV); return }
     const tv = ['tv', 'trackside', 'heli', 'cine'].includes(this.cams.mode) ? 1 : 0.5
     const sky = THREE.MathUtils.clamp(0.35 + fw.y * 2.2, 0, 1), sun = Math.max(0, fw.dot(this.sunDir) - 0.6) / 0.4
-    const target = (-0.3 * sky - 0.35 * sun * sun + 0.08 * (1 - sky)) * tv
-    this.tvEV += (target - this.tvEV) * Math.min(1, dt / 1.2)
+    // Estimate scene brightness in linear light. An occluded sun should
+    // not darken an overcast cockpit when the camera turns towards it.
+    const diffuse=1-.17*E.cloud
+    const metered=diffuse*(.94+.28*sky)+sunK*sun*sun*(.42+.2*Math.min(1,E.wetness))
+    const target=THREE.MathUtils.clamp(-.88*Math.log2(Math.max(.5,metered)),-.62,.19)*tv
+    this.tvEV=adaptExposure(this.tvEV,target,dt,1.3,.38)
     this.r.toneMappingExposure = this.look.exp * Math.pow(2, this.tvEV + this.adaptEV)
   }
   private lookP: URLSearchParams | null = null
@@ -1535,6 +1549,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     }
     this.routeLight?.update(this.car.position,game.env.cloud,this.fxLevel,game.env.wetness)
     this.irradiance?.update(game.env.cloud,this.fxLevel,this.show.active)
+    this.reflections.update(this.scene,this.car,this.carId,this.cams.cam,this.show.active?3:this.fxLevel)
     this.night?.update(this.car.position, this.cams.cam, this.canvas.height, dt, this.irradiance?.uniforms.uBanks58.value)
     if (this.flare) this.flare.update(this.cams.cam.position, this.sunDir, 1 - Math.min(1, Math.max(0, (game.env.cloud - 0.5) / 0.4)))
     if (this.outputGrade || this.grade) (this.outputGrade ?? this.grade)!.update(WeatherGrade.mood(game.env, !!this.circuit.night))

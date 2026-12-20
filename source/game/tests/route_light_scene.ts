@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { testOutput,testTemporal } from './hdr_scene.ts'
+import { testOutput,testTemporal,testCarMotion } from './hdr_scene.ts'
 import { RouteLighting,routeLayout } from '../src/render/routeLighting.ts'
 import { applyMobileGround,mobileGrain } from '../src/render/mobileGround.ts'
 import { applyAsphalt,asphaltU } from '../src/render/asphalt.ts'
@@ -122,5 +122,5 @@ for(const night of [true,false]){
 }
 single.dispose()
 src.dispose()
-Object.assign(window,{probeResult:{colors:testOutput(renderer),temporal:testTemporal(renderer),materials,structures,seam,bloom,error:renderer.getContext().getError()}})
+Object.assign(window,{probeResult:{colors:testOutput(renderer),temporal:testTemporal(renderer),motion:testCarMotion(renderer),materials,structures,seam,bloom,error:renderer.getContext().getError()}})
 for(const item of [g,field,grain,state,target,env,pm,renderer])item.dispose()
