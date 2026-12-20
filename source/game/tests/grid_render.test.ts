@@ -38,3 +38,18 @@ assert.equal(u.uCount60.value,0)
 field.visible=false
 grid.update(s,player,'w11',cam,0)
 assert.equal(u.uCount60.value,0)
+
+// The simulation writes local transforms before scene traversal. Pick up
+// these changes immediately, including bank, and never reuse a stale slot.
+field.visible=true
+const rival=field.children[3]
+rival.rotation.z=.21
+rival.position.x=1.96
+grid.update(s,player,'w11',cam,0)
+assert.equal(u.uRight63.value[0].w,0)
+assert.equal(u.uRight63.value[1].w,1)
+assert.ok(Math.abs(u.uRight63.value[1].y-Math.sin(.21))<1e-6)
+assert.equal(u.uPose60.value[1].x,1.96)
+rival.visible=false
+grid.update(s,player,'w11',cam,0)
+assert.equal(u.uPose60.value[1].x,3)

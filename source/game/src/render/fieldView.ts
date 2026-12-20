@@ -427,6 +427,10 @@ export class FieldView {
     // W11 IA (59 textures) : plafond de résolution réel (avant : « −1 mip » sans effet sur les textures non compressées). 512 px sur téléphone / Basse.
     const keepM = leger() ? 256 : mob || tier === 'low' ? 512 : tier === 'medium' ? 1024 : 2048
     const keep = team === 'mercedes' ? keepM : tier === 'low' || (mob && leger()) ? 256 : tier === 'medium' ? 1024 : 8192
+    // One compressed body atlas shared between both drivers and every LOD.
+    // Preserve the print at short range. Keep all recovery and tyre budgets.
+    let preservePaint = team !== 'mercedes' && (mob || tier === 'low') &&
+      !this.ren.memTier && !leger() && urlQ().get('paintHD') !== '0'
     const mats: Mat[] = [], shrinks: Promise<void>[] = []
     const prepared = new Set<THREE.Texture>()
     const an = Math.min(this.ren.r.capabilities.getMaxAnisotropy(), this.ren.q.anisotropy, mob ? 4 : 8)
@@ -445,8 +449,17 @@ export class FieldView {
           } else {
             // Keep the Performance mip cut for small maps, then enforce a hard
             // ceiling on large atlases even when recovery mode is off.
-            dropTopMip(t, keep, true)
-            if (mob) capMips(t, 512)
+            const compressed = t as THREE.CompressedTexture
+            const paint = preservePaint && k === 'map' && matRole(mt.name) === 'paint' &&
+              compressed.isCompressedTexture && compressed.mipmaps.length > 1 &&
+              compressed.mipmaps.some(m => m.width === 1024 && m.height <= 1024 && m.data.byteLength <= 1024 * 1024)
+            if (paint) {
+              capMips(t, 1024)
+              preservePaint = false
+            } else {
+              dropTopMip(t, keep, true)
+              if (mob) capMips(t, 512)
+            }
             if (leger() && (mob || tier === 'low')) shrinks.push(shrinkUncompressed(t, 256))
           }
         }

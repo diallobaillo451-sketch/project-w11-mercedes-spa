@@ -64,9 +64,9 @@ function weaveTex() {
 // Metallic flakes sit under a dielectric coat. Keep bright printed marks dielectric.
 const finishes = {
   graphite: { rough: .445, metal: .115, coat: .34, blur: .285, spec: .58 },
-  satin: { rough: .525, metal: .02, coat: .15, blur: .38, spec: .55 },
-  pearl: { rough: .405, metal: .11, coat: .46, blur: .24, spec: .65 },
-  gloss: { rough: .39, metal: .02, coat: .51, blur: .22, spec: .68 },
+  satin: { rough: .495, metal: .015, coat: .27, blur: .315, spec: .74 },
+  pearl: { rough: .385, metal: .14, coat: .53, blur: .21, spec: .75 },
+  gloss: { rough: .365, metal: .02, coat: .58, blur: .195, spec: .76 },
 }
 export function paintFinish(name: string) {
   if (/^(merc1|mercedes_paint)/i.test(name)) return finishes.graphite
@@ -172,6 +172,10 @@ export function glossPaint(mt: Pbr) {
         // Vivid base paint is not automatically an ink. Keep the satin
         // diffuse lobe on red and the pearl reflection on papaya.
         float coverage = max(ink,pigment*${graphite ? '1.' : '.18'});
+        // Saturated racing pigments need headroom for the reflected sky.
+        // Leave white lettering untouched and soften the brightest dye.
+        float dye63=pigment*(1.-ink)*smoothstep(.20,.89,inkHi);
+        diffuseColor.rgb*=1.-dye63*.22;
         metalnessFactor *= 1.0 - coverage;
         roughnessFactor = mix(roughnessFactor, 0.43, coverage);
         ${grain}`)
@@ -182,6 +186,11 @@ export function glossPaint(mt: Pbr) {
           roughnessFactor=sqrt(roughnessFactor*roughnessFactor+variance59);
           #include <lights_physical_fragment>
           #ifdef USE_CLEARCOAT
+            // Decals on satin paint reflect through a thinner, smoother
+            // finish. Their actual contours come from the livery atlas.
+            float film63=ink*smoothstep(.24,.32,material.clearcoatRoughness);
+            material.clearcoat=mix(material.clearcoat,.49,film63);
+            material.clearcoatRoughness=mix(material.clearcoatRoughness,.23,film63);
             material.clearcoatRoughness=min(1.,sqrt(material.clearcoatRoughness*material.clearcoatRoughness+variance59));
           #endif`)
         .replace('#include <opaque_fragment>', `
@@ -192,7 +201,7 @@ export function glossPaint(mt: Pbr) {
           outgoingLight -= shine * (excessShine / (1.46 + excessShine)) * (excessShine / max(peakShine, 0.001));
           #include <opaque_fragment>`)
     }
-    mt.customProgramCacheKey = () => priorKey.call(mt) + '|flakes60:'+Number(graphite)+':'+Number(!!grain)
+    mt.customProgramCacheKey = () => priorKey.call(mt) + '|pigment63:'+Number(graphite)+':'+Number(!!grain)
   }
   mt.envMapIntensity = TIER === 'low' ? .74 : .8
   if (p.isMeshPhysicalMaterial) {

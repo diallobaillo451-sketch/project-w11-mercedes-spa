@@ -19,6 +19,8 @@ try {
   assert.deepEqual(errors,[])
   const data=await page.evaluate(()=>window.probeResult)
   assert.equal(data.error,0)
+  const [red,blue,off]=data.reflected
+  assert.ok(red[0]>red[2] && blue[2]>blue[0] && off[0]===off[2], JSON.stringify(data.reflected))
   const samples=data.temporal
   assert.deepEqual([data.motion.first[0],data.motion.moved[0],data.motion.fresh[0]],[0,1,0])
   assert.ok(data.motion.moved[1]>data.motion.fresh[1]+2,JSON.stringify(data.motion))

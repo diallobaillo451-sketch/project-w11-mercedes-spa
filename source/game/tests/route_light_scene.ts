@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { GridReflections } from '../src/render/gridReflections.ts'
 import { testOutput,testTemporal,testCarMotion } from './hdr_scene.ts'
 import { RouteLighting,routeLayout } from '../src/render/routeLighting.ts'
 import { applyMobileGround,mobileGrain } from '../src/render/mobileGround.ts'
@@ -66,6 +67,9 @@ for(const tier of ['low','medium','high','ultra']) for(const name of ['asph_new'
     applyWet(m)
   }
   if(road && (tier==='high'||tier==='ultra'))m.diffuseRoughness=.46
+  const mirror=new GridReflections()
+  mirror.limit=tier==='low'?2:5
+  mirror.patch(m)
   field.patch(m,road)
   field.setStudio(false)
   const on=read()[1]
@@ -91,6 +95,37 @@ for(const name of ['walls','grails','glass','box-door','grandstand','tentrail_48
   structures.push([name,m.userData.route57,...read()])
   scene.remove(obj)
   m.dispose()
+}
+// Reflection of a rival on a smooth vertical panel. Changing its colour
+// must change the lobe, and an adaptive quality cut must clear the effect.
+const reflected=[]
+{
+  const sheet=new T.PlaneGeometry(3,3)
+  sheet.rotateY(Math.PI/2)
+  const paint=new T.MeshPhysicalMaterial({name:'ferrari_PAINT',roughness:.22,color:0x101010,clearcoat:1,clearcoatRoughness:.14})
+  const panel=new T.Mesh(sheet,paint)
+  const field=new T.Group(),other=new T.Group(),mirror=new GridReflections()
+  field.name='field'
+  other.userData.team60='mclaren'
+  other.position.x=2.7
+  field.add(other)
+  scene.add(panel,field)
+  camera.position.set(1.5,.5,0)
+  camera.lookAt(0,.5,0)
+  mirror.patch(paint)
+  const rgb=new Uint8Array([255,0,0,255])
+  const t=new T.DataTexture(rgb,1,1)
+  t.needsUpdate=true
+  mirror.uniforms.uGrid63.value=t
+  mirror.uniforms.uAtlasReady63.value=true
+  mirror.update(scene,panel,'ferrari',camera,0)
+  reflected.push([...read()])
+  rgb.set([0,0,255,255]);t.needsUpdate=true
+  reflected.push([...read()])
+  mirror.update(scene,panel,'ferrari',camera,2)
+  reflected.push([...read()])
+  scene.remove(panel,field)
+  mirror.dispose();sheet.dispose();paint.dispose()
 }
 // At quarter resolution a 2x2 glint in a 4x4 box must bloom less
 // than a broad light of equal radiance. Check both HDR extraction shaders.
@@ -122,5 +157,5 @@ for(const night of [true,false]){
 }
 single.dispose()
 src.dispose()
-Object.assign(window,{probeResult:{colors:testOutput(renderer),temporal:testTemporal(renderer),motion:testCarMotion(renderer),materials,structures,seam,bloom,error:renderer.getContext().getError()}})
+Object.assign(window,{probeResult:{reflected,colors:testOutput(renderer),temporal:testTemporal(renderer),motion:testCarMotion(renderer),materials,structures,seam,bloom,error:renderer.getContext().getError()}})
 for(const item of [g,field,grain,state,target,env,pm,renderer])item.dispose()

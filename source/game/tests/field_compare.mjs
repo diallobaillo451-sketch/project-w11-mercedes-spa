@@ -92,7 +92,7 @@ try {
     const cavity=[]
     v.obj.traverseVisible(m=>{if(m.geometry?.attributes.cavity59)cavity.push(m.geometry.attributes.cavity59.count)})
     const summary=[...materials].filter(m=>/paint|tyre/i.test(m.name)).map(m=>[m.name,m.map?.image?.width,m.userData.irradiance58,m.userData.shell58,m.userData.route57,m.roughness,m.clearcoat])
-    return {data,ms,submit,apple:ren.appleGPU,vehicles:ren.history?.vehicles,reflections:ren.reflections?.uniforms.uCount60.value,summary,cavity,compound:v.r.tyre.c,pattern:v.tw[0]?.u.uPattern?.value,wet:w.game.env.wetness,history:ren.history?.bytes||0,reuse:!!ren.resolvePass?.uniforms.uReuse59?.value,camera:cam.position.toArray(),level:v.obj.getCurrentLevel(),draws:r.info.render.calls,tris:r.info.render.triangles,memory:ren.gpuEstimate(),quality:ren.q.name}
+    return {data,ms,submit,atlas:ren.reflections?.uniforms.uAtlasReady63?.value,apple:ren.appleGPU,vehicles:ren.history?.vehicles,reflections:ren.reflections?.uniforms.uCount60.value,summary,cavity,compound:v.r.tyre.c,pattern:v.tw[0]?.u.uPattern?.value,wet:w.game.env.wetness,history:ren.history?.bytes||0,reuse:!!ren.resolvePass?.uniforms.uReuse59?.value,camera:cam.position.toArray(),level:v.obj.getCurrentLevel(),draws:r.info.render.calls,tris:r.info.render.triangles,memory:ren.gpuEstimate(),quality:ren.q.name}
   },{team,eye,target,fov,label})
   const {data,...record}=shot
   console.log(team,label,JSON.stringify(record))

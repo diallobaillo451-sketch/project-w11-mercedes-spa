@@ -521,6 +521,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     const P0 = urlQ(), n0 = (k: string, d: number) => P0.has(k) ? Number(P0.get(k)) : d
     const signal = this.lightingRequest.signal
     // Shared by both drivers of each team and the selectable player cars.
+    if(this.routeAllowed && this.reflections.limit)
+      void this.reflections.load(signal).catch(()=>dlog('Reflets du plateau en mode simplifié'))
     if(this.routeAllowed && P0.get('fieldAO')!=='0') this.fieldBake=loadFieldOcclusion(signal)
     const baked = this.routeAllowed ? RouteLighting.load(this.circuit.id,track,!!this.circuit.night,signal)
       .catch(e=>{dlog('Éclairage de piste indisponible · '+String(e));return null}) : null
@@ -781,6 +783,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         const t = v as THREE.Texture; if (!t || !(t as THREE.Texture).isTexture || t.isRenderTargetTexture || src.has(t.source)) continue; src.add(t.source); tex += texBytes(t) } })
     tex += this.routeLight?.bytes ?? 0
     tex += this.irradiance?.bytes ?? 0
+    tex += this.reflections.bytes
     const c = this.canvas, px = c.width * c.height
     const canvasBytes = px * 8 * Math.max(1,this.canvasSamples)
     const rt = canvasBytes + (this.history?.bytes ?? 0) + (this.composer ? px * 8 + px * 12 * (1+this.mainSamples) + (this.gtao ? this.gtao.width * this.gtao.height * 28 : 0) + (this.bloom ? px * 7.3 : 0) : 0)
@@ -1614,6 +1617,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     await this.stopStreaming()
     this.disposed = true
     this.lightingRequest.abort()
+    this.reflections.dispose()
     if (this.contextLostHandler) this.canvas.removeEventListener('webglcontextlost', this.contextLostHandler)
     if (this.show.active) this.exitShowroom()
     else { this.studioEnv?.dispose(); this.studioEnv = null }
