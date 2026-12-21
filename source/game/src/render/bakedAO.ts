@@ -33,7 +33,7 @@ export function applyBakedAO(root: THREE.Object3D, o: BakedAOOpts = BAKED_AO_DEF
       if (!s.isMeshStandardMaterial || s.userData.bakedAOInstalled) return s
       s.userData.bakedAOInstalled = true
       const prior = s.onBeforeCompile, key = s.customProgramCacheKey()
-      const k = GROUND.test(s.name) ? o.ground : o.strength
+      const k = s.userData.skipGroundBake ? .14 : GROUND.test(s.name) ? o.ground : o.strength
       s.onBeforeCompile = (sh, renderer) => {
         prior.call(s, sh, renderer)
         sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aoBake;\nvarying float vBakedAO;')

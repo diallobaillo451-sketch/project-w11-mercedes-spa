@@ -598,7 +598,7 @@ export class FieldView {
     this.rank.length = 0; this.hidden.clear(); this.denseGrid = false
     this.views = []; this.ready = false; this.sc = null; this.scLights = []; this.scBar = []
     this.lamps.clear(); this.anchors.clear(); this.jack0.clear(); this.pitGantry = null; this.pitRed = null; this.pitGreen = null; this.boards = null; this.lampState.clear()
-    this.marshalBoardFallback = true; this.pitExitLampFallback = true
+    // The circuit owns these settings across restarts of the same session.
   }
   private buildViews(sim: RaceSim) {
     this.reveal = this.ren.mobile && lite() && urlQ().get('reveal') !== '0' ? 2 : 99; this.revealT = 0

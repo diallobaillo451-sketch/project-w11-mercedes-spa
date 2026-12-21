@@ -1,3 +1,5 @@
+import redbullKerbs from './redbullKerbs.json' with {type:'json'}
+import { PitContact, conditionRoad } from './contactPatch.ts'
 /** Surface physique : grille (s, d) précalculée dans Blender (t9_surface.py). Coordonnées glTF (Y haut). */
 export interface SurfaceMeta {
   N: number; ND: number; D0: number; DSTEP: number; ds: number; length: number
@@ -25,7 +27,12 @@ export class TrackSurface implements Surface {
   tunnel: import('./tunnel.ts').Tunnel | null = null
   /** cellules isolées corrigées au chargement */
   despiked = 0
-  constructor(meta: SurfaceMeta, grid: Uint16Array) {
+  private pit: PitContact | null = null
+  fitPit(p: import('./pitlane.ts').PitlaneData | null) {
+    this.pit = null
+    if (p && p.x.length > 4 && !this.tunnel) this.pit = new PitContact(this,p,newSample())
+  }
+  constructor(meta: SurfaceMeta, grid: Uint16Array, filter = true, circuit = '') {
     const { N, ND } = meta
     const columns = [meta.cx, meta.cy, meta.cz, meta.wl, meta.wr, meta.wallL, meta.wallR]
     if (!Number.isSafeInteger(N) || !Number.isSafeInteger(ND) || N < 4 || ND < 2 ||
@@ -44,6 +51,9 @@ export class TrackSurface implements Surface {
     const N0 = meta.N, ND0 = meta.ND, raw = new Float32Array(N0 * ND0)
     this.T = new Uint8Array(N0 * ND0)
     for (let k = 0; k < raw.length; k++) { raw[k] = ((grid[k] >> 3) - 4096) * 0.01; this.T[k] = grid[k] & 7 }
+    if(circuit==='redbull' && N===4058 && ND===361 && meta.DSTEP===.25){
+      for(const k of redbullKerbs) this.T[k]=2
+    }
     // circuits-fix : pointes isolées (1 cellule de 25 cm qui sort de ±5 cm ou plus d'un sol régulier, artefact du bake) → médiane des voisines.
     // Un vrai relief (vibreur, bosse) couvre plusieurs cellules et n'est pas touché. Ex. Shanghai s≈1280 : +38 cm au milieu de la piste.
     this.despiked = 0
@@ -82,6 +92,7 @@ export class TrackSurface implements Surface {
       if (j + 1 < ND && Math.abs(tmp[index + 1] - h) < 0.04) { sum += tmp[index + 1]; weight++ }
       this.H[index] = sum / weight
     }
+    if (filter) conditionRoad(this, tmp)
     this.wlR = new Float32Array(this.N); this.wrR = new Float32Array(this.N)
     const jc = (ND0 - 1) >> 1
     for (let i = 0; i < this.N; i++) for (const sg of [-1, 1]) {
@@ -160,7 +171,10 @@ export class TrackSurface implements Surface {
     return o
   }
   private pj = { i: 0, f: 0 }
-  cell(i: number, j: number): number { return this.grid[i * this.ND + j] }
+  cell(i: number, j: number): number {
+    const k=i*this.ND+j
+    return (this.grid[k]&~7)|this.T[k]
+  }
   sample(x: number, z: number, hint: number, out: SurfaceSample): SurfaceSample {
     const { i, f } = this.project(x, z, hint)
     const N = this.N, i1 = (i + 1) % N
@@ -194,6 +208,7 @@ export class TrackSurface implements Surface {
     out.h = cy + rel; out.nx = nx; out.ny = ny; out.nz = nz
     out.type = this.T[(f < 0.5 ? b0 : b1) + (g < 0.5 ? 0 : 1)]
     out.s = (i + f) * this.ds; out.d = d; out.i = i
+    this.pit?.apply(x,z,out)
     return out
   }
   walls(i: number, _s: number): [number, number] { return [this.WL[i], this.WR[i]] }

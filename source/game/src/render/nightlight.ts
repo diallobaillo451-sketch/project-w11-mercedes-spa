@@ -92,7 +92,7 @@ function patch(mt: THREE.MeshStandardMaterial, lm: NightLM, L: NightClassLook, k
         // carte RVB par zones (tools/night_zones.py) : intensité × couleur de la lumière (piste 5 700 K neutre, ponts/tunnels/ville plus chauds,
         // dessous de l'hôtel W bleuté) ; une ancienne carte en niveaux de gris donne r = g = b : même rendu qu'avant
         vec3 nl = texture2D(uNL, (vNLW.xz - uNLB.xy) * uNLB.zw).rgb;
-        ${kerb ? `float kb = mod(floor(vKS / uKW), 2.0);
+        ${kerb ? `float stripeNL=vKS/uKW; float pxNL=max(.001,fwidth(stripeNL)); float kb=mix(.5,1.-smoothstep(-pxNL,pxNL,sin(stripeNL*3.141593)),1.-smoothstep(.38,1.1,pxNL));
         float el = dot(totalEmissiveRadiance, vec3(0.3, 0.55, 0.15));
         totalEmissiveRadiance = mix(totalEmissiveRadiance, vec3(el * 1.9), kb);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.62, 0.6), kb);` : ''}
@@ -159,6 +159,7 @@ function annotateKerbS(m: THREE.Mesh, surf: TrackSurface) {
   let hint = -1, s0 = 0
   for (let i = 0; i < pos.count; i++) {
     v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld)
+    if(hint>=0 && Math.hypot(surf.cx[hint]-v.x,surf.cz[hint]-v.z)>18)hint=-1
     const sm = surf.sample(v.x, v.z, hint, tmp); hint = sm.i
     let s = sm.s
     if (i === 0) s0 = s; else { let ds = s - s0; ds -= Math.round(ds / L) * L; s = s0 + ds }

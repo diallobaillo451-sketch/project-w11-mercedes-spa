@@ -23,7 +23,7 @@ export class Barriers {
   /** indices [a, b) dans idx des segments proches du point (x, z) (cellule de 8 m, marge 1,6 m incluse) */
   cell(x: number, z: number): [number, number] {
     const gx = Math.floor((x - this.x0) / this.C), gy = Math.floor((z - this.z0) / this.C)
-    if (gx < 0 || gy < 0) return [0, 0]
+    if (gx < 0 || gx >= this.gw || gy < 0) return [0, 0]
     const key = gy * this.gw + gx, k = this.keys
     let lo = 0, hi = k.length - 1
     while (lo <= hi) { const m = (lo + hi) >> 1, v = k[m]; if (v === key) return [this.off[m], this.off[m + 1]]; if (v < key) lo = m + 1; else hi = m - 1 }
@@ -31,16 +31,38 @@ export class Barriers {
   }
 }
 /** segments de barrière extraits par erreur SUR la piste ou les vibreurs (murs invisibles : Barcelone virage 2, vibreurs…) :
- *  un segment dont un point tombe sur une cellule asphalte / vibreur / tapis de la grille physique, à moins de bord + 2,5 m
- *  de la ligne centrale, est neutralisé (envoyé très loin). ?bclean=0 pour comparer. Renvoie le nombre retiré. */
+ *  on raccourcit le bout qui empiète sur la surface praticable. On ne neutralise le segment entier que si ses
+ *  deux extrémités et son milieu sont concernés. Renvoie le nombre de segments modifiés. */
 export function cleanTrackBarriers(B: Barriers, S: import('./surface.ts').TrackSurface): number {
   const smp = { h: 0, nx: 0, ny: 1, nz: 0, type: 0, s: 0, d: 0, i: -1 }, P = B.S
   let n = 0, hint = -1
-  const onTrack = (x: number, z: number) => { S.sample(x, z, hint, smp); hint = smp.i; const e = smp.d < 0 ? S.wl[smp.i] : S.wr[smp.i], w = smp.d < 0 ? S.WL[smp.i] : S.WR[smp.i]
+  const nearby = new Int32Array(B.n).fill(-1)
+  for(let i=0;i<S.N;i+=2)for(let d=-S.wl[i]-3;d<=S.wr[i]+3;d+=2){
+    const [a,b]=B.cell(S.cx[i]-S.tz[i]*d,S.cz[i]+S.tx[i]*d)
+    for(let j=a;j<b;j++)nearby[B.idx[j]]=i
+  }
+  const onTrack = (x: number, z: number) => { S.sample(x, z, hint, smp); const e = smp.d < 0 ? S.wl[smp.i] : S.wr[smp.i], w = smp.d < 0 ? S.WL[smp.i] : S.WR[smp.i]
     return Math.abs(smp.d) < e + 2.5 && Math.abs(smp.d) < w - 1.0 && (smp.type === 1 || smp.type === 2 || smp.type === 3) }
   for (let k = 0; k < B.n; k++) {
+    hint=nearby[k]
+    if(hint<0)continue
     const ax = P[k * 4], az = P[k * 4 + 1], bx = P[k * 4 + 2], bz = P[k * 4 + 3]
-    if (onTrack(ax, az) || onTrack(bx, bz) || onTrack((ax + bx) / 2, (az + bz) / 2)) { P[k * 4] = P[k * 4 + 2] = 1e7; P[k * 4 + 1] = P[k * 4 + 3] = 1e7; n++ }
+    const a=onTrack(ax,az), b=onTrack(bx,bz)
+    if (!a && !b) continue
+    if(a && b && onTrack((ax+bx)/2,(az+bz)/2)) {
+      P.fill(1e7,k*4,k*4+4); n++; continue
+    }
+    // Trim only the end inside the drivable band. The remaining segment
+    // stays in its original spatial cells and still protects the outside.
+    if(a===b)continue
+    let lo=0, hi=1
+    for(let i=0;i<8;i++){
+      const u=(lo+hi)*.5
+      if(onTrack(ax+(bx-ax)*u,az+(bz-az)*u)===a)lo=u
+      else hi=u
+    }
+    const o=k*4+(a?0:2),u=a?hi:lo
+    P[o]=ax+(bx-ax)*u;P[o+1]=az+(bz-az)*u;n++
   }
   return n
 }

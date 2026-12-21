@@ -48,7 +48,7 @@ import { Grass } from './grass.ts'
 import { Crowd } from './crowd.ts'
 import { applyWeathering, applyGlass } from './weathering.ts'
 import { applyCloudShadow, updateClouds } from './cloudShadow.ts'
-import { brightAlbedo, applyDecalOffset, applyLumaCutout, applyCatchFence, wantsCastShadow, fixAccidentalMetal, clipTall, clipWaterInTunnel } from './trackFixes.ts'
+import { restoreRoadside, removeSurveyCube, brightAlbedo, applyDecalOffset, applyLumaCutout, applyCatchFence, wantsCastShadow, fixAccidentalMetal, clipTall, clipWaterInTunnel } from './trackFixes.ts'
 import { SkyDome, loadSky } from './skydome.ts'
 import { NightLamps, loadLamps } from './night.ts'
 import { loadNightLM, applyNightTile, type NightLM } from './nightlight.ts'
@@ -722,8 +722,12 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     }
     // public des tribunes (toutes qualités : ≤ 36 triangles par personne près, 4 loin)
     if (this.circuit.optionalAssets.crowd && urlQ().get('crowd') !== '0') {
-      const cb = await fetch(this.circuit.trackDir + 'crowd.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null)
-      if (cb) { this.crowd = new Crowd(cb, this.circuit.id, this.mobile); this.scene.add(this.crowd.group); dlog(`public : ${this.crowd.chunks.length} blocs`) }
+      const more = ['barcelona','montreal','shanghai','sepang','marina','yas'].includes(this.circuit.id)
+      const [cb,rows] = await Promise.all([
+        fetch(this.circuit.trackDir + 'crowd.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null),
+        more ? fetch(this.circuit.trackDir + 'stands65.json').then(r=>r.ok?r.json():[]).catch(()=>[]) : []
+      ])
+      if (cb) { this.crowd = new Crowd(cb, this.circuit.id, this.mobile, rows); this.scene.add(this.crowd.group); dlog(`public : ${this.crowd.chunks.length} blocs`) }
     }
     // mobile : démarrage SANS composeur (cibles HalfFloat MSAA), sans sonde cube, ombre 1024 → upgrade() après stabilité
     // qualité complète dès le départ, mobile compris (composeur MSAA, ombre pleine, sonde) : le « démarrage léger »
@@ -810,8 +814,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   /** charge une tuile, applique corrections d'albédo, AO cuite et ombres, précompile ses shaders puis l'ajoute. */
   async loadTile(t: TileInfo, lod = false) {
     // photoréalisme 5 · tuile à éclairage précalculé (lightmap Cycles sur UV2) : géométrie dépliée t??_lm.gltf + lm/t??_lm.ktx2
-    const useLM0 = !lod && !this.circuit.night && (LM_TILES[this.circuit.id] ?? []).includes(t.id) && urlQ().get('lm') !== '0'
-    if (useLM0) { this.lmU ??= lmUniforms(); this.lmLoad(t.id) }
+    const useLM0 = !lod && !this.circuit.night && (LM_TILES[this.circuit.id] ?? []).includes(t.id)
+    if (useLM0 && urlQ().get('lm') !== '0') { this.lmU ??= lmUniforms(); this.lmLoad(t.id) }
     const ld = tileLoader(this.circuit.sceneDir, this.cacheNamespace), base = this.circuit.sceneDir + (lod ? t.file.replace('.gltf', '_lod.gltf') : t.file)
     let useLM = useLM0
     const lmUrl = this.circuit.sceneDir + t.file.replace('.gltf', '_lm.gltf')
@@ -837,6 +841,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         const fix = this.circuit.id === 'nurburgring' ? (NURBURGRING_ALBEDO_FIX[matName] ?? ALBEDO_FIX[matName]) : ALBEDO_FIX[matName]
         if (fix && !s.userData.fixed) { s.userData.fixed = true; s.color.multiplyScalar(fix[0]); if ('specularIntensity' in s) s.specularIntensity = Math.min(s.specularIntensity ?? 1, Math.max(fix[1], FRESNEL_FLOOR[q.name] ?? 0.5)) }   // plan PBR 4 : plus de plafond à 0,3 → reflet rasant (Fresnel) de l'asphalte
         // vibreurs / lignes / gomme : priorité de profondeur (sinon ils disparaissent au loin, surtout de nuit) ; Spa (référence) inchangé
+        if(cid==='interlagos' && s.userData.w11_src==='rmbla.004 M94')removeSurveyCube(m)
+        if(s.isMeshStandardMaterial)restoreRoadside(s,cid)
         if (cid !== 'spa') applyDecalOffset(s)
         if (s.isMeshStandardMaterial && cid !== 'spa') fixAccidentalMetal(s)   // grillages au fond noir opaque, panneaux M82 (Interlagos)
       }
@@ -927,7 +933,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     if (urlQ().get('glass') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyGlass(mt as THREE.MeshStandardMaterial, cid) })
     if (this.nlmP) { const nlm = await this.nlmP; if (nlm) applyNightTile(root, nlm, this.surf ?? null, this.circuit.id === 'yas') }   // nuit : lightmap d'émission; vibreurs rayés Marina uniquement
-    if (useLM && this.lmU) { const e = this.lmTiles.get(t.id)!, r = applyLightmap(root, e.U); this.lmStat = { tiles: this.lmTiles.size, meshes: (this.lmStat?.meshes ?? 0) + r.meshes, materials: (this.lmStat?.materials ?? 0) + r.materials }; dlog(`lightmap ${t.id} : ${r.meshes} maillages, ${r.materials} matériaux`) }
+    if (useLM && this.lmU && urlQ().get('lm') !== '0') { const e = this.lmTiles.get(t.id)!, r = applyLightmap(root, e.U); this.lmStat = { tiles: this.lmTiles.size, meshes: (this.lmStat?.meshes ?? 0) + r.meshes, materials: (this.lmStat?.materials ?? 0) + r.materials }; dlog(`lightmap ${t.id} : ${r.meshes} maillages, ${r.materials} matériaux`) }
     const light = this.routeLight
     if (light || this.irradiance) root.traverse(o => {
       const m = o as THREE.Mesh

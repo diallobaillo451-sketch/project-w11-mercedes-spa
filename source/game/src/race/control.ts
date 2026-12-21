@@ -33,7 +33,8 @@ export class RaceControl {
   greenT = 0
   boxLight: 'red' | 'green' = 'red'
   private boxGreenUntil = 0
-  private blueFor = new Map<number, { t: number; posts: number; warned: boolean }>()
+  private blueCheck = 0
+  private cleared=new Map<number,number>()
   private lastPost = new Map<number, number>()
   fastest: { r: Racer; t: number } | null = null
   constructor(sim: RaceSim) {
@@ -327,7 +328,29 @@ export class RaceControl {
       this.scDeploy('reprise après drapeau rouge')
     }
   }
-  private bluesLogic(_dt: number) {}
+  private bluesLogic(dt: number) {
+    const S=this.sim
+    this.blueCheck-=dt
+    if(this.phase!=='racing' || this.sc.active || this.vsc || this.red){
+      this.blueCheck=0
+      for(const r of S.cars)r.blueT=0
+      return
+    }
+    if(this.blueCheck>0)return
+    this.blueCheck=.15
+    for(const slow of S.cars){
+      slow.blueT=0
+      if(slow.out||slow.finished||!S.onTrack(slow))continue
+      for(const fast of S.cars){
+        if(fast.out||fast.finished||!S.onTrack(fast)||!this.isBlue(slow,fast))continue
+        const gap=S.road(fast.s,slow.s)
+        if(gap>0 && gap<Math.min(120,fast.v*1.25)){
+          slow.blueT=S.t+.2
+          break
+        }
+      }
+    }
+  }
   /** panneaux des postes : rouge / SC / VSC partout ; sinon jaune (ou double) au poste qui précède un incident actif, vert au poste qui le suit */
   private panels() {
     const S = this.sim, P = this.posts; if (!P.length) return
@@ -339,6 +362,17 @@ export class RaceControl {
       const a = this.postBefore(q.s), b = this.postAfter(q.s)
       if (a.panel !== 'double') { a.panel = q.sev; a.flag = q.sev }
       if (b !== a && b.panel === 'off') { b.panel = 'green'; b.flag = 'green' }
+    }
+    if(S.chequered){
+      const p=this.postAfter(S.L-1)
+      if(p.panel==='off')p.panel=p.flag='chequered'
+    }
+    for(const r of S.cars)if(r.blueT>S.t){
+      const p=this.postAfter(r.s)
+      if(p.panel==='off')p.panel=p.flag='blue'
+    }
+    for(const p of P)if(p.panel==='off' && (this.greenT>S.t || (this.cleared.get(p.n)??0)>S.t)){
+      p.panel=p.flag='green'
     }
   }
   private stewards() {
@@ -424,6 +458,7 @@ export class RaceControl {
       inc.r.out = inc.r.out ?? 'Accident'
       ;(inc.r as Racer & { _goneAt?: number })._goneAt = this.sim.t + 8
     }
+    if(this.posts.length)this.cleared.set(this.postBefore(inc.s).n,this.sim.t+5)
     if (!this.sc.active && !this.vsc && !this.red) this.msg(`Poste ${this.postBefore(inc.s).n} : piste dégagée, drapeau vert`, 'flag')
   }
   clearIncident(r: Racer) { for (const inc of this.incidents.slice()) if (inc.r === r && inc.kind === 'spin') this.endIncident(inc) }
@@ -440,6 +475,7 @@ export class RaceControl {
     if (this.vsc) return 'vsc'
     const y = this.yellowAt(this.sim.player.s)
     if (y) return y
+    if(this.sim.player.blueT>this.sim.t)return 'blue'
     if (this.greenT > this.sim.t) return 'green'
     return ''
   }

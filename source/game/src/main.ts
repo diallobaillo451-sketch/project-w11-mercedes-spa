@@ -9,6 +9,8 @@ import './ui/studio.css'
 import { championshipBoard, glyph } from './ui/paddock.ts'
 import * as THREE from 'three'
 import { TrackSurface } from './track/surface.ts'
+import { circuitStations } from './track/stations.ts'
+import { TrackOperations } from './render/trackOperations.ts'
 import { cleanTrackBarriers, drivableBlockers, Barriers } from './track/barriers.ts'
 import { Tunnel } from './track/tunnel.ts'
 import { Pitlane, type PitlaneData } from './track/pitlane.ts'
@@ -107,6 +109,8 @@ let requestedCadence: Settings['frameRate'] = 'auto'
 let shadowTick = 0
 let hud: Hud
 /** lot 8 C : plateau IA (rendu), tour de chronométrage, postes des commissaires (marshals.json de New Bot) */
+const idlePosts: never[] = []
+let ops: TrackOperations | null = null
 let fview: FieldView | null = null, tower: Tower | null = null, marshals: unknown = null, ffPending = 0, crew: MarshalCrew | null = null
 const pushAiSpray = (s: CarSpray) => { fview?.pushSpray(s, game.env) } // callback stable : pas d’allocation par image
 let screens: PitScreens | null = null
@@ -216,11 +220,12 @@ async function loadTrack(circuit: Circuit = activeCircuit): Promise<TrackSurface
   const [meta, bin, bar] = await Promise.all([
     required('surface.json').then(r => r.json()), required('surface.bin').then(r => r.arrayBuffer()),
     circuit.optionalAssets.barriers ? fetch(circuit.trackDir + 'barriers.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null) : Promise.resolve(null)])
-  const t = new TrackSurface(meta, new Uint16Array(bin)); if (bar) t.barriers = new Barriers(bar)
+  const t = new TrackSurface(meta, new Uint16Array(bin), params.get('ride') !== '0', circuit.id); if (bar) t.barriers = new Barriers(bar)
   if (circuit.id === 'yas' && params.get('tunnel') !== '0') { const td = await fetch(circuit.trackDir + 'tunnel.json').then(r => r.ok ? r.json() : null).catch(() => null); if (td) t.tunnel = new Tunnel(td) }
   setBootMap(t,circuit)
   pitData = circuit.optionalAssets.pitlane ? await fetch(circuit.trackDir + (circuit.id === 'yas' && params.get('pittun') === '0' ? 'pitlane_t1.json' : 'pitlane.json'))  // Yas : sortie des stands par le tunnel (phase 14) ; ?pittun=0 = ancien chemin
     .then(r => r.ok ? r.json() : null).catch(() => null) : null
+  if (params.get('ride') !== '0') t.fitPit(pitData)
   // murs invisibles : Barcelone garde son nettoyage signalé (par défaut). EN TEST (?bclean=1) : segments coupés par une trajectoire
   // sur la piste ou les vibreurs, tous circuits (muret des stands et murs réels gardés, voir drivableBlockers) — pas encore validé en conduite
   const bdrive = params.get('bclean') === '1' || params.get('bclean') === 'all'
@@ -231,6 +236,7 @@ async function loadTrack(circuit: Circuit = activeCircuit): Promise<TrackSurface
   return t
 }
 function bindPit(root: THREE.Object3D) {
+  ops?.adopt(root)
   if (!game.pit) return
   const a = readPitAnchors(root)
   if (game.adoptPitAnchors(a)) dlog('voie des stands : ancres du circuit (' + (game.pit.anchored ? 'chemin ' + game.pit.n + ' pts' : '') + ')')
@@ -639,10 +645,12 @@ function frame(now: number) {
   const spd = c.speed
   const shake = Math.min(1, kerb * Math.min(1, spd / 30) * 0.8 + gravel * Math.min(1, spd / 20) + game.maxImpact * 0.3)
   ren.cams.tcamFx = params.get('tcamfx') !== null ? +params.get('tcamfx')! : settings.tcamFx ?? 0.6
+  ops?.bind((fview?.anchors.get('anchor_pit_exit_light')??fview?.anchors.get('pit_exit_light'))?.node)
+  ops?.update(dt,ren.cams.cam.position)
   ren.frame(game, dt, shake)
   tvChrome()
   { const ce = ren.cams.cineEnded; if (ce) { ren.cams.cineEnded = null; setCam(ce) } } // fin de cinématique : le bouton caméra retrouve son libellé
-  if (crew) crew.update(game.field?.ctrl.posts ?? [], dt, ren.cams.cam.position, ren.surf?.length ?? 6998.256)
+  if (crew) crew.update(game.field?.ctrl.posts ?? idlePosts, dt, ren.cams.cam.position, ren.surf?.length ?? 6998.256)
   if (pitBoard) { if (pitBoard.group.parent !== ren.scene) ren.scene.add(pitBoard.group); pitBoard.update(game.field ?? null, dt) }
   setCarWetness(Math.min(1, Math.max(0, (wetU.uWet.value - 0.1) / 0.6)))
   if (fview) { fview.wet = wetU.uWet.value; fview.nightK = ren.circuit.night ? 1 : 0 }
@@ -796,6 +804,22 @@ function dressPits() {
   const d = driverById(settings.profile.driver)
   return loadPitDress(game, ren, game.field?.player.team ?? d.team, String(d.num)).catch(e => dlog('stands : ' + (e as Error).message))
 }
+function installOperations(){
+  const network=circuitStations(game.track,activeCircuit.id)
+  const file=marshals as {posts?:unknown[],booths?:unknown[]}|null
+  if(!file?.posts?.length)marshals=network
+  ops=new TrackOperations(ren.scene,game,network.native,
+    (fview?.anchors.get('anchor_pit_exit_light')??fview?.anchors.get('pit_exit_light'))?.node)
+  if(ren.track)ops.adopt(ren.track)
+  fview?.setMarshalBoardFallback(false)
+  fview?.setPitExitLampFallback(false)
+  if(params.get('marshals')==='0')return
+  const actual=file?.booths?.length && activeCircuit.marshals
+  crew=new MarshalCrew(ren.scene)
+  const range=ren.q.name==='low'?100:ren.q.name==='medium'?155:225
+  void crew.load(actual?file:network,actual||'./assets/spa_pits/marshals.json',ren.ktxAny(),range)
+    .catch(e=>dlog('commissaires : '+(e as Error).message))
+}
 async function loadCircuitAccessories() {
   marshals = activeCircuit.marshals ? await fetch(activeCircuit.marshals).then(r => r.ok ? r.json() : null).catch(() => null) : null
   if (activeCircuit.spaPits && fview) {
@@ -803,11 +827,7 @@ async function loadCircuitAccessories() {
     catch (e) { dlog('stands : ' + (e as Error).message) }
   }
   else void dressPits()
-  if (marshals && activeCircuit.marshals && ren.q.name !== 'low' && new URLSearchParams(location.search).get('marshals') !== '0') {
-    crew = new MarshalCrew(ren.scene)
-    try { await crew.load(marshals, activeCircuit.marshals, ren.ktxAny(), 260) }
-    catch (e) { dlog('commissaires : ' + (e as Error).message); crew.dispose(); crew = null }
-  } else crew = null
+  installOperations()
   screens?.bind(fview?.anchors ?? new Map())
 }
 async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: Game, graphics: RuntimeGraphics, rewireBus: boolean) {
@@ -860,7 +880,7 @@ async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promi
     const track = await loadTrack(target), targetPitData = pitData
     pitData = oldPitData
     fview?.root.removeFromParent(); fview?.resetCircuit()
-    crew?.dispose(); crew = null; resetSpaPits(); resetPitDress(); resetTimeTowers(); tower?.bind(null); screens?.bind(new Map()); garage = null; marshals = null
+    ops?.dispose(); ops=null; crew?.dispose(); crew = null; resetSpaPits(); resetPitDress(); resetTimeTowers(); tower?.bind(null); screens?.bind(new Map()); garage = null; marshals = null
     oldDisposed = true
     await oldRenderer.dispose()
     activeCircuit = target; pitData = targetPitData
@@ -877,7 +897,7 @@ async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promi
       if (oldDisposed) {
         resetBootScreen(oldCircuit); setBootMap(oldGame.track,oldCircuit)
         fview?.root.removeFromParent(); fview?.resetCircuit()
-        crew?.dispose(); crew = null; resetSpaPits(); resetPitDress()
+        ops?.dispose(); ops=null; crew?.dispose(); crew = null; resetSpaPits(); resetPitDress()
         if (ren !== oldRenderer) await ren.dispose().catch(() => {})
         activeCircuit = oldCircuit; pitData = oldPitData; game = oldGame
         applyCarPhysics(settings.profile.car)
@@ -1489,8 +1509,7 @@ async function main() {
     hud = new Hud(); hud.life = tyreLife; hud.buildTyreCard($('hud'))
     tower = new Tower()
     marshals = activeCircuit.marshals ? await fetch(activeCircuit.marshals).then(r => r.ok ? r.json() : null).catch(() => null) : null
-    // commissaires animés : uniquement si les assets du circuit existent déjà ; aucune donnée de circuit ajoutée ici
-    if (marshals && activeCircuit.marshals && ren.q.name !== 'low' && new URLSearchParams(location.search).get('marshals') !== '0') { crew = new MarshalCrew(ren.scene); void crew.load(marshals, activeCircuit.marshals, ren.ktxAny(), ren.q.name === 'medium' ? 160 : 260).catch(e => dlog('commissaires : ' + (e as Error).message)) }
+    installOperations()
     wireSkipButton(() => game.field, skipFormation, (message, duration) => hud.toast(message, duration), () => setScreen('drive'))
     void radio.load().then(() => dlog('radio : banque chargée')).catch(e => dlog('radio indisponible : ' + (e as Error).message))
     wireRadio()

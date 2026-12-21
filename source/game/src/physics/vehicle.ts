@@ -176,7 +176,7 @@ export class Vehicle {
       for (const w of this.wheels) {
         this.toWorld(w.hub[0], w.hub[1], w.hub[2], hw)
         const g = this.surface.sample(this.pos[0] + hw[0], this.pos[2] + hw[2], this.hint, sm)
-        sum += (g.h + w.r / Math.max(0.5, g.ny) - (this.pos[1] + hw[1])) / Math.max(0.2, R[4])
+        sum += (g.h + w.r / Math.max(0.94, g.ny) - (this.pos[1] + hw[1])) / Math.max(0.2, R[4])
       }
       const m = sum / 4
       this.pos[0] += R[3] * m; this.pos[1] += R[4] * m; this.pos[2] += R[5] * m
@@ -205,7 +205,7 @@ export class Vehicle {
       for (const w of this.wheels) {
         this.toWorld(w.hub[0], w.hub[1], w.hub[2], hw)
         const g = this.surface.sample(this.pos[0] + hw[0], this.pos[2] + hw[2], this.hint, sm)
-        sum += (g.h + w.r / Math.max(0.5, g.ny) - (this.pos[1] + hw[1])) / Math.max(0.2, R[4])
+        sum += (g.h + w.r / Math.max(0.94, g.ny) - (this.pos[1] + hw[1])) / Math.max(0.2, R[4])
       }
       const m = sum / 4
       this.pos[0] += R[3] * m; this.pos[1] += R[4] * m; this.pos[2] += R[5] * m
@@ -449,7 +449,7 @@ export class Vehicle {
       gh -= w.sink
       if (sf.bump > 0) {
         const s = smp.s, d = smp.d
-        gh += smp.type === 2 ? sf.bump * Math.max(0, Math.sin(s * 10.5 + d * 0.5)) : sf.bump * (Math.sin(s * 3.1 + d * 2.3) * Math.sin(s * 1.7 - d * 4.1))
+        gh += smp.type === 2 ? sf.bump * (0.32 + Math.max(0, 1 - speed * dt / .30) * (Math.max(0, Math.sin(s * 10.5 + d * 0.5)) - .32)) : sf.bump * (Math.sin(s * 3.1 + d * 2.3) * Math.sin(s * 1.7 - d * 4.1))
       }
       // marche verticale (mur, trottoir haut) : ce n'est pas un appui pour le pneu → traité par les collisions
       if (gh - (hy - w.r) > 0.11 && w.contact) gh = w.groundH
@@ -458,7 +458,7 @@ export class Vehicle {
       const wi = this.wheels.indexOf(w)
       if (Dq.wheelOff[wi]) { w.contact = false; w.c = -W11.droop; w.fz = 0; w.cdot = 0; w.px = hx; w.py = hy - w.r; w.pz = hz; continue }
       const rEff = w.r - 0.045 * w.tyre.puncture // pneu crevé : la jante descend vers le sol
-      let c = (gh + rEff / Math.max(0.5, smp.ny) - hy) / uy
+      let c = (gh + rEff / Math.max(0.94, smp.ny) - hy) / uy
       // anti-catapulte : une marche brutale (talus, bordure haute, retombée) est absorbée par le flanc du pneu et
       // la structure au lieu d'être vue instantanément par la butée (2,2 MN/m) → plus de voiture « lancée en l'air »
       if (w.contact) c = Math.min(c, w.c + 4.8 * dt) // m/s, same limit at 120 and 240 Hz
@@ -521,6 +521,15 @@ export class Vehicle {
       const vy = vcx * rw[0] + vcy * rw[1] + vcz * rw[2]
       const sf = SURFACE[w.type] ?? SURFACE[1]
       let mu = muPeak(w.fz, w.tyre, S.compound, w.front) * sf.mu
+      // A slick running on its shoulder cannot sustain the full lateral
+      // peak. Measure roll against the road, so a banked corner on four
+      // wheels keeps its grip. Do not mask an impact or constrain rotation.
+      const inside = w.left ? fr : fl, insideRear = w.left ? rr : rl
+      if(!inside.contact && !insideRear.contact){
+        const camber=Math.abs(n[0]*R[0]+n[1]*R[1]+n[2]*R[2])
+        const edge=Math.max(0,Math.min(1,(camber-.035)/.115))
+        mu*=1-.56*edge*edge*(3-2*edge)
+      }
       // suspension faussée (bras tordus) : carrossage / pincement hors réglage → bande de roulement mal posée, moins d'adhérence sur CETTE roue
       { const sd = this.damage.suspension[this.wheels.indexOf(w)] ?? 0; if (sd > 0.05) mu *= 1 - 0.32 * Math.min(1, sd) }
       let wet = 0
@@ -711,22 +720,29 @@ export class Vehicle {
       let px = this.pos[0] + pa[0], pz = this.pos[2] + pa[2]
       const ox = this.bInit ? this.bPrev[k * 2] : px, oz = this.bInit ? this.bPrev[k * 2 + 1] : pz
       const tw = tun ? tun.wall(px, pz, twOut) : null
-      const [a, b] = tw ? [0, 0] : B.cell(px, pz)
+      // Sample the entire sweep within the 1.6 m broad-phase padding,
+      // including a crossing that ends outside the last occupied cell.
+      const mx=px-ox, mz=pz-oz
+      const steps=Math.max(1,Math.ceil(Math.max(Math.abs(mx),Math.abs(mz))/1.5))
+      let first=Infinity
       let pen = 0, nx = 0, nz = 0, kind = 0
       if (tw && tw.pen > 0) { pen = tw.pen; nx = tw.nx; nz = tw.nz; kind = 3 }
-      for (let j = a; j < b; j++) {
-        const si = B.idx[j] * 4, x1 = B.S[si], z1 = B.S[si + 1], x2 = B.S[si + 2], z2 = B.S[si + 3]
-        const ex = x2 - x1, ez = z2 - z1, L2 = ex * ex + ez * ez || 1e-9
-        let t = ((px - x1) * ex + (pz - z1) * ez) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t
-        const qx = x1 + ex * t, qz = z1 + ez * t, dx = px - qx, dz = pz - qz, dist = Math.hypot(dx, dz)
-        // balayé : la trajectoire du point depuis le pas précédent coupe-t-elle le segment ?
-        const mx = px - ox, mz = pz - oz, den = mx * ez - mz * ex
-        let crossed = false
-        if (Math.abs(den) > 1e-9) { const u = ((x1 - ox) * ez - (z1 - oz) * ex) / den, v = ((x1 - ox) * mz - (z1 - oz) * mx) / den; crossed = u > 0 && u <= 1 && v >= 0 && v <= 1 }
-        let pn = 0, cx = 0, cz = 0
-        if (crossed) { const L = Math.sqrt(L2); cx = -ez / L; cz = ex / L; if ((ox - x1) * cx + (oz - z1) * cz < 0) { cx = -cx; cz = -cz } pn = dist + rc }
-        else if (dist < rc) { if (dist > 1e-6) { cx = dx / dist; cz = dz / dist } else { const L = Math.sqrt(L2); cx = -ez / L; cz = ex / L } pn = rc - dist }
-        if (pn > pen) { pen = pn; nx = cx; nz = cz; kind = B.K[B.idx[j]] }
+      for(let step=steps; !tw && step>0;step--){
+        const [a,b]=B.cell(ox+mx*step/steps,oz+mz*step/steps)
+        for (let j = a; j < b; j++) {
+          const si = B.idx[j] * 4, x1 = B.S[si], z1 = B.S[si + 1], x2 = B.S[si + 2], z2 = B.S[si + 3]
+          const ex = x2 - x1, ez = z2 - z1, L2 = ex * ex + ez * ez || 1e-9
+          let t = ((px - x1) * ex + (pz - z1) * ez) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t
+          const qx = x1 + ex * t, qz = z1 + ez * t, dx = px - qx, dz = pz - qz, dist = Math.hypot(dx, dz)
+          // balayé : la trajectoire du point depuis le pas précédent coupe-t-elle le segment ?
+          const den = mx * ez - mz * ex
+          let crossed = false
+          if (Math.abs(den) > 1e-9) { const u = ((x1 - ox) * ez - (z1 - oz) * ex) / den, v = ((x1 - ox) * mz - (z1 - oz) * mx) / den; crossed = u > 0 && u <= 1 && v >= 0 && v <= 1; if(crossed){ if(u>=first) continue; first=u } }
+          let pn = 0, cx = 0, cz = 0
+          if (crossed) { const L = Math.sqrt(L2); cx = -ez / L; cz = ex / L; if ((ox - x1) * cx + (oz - z1) * cz < 0) { cx = -cx; cz = -cz } pn = rc - (px-x1)*cx - (pz-z1)*cz }
+          else if (dist < rc) { if (dist > 1e-6) { cx = dx / dist; cz = dz / dist } else { const L = Math.sqrt(L2); cx = -ez / L; cz = ex / L } pn = rc - dist }
+          if (crossed || (first===Infinity && pn > pen)) { pen = pn; nx = cx; nz = cz; kind = B.K[B.idx[j]] }
+        }
       }
       if (pen > 0) {
         const kd = BARRIER_KIND[kind] ?? BARRIER_KIND[4]

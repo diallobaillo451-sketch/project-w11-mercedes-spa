@@ -108,3 +108,28 @@ console.log('OK : direction de course (drapeaux, SC, VSC, rouge, commissaires, t
   }
   assert(elapsed === 1 / 60, 'VSC au pas de simulation')
 }
+
+// A lapping car approaching across the timing line signals the next post.
+// Double yellow, green after the incident and VSC supersede blue.
+{
+  const field=new RaceSim({track:tr,line,pit:null,kind:'race',player:'ham',seed:42,laps:8})
+  const control=field.ctrl
+  control.phase='racing'
+  for(const driver of field.cars)driver.mode='garage'
+  const [a,b]=field.cars
+  Object.assign(a,{dist:2*tr.length-10,s:tr.length-10,mode:'race',v:60})
+  Object.assign(b,{dist:tr.length+6,s:6,mode:'race',v:47})
+  control.update(.2)
+  const post=control.postAfter(b.s)
+  assert(post.flag==='blue' && post.panel==='blue','poste bleu, tour de retard')
+  control.incidents.push({r:null,kind:'debris',s:post.s+1,sev:'double',t:0,until:20})
+  control.update(.2)
+  assert(post.flag==='double' && control.postAfter(post.s+1).panel==='green','incident prioritaire')
+  control.vsc=true;control.vscEnd=100
+  control.update(.2)
+  assert(control.posts.every(p=>p.panel==='vsc'),'VSC sur tous les postes')
+  control.vsc=false;control.incidents.length=0
+  b.dist=a.dist+16
+  control.update(.2)
+  assert(!control.posts.some(p=>p.flag==='blue'),'pas de bleu dans un duel')
+}
