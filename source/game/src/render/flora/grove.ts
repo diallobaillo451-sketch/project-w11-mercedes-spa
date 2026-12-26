@@ -7,7 +7,7 @@ import { groveMaterials } from './material.ts'
 import { canopyShade,terrainFinish } from './terrain.ts'
 
 export const budgets={
-  low:    {counts:[6,24,270],pixels:[100,56,22],extra:13000,area:2.5},
+  low:    {counts:[2,8,105],pixels:[191,112,38],extra:5500,area:2.5},
   medium: {counts:[11,42,480],pixels:[88,45,19],extra:23000,area:3.4},
   high:   {counts:[21,74,720],pixels:[75,39,16],extra:40000,area:4.7},
   ultra:  {counts:[36,130,1100],pixels:[61,32,12],extra:68000,area:6.5}

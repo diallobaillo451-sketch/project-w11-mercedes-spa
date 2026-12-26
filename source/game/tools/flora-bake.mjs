@@ -10,6 +10,7 @@ import {venues} from '../src/render/flora/venues.ts'
 import {breadth,species,random} from '../src/render/flora/botany.ts'
 import {TrackSurface,newSample} from '../src/track/surface.ts'
 import {prepTreeGeometry} from '../src/render/trees.ts'
+import {selectAlpineFaces} from '../src/render/flora/strips.ts'
 const J=p=>JSON.parse(read(p))
 globalThis.ProgressEvent??=class{}
 const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
@@ -170,7 +171,13 @@ for(const id of Object.keys(CIRCUITS)){
         return
       }
       if(id==='redbull'&&tile.id==='base')return
-      const geo=m.geometry.clone().applyMatrix4(m.matrixWorld)
+      let geo=m.geometry.clone().applyMatrix4(m.matrixWorld)
+      if(id==='redbull'){
+        if(!selectAlpineFaces(geo,false))return
+        // Discard orphaned strip vertices before computing component bounds.
+        geo=geo.toNonIndexed()
+        geo.setIndex(Array.from({length:geo.attributes.position.count},(_,i)=>i))
+      }
       tris+=(geo.index?.count??geo.attributes.position.count)/3
       prepTreeGeometry(geo,false,true)
       for(const [x,y,z,X,Y,Z] of geo.userData.treeBoxes){

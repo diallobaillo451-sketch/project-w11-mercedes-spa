@@ -8,6 +8,7 @@ import {Grove,budgets} from '../src/render/flora/grove.ts'
 import {venues} from '../src/render/flora/venues.ts'
 import {CIRCUITS} from '../src/core/circuit.ts'
 import {species,specimen} from '../src/render/flora/botany.ts'
+import {selectAlpineFaces} from '../src/render/flora/strips.ts'
 
 const camera=new T.PerspectiveCamera(62,2.1,.12,9000)
 const sun=new T.Vector3(.2,.8,.42).normalize()
@@ -24,6 +25,15 @@ for(const kind of species.keys())for(let v=0;v<2;v++){
 }
 assert(!venues.redbull.cards.test('Acuredbullring1051Mtl.003_93'))
 assert(!venues.redbull.cards.test('Acuredbullring1051Mtl.003_34'))
+{
+  const mixed=new T.BufferGeometry()
+  mixed.setAttribute('uv',new T.Float32BufferAttribute([-.12,0,-.12,-.12,-.02,-.12,0,-1.82,.1,-1.63,.1,-1.82,0,-1,.4,-.88,0,-.88],2))
+  mixed.setIndex([0,1,2,3,4,5,6,7,8])
+  const strips=mixed.clone()
+  assert.equal(selectAlpineFaces(strips,true),6)
+  assert.equal(selectAlpineFaces(mixed,false),3)
+  assert.deepEqual([...mixed.index!.array],[3,4,5])
+}
 for(const c of Object.values(CIRCUITS)){
   const site=venues[c.id], file=read('public/assets/flora66/'+c.id+'.bin')
   const data=Uint8Array.from(file).buffer

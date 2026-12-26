@@ -99,7 +99,7 @@ export function groveMaterials(atlas:T.Texture,surface:T.Texture|undefined,site:
       // Subpixel branches in the forest layer have no resolved highlights.
       // Keep direct lighting, cloud shadows, aerial perspective and the
       // diffuse sky without a second normal read or a PMREM specular lookup.
-      if(distant)sh.fragmentShader=sh.fragmentShader.replace(
+      if(distant||!surface)sh.fragmentShader=sh.fragmentShader.replace(
         /#include <lights_physical_fragment>[\s\S]*?#include <lights_fragment_end>/,
         `#if NUM_DIR_LIGHTS > 0
           float facing66=max(0.,dot(normal,directionalLights[0].direction));
