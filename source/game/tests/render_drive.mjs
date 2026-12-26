@@ -16,6 +16,9 @@ try {
     const page = await browser.newPage({ viewport: size, deviceScaleFactor: Number(env.DPR ?? 1), serviceWorkers: allowWorker ? 'allow' : 'block' })
     const errors = []
     const navigationStart = Date.now()
+    page.on('response', r=>{
+      if(r.status()>=400&&r.url().includes('/flora66/'))errors.push(r.status()+' '+r.url())
+    })
     page.on('pageerror', e => { errors.push(e.message); console.error(circuit,e.message) })
     page.on('console', m => {
       if (/Shader Error|VALIDATE_STATUS|GL_INVALID|WebGL: INVALID|CONTEXT_LOST|WebGLProgram|GLSL|ERROR: 0:/.test(m.text())) {
@@ -76,6 +79,19 @@ try {
             ren.trkState?.sync(w.game.env)
             const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2')
             const debug = gl.getExtension('WEBGL_debug_renderer_info')
+            const foliage=[],originalRender=ren.r.renderBufferDirect
+            let veg
+            if(opts.vegetation)ren.r.renderBufferDirect=function(camera,scene,g,m,o,group){
+              const info=o.material?.userData
+              if(veg && (info?.treeOrig||info?.flora66||/^trees?$/.test(info?.w11_class)||/^(tree|bush|flora66)/i.test(o.name))){
+                const shadow=!!(m.isMeshDepthMaterial||m.isMeshDistanceMaterial)
+                const n=o.isInstancedMesh?o.count:g.isInstancedBufferGeometry?g.instanceCount:1
+                veg[shadow?2:0]++
+                veg[shadow?3:1]+=n*(g.index?.count??g.attributes.position.count)/3
+                if((o.isInstancedMesh||g.isInstancedBufferGeometry)&&!shadow)veg[4]+=n
+              }
+              return originalRender.apply(this,arguments)
+            }
             const original = ren.frame
             const cpu = [], intervals = [], gpu = [], pending = [], poses = [], stills = []
             const limits = [], simulation = [], callbacks = []
@@ -98,6 +114,7 @@ try {
                 clearTimeout(timeout)
                 cancelAnimationFrame(raf)
                 w.game.advance = advance
+                if(opts.vegetation)ren.r.renderBufferDirect=originalRender
                 ren.frame = original
                 for (const q of pending) gl.deleteQuery(q)
                 if (error) reject(error)
@@ -123,10 +140,12 @@ try {
                   const q = measured && ext && !disjoint && pending.length < 3 ? gl.createQuery() : null
                   if (q) gl.beginQuery(ext.TIME_ELAPSED_EXT, q)
                   const start = performance.now()
+                  if(opts.vegetation)veg=[0,0,0,0,0]
                   try { original.apply(this, args) }
                   finally { if (q) { gl.endQuery(ext.TIME_ELAPSED_EXT); pending.push(q) } }
                   if (measured) {
                     cpu.push(performance.now()-start)
+                    if(opts.vegetation)foliage.push([...veg,ren.flora?.stats?{...ren.flora.stats}:null])
                     intervals.push(start-last)
                     simulation.push(simMs)
                     limits.push([w.diag.pace,ren.scale,ren.fxLevel,gl.drawingBufferWidth,gl.drawingBufferHeight,w.game.field?.hybridMax])
@@ -186,10 +205,11 @@ try {
               meanDraws:draws/frames, meanTriangles:triangles/frames, estimatedBytes:memory.total,
               worstStreak, over, longest:Math.max(...intervals), simMedianMs:percentile(simulation,.5),
               probeCheck:ren.probe?.ok, renderSamples:ren.mainSamples, panelSamples:ren.canvasSamples,
-              raw:{ runtime, cpu, intervals, gpu, poses, simulation, limits, callbacks, finishes:Object.fromEntries(finishes) }, stills,
+              raw:{ foliage, runtime, cpu, intervals, gpu, poses, simulation, limits, callbacks, finishes:Object.fromEntries(finishes) }, stills,
             }
           }, { weather, camera, live:env.MODE === 'live', frames:Number(env.FRAMES ?? 90), warmup:Math.max(1,Number(env.WARMUP ?? 12)),
             distance:Number(env.DISTANCE ?? 95), speed:Number(env.SPEED ?? 0), step:Number(env.STEP ?? 1/60),
+            vegetation:env.VEGETATION==='1',
             capture:env.SHOTS ? env.CAPTURE ?? 'last' : '' })
           const {raw,stills,...stats} = result
           if (env.SLOW_LIGHT_TEST === '1') {

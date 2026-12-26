@@ -45,6 +45,9 @@ import { Effects } from './effects.ts'
 import { mobileGrain, applyMobileGround } from './mobileGround.ts'
 import { resolveLook, finishGround } from './circuitFinish.ts'
 import { Grass } from './grass.ts'
+import { Grove } from './flora/grove.ts'
+import { venues } from './flora/venues.ts'
+import { selectAlpineFaces } from './flora/strips.ts'
 import { Crowd } from './crowd.ts'
 import { applyWeathering, applyGlass } from './weathering.ts'
 import { applyCloudShadow, updateClouds } from './cloudShadow.ts'
@@ -54,7 +57,7 @@ import { NightLamps, loadLamps } from './night.ts'
 import { loadNightLM, applyNightTile, type NightLM } from './nightlight.ts'
 import { loadKerbs, buildKerbs } from './kerbs.ts'
 import { loadDetail, applyDetail, type DetailSet } from './detail.ts'
-import { classifyGround, resetGround, tintGround, GROUND_KEEP, setTexMeans } from './groundRoles.ts'
+import { classifyGround, resetGround, tintGround, GROUND_KEEP, setTexMeans, groundRole } from './groundRoles.ts'
 import { RearGlow } from './rearGlow.ts'
 import { matRole, probeGain, setPaintTier } from './livery.ts'
 import { makeSkylineGlow } from './skyline.ts'
@@ -176,6 +179,13 @@ let TKTX: KTX2Loader | null = null
 let KTX: KTX2Loader | null = null, KTX_LIST: Record<string, [number, number]> = {}
 const GL_FILTER: Record<number, THREE.TextureFilter> = { 9728: THREE.NearestFilter, 9729: THREE.LinearFilter, 9984: THREE.NearestMipmapNearestFilter, 9985: THREE.LinearMipmapNearestFilter, 9986: THREE.NearestMipmapLinearFilter, 9987: THREE.LinearMipmapLinearFilter }
 const GL_WRAP: Record<number, THREE.Wrapping> = { 33071: THREE.ClampToEdgeWrapping, 33648: THREE.MirroredRepeatWrapping, 10497: THREE.RepeatWrapping }
+function modeTerrain(m:THREE.MeshStandardMaterial,id:string){
+  if(id==='redbull'&&/^Acuredbullring1051Mtl\.003_(30|93)$/.test(m.name))return true
+  const role=groundRole(id,m.name)
+  if(role&&role!=='grass')return false
+  return m.userData.detail==='grass'||m.userData.gtint==='grass'||m.userData.w11_class==='grass'&&
+    !(id==='redbull'&&/_10$/.test(m.name))
+}
 function texBytes(t: THREE.Texture) {
   if (t.userData.gpuBytes) return t.userData.gpuBytes as number
   const c = t as THREE.CompressedTexture
@@ -604,6 +614,11 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     const upd = () => prog('Voiture et piste',.17+.72*(Math.min(1,ft/W)*.84+fc*.16))
     this.track = new THREE.Group(); this.track.name = 'track'
     const an = Math.min(this.r.capabilities.getMaxAnisotropy(), q.anisotropy); this.an = an
+    const mode66=urlQ().get('flora')
+    const use66=!urlQ().has('trees')&&!urlQ().has('trees3d')&&!diag.safe &&
+      (mode66==='on'||mode66==='sector'&&this.circuit.id==='spa')
+    const forest=use66?Grove.load(this.circuit.id,q.name,q.msaa,!!this.circuit.night,mode66==='sector'?'t00':undefined)
+      .catch(e=>{dlog('Végétation d’origine · '+String(e));return null}):null
     // détail gravier / herbe de près (CC0) : chargé avant les tuiles pour être appliqué dès la première ; ?det=0 pour comparer
     if (q.name !== 'low' && urlQ().get('det') !== '0') {
       try { this.detail = await loadDetail('./assets/detail/', KTX, an); dlog('détail gravier/herbe actif') } catch (e) { dlog('détail indisponible : ' + (e as Error).message) }
@@ -637,6 +652,16 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       try { this.asph = await loadAsphalt('./assets/asphalt/', KTX, an, q.name); this.trkState = new TrackState(game.env, s2 => game.track.centre(s2)); dlog(`asphalte 2.0 actif (${this.asph.format}, état de piste ${this.trkState.NS}×26)`) } catch (e) { dlog('asphalte 2.0 indisponible : ' + (e as Error).message) }
     }
     if (this.circuit.night && this.circuit.optionalAssets.lightmap !== false) this.nlmP = loadNightLM(this.circuit.trackDir)
+    if(forest){
+      this.flora=await forest
+      if(this.flora){
+        if(this.disposed){this.flora.dispose();this.flora=null;return}
+        if (!this.circuit.night && urlQ().get('clouds')!=='0')
+          this.flora.group.traverse(o=>{if(o instanceof THREE.Mesh)applyCloudShadow(o.material)})
+        this.scene.add(this.flora.group)
+        this.trees3d=this.flora.stats.sites
+      }
+    }
     this.memLog('avant chargement')
     const [cg] = await Promise.all([(KTX ? loadGLB(cuK, f => { fc = f; upd() }, KTX).catch(e => { dlog('voiture KTX2 → repli WebP : ' + (e as Error).message); return loadGLB(cu, f => { fc = f; upd() }) }) : loadGLB(cu, f => { fc = f; upd() })),
       // tuiles du départ : 2 à la fois sur mobile (pic de mémoire = décodage + envoi GPU simultanés ; c'était une cause des plantages
@@ -715,7 +740,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       // ultra : herbe 3D plus dense (×1,6) et plus loin (42 m) : les brins masquent le sol vu en rasant
       const ultra = q.name === 'ultra'
       if (gm || this.circuit.id === 'silverstone') {
-        this.grass = new Grass(track, gm, ultra ? 1.6 : 1, ultra ? 28000 : 14000, ultra ? 42 : 34, this.detail?.tex.grass ?? null)
+        this.grass = new Grass(track, gm, ultra ? 1.6 : 1, ultra ? 28000 : 14000, ultra ? 42 : 34, this.detail?.tex.grass ?? null, this.flora?venues[this.circuit.id].ground:undefined)
         this.scene.add(this.grass.mesh)
         dlog(`herbe 3D : ${this.grass.n} touffes (fenêtre ≤ ${this.grass.cap})`)
       }
@@ -796,6 +821,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     tex += this.routeLight?.bytes ?? 0
     tex += this.irradiance?.bytes ?? 0
     tex += this.reflections.bytes
+    tex += this.flora?.auxiliaryBytes ?? 0
     const c = this.canvas, px = c.width * c.height
     const canvasBytes = px * 8 * Math.max(1,this.canvasSamples)
     const rt = canvasBytes + (this.directResolve?.bytes ?? 0) + (this.history?.bytes ?? 0) + (this.composer ? px * 8 + px * 12 * (1+this.mainSamples) + (this.gtao ? this.gtao.width * this.gtao.height * 28 : 0) + (this.bloom ? px * 7.3 : 0) : 0)
@@ -823,6 +849,20 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     const g = useLM ? await ld.loadAsync(lmUrl).catch(() => ld.loadAsync(lmUrl)).catch(() => { useLM = false; dlog('lightmap ' + t.id + ' absente : tuile d’origine'); return ld.loadAsync(base) }) : await ld.loadAsync(base)
     const root = g.scene, q = this.q, an = this.an, cid = this.circuit.id
     if (this.disposed) { disposeTree(root); return }
+    // Full and reduced tiles reference one persistent set of world-space
+    // anchors. Detach just the verified card meshes before the AO passes.
+    if(this.flora){
+      const cards: THREE.Mesh[]=[]
+      root.traverse(o=>{
+        const m=o as THREE.Mesh
+        if(m.isMesh&&!Array.isArray(m.material)&&this.flora!.replaces(t.id,m.material.name))cards.push(m)
+      })
+      for(const m of cards){
+        if(cid==='redbull'&&selectAlpineFaces(m.geometry,true))continue
+        if(m.children.length)m.visible=false
+        else m.removeFromParent()
+      }
+    }
     // v41 : téléphone → textures de piste plafonnées à 2048 px (asphalte 4096² = 21 Mo → 5 Mo)
     // v43 : téléphone → toujours un plafond de SURFACE (2048² px : 4096² → 2048², bandes 8192×1024 → 4096×512, pas de flou sur les bandes) ;
     // mode allégé → plafond sur la plus grande dimension (2048)
@@ -945,6 +985,9 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         // r187 EON diffuse on coarse substrates. Keep the compact Lambert
         // path on phones, and respect authored maps and layered sign paint.
         const p=mat as THREE.MeshPhysicalMaterial
+        if(this.flora&&p.isMeshStandardMaterial&&modeTerrain(p,cid)){
+          this.flora.ground(p,cid==='redbull'&&/_(30|93)$/.test(p.name))
+        }
         if(!this.mobile && (q.name==='high'||q.name==='ultra') && p.isMeshPhysicalMaterial &&
           !p.diffuseRoughnessMap && !p.transparent && P.get('eon')!=='0'){
           const u=p.userData
@@ -1222,6 +1265,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   private aerialC = new THREE.Color()
   asph: AsphaltSet | null = null; trkState: TrackState | null = null; surf: TrackSurface | null = null
   private grain47: THREE.DataTexture | null = null
+  flora: Grove | null = null
   grass: Grass | null = null
   crowd: Crowd | null = null
   /** remplace les textures provisoires dont la vraie version est arrivée (y compris les clones « texture transform ») */
@@ -1604,6 +1648,14 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     if (this.outputGrade || this.grade) (this.outputGrade ?? this.grade)!.update(WeatherGrade.mood(game.env, !!this.circuit.night))
     if (this.skyline) { const cp = this.cams.cam.position; this.skyline.position.set(cp.x, Math.min(cp.y - 20, this.car.position.y - 6), cp.z) }
     if (this.crowd) { this.crowd.setNight(this.circuit.night ? 1 : 0); this.crowd.update(this.cams.cam.position, game.paused ? 0 : dt) }
+    if(this.flora){
+      const cam=this.cams.cam
+      this.flora.group.visible=!this.show.active
+      if(!this.show.active){
+        cam.updateMatrixWorld()
+        this.flora.update(cam,this.canvas.height,dt,game.env,this.sunDir,this.fxLevel)
+      }
+    }
     this.grass?.update(this.cams.cam.position, Math.max(0, this.grass.lastI), performance.now() / 1000)
     // pilote masqué en cockpit (la caméra est dans sa tête)
     const ck = this.cams.mode === 'cockpit'; if (ck !== this.ckPrev) { this.ckPrev = ck; this.rig.setCockpit(ck) }
@@ -1670,6 +1722,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     this.night?.group.removeFromParent()
     this.night?.dispose(); this.night = null
     if (this.nlmP) { void this.nlmP.then(lm => lm?.tex.dispose()); this.nlmP = null }
+    this.flora?.dispose();this.flora=null
     this.treeShadows.depth.dispose(); this.treeShadows.distance.dispose()
     this.grain47?.dispose(); this.grain47 = null
     this.trkState?.dispose(); this.trkState = null
