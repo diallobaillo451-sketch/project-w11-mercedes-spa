@@ -83,6 +83,7 @@ export class Grove {
   private bins:Site[][]=Array.from({length:512},()=>[])
   private materials:ReturnType<typeof groveMaterials>
   private textures:T.Texture[]
+  private treeLine?:T.Texture
   private shade:ReturnType<typeof canopyShade>
   auxiliaryBytes:number
   private profile:typeof budgets[QualityName]
@@ -165,6 +166,8 @@ export class Grove {
     const base='./assets/flora66/',loader=new T.TextureLoader()
     const files=[loader.loadAsync(base+(q==='low'?'compact.webp':'crown.webp'))]
     if(q!=='low')files.push(loader.loadAsync(base+'surface.webp'))
+    const alpine=id==='redbull'?files.length:-1
+    if(alpine>=0)files.push(loader.loadAsync(base+'alpine.webp'))
     const res=await Promise.allSettled([fetch(base+id+'.bin').then(r=>{if(!r.ok)throw Error(id+' forest '+r.status);return r.arrayBuffer()}),...files] as const)
     try{
       const data=res[0]
@@ -173,13 +176,20 @@ export class Grove {
         const v=res[i+1]
         if(v.status==='rejected')throw v.reason
         const t=v.value as T.Texture<HTMLImageElement>
-        const width=q==='low'?1024:2048
-        if(t.image.width!==width||t.image.height!==width/2)throw Error('Atlas dimensions')
-        t.flipY=false;t.colorSpace=i?T.NoColorSpace:T.SRGBColorSpace;t.anisotropy=q==='ultra'?4:2
+        const strip=i===alpine,width=q==='low'||strip?1024:2048
+        if(t.image.width!==width||t.image.height!==(strip?128:width/2))throw Error('Atlas dimensions')
+        t.flipY=false;t.colorSpace=i&&!strip?T.NoColorSpace:T.SRGBColorSpace;t.anisotropy=q==='ultra'?4:2
+        if(strip)t.wrapS=T.RepeatWrapping
         t.name='flora66_'+i
         return t
       })
-      return new Grove(data.value,id,q,tex[0],tex[1],msaa,night,sector)
+      const grove=new Grove(data.value,id,q,tex[0],q==='low'?undefined:tex[1],msaa,night,sector)
+      if(alpine>=0){
+        grove.treeLine=tex[alpine]
+        grove.textures.push(tex[alpine])
+        grove.auxiliaryBytes+=Math.ceil(1024*128*4*4/3)
+      }
+      return grove
     }catch(error){
       for(const v of res)if(v.status==='fulfilled'&&v.value instanceof T.Texture)v.value.dispose()
       throw error
@@ -187,7 +197,8 @@ export class Grove {
   }
   replaces(tile:string,name:string){return this.tiles.has(tile)&&this.venue.cards.test(name)}
   ground(m:T.MeshStandardMaterial,ridge:boolean){
-    terrainFinish(m,this.venue,this.shade,this.materials.sunlight,ridge,this.textures[0])
+    terrainFinish(m,this.venue,this.shade,this.materials.sunlight,ridge,this.textures[0],
+      ridge&&m.name.endsWith('_30')?this.treeLine:undefined)
   }
   private target(t:Site,k:number){return this.models.get(16*k+(k<2?t.model:0))!}
   private select(cam:T.PerspectiveCamera,pixel:number,load:number,cut:boolean){

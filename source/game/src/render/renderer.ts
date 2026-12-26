@@ -975,7 +975,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     if (this.nlmP) { const nlm = await this.nlmP; if (nlm) applyNightTile(root, nlm, this.surf ?? null, this.circuit.id === 'yas') }   // nuit : lightmap d'émission; vibreurs rayés Marina uniquement
     if (useLM && this.lmU && urlQ().get('lm') !== '0') { const e = this.lmTiles.get(t.id)!, r = applyLightmap(root, e.U); this.lmStat = { tiles: this.lmTiles.size, meshes: (this.lmStat?.meshes ?? 0) + r.meshes, materials: (this.lmStat?.materials ?? 0) + r.materials }; dlog(`lightmap ${t.id} : ${r.meshes} maillages, ${r.materials} matériaux`) }
     const light = this.routeLight
-    if (light || this.irradiance) root.traverse(o => {
+    if (light || this.irradiance || this.flora) root.traverse(o => {
       const m = o as THREE.Mesh
       if (!m.isMesh) return
       for (const mat of [m.material].flat()) {

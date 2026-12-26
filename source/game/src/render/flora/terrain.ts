@@ -27,14 +27,14 @@ export function canopyShade(trees:{x:number,z:number,w:number}[],size:number){
   return {map,uv:new T.Vector4(x,z,sx,sz)}
 }
 
-export function terrainFinish(m:T.MeshStandardMaterial,habitat:Habitat,shade:ReturnType<typeof canopyShade>,weather:T.Vector4,ridge:boolean,atlas:T.Texture){
+export function terrainFinish(m:T.MeshStandardMaterial,habitat:Habitat,shade:ReturnType<typeof canopyShade>,weather:T.Vector4,ridge:boolean,atlas:T.Texture,treeLine?:T.Texture){
   if(m.userData.verge66||m.transparent)return
   m.userData.verge66=true
   const prev=m.onBeforeCompile,key=m.customProgramCacheKey()
   const green=new T.Color(habitat.ground)
   green.multiplyScalar(1/(.213*green.r+.715*green.g+.072*green.b))
   const floor=habitat.season>=.16?7:habitat.grove>70?5:6
-  m.customProgramCacheKey=()=>key+(ridge?'|ridge66':'|verge66'+floor)
+  m.customProgramCacheKey=()=>key+(treeLine?'|alpine66':ridge?'|ridge66':'|verge66'+floor)
   m.onBeforeCompile=(sh,r)=>{
     prev.call(m,sh,r)
     sh.uniforms.uVerge66={value:green}
@@ -42,6 +42,22 @@ export function terrainFinish(m:T.MeshStandardMaterial,habitat:Habitat,shade:Ret
     sh.uniforms.uShade66={value:shade.map}
     sh.uniforms.uRegion66={value:shade.uv}
     sh.uniforms.uForestSky66={value:weather}
+    // Both retained bands are one row high. The vertex remap keeps the
+    // horizontal coordinate continuous across repetitions and tile edges.
+    // Modulate phase in world space so different slopes do not line up.
+    if(treeLine){
+      sh.uniforms.uLine66={value:treeLine}
+      sh.vertexShader=sh.vertexShader.replace('#include <uv_vertex>',`#include <uv_vertex>
+        vec3 base66=(modelMatrix*vec4(position,1.)).xyz;
+        float shift66=.083*sin(dot(base66.xz,vec2(.004,.006)));
+        vMapUv=vec2(uv.x+shift66,clamp((uv.y+(uv.y<-.5?1.:.119))/.118,0.,1.));`)
+      sh.fragmentShader=sh.fragmentShader.replace('#include <common>',`#include <common>
+        uniform sampler2D uLine66;`)
+        .replace('#include <map_fragment>', 'diffuseColor *= texture2D(uLine66,vMapUv);')
+        .replace('#include <opaque_fragment>',`
+          outgoingLight += diffuseColor.rgb*.24;
+          #include <opaque_fragment>`)
+    }
     sh.vertexShader=sh.vertexShader.replace('#include <common>',`#include <common>
       varying vec3 vLand66;uniform vec4 uForestSky66;`)
       .replace('#include <project_vertex>',`#include <project_vertex>
