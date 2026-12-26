@@ -25,6 +25,7 @@ export function groveMaterials(atlas:T.Texture,surface:T.Texture|undefined,site:
         attribute vec4 aSite66, aTrait66;
         attribute vec2 canopy;
         uniform vec4 uGust66;
+        uniform float uSeason66;
         varying vec4 vStem66;
         vec2 axis66(){
           ${billboard?`vec2 d = cameraPosition.xz-aSite66.xz;
@@ -51,10 +52,16 @@ export function groveMaterials(atlas:T.Texture,surface:T.Texture|undefined,site:
         float pulse66=sin(phase66+age66*1.14)+.26*sin(4.35*age66+seed66*43.+position.x*5.);
         transformed.xz+=uGust66.xy*mass66*pulse66*min(aSite66.w,26.);
         transformed+=aSite66.xyz;
-        vStem66=vec4(canopy.x,seed66,aTrait66.w,anchor66);`)
+        // The same root drives pigment through every LOD. Pines, eucalyptus
+        // and palms keep more chlorophyll than deciduous crowns in late summer.
+        float species66=floor(aTrait66.y*.5);
+        float summer66=species66==1.||species66==3.||species66==5.?1.:.26;
+        float patch66=sin(dot(aSite66.xz,vec2(.073,.046))+.8*sin(aSite66.z*.088));
+        float hue66=(seed66-.5)*.24+.07*patch66+summer66*uSeason66;
+        vStem66=vec4(canopy.x,hue66,aTrait66.w,anchor66);`)
       sh.fragmentShader=sh.fragmentShader.replace('#include <common>',`#include <common>
         varying vec4 vStem66; uniform vec4 uSky66,uGust66;
-        uniform vec3 uTone66,uUpper66,uLower66,uGrey66; uniform float uSeason66;
+        uniform vec3 uTone66,uUpper66,uLower66,uGrey66;
         ${surface&&!shadow?'uniform sampler2D uBump66;':''}`)
       .replace('#include <alphatest_fragment>',`
         // Crossfade at sample resolution when MSAA is active. Overlap the
@@ -73,11 +80,13 @@ export function groveMaterials(atlas:T.Texture,surface:T.Texture|undefined,site:
         }`}`)
       if(shadow)return
       sh.fragmentShader=sh.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
-        float hue66=vStem66.y-.5;
+        // The texture sampler has already decoded sRGB. Limit temperature
+        // changes to green tissues, keeping bark and dead twigs neutral.
+        float leaf66=smoothstep(.002,.026,diffuseColor.g-diffuseColor.r);
         float wet66=uGust66.z;
-        float warmth66=hue66*.16+uSeason66;
-        diffuseColor.rgb*=uTone66 * vec3(1.+warmth66,.99-.15*warmth66,1.-.6*warmth66)
-          * (.81+.23*hue66)*(1.-.105*wet66);
+        float warmth66=vStem66.y*leaf66;
+        vec3 pigment66=mix(vec3(1.),uTone66,leaf66)*vec3(1.+warmth66,1.-.13*warmth66,1.-.6*warmth66);
+        diffuseColor.rgb*=pigment66*(.94+.37*warmth66)*(1.-.13*wet66);
         diffuseColor.rgb*=vStem66.x*mix(.68,1.,smoothstep(.0,.38,vStem66.w));
         ${night?'diffuseColor.rgb*=.87;':''}`)
       .replace('#include <normal_fragment_begin>',T.ShaderChunk.normal_fragment_begin.replace(/normal \*= faceDirection;/g,''))
@@ -93,8 +102,8 @@ export function groveMaterials(atlas:T.Texture,surface:T.Texture|undefined,site:
         float sky66=clamp(inverseTransformDirection(normal,viewMatrix).y*.5+.5,0.,1.);
         vec3 ambient66=mix(uLower66,uUpper66,sky66);
         ambient66=mix(ambient66,uGrey66,max(wet66,1.-clamp(uSky66.w,0.,1.))*${night?'.1':'.84'});
-        outgoingLight+=diffuseColor.rgb*(vec3(.98,1.,.72)*through66*uSky66.w*.39
-          +ambient66*mix(.06,.22,sky66)*${night?'.18':'1.'});
+        outgoingLight+=diffuseColor.rgb*(vec3(1.,.98,.70)*leaf66*through66*uSky66.w*.31
+          +ambient66*mix(.10,.22,sky66)*${night?'.18':'1.'});
         #include <opaque_fragment>`)
       // Subpixel branches in the forest layer have no resolved highlights.
       // Keep direct lighting, cloud shadows, aerial perspective and the

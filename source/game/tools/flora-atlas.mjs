@@ -6,7 +6,10 @@ import {mkdirSync,readFileSync,writeFileSync} from 'node:fs'
 import {HDRLoader} from 'three/addons/loaders/HDRLoader.js'
 import {FloatType} from 'three'
 const S=256,W=S*8,H=S*4,A=Buffer.alloc(W*H*4),M=Buffer.alloc(W*H*3,128)
-const rgb=[[83,111,75],[109,134,64],[94,119,68],[115,143,69],[113,142,60],[123,149,81],[103,133,98],[77,124,65]]
+// Mature blades and new growth in sRGB. Vary pigment independently from
+// light. Do not bake yellow sun, white glints or tinted skylight into albedo.
+const rgb=[[64,87,68],[83,104,64],[76,93,65],[85,109,66],[77,105,58],[91,112,74],[84,107,89],[63,97,62]]
+const tips=[[95,112,81],[118,134,80],[107,119,75],[121,139,90],[120,143,68],[128,142,90],[107,130,101],[98,132,72]]
 const K=Number(process.argv[2]||species.length)
 const clamp=(v)=>Math.max(0,Math.min(255,Math.round(v)))
 const pixel=(cell,x,y)=>(cell%8*S+x)+(Math.floor(cell/8)*S+y)*W
@@ -24,29 +27,39 @@ for(let cell=0;cell<K;cell++){
       for(let j=-size;j<=size;j+=.65){
         const u=Math.round(x+dx*i-dy*j),v=Math.round(y+dy*i+dx*j)
         if(u<5||v<5||u>S-6||v>S-6)continue
-        set(pixel(cell,u,v),c,g*(1+.11*j/size+.13*rand()),nx+.14*j/size,ny,rgb[cell]===c?190+rand()*48:234)
+        set(pixel(cell,u,v),c,g*(1+.09*j/size+.085*rand()),nx+.14*j/size,ny,c===bark?234:195+rand()*40)
       }
     }
   }
-  pen(4,128,245,130,3,bark,.88,0,.2)
-  for(let k=0;k<(palm?69:34);k++){
-    const t=(k+rand())/(palm?69:34),sgn=k%2?-1:1, x=7+t*222,y=128+Math.sin(3*t)*2
-    const L=(.5+.47*rand())*Math.pow(Math.sin(.17+t*2.94),.68)
-    const X=Math.min(244,x+(palm?63:53)*L),Y=y+sgn*(palm?115:96)*L
-    const lum=.52+.26*t+.52*rand()
+  function blade(x,y,angle,d,r,t,l){
+    const young=Math.min(1,Math.max(0,t*.84+.36*rand()-.29))
+    const c=rgb[cell].map((v,i)=>v+(tips[cell][i]-v)*young)
+    pen(x,y,x+d*Math.cos(angle),y+d*Math.sin(angle),r,c,l,.86*rand()-.43,.9*rand()-.45)
+  }
+  pen(6,128,240,130,palm?2.7:1.55,bark,.79,0,.2)
+  const twigs=palm?65:needles?19:15
+  for(let k=0;k<twigs;k++){
+    const t=(k+rand())/twigs,sgn=k%2?-1:1, x=7+t*222,y=128+Math.sin(3*t)*2
+    const L=(.53+.47*rand())*Math.pow(Math.sin(.17+t*2.94),.48)
+    const X=Math.min(234,x+(palm?66:34+rand()*41)*L),Y=y+sgn*(palm?119:96)*L
+    const lum=.71+.09*t+.28*rand()
     if(palm){
-      pen(x,y,X,Y,3.8,rgb[cell],lum,rand()-.5,sgn*.6)
+      blade(x,y,Math.atan2(Y-y,X-x),Math.hypot(X-x,Y-y),1.25+1.26*rand(),t,lum)
       continue
     }
-    pen(x,y,X,Y,1.35,needles?rgb[cell]:bark,lum,.04,.22)
-    for(let q=0;q<14;q++){
-      const s=(q+rand())/14,mx=x+(X-x)*s,my=y+(Y-y)*s,ang=sgn*(.9+(q%2?.83:-.83)+rand()*.45)
-      const bx=mx+Math.cos(ang)*24,by=my+Math.sin(ang)*27
-      pen(mx,my,bx,by,.86,rgb[cell],lum*.81,.1,.15)
-      for(let j=0;j<(needles?10:4);j++){
-        const f=rand(),u=mx+(bx-mx)*f,v=my+(by-my)*f
-        const a=ang+(j%2?1:-1)*(.35+rand()*.86),d=(.42+rand()*.65)*(needles?15:cell===6?26:19)
-        pen(u,v,u+d*Math.cos(a),v+d*Math.sin(a),needles?1:cell===6?2.3:3+rand()*3.5,rgb[cell],lum*(.64+.65*rand()),rand()*1.4-.7,rand()*1.45-.64)
+    pen(x,y,X,Y,1.06,bark,lum*.74,.04,.22)
+    const sprays=needles?11:8
+    for(let q=0;q<sprays;q++){
+      const s=(q+rand())/sprays,mx=x+(X-x)*s,my=y+(Y-y)*s
+      const ang=Math.atan2(Y-y,X-x)+(q%2?1:-1)*(.48+.91*rand())
+      const length=(.44+.56*rand())*(needles?34:39)
+      const bx=mx+Math.cos(ang)*length,by=my+Math.sin(ang)*length
+      pen(mx,my,bx,by,.83,bark,lum*.72,.1,.15)
+      const glow=lum*(.78+.32*rand())
+      for(let j=0;j<(needles?22:9);j++){
+        const f=.1+.9*rand(),u=mx+(bx-mx)*f,v=my+(by-my)*f
+        const a=ang+(j%2?1:-1)*(.35+rand()*1.27),d=(.55+rand()*.55)*(needles?14:cell===6?20:14)
+        blade(u,v,a,d,needles?.83:cell===6?1.86:2.1+rand()*1.95,.35*t+.65*f,glow*(.73+.52*rand()))
       }
     }
   }

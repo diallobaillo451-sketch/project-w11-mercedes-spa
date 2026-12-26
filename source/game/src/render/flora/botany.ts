@@ -55,9 +55,9 @@ export function specimen(kind:number,variant:number,level:number){
     const r=wide*.5*(.69+.37*rand())
     let a=stem(base),end:T.Vector3,span:number,bend:number
     if(conifer){
-      const ext=r*(.065+.935*Math.pow(1-t,.87))
-      end=a.clone().addScaledVector(radial,ext).addScaledVector(up,ext*(.68*t-.23+curl*.55))
-      span=.022+.59*ext; bend=.016*(1-t)
+      const ext=r*(.045+.955*Math.pow(1-t,.79))*(.78+.38*scatter)
+      end=a.clone().addScaledVector(radial,ext).addScaledVector(up,ext*(.64*t-.21+curl*.66))
+      span=.021+.54*ext; bend=-.018*(1-t)
     }else if(palm){
       const ext=r*(1-.79*t*t)
       end=a.clone().addScaledVector(radial,ext).addScaledVector(up,(t-.67)*.31+curl*.05)
@@ -70,32 +70,47 @@ export function specimen(kind:number,variant:number,level:number){
       const umbrella=pine||kind===7
       const profile=umbrella?Math.pow(1-k,.36):Math.pow(Math.sin(.79+2.33*k),kind===5?.52:.39)
       const ext=r*(.09+.91*profile)*(.98+.14*lobe)
-      const y=bottom+(1-bottom)*(.07+.89*(umbrella?Math.sqrt(k):k))+curl*.115+.047*lobe*(1-t)
+      const y=bottom+(1-bottom)*(.07+.89*(umbrella?Math.sqrt(k):k))+curl*.155+.057*lobe*(1-t)
       const fork=stem(Math.max(.12,base-(pine?.28:.19)))
       end=a.clone().addScaledVector(radial,ext);end.y=y
-      a.lerp(end,.25+.2*scatter);a.y-=.035+scatter*(kind===5?.123:.061)
+      a.lerp(end,.33+.24*scatter);a.y-=.024+scatter*(kind===5?.093:.037)
       a.addScaledVector(across,curl*wide*.18)
       const elbow=fork.clone().lerp(a,.55).addScaledVector(up,curl*.10).addScaledVector(across,.036*lobe)
       if(!level){
         limb(fork,elbow,.007,.004,3,.1,.56);limb(elbow,a,.004,.0018,3,.56,.98)
       }else if(i%2===0)limb(fork,a,.006,.002,3,.18,.98)
-      span=(.118+rand()*.116)*(kind===5?.57:kind===6?.72:1)
+      span=(.156+rand()*.122)*(kind===5?.58:kind===6?.82:1)
       bend=.016+.03*scatter
     }
     const ao=.66+.24*t+rand()*.17
-    const sides=level?1:2
+    // Keep eight foliage triangles per limb. Fork the lateral sprays from
+    // the branch instead of crossing two large planes at the same tip.
+    const sides=level?1:palm?2:3
     for(let side=0;side<sides;side++){
-      const tilt=palm?curl*.65:(side?1.27:0)+curl*.86+(level&&i%2?.94:.18)
+      const tip=end.clone(),start=a.clone()
+      if(side&&!palm){
+        const sign=side===1?-1:1
+        start.lerp(end,.13+.27*scatter)
+        tip.lerp(a,.09+.32*(side===1?scatter:1-scatter))
+        tip.addScaledVector(across,sign*span*(conifer?.38:.38+curl*.27))
+        tip.y+=span*(conifer?-.46+.22*sign*curl:sign*(.23+.24*curl)-.04)
+      }
+      const tilt=palm?curl*.65:(side?side===1?-1.15:1.04:0)+curl*1.12+(level&&i%2?.94:.18)
       const sideVec=across.clone().multiplyScalar(Math.cos(tilt)).addScaledVector(up,Math.sin(tilt))
-      const half=span*(level?1.23:side?.81:1)*.5
-      const steps=level?1:palm?4:2
+      // Avoid grazing folds where an oblique fork and its width axis align.
+      if(!palm){
+        const axis=tip.clone().sub(start).normalize()
+        sideVec.addScaledVector(axis,-sideVec.dot(axis)).normalize()
+      }
+      const half=span*(level?1.37:side?.82:1)*.5
+      const steps=level?1:palm?4:side?1:2
       const first=p.length/3
       for(let j=0;j<=steps;j++){
-        const d=j/steps,m=a.clone().lerp(end,d)
+        const d=j/steps,m=start.clone().lerp(tip,d)
         m.y+=Math.sin(Math.PI*d)*bend
         for(const sign of [-1,1]){
           const v=m.clone().addScaledVector(sideVec,sign*half)
-          const normal=radial.clone().multiplyScalar(.42+.34*d).addScaledVector(across,sign*.55).addScaledVector(up,.17+.68*t+.12*sign)
+          const normal=radial.clone().multiplyScalar(.33+.24*d).addScaledVector(across,sign*.36).addScaledVector(up,.4+.53*t+.12*sign)
           vertex(v,normal,kind,d,(sign+1)*.5,ao*(.72+.33*d),(.05+.95*d)*sway[kind])
         }
         const k=first+j*2
