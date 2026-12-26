@@ -47,12 +47,20 @@ export class Autopilot {
       if (Math.abs(delta) > Math.abs(dl)) delta = dl
     }
     const steer = Math.max(-1, Math.min(1, delta / lock))
-    const ia = (i + Math.round((v * 0.2 + 3) / L.ds)) % N
+    // La trajectoire de référence suppose des ailerons et des trains intacts.
+    // Allonger le regard au freinage et garder une réserve en courbe après
+    // un contact. Ne pas modifier le potentiel du moteur en pleine ligne droite.
+    const d = car.damage
+    const margin = car.damageMode !== 'real' ? 0 : Math.min(.25,
+      .18 * Math.max(d.frontWing, d.rearWing) + .1 * d.floor +
+      .06 * (d.endplate[0] + d.endplate[1]) + .14 * Math.max(...d.suspension))
+    const ia = (i + Math.round((v * (.2 + margin * 1.5) + 3) / L.ds)) % N
     // écart latéral à la trajectoire → le pilote lève le pied (marge de sécurité)
     const latErr = Math.abs(car.d - L.e[i])
     // météo : le pilote adapte ses vitesses de passage à l'adhérence mesurée (v ∝ √μ) et freine plus tôt (regard plus loin)
     this.gS += (Math.sqrt(Math.min(1.03, car.wetGrip)) * (car.wetGrip < 0.95 ? 0.93 : 1) - this.gS) * 0.01
-    let vt = L.v[ia] * this.pace * this.gS
+    const pace = this.pace * this.gS * (1 - margin * Math.min(1, curveAhead * 130))
+    let vt = L.v[ia] * pace
     if (this.gS < 0.97) {
       // A single probe at the full wet stopping distance may land beyond a
       // tight apex, on the next acceleration ramp. Include the intervening
@@ -62,7 +70,7 @@ export class Autopilot {
       let limit = vt * vt
       const step = Math.max(1, Math.round(8 / L.ds))
       for (let d = step; d * L.ds <= horizon; d += step) {
-        const next = L.v[(ia + d) % N] * this.pace * this.gS
+        const next = L.v[(ia + d) % N] * pace
         if (next < vt) limit = Math.min(limit, next * next + decel * d * L.ds)
       }
       vt = Math.sqrt(limit)

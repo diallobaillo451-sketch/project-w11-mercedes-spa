@@ -7,6 +7,7 @@ import { ERS, fuelFlowMax } from '../src/physics/powertrain.ts'
 import { TrackEnv } from '../src/physics/env.ts'
 import { newTyre, tyreThermal } from '../src/physics/tyre.ts'
 import { raceFuel } from '../src/race/sim.ts'
+import { Autopilot } from '../src/physics/autopilot.ts'
 
 const dt = 1 / 240
 const go = { throttle: 1, brake: 0, steer: 0 }
@@ -102,6 +103,22 @@ applyCarPhysics('w11')
 // Même distance (formation comprise), même carburant, plafond FIA.
 close(raceFuel(4, 6000), raceFuel(5, 5000))
 close(raceFuel(44, 7004), 110)
+
+// Le pilote de démonstration garde de la marge si l'aileron est cassé.
+// En mode dégâts visuels seulement, il conserve son rythme.
+{
+  const N = 64
+  const line = { N, ds: 1, x: new Float64Array(N), z: Float64Array.from({ length: N }, (_, i) => -i),
+    e: new Float64Array(N), k: new Float64Array(N).fill(.01), v: new Float64Array(N).fill(52) }
+  const v = make(180), pilot = new Autopilot(line)
+  v.damage.frontWing = .6
+  assert.ok(pilot.control(v).brake > 0)
+  v.damageMode = 'visual'
+  assert.ok(pilot.control(v).throttle > .9)
+  v.damageMode = 'real'
+  line.k.fill(0)
+  assert.ok(pilot.control(v).throttle > .9)
+}
 
 // Aux feux, le moteur peut prendre ses tours sans pousser la grille ni vider l'ERS.
 {
