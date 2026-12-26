@@ -1,10 +1,11 @@
+import type { Compound } from '../physics/params.ts'
+
 /** Lot 8 C — données du plateau 2020 pour l'IA. P = publié · E = estimation argumentée (docs/RESEARCH_RACE_2020.md). */
 
-/** meilleur temps de qualification de chaque pilote à Spa 2020 (toutes parties Q1–Q3 confondues) — P (formula1.com) ; ÉCHELLE DE RYTHME de l'IA :
- *  Hamilton et Verstappen sont les deux plus forts (Verstappen recalé à -0,08 s (sa Red Bull est 0,26 s moins rapide que la Mercedes : il compense) : réel 101,778, mais il tire sa Red Bull au-delà de la voiture ; Bottas légèrement derrière) —
- *  le milieu de grille reste à ≥ 0,8 s des deux, hors erreurs rares des meneurs */
+/** Spa 2020, meilleur chrono de chaque pilote sur Q1–Q3.
+ * https://www.formula1.com/en/results/2020/races/1051/belgium/qualifying */
 export const SPA_Q: Record<string, number> = {
-  ham: 101.252, ver: 101.17, bot: 101.80, ric: 102.061, alb: 102.193, oco: 102.396, sai: 102.438, str: 102.491, per: 102.532, nor: 102.657,
+  ham: 101.252, ver: 101.778, bot: 101.763, ric: 102.061, alb: 102.193, oco: 102.396, sai: 102.438, str: 102.491, per: 102.532, nor: 102.657,
   kvy: 102.730, gas: 102.745, lec: 102.996, vet: 103.261, rus: 103.468, rai: 103.743, gro: 103.838, gio: 103.950, lat: 104.138, mag: 104.314,
 }
 /** grille réelle de Spa 2020 (ordre de qualification) — P */
@@ -32,6 +33,9 @@ export const GARAGE_ORDER = ['mercedes', 'ferrari', 'redbull', 'mclaren', 'renau
 /** Pirelli Spa 2020 : C2 dur / C3 medium / C4 tendre — P. Rythme et usure : E (ordres de grandeur Pirelli/presse :
  *  ≈ 0,5 s par cran de gomme à Spa, 1 arrêt prévu). `cliff` : tour à partir duquel la perte s'accélère. */
 export type Comp = 'S' | 'M' | 'H' | 'I' | 'W'
+export const PHYSICS_TO_RACE: Record<Compound, Comp> = {
+  C1: 'H', C2: 'H', C3: 'M', C4: 'S', C5: 'S', I: 'I', W: 'W',
+}
 export const COMP_NAME: Record<Comp, string> = { S: 'C4', M: 'C3', H: 'C2', I: 'INTER', W: 'PLUIE' }
 export const COMP_COLOR: Record<Comp, string> = { S: '#ff3b30', M: '#ffd60a', H: '#f2f2f7', I: '#30d158', W: '#0a84ff' }
 export const TYRE: Record<Comp, { delta: number; deg: number; cliff: number; warm: number }> = {
@@ -42,3 +46,14 @@ export const TYRE: Record<Comp, { delta: number; deg: number; cliff: number; war
 export const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1]
 /** trois lettres officielles */
 export const CODE = (id: string) => id.toUpperCase()
+
+// Réglages de jeu estimés, modifiables indépendamment des caractéristiques des monoplaces.
+// Temps de réaction minimal (s), confiance au freinage, engagement en duel.
+const style = (reaction: number, braking: number, commitment: number) => ({ reaction, braking, commitment })
+export const DRIVING: Record<string, ReturnType<typeof style>> = {
+  ham: style(.155,.96,.85), bot: style(.179,.88,.68), ver: style(.151,.98,.99), alb: style(.178,.84,.83),
+  lec: style(.163,.94,.93), vet: style(.159,.87,.79), nor: style(.168,.89,.82), sai: style(.156,.9,.81),
+  ric: style(.161,.99,.96), oco: style(.173,.86,.89), per: style(.162,.91,.84), str: style(.152,.81,.76),
+  gas: style(.16,.88,.87), kvy: style(.18,.84,.9), rai: style(.153,.9,.72), gio: style(.15,.83,.77),
+  gro: style(.185,.8,.86), mag: style(.158,.85,.98), rus: style(.17,.91,.78), lat: style(.196,.76,.7),
+}

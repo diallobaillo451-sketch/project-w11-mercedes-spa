@@ -10,7 +10,7 @@ for (const q of ['high', 'low']) {
   const p = await (await b.newContext({ viewport: { width: 844, height: 390 } })).newPage()
   const errs = []; p.on('pageerror', e => errs.push(String(e)))
   await p.goto(base + '?q=' + q + '&yaw=' + (process.env.YAW ?? 2.2)); await p.waitForSelector('#bootGo:not([hidden])', { timeout: 240000 })
-  await p.click('#bootGo'); await p.waitForTimeout(500); await p.click('[data-act=timetrial]'); await p.waitForTimeout(800)
+  await p.click('#bootGo'); await p.waitForTimeout(500); await p.click('#menu [data-act=mode]'); await p.click('[data-act=timetrial]'); await p.waitForTimeout(800)
   const info = await p.evaluate(() => { const w = window.__w11; w.game.paused = true; w.setCam('free'); const c = w.ren.cams; c.orbitYaw = +(new URLSearchParams(location.search).get('yaw') ?? 0.6); c.orbitPitch = 0.42; c.orbitDist = 3.5
     const d = w.ren.rig.drs; let tris = 0; d?.traverse(o => { if (o.isMesh) tris += o.geometry.index.count / 3 }); return { found: !!d, tris } })
   for (const [tag, v] of [['ferme', 0], ['ouvert', 1]]) {

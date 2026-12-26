@@ -30,7 +30,9 @@ export interface ScnPlan { start: { at: number; pair: number; severe: boolean; d
 export function planScenarios(s: Scenarios, rng: { next(): number }, laps: number): ScnPlan {
   const hit = (p: number) => rng.next() < p
   const st = hit(s.startIncident) ? { at: 6 + rng.next() * 14, pair: 2 + Math.floor(rng.next() * 12), severe: hit(s.startSevere), done: false } : null
-  const sc = laps >= 5 && hit(s.randomSC) ? { lapFrac: 0.15 + rng.next() * 0.55, done: false } : null
-  const vsc = laps >= 5 && hit(s.randomVSC) ? { lapFrac: 0.15 + rng.next() * 0.6, done: false } : null
+  // Convert the full-race chance into a hazard over the actual race distance.
+  const risk = (p:number) => 1 - (1 - Math.min(1,Math.max(0,p))) ** Math.min(1,laps/44)
+  const sc = laps >= 5 && hit(risk(s.randomSC)) ? { lapFrac: 0.15 + rng.next() * 0.55, done: false } : null
+  const vsc = laps >= 5 && hit(risk(s.randomVSC)) ? { lapFrac: 0.15 + rng.next() * 0.6, done: false } : null
   return { start: st, sc, vsc }
 }

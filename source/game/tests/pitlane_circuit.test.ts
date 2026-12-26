@@ -4,7 +4,9 @@
 import { readFileSync } from 'node:fs'
 import { Vehicle } from '../src/physics/vehicle.ts'
 import { TrackSurface, newSample } from '../src/track/surface.ts'
-import { Barriers } from '../src/track/barriers.ts'
+import { existsSync } from 'node:fs'
+import { Tunnel } from '../src/track/tunnel.ts'
+import { Barriers, cleanTrackBarriers } from '../src/track/barriers.ts'
 import { Pitlane } from '../src/track/pitlane.ts'
 import { CIRCUITS } from '../src/core/circuit.ts'
 const DT = 1 / 240
@@ -15,10 +17,16 @@ const tr = new TrackSurface(meta, new Uint16Array(bin.buffer, bin.byteOffset, bi
 tr.barriers = new Barriers(bb.buffer.slice(bb.byteOffset, bb.byteOffset + bb.byteLength))
 // limites du limiteur : celles du registre (core/circuit.ts) pour le dossier testé, sinon LIMIT_FROM / LIMIT_TO
 const cid = (DIR.replace(/\/$/, '').split('/').pop() ?? '').replace(/^track_/, '')
+if(existsSync(DIR+'tunnel.json'))tr.tunnel=new Tunnel(JSON.parse(rd('tunnel.json').toString()))
+tr.fitPit(JSON.parse(rd('pitlane.json').toString()))
+if(cid==='barcelona')cleanTrackBarriers(tr.barriers,tr)
 const reg = (CIRCUITS as Record<string, { pit: { limitFromS: number; limitToS: number } }>)[cid]?.pit
 const P = new Pitlane(JSON.parse(rd('pitlane.json').toString()), { limitFromS: Number(process.env.LIMIT_FROM ?? reg?.limitFromS ?? 6790), limitToS: Number(process.env.LIMIT_TO ?? reg?.limitToS ?? 200) })
 const car = new Vehicle(tr); car.setup.autoGear = true
-car.placeAt(P.s[0], P.d[0], 30)
+// The first pit tangent can diverge from the main straight by over 40°.
+// Keep the original parallel approach available as a separate stress run.
+if(process.env.PIT_TANGENT==='1')car.placeAtXZ(P.x[0],P.z[0],P.x[1]-P.x[0],P.z[1]-P.z[0],30)
+else car.placeAt(P.s[0], P.d[0], 30)
 const smp = newSample()
 let hits = 0, maxImp = 0, i = 0, vMaxZone = 0, tZone = 0, t = 0, done = false, inZone = false, entered = -1, exited = -1
 for (; t < 200 && !done; t += DT) {

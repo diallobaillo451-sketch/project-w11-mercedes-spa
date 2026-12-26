@@ -5,27 +5,33 @@ import './ui/apple.css'
 import './ui/apple8.css'
 import './ui/visor.css'
 import './ui/noblur.css'
+import './ui/studio.css'
+import { championshipBoard, glyph } from './ui/paddock.ts'
 import * as THREE from 'three'
 import { TrackSurface } from './track/surface.ts'
+import { circuitStations } from './track/stations.ts'
+import { TrackOperations } from './render/trackOperations.ts'
 import { cleanTrackBarriers, drivableBlockers, Barriers } from './track/barriers.ts'
 import { Tunnel } from './track/tunnel.ts'
 import { Pitlane, type PitlaneData } from './track/pitlane.ts'
 import { Game } from './core/game.ts'
-import { CIRCUIT, CIRCUITS, CIRCUIT_GP_CODE, isCircuitEnabled, rememberCircuit, switchCircuit, trackForGrandPrix, type Circuit, type CircuitId } from './core/circuit.ts'
+import { CIRCUIT, CIRCUITS, CIRCUIT_GP_CODE, isCircuitEnabled, rememberCircuit, trackForGrandPrix, type Circuit, type CircuitId } from './core/circuit.ts'
 import { Renderer } from './render/renderer.ts'
 import { CAM_LABEL, CAM_ORDER, REPLAY_CAMS, type CamMode } from './render/cameras.ts'
 import { ReplayRec } from './replay/recorder.ts'
 import { titleCard, finishClassification, replayBar, type ReplayUi } from './ui/broadcast.ts'
 import { Input } from './controls/input.ts'
+import { haptics } from './controls/haptics.ts'
+import { W11 } from './physics/params.ts'
 import { CrowdAudio } from './audio/crowdAudio.ts'
 import { AudioEngine, type AudioFrame } from './audio/audio.ts'
-import type { RaceSim } from './race/sim.ts'
+import { raceFuel, type RaceSim } from './race/sim.ts'
 import { TvOverlay } from './ui/tvOverlay.ts'
 const tvOverlay = new TvOverlay()
 import { MenuMusic } from './audio/menuMusic.ts'
-import { AdaptiveResolution, detectDevice, type QualityName } from './quality/quality.ts'
+import { hybridBudget, AdaptiveResolution, detectDevice, type QualityName } from './quality/quality.ts'
 import { FramePacer } from './quality/pacer.ts'
-import { loadSettings, saveSettings } from './ui/settings.ts'
+import { loadSettings, saveSettings, type Settings } from './ui/settings.ts'
 import { aboutPanel, optionsPanel, setupPanel } from './ui/panels.ts'
 import { Hud } from './ui/hud.ts'
 import { WheelDisplay } from './ui/wheel.ts'
@@ -98,9 +104,13 @@ function crowdTick(inside: boolean, dt: number) {
 }
 const menuMusic = new MenuMusic()
 const adapt = new AdaptiveResolution()
+const fieldSafety = new AdaptiveResolution()
+let requestedCadence: Settings['frameRate'] = 'auto'
 let shadowTick = 0
 let hud: Hud
 /** lot 8 C : plateau IA (rendu), tour de chronométrage, postes des commissaires (marshals.json de New Bot) */
+const idlePosts: never[] = []
+let ops: TrackOperations | null = null
 let fview: FieldView | null = null, tower: Tower | null = null, marshals: unknown = null, ffPending = 0, crew: MarshalCrew | null = null
 const pushAiSpray = (s: CarSpray) => { fview?.pushSpray(s, game.env) } // callback stable : pas d’allocation par image
 let screens: PitScreens | null = null
@@ -120,7 +130,7 @@ function makeWheel() {
   wheel.mountMirror($('hud'), () => { if (!wheel) return; wheel.page = (wheel.page + 1) % wheel.pages; wheel.say(['COURSE', 'PNEUS', 'ÉNERGIE'][wheel.page], 0.8); audio.beep(1100) })
   wheel.setMirror(settings.wheelMirror)
 }
-const ws = { pitLim: false, ot: false, otT: 0, prevErs: 'hotlap' as string }
+const ws = { pitLim: false, ot: false, otT: 0 }
 type Screen = 'boot' | 'menu' | 'drive' | 'pause' | 'garage' | 'results'
 let screen: Screen = 'boot'
 let transitioning = false, rendererKtx = false
@@ -134,12 +144,12 @@ function setBootMessage(text: string) {
   const msg = document.getElementById('bootMsg') ?? document.getElementById('bootText')
   if (msg) msg.textContent = text
 }
-function setBootMap(track: TrackSurface | null) {
+function setBootMap(track: TrackSurface | null,circuit=activeCircuit) {
   bootMapTrack = track
   const canvas = document.getElementById('bootMap') as HTMLCanvasElement | null
   if (!canvas) return
   if (track) drawTrackLoadingMap(canvas, track)
-  if (track) bootStats(activeCircuit, track)
+  if (track) bootStats(circuit, track)
   else clearTrackLoadingMap(canvas)
 }
 const BOOT_TIPS = [
@@ -152,7 +162,7 @@ let bootTipT = 0
 function bootTipCycle() { const e = document.getElementById('bootTip'); if (!e) return; const i = Math.floor(performance.now() / 4500) % BOOT_TIPS.length; if (e.dataset.i !== String(i)) { e.dataset.i = String(i); e.classList.remove('on'); void e.offsetWidth; e.textContent = BOOT_TIPS[i]; e.classList.add('on') } }
 function bootStats(circuit: Circuit, track: TrackSurface | null) {
   const r = careerCalendar().find(c => c.trackId === circuit.id)
-  const km = track ? track.length / 1000 : r?.km
+  const km = r?.km ?? (track ? track.length / 1000 : undefined)
   $('bsLen').textContent = km ? km.toFixed(3).replace('.', ',') + ' km' : '—'
   $('bsLaps').textContent = r ? String(r.laps) : '—'
   $('bsGp').textContent = r ? r.gp : '—'
@@ -180,7 +190,7 @@ function bootProgress(label: string, f: number) {
   setBootMessage(label + (diag.safe ? ' · mode sans échec' : ''))
   const next = Number.isFinite(f) ? Math.max(0, Math.min(1, f)) : 0
   bootProgressValue = Math.max(bootProgressValue, next)
-  const percent = Math.round(bootProgressValue * 100)
+  const percent = bootProgressValue===1 ? 100 : Math.min(99,Math.floor(bootProgressValue*100+1e-6))
   const bar = $('bootBar') as HTMLProgressElement
   bar.value = percent; bar.setAttribute('aria-valuenow', String(percent))
   $('bootPercent').textContent = percent + '%'
@@ -188,24 +198,34 @@ function bootProgress(label: string, f: number) {
 }
 
 let pitData: PitlaneData | null = null
-/** bouton Circuit (menu) : Spa → Monza → Barcelone, recharge la page */
-function mountCircuitButton() {
-  const b = document.createElement('button'); b.id = 'bCircuit'; b.type = 'button'; b.hidden = true
-  b.textContent = 'Circuit : ' + CIRCUIT.name + ' ⇄'
-  b.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top,0px) + 10px);right:12px;z-index:60;padding:7px 12px;border:0;border-radius:999px;background:rgba(20,20,24,.62);color:#fff;font:600 12px -apple-system,system-ui,sans-serif;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)'
-  b.addEventListener('click', () => switchCircuit())
-  document.body.appendChild(b)
+// Decode once per renderer, in the background. A full grid must be present
+// before the formation clock or the start lights are allowed to advance.
+let gridReady:Promise<void>|null=null, waitingField=false, gridDone=0, gridTotal=10
+function prepareGrid() {
+  const view=fview
+  if(!view)return Promise.resolve()
+  return gridReady??=view.preload((n,total)=>{
+    gridDone=n;gridTotal=total
+    $('gridCount').textContent=`${n} / ${total} écuries`
+  }).catch(err=>dlog('Préparation du plateau · '+String(err)))
 }
 async function loadTrack(circuit: Circuit = activeCircuit): Promise<TrackSurface> {
   audio.setCrowdTrack(circuit.trackDir)
   bootProgress('Surface de piste…', 0.02)
-  const [meta, bin, bar] = await Promise.all([fetch(circuit.trackDir + 'surface.json').then(r => r.json()), fetch(circuit.trackDir + 'surface.bin').then(r => r.arrayBuffer()),
+  async function required(file: string) {
+    const response = await fetch(circuit.trackDir + file)
+    if (!response.ok) throw new Error(`${circuit.name} · ${file} (HTTP ${response.status})`)
+    return response
+  }
+  const [meta, bin, bar] = await Promise.all([
+    required('surface.json').then(r => r.json()), required('surface.bin').then(r => r.arrayBuffer()),
     circuit.optionalAssets.barriers ? fetch(circuit.trackDir + 'barriers.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null) : Promise.resolve(null)])
-  const t = new TrackSurface(meta, new Uint16Array(bin)); if (bar) t.barriers = new Barriers(bar)
+  const t = new TrackSurface(meta, new Uint16Array(bin), params.get('ride') !== '0', circuit.id); if (bar) t.barriers = new Barriers(bar)
   if (circuit.id === 'yas' && params.get('tunnel') !== '0') { const td = await fetch(circuit.trackDir + 'tunnel.json').then(r => r.ok ? r.json() : null).catch(() => null); if (td) t.tunnel = new Tunnel(td) }
-  setBootMap(t)
+  setBootMap(t,circuit)
   pitData = circuit.optionalAssets.pitlane ? await fetch(circuit.trackDir + (circuit.id === 'yas' && params.get('pittun') === '0' ? 'pitlane_t1.json' : 'pitlane.json'))  // Yas : sortie des stands par le tunnel (phase 14) ; ?pittun=0 = ancien chemin
     .then(r => r.ok ? r.json() : null).catch(() => null) : null
+  if (params.get('ride') !== '0') t.fitPit(pitData)
   // murs invisibles : Barcelone garde son nettoyage signalé (par défaut). EN TEST (?bclean=1) : segments coupés par une trajectoire
   // sur la piste ou les vibreurs, tous circuits (muret des stands et murs réels gardés, voir drivableBlockers) — pas encore validé en conduite
   const bdrive = params.get('bclean') === '1' || params.get('bclean') === 'all'
@@ -216,6 +236,7 @@ async function loadTrack(circuit: Circuit = activeCircuit): Promise<TrackSurface
   return t
 }
 function bindPit(root: THREE.Object3D) {
+  ops?.adopt(root)
   if (!game.pit) return
   const a = readPitAnchors(root)
   if (game.adoptPitAnchors(a)) dlog('voie des stands : ancres du circuit (' + (game.pit.anchored ? 'chemin ' + game.pit.n + ' pts' : '') + ')')
@@ -231,14 +252,19 @@ function applySettings() {
   const tk = settings.setup.compound + settings.blanketF + '/' + settings.blanketR
   if (tk !== appliedTyres || prevC !== settings.setup.compound) { appliedTyres = tk; game.car.fitTyres(settings.setup.compound, settings.blanketF, settings.blanketR) }
   game.car.damageMode = settings.damage
-  game.car.ers.mode = settings.ersMode
+  game.car.ers.mode = ws.ot ? 'overtake' : settings.ersMode
   input.set = settings.input
-  document.body.classList.toggle('gyro', settings.input.steerMode === 'gyro')
+  document.body.classList.toggle('gyro', settings.input.steerMode === 'gyro' && input.gyroOK)
+  haptics.configure(settings.haptics, settings.hapticGain, settings.hapticMotor)
   document.body.classList.toggle('autogear', settings.setup.autoGear)
-  show('bDas', settings.setup.dasEnabled)
+  show('bDas', settings.profile.car === 'w11' && settings.setup.dasEnabled)
   show('perf', settings.perf)
-  adapt.enabled = settings.adaptive
-  if (!settings.adaptive && adapt.step !== 0) { adapt.reset(); ren.setScale(1); ren.setFx(0) }
+  fieldSafety.enabled = adapt.enabled = settings.adaptive
+  if (requestedCadence !== settings.frameRate || (!settings.adaptive && (adapt.step !== 0 || adapt.lock30 || adapt.lock40))) {
+    requestedCadence = settings.frameRate
+    adapt.reset(); fieldSafety.reset(); ren.setScale(1); ren.setFx(0)
+    if (fview) fview.perf = 0
+  }
   audio.setVolume(settings.volume)
   // rétroviseurs rendus en direct retirés (phase 8) : deux rendus de scène en plus par image, trop chers sur iPhone ; ?mirrors=1 pour les essais
   // plan PBR 18 : rétroviseurs réels 256 × 112, un miroir par image (30 Hz chacun), en Haute qualité 30 seulement (vue cockpit) ; ?mirrors=0/1
@@ -254,7 +280,7 @@ const CAM_SHORT: Record<CamMode, string> = { chase: 'Poursuite', close: 'Proche'
 const BACK_MODES: CamMode[] = ['cockpit', 'tcam', 'close', 'chase']
 let backLatched = false, backDown = 0
 function setBack(on: boolean) { if (ren) ren.cams.lookBack = on; $('bBack').classList.toggle('on', on) }
-function setCam(m: CamMode) { ren.cams.setMode(m); backLatched = false; backDown = 0; setBack(false); $('bBack').hidden = !BACK_MODES.includes(m); $('bCam').textContent = CAM_SHORT[m]; $('bCam').title = CAM_LABEL[m] }
+function setCam(m: CamMode) { ren.cams.setMode(m); backLatched = false; backDown = 0; setBack(false); $('bBack').hidden = !BACK_MODES.includes(m); $('bCam').innerHTML = glyph('camera') + CAM_SHORT[m]; $('bCam').title = CAM_LABEL[m] }
 /** lot 8 C : plateau de 19 IA + direction de course pour la séance (course rapide, séances du week-end) */
 /** résumé mémoire bon marché (pas de parcours de scène) pour la boîte noire */
 function memBrief() { try { const m = ren.r.info.memory, g = diag.gpu; return `géo ${m.geometries} tex ${m.textures}` + (g ? ` · GPU≈${Math.round(g.total / 1048576)} Mo` : '') } catch { return '' } }
@@ -289,18 +315,18 @@ function setupField(k: SessionKind | 'demo') {
   crumb('plateau : audio + chargement des voitures IA', memBrief())
   void audio.usePU(pu).catch(e => dlog('audio PU : ' + (e as Error).message))
   ren.releaseCarCache()
-  void fv.load(F).then(async () => {
+  waitingField=true
+  $('gridWait').hidden=false
+  $('gridCount').textContent=gridDone<gridTotal?`${gridDone} / ${gridTotal} écuries`:'Préparation des voitures'
+  void prepareGrid().then(()=>fv.load(F)).finally(()=>{
+    waitingField=false
+    $('gridWait').hidden=true
+    last=performance.now();pacer.reset()
+  }).then(async () => {
     if (game.circuit.spaPits && !fv.lamps.size) await fv.loadLamps('./assets/spa_pits/marshal_lamps.glb', F)
     screens?.bind(fv.anchors)
     ren.memLog('plateau IA chargé'); crumb('plateau IA chargé', memBrief())
   }).catch(e => { dlog('plateau IA : ' + (e as Error).message); crumb('plateau IA : ERREUR ' + (e as Error).message) })
-}
-let rumbleT = 0
-function rumble(k: number, impact: number) {
-  const now = performance.now(); if (now - rumbleT < 90) return; rumbleT = now
-  const pads = navigator.getGamepads ? navigator.getGamepads() : []
-  for (const gp of pads) { const a = (gp as (Gamepad & { vibrationActuator?: { playEffect?: (t: string, o: object) => Promise<unknown> } }) | null)?.vibrationActuator
-    a?.playEffect?.('dual-rumble', { duration: 100, strongMagnitude: Math.min(1, impact * 0.6 + k * 0.3), weakMagnitude: Math.min(1, k) })?.catch?.(() => {}) }
 }
 function skipFormation() { const F = game.field; if (!F) return; F.ctrl.skipFormation(); hud.toast('Tour de formation passé · tout le monde en grille', 2000) }
 /** classement complet (plateau IA) pour l'écran de résultats */
@@ -348,7 +374,10 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   // v42b : tuiles restantes chargées à la séance ; v43 : 1,5 s plus tard, après les premiers envois GPU du plateau (pas de pic cumulé)
   if (diag.mobile && ren && game) setTimeout(() => { crumb('tuiles : streaming démarré', memBrief()); void ren.streamTiles(game) }, 1500)
   game.paused = false
+  ws.ot = ws.pitLim = false
+  ws.otT = 0
   applySettings()
+  syncWheelPad()
   const T3 = performance.now()
   crumb('séance : écran de conduite')
   setScreen('drive')
@@ -368,14 +397,15 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
 }
 function setScreen(s: Screen) {
   screen = s
+  if (s !== 'drive') haptics.stop()
   // écran Garage : le vrai garage 3D du joueur (voiture à sa place, caméra à l'intérieur) ; sans garage 3D, la vitrine studio
   const g3d = s === 'garage' && !!game?.garage
   const studio = s === 'menu' || s === 'results' || (s === 'garage' && !g3d)
   if (studio && !ren.show.active) ren.enterShowroom(); else if (!studio && s !== 'boot' && ren.show.active) ren.exitShowroom()
   if (g3d) { game.parkInGarage(); setCam('garage') }
   else if (s === 'drive' && ren.cams.mode === 'garage' && !game.garageExit) setCam(settings.camera)
-  if (s !== 'boot') audio.setMuted(studio || g3d || settings.muted)
-  const bc = document.getElementById('bCircuit'); if (bc) bc.hidden = s !== 'menu'
+  if (s !== 'boot') audio.setMuted(studio || g3d || s === 'pause' || settings.muted)
+  document.body.dataset.screen=s
   menuMusic.setInMenu(s === 'menu') // musique : menu principal uniquement (ni garage, ni résultats, ni course)
   show('boot', s === 'boot'); show('menu', s === 'menu'); show('pause', s === 'pause'); show('garage', s === 'garage'); show('results', s === 'results')
   show('lights', s === 'drive' && !!run && run.kind !== 'legacy' && sessionKindOf(run) === 'race' && !run.lightsDone && (!game.field || game.field.ctrl.phase === 'lights'))
@@ -386,6 +416,19 @@ function setScreen(s: Screen) {
   show('panel', false)
   if (s === 'menu') menu?.refresh()
   if (game) game.paused = s !== 'drive'
+}
+let gyroRequest = 0
+let gyroHint = 'Tiens le téléphone comme un volant'
+async function setGyro(enabled: boolean) {
+  const request = ++gyroRequest
+  if (!enabled) input.disableGyro()
+  const ok = enabled && await input.enableGyro()
+  if (request !== gyroRequest) return false
+  settings.input.steerMode = ok ? 'gyro' : 'touch'
+  gyroHint = !enabled ? 'Tiens le téléphone comme un volant' : ok ? 'Gyroscope actif · position droite calibrée'
+    : input.gyroDenied ? 'Accès aux mouvements refusé par le navigateur' : 'Aucune donnée de mouvement reçue'
+  applySettings()
+  return ok
 }
 let panelBack: Screen = 'menu', panelQ = '', panelR = ''
 function openPanel(which: 'setup' | 'options' | 'about' | 'diag') {
@@ -398,15 +441,15 @@ function openPanel(which: 'setup' | 'options' | 'about' | 'diag') {
     applySettings()
     if (settings.quality !== prevQ || (settings.res ?? 'auto') !== panelR) hud.toast('Qualité appliquée au prochain chargement', 2600)
   }, {
-    calibrate: () => { input.calibrate(); hud.toast('Gyroscope calibré') },
-    enableGyro: async () => { const ok = await input.enableGyro(); if (!ok) hud.toast('Gyroscope refusé ou indisponible', 2600); return ok },
+    calibrate: () => input.calibrate(),
+    direction: setGyro,
+    gyroReady: () => input.gyroOK && settings.input.steerMode === 'gyro',
+    gyroState: () => gyroHint,
     diag: () => openPanel('diag'),
-    gyroState: () => input.gyroOK ? 'Gyroscope autorisé' : input.gyroDenied ? 'Gyroscope refusé (Réglages Safari)' : 'Le gyroscope demandera une autorisation',
   })
   else if (which === 'diag') diagPanel(body, () => ren, () => adapt, reloadSafe)
   else aboutPanel(body)
   show('menu', false); show('pause', false); show('panel', true)
-  const bcp = document.getElementById('bCircuit'); if (bcp) bcp.hidden = true // la puce « Circuit » chevauchait le bouton OK
   if (game) game.paused = true
 }
 function closePanel() {
@@ -464,11 +507,15 @@ function wireUi() {
       case 'tc-': S.tc = cl(S.tc - 1, 0, 2); wheel?.say('TC ' + S.tc); break
       case 'tc+': S.tc = cl(S.tc + 1, 0, 2); wheel?.say('TC ' + S.tc); break
       case 'strat': { const M = ['quali', 'race', 'save'] as const; S.engineMode = M[(M.indexOf(S.engineMode as typeof M[number]) + 1) % 3]; wheel?.say(S.engineMode === 'quali' ? 'STRAT 1 QUALI' : S.engineMode === 'race' ? 'STRAT 5 COURSE' : 'STRAT 9 ÉCO'); break }
-      case 'ers': { const E = ['hotlap', 'balanced', 'charge'] as const; settings.ersMode = E[(E.indexOf(settings.ersMode as typeof E[number]) + 1) % 3]; if (!ws.ot) c.ers.mode = settings.ersMode; wheel?.say('ERS ' + settings.ersMode.toUpperCase()); break }
+      case 'ers': { const E = ['hotlap', 'balanced', 'charge'] as const; settings.ersMode = E[(E.indexOf(settings.ersMode as typeof E[number]) + 1) % 3]; wheel?.say('ERS ' + settings.ersMode.toUpperCase()); break }
       case 'page': if (wheel) { wheel.page = (wheel.page + 1) % wheel.pages; wheel.say(['COURSE', 'PNEUS', 'ÉNERGIE'][wheel.page], 1) } break
       case 'drs': input.st.drs = true; break
       case 'pit': ws.pitLim = !ws.pitLim; wheel?.say(ws.pitLim ? 'LIMITEUR 80 km/h' : 'LIMITEUR OFF'); audio.beep(ws.pitLim ? 1320 : 880); break
-      case 'ot': ws.ot = !ws.ot; if (ws.ot) { ws.prevErs = settings.ersMode; c.ers.mode = 'overtake'; ws.otT = 8 } else c.ers.mode = settings.ersMode; wheel?.say(ws.ot ? 'OVERTAKE' : 'OT OFF'); break
+      case 'ot':
+        ws.ot = !ws.ot && c.ers.soc >= .3e6 && !isGT(settings.profile.car)
+        ws.otT = ws.ot ? 8 : 0
+        wheel?.say(ws.ot ? 'OVERTAKE' : 'OT OFF')
+        break
       case 'n': if (c.speed < 2) { c.gear = 0; wheel?.say('NEUTRE') } else wheel?.say('N : à l’arrêt seulement'); break
       case 'radio': askRadio(); wheel?.say('RADIO'); break
       case 'ack': game.session.setFlag('none', 0); radio.say('script_driver_ack', 0); wheel?.say('OK'); break
@@ -494,8 +541,13 @@ function wireUi() {
   addEventListener('pointerup', () => { drag = null })
   cv.addEventListener('wheel', e => { ren.cams.orbitDist = THREE.MathUtils.clamp(ren.cams.orbitDist * (1 + e.deltaY * 0.001), 3.5, 30) }, { passive: true })
   addEventListener('resize', () => ren.resize())
+  function watchDensity() {
+    const media = matchMedia(`(resolution: ${devicePixelRatio}dppx)`)
+    media.addEventListener('change', () => { ren.resize(); watchDensity() }, { once:true })
+  }
+  watchDensity()
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { audio.suspend(); if (screen === 'drive') setScreen('pause') } else { audio.resume(); pacer.reset() }
+    if (document.hidden) { haptics.stop(); audio.suspend(); if (screen === 'drive') setScreen('pause') } else { audio.resume(); pacer.reset(); adapt.resetWindow(); fieldSafety.resetWindow(); fpsN = fpsAcc = cpuSum = 0 }
   })
   // iOS : empêcher le zoom / défilement par geste
   document.addEventListener('gesturestart', e => e.preventDefault())
@@ -513,17 +565,7 @@ const camF = new THREE.Vector3(), camU = new THREE.Vector3(), carF = new THREE.V
 const aFrame: AudioFrame = { rpm: 0, throttle: 0, speed: 0, slip: 0, kerb: 0, gravel: 0, scrape: 0, impact: 0, shift: 0, gear: 0, limiter: false, ers: 0, inside: false, pan: 0, dist: 1, radialV: 0,
   grass: 0, cam: 'chase', src: [0, 0, 0], fwd: [0, 0, -1], lis: [0, 0, 0], lisF: [0, 0, -1], lisU: [0, 1, 0] }
 const rightV = new THREE.Vector3(), camPrev = new THREE.Vector3(), carW = new THREE.Vector3(), tmp = new THREE.Vector3()
-let last = performance.now(), fpsAcc = 0, fpsN = 0, prevDist = 0
-const frameTimes = new Float32Array(120)
-let frameTimeN = 0
-function trackFrame(ms: number) { frameTimes[frameTimeN++ % frameTimes.length] = Math.min(ms, 1000) }
-function frameStats() {
-  const n = Math.min(frameTimeN, frameTimes.length)
-  if (n < 10) return ''
-  const a = Array.from(frameTimes.subarray(0, n)).sort((x, y) => x - y)
-  let spikes = 0; for (const v of a) if (v > 25) spikes++
-  return `p95 ${a[Math.floor(n * 0.95)].toFixed(0)} ms · pire ${a[n - 1].toFixed(0)} · >25 ms ×${spikes}`
-}
+let last = performance.now(), fpsAcc = 0, fpsN = 0, cpuSum = 0, prevDist = 0
 let gridRev = false, aiClock = 0
 /** réactions d'ambiance : clameur au départ, aux dépassements du joueur, au safety car et à l'arrivée */
 const imm = { phase: '', pos: 0, posT: 0, sc: false, chq: false }
@@ -548,18 +590,30 @@ const pacer = new FramePacer()
 let skipAcc = 0
 function frame(now: number) {
   requestAnimationFrame(frame)
-  if (transitioning) { last = now; return }
+  if (transitioning || waitingField || screen==='boot' || document.getElementById('championship')) { last = now; return }
   // tests : pas d'image imposé (rendu logiciel lent → simulation en temps « image par image »)
   const fixed = (window as unknown as { __w11?: { fixedDt?: number } }).__w11?.fixedDt
   const menuScr = screen === 'menu' || screen === 'garage' || screen === 'results'
-  pacer.target = screen === 'pause' ? 20 : menuScr ? 30 : adapt.lock30 ? Math.min(30, ren.q.fps) : ren.q.fps
+  const preset = ren.q.fps
+  const raceHz = pacer.raceTarget(settings.frameRate, preset, diag.safe)
+  fieldSafety.cadence(raceHz, pacer.refreshHz)
+  const cadence = adapt.cadence(raceHz, pacer.refreshHz)
+  pacer.target = screen === 'pause' ? 20 : menuScr ? 30 : cadence
   if (!fixed && !pacer.tick(now)) return
+  const workStart = performance.now()
   const dtMs = fixed ? now - last : pacer.dtMs; last = now
   diag.pace = pacer.target; diag.hz = pacer.refreshHz
+  diag.request = settings.frameRate
+  diag.limit = diag.safe ? 'sécurité' : screen === 'pause' ? 'pause' : menuScr ? 'menu' :
+    cadence < raceHz ? 'charge soutenue' : settings.frameRate === 120 && raceHz < 120 ? 'écran' :
+    settings.frameRate === 'auto' ? 'profil' : 'manuel'
   const dt = fixed ?? Math.min(0.1, dtMs / 1000)
   if (screen === 'drive' && sessFrames < 400) { sessFrames++; if (sessFrames === 1 || sessFrames === 10 || sessFrames === 60 || sessFrames === 300) crumb('image ' + sessFrames, memBrief()) }
   menuMusic.update(dt)
   if (rp) { replayFrame(dt); return }
+  // The circuit page covers the entire 3D viewport. Leave music and
+  // background work alive but skip drawing an invisible car at 30 Hz.
+  if (screen==='menu' && ($('menu').dataset.page==='circuit' || !$('panel').hidden)) return
   if (ren.show.active && (screen === 'menu' || screen === 'garage' || screen === 'results')) { ren.showroomFrame(Math.min(dt, 0.05)); garageTick(); if (screen === 'garage' && game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt); return }
   updateGarageAnims(dt)
   if (screen === 'garage') { garageTick(); if (game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt) }
@@ -574,7 +628,10 @@ function frame(now: number) {
   st.drs = false
   game.ctl.das = settings.setup.dasEnabled && st.das
   game.ctl.pitLim = ws.pitLim
-  if (ws.ot) { ws.otT -= dt; if (ws.otT <= 0 || c.ers.soc < 0.3e6) { ws.ot = false; c.ers.mode = settings.ersMode; syncWheelPad() } }
+  if (ws.ot && screen === 'drive' && !game.paused) {
+    ws.otT -= dt
+    if (ws.otT <= 0 || c.ers.soc < .3e6) { ws.ot = false; c.ers.mode = settings.ersMode; syncWheelPad() }
+  }
   if (run && screen === 'drive') runPre(dt)
   game.advance(screen === 'drive' ? dt : 0)
   const ev = game.events
@@ -597,13 +654,13 @@ function frame(now: number) {
   for (const w of c.wheels) { if (!w.contact) continue; if (w.type === 2) kerb += 0.25; if (w.type >= 4) gravel += 0.25; slip = Math.max(slip, Math.abs(w.slipVel ?? 0)) }
   const spd = c.speed
   const shake = Math.min(1, kerb * Math.min(1, spd / 30) * 0.8 + gravel * Math.min(1, spd / 20) + game.maxImpact * 0.3)
-  // § 8.2 n° 10 : retour haptique des manettes compatibles (Gamepad API, vibrationActuator) : vibreurs, gravier, chocs. iPhone : Safari n'expose pas le moteur Taptic
-  if (settings.haptics !== false && shake > 0.05) rumble(shake, game.maxImpact)
   ren.cams.tcamFx = params.get('tcamfx') !== null ? +params.get('tcamfx')! : settings.tcamFx ?? 0.6
+  ops?.bind((fview?.anchors.get('anchor_pit_exit_light')??fview?.anchors.get('pit_exit_light'))?.node)
+  ops?.update(dt,ren.cams.cam.position)
   ren.frame(game, dt, shake)
   tvChrome()
   { const ce = ren.cams.cineEnded; if (ce) { ren.cams.cineEnded = null; setCam(ce) } } // fin de cinématique : le bouton caméra retrouve son libellé
-  if (crew) crew.update(game.field?.ctrl.posts ?? [], dt, ren.cams.cam.position, ren.surf?.length ?? 6998.256)
+  if (crew) crew.update(game.field?.ctrl.posts ?? idlePosts, dt, ren.cams.cam.position, ren.surf?.length ?? 6998.256)
   if (pitBoard) { if (pitBoard.group.parent !== ren.scene) ren.scene.add(pitBoard.group); pitBoard.update(game.field ?? null, dt) }
   setCarWetness(Math.min(1, Math.max(0, (wetU.uWet.value - 0.1) / 0.6)))
   if (fview) { fview.wet = wetU.uWet.value; fview.nightK = ren.circuit.night ? 1 : 0 }
@@ -624,7 +681,7 @@ function frame(now: number) {
   for (const w of c.wheels) { if (!w.contact) continue; if (w.type === 4) grassA += 0.25; else if (w.type === 5) gravelA += 0.25 }
   camF.set(0, 0, -1).applyQuaternion(cam.quaternion); camU.set(0, 1, 0).applyQuaternion(cam.quaternion); carF.set(0, 0, -1).applyQuaternion(ren.car.quaternion)
   aFrame.rpm = c.rpmVis; aFrame.throttle = c.throttleApplied ?? st.throttle; aFrame.speed = spd; aFrame.slip = slip; aFrame.kerb = kerb; aFrame.gravel = gravelA; aFrame.grass = grassA
-  aFrame.scrape = game.maxScrape; aFrame.impact = game.maxImpact; if (c.hitKind) aFrame.hitKind = c.hitKind; aFrame.shift = game.shifts; aFrame.gear = c.gear; aFrame.limiter = c.limiter; aFrame.brake = c.brakeApplied; aFrame.wheelW = (c.wheels[2].omega + c.wheels[3].omega) / 2; aFrame.ers = (c.ers.kPower ?? 0) / 120_000
+  aFrame.scrape = game.maxScrape; aFrame.impact = game.impactEvent; aFrame.hitKind = game.impactKind; aFrame.shift = game.shifts ? c.lastShiftDir : 0; aFrame.gear = c.gear; aFrame.limiter = c.limiter; aFrame.brake = c.brakeApplied; aFrame.wheelW = (c.wheels[2].omega + c.wheels[3].omega) / 2; aFrame.ers = (c.ers.kPower ?? 0) / 120_000
   aFrame.inside = inside; aFrame.pan = inside ? 0 : THREE.MathUtils.clamp(tmp.dot(right), -1, 1); aFrame.dist = inside ? 1 : dist; aFrame.radialV = inside ? 0 : radialV; aFrame.cam = ren.cams.mode === 'garage' ? 'chase' : ren.cams.mode === 'helmet' ? 'cockpit' : ren.cams.mode === 'heli' || ren.cams.mode === 'trackside' ? 'tv' : ren.cams.mode
   aFrame.src![0] = carW.x; aFrame.src![1] = carW.y + 0.5; aFrame.src![2] = carW.z; aFrame.fwd![0] = carF.x; aFrame.fwd![1] = carF.y; aFrame.fwd![2] = carF.z
   aFrame.lis![0] = cam.position.x; aFrame.lis![1] = cam.position.y; aFrame.lis![2] = cam.position.z
@@ -633,6 +690,8 @@ function frame(now: number) {
     let lk = 0; if (game.car.brakeApplied > 0.1 && game.car.speed > 6) for (const w of cw) if (w.contact && Math.abs(w.omega * w.r) < game.car.speed * 0.5) lk = 1
     aFrame.lock = lk }
   audio.update(aFrame, dt)
+  if (screen === 'drive' && !game.paused && !game.autopilot && !game.spectate && !document.hidden && !waitingField)
+    haptics.update(aFrame, W11.rpmIdle, W11.upshiftRpm, performance.now())
   if (audio.crowd && screen === 'drive') crowdTick(inside, dt)
   if (game.field && screen === 'drive') {
     gridRev = game.field.ctrl.phase === 'lights' || game.field.ctrl.phase === 'gridding'; aiClock += Math.min(0.1, dt)
@@ -665,7 +724,7 @@ function frame(now: number) {
       const tv = ren.cams?.mode === 'tv' || !!game.spectate
       fview.tvBoost = tv
       game.field.focus = game.spectate === 'tv' ? game.field.leader() : game.spectate ? (fview.views.find(x => x.r.id === game.spectate)?.r ?? null) : null
-      game.field.hybridMax = ren.mobile ? (adapt.lock30 || adapt.fx >= 3 ? 6 : 10) : adapt.lock30 || adapt.fx >= 3 ? 10 : 19   // v31 : mobile ≤ 10 voitures en physique complète (6 si l'iPhone sature) — gros gain CPU
+      game.field.hybridMax = hybridBudget(ren.mobile, fieldSafety)   // v31 : mobile ≤ 10 voitures en physique complète (6 si l'iPhone sature) — gros gain CPU
     }
     if (game.spectate && game.spectate !== 'tv' && fview) {
       const step = Math.floor(game.spectateT / 8)
@@ -705,11 +764,21 @@ function frame(now: number) {
   if (fe.dataset.f !== fl) { fe.dataset.f = fl; fe.hidden = fl === 'none' || fl === 'green' && game.autopilot; fe.className = 'flagban ' + fl; fe.textContent = FLAG_LABEL[fl]; document.body.classList.toggle('flagOn', !fe.hidden) }
   const dl = game.session.timing.delta, de = $('hDelta'), dtxt = isNaN(dl) || game.autopilot ? '' : (dl >= 0 ? '+' : '−') + Math.abs(dl).toFixed(2)
   if (de.textContent !== dtxt) { de.textContent = dtxt; de.hidden = !dtxt || !fe.hidden; de.className = 'deltachip ' + (dl <= 0 ? 'neg' : 'pos') }
+  if (settings.adaptive && screen === 'drive') fieldSafety.sample(dtMs)
   if (settings.adaptive && screen === 'drive' && adapt.sample(dtMs)) { if (ren.scale !== adapt.scale) ren.setScale(adapt.scale); ren.setFx(adapt.fx); if (fview) fview.perf = Math.max(0, adapt.fx - 3) }
   // v37 : plancher 30 i/s — au dernier palier, la carte d'ombre n'est recalculée qu'une image sur deux
   { const half = settings.adaptive && adapt.fx >= 5; ren.r.shadowMap.autoUpdate = !half; if (half) ren.r.shadowMap.needsUpdate = (++shadowTick & 1) === 0 }
-  fpsAcc += dtMs; fpsN++; adapt.track(dtMs); trackFrame(dtMs)
-  if (fpsN >= 30) { diag.fps = 1000 * fpsN / fpsAcc; if (settings.perf) $('perf').textContent = `${(1000 * fpsN / fpsAcc).toFixed(0)}/${pacer.target} i/s (écran ${pacer.refreshHz} Hz) · ${ren.q.label} · ${ren.r.info.render.calls} appels · ${(ren.r.info.render.triangles / 1e6).toFixed(2)} M tri. · éch. ${adapt.scale.toFixed(2)} · fx ${adapt.fx} · piste ${ren.tiles?.loaded.size ?? 0}/${ren.tiles?.total ?? 0} · ${adapt.stats()} · ${frameStats()}`; fpsAcc = 0; fpsN = 0 }
+  fpsAcc += dtMs; fpsN++; adapt.track(dtMs)
+  if (settings.perf) cpuSum += performance.now() - workStart
+  if (fpsN >= 30) {
+    diag.fps = 1000 * fpsN / fpsAcc
+    if (settings.perf) {
+      const ft = adapt.stats()!, info = ren.r.info
+      const request = settings.frameRate === 'auto' ? 'auto' : settings.frameRate + ' i/s'
+      $('perf').textContent = `${diag.fps.toFixed(1)} i/s · demandé ${request} · cible ${pacer.target} · rAF ≈ ${pacer.refreshHz} Hz · 1 % bas ${ft.low1Fps.toFixed(1)} · min ${ft.minFps.toFixed(1)} · p95 ${ft.p95Ms.toFixed(1)} ms · JS ${(cpuSum / fpsN).toFixed(1)} ms · ${info.render.calls} appels · ${(info.render.triangles / 1e6).toFixed(2)} M tri. · ${info.memory.textures} textures · éch. ${adapt.scale.toFixed(2)} · piste ${ren.tiles?.loaded.size ?? 0}/${ren.tiles?.total ?? 0}`
+    }
+    fpsAcc = 0; fpsN = 0; cpuSum = 0
+  }
   const ka = $('steerKnob'); ka.style.setProperty('--s', String(st.steer))
 }
 
@@ -722,11 +791,10 @@ let run: Run | null = null, menu!: Menu, garage: Garage | null = null, wk: Weeke
 const sessionKindOf = (r: Run): SessionKind => r.kind === 'quick' ? 'race' : r.id ? sessionKind(r.id) : mode === 'demo' ? 'timetrial' : mode
 const newRun = (kind: Run['kind'], laps: number, minutes: number, fuel: number): Run => ({ kind, laps, remaining: minutes * 60, chequered: false, tel: newTelemetry(), lockPrev: false,
   raceT: 0, lightsT: 0, lightsN: 0, lightsHold: 0.4 + Math.random() * 2.4, lightsDone: false, started: false, ended: false, pen0: 0, fuel })
-const raceFuel = (laps: number) => Math.min(110, 2.45 * laps + 2) // E : ≈ 2,45 kg/tour à Spa (110 kg pour 44 tours)
 function applyDriver(id: string) { const d = driverById(id); void ren.setDriver(id, d.team !== 'mercedes'); radio.driver = id }
 function startQuick() {
   if (isGT(settings.profile.car)) { menu?.refresh(); return }
-  const P = settings.profile; run = newRun('quick', P.laps, 0, raceFuel(P.laps))
+  const P = settings.profile; run = newRun('quick', P.laps, 0, raceFuel(P.laps, game.track.length))
   settings.damage = settings.damage ?? 'real'; startSession('race', true); setScreen('drive')
 }
 interface RuntimeGraphics { quality: QualityName; safe: boolean; mobile: boolean; ktx: boolean }
@@ -745,6 +813,22 @@ function dressPits() {
   const d = driverById(settings.profile.driver)
   return loadPitDress(game, ren, game.field?.player.team ?? d.team, String(d.num)).catch(e => dlog('stands : ' + (e as Error).message))
 }
+function installOperations(){
+  const network=circuitStations(game.track,activeCircuit.id)
+  const file=marshals as {posts?:unknown[],booths?:unknown[]}|null
+  if(!file?.posts?.length)marshals=network
+  ops=new TrackOperations(ren.scene,game,network.native,
+    (fview?.anchors.get('anchor_pit_exit_light')??fview?.anchors.get('pit_exit_light'))?.node)
+  if(ren.track)ops.adopt(ren.track)
+  fview?.setMarshalBoardFallback(false)
+  fview?.setPitExitLampFallback(false)
+  if(params.get('marshals')==='0')return
+  const actual=file?.booths?.length && activeCircuit.marshals
+  crew=new MarshalCrew(ren.scene)
+  const range=ren.q.name==='low'?100:ren.q.name==='medium'?155:225
+  void crew.load(actual?file:network,actual||'./assets/spa_pits/marshals.json',ren.ktxAny(),range)
+    .catch(e=>dlog('commissaires : '+(e as Error).message))
+}
 async function loadCircuitAccessories() {
   marshals = activeCircuit.marshals ? await fetch(activeCircuit.marshals).then(r => r.ok ? r.json() : null).catch(() => null) : null
   if (activeCircuit.spaPits && fview) {
@@ -752,11 +836,7 @@ async function loadCircuitAccessories() {
     catch (e) { dlog('stands : ' + (e as Error).message) }
   }
   else void dressPits()
-  if (marshals && activeCircuit.marshals && ren.q.name !== 'low' && new URLSearchParams(location.search).get('marshals') !== '0') {
-    crew = new MarshalCrew(ren.scene)
-    try { await crew.load(marshals, activeCircuit.marshals, ren.ktxAny(), 260) }
-    catch (e) { dlog('commissaires : ' + (e as Error).message); crew.dispose(); crew = null }
-  } else crew = null
+  installOperations()
   screens?.bind(fview?.anchors ?? new Map())
 }
 async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: Game, graphics: RuntimeGraphics, rewireBus: boolean) {
@@ -765,7 +845,9 @@ async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: G
   game.garage = null
   const canvas = document.getElementById('c') ?? document.getElementById('gl')
   if (!canvas) throw new Error('Canvas de rendu introuvable')
-  ren = new Renderer(canvas as HTMLCanvasElement, graphics.quality, graphics, circuit)
+  ren = new Renderer(canvas as HTMLCanvasElement, graphics.quality, { ...graphics, onLost: gpuLost,
+    memTier: diag.drop, res: (params.get('res') as Settings['res'] | null) ?? settings.res }, circuit)
+  fieldSafety.reset(); fieldSafety.setNoPost(!ren.q.gtao && !ren.q.bloom); pacer.reset()
   ren.onTile = bindPit
   ren.onCarChanged = () => { wheel = ren.rig ? new WheelDisplay(ren.rig.root) : null }
   fview?.rebindRenderer(ren)
@@ -786,6 +868,7 @@ async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: G
   if (game.field && fview) await fview.load(game.field)
   await loadCircuitAccessories()
   if (rewireBus) wireRadio()
+  adapt.configureEffects(!!ren.gtao, !!ren.bloom)
   adapt.baseMs = adapt.targetMs = 1000 / ren.q.fps
   applySettings()
   bootProgress('Circuit prêt', 1)
@@ -802,11 +885,11 @@ async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promi
   let oldDisposed = false
   resetBootScreen(target); show('boot', true); $('bootGo').hidden = true; setBootMessage('Changement de circuit…')
   try {
-    await oldRenderer.stopStreaming()
+    await Promise.all([oldRenderer.stopStreaming(),gridReady])
     const track = await loadTrack(target), targetPitData = pitData
     pitData = oldPitData
     fview?.root.removeFromParent(); fview?.resetCircuit()
-    crew?.dispose(); crew = null; resetSpaPits(); resetPitDress(); resetTimeTowers(); tower?.bind(null); screens?.bind(new Map()); garage = null; marshals = null
+    ops?.dispose(); ops=null; crew?.dispose(); crew = null; resetSpaPits(); resetPitDress(); resetTimeTowers(); tower?.bind(null); screens?.bind(new Map()); garage = null; marshals = null
     oldDisposed = true
     await oldRenderer.dispose()
     activeCircuit = target; pitData = targetPitData
@@ -821,16 +904,16 @@ async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promi
     dlog('transition runtime échouée : ' + (e as Error).message)
     try {
       if (oldDisposed) {
-        resetBootScreen(oldCircuit); setBootMap(oldGame.track)
+        resetBootScreen(oldCircuit); setBootMap(oldGame.track,oldCircuit)
         fview?.root.removeFromParent(); fview?.resetCircuit()
-        crew?.dispose(); crew = null; resetSpaPits(); resetPitDress()
+        ops?.dispose(); ops=null; crew?.dispose(); crew = null; resetSpaPits(); resetPitDress()
         if (ren !== oldRenderer) await ren.dispose().catch(() => {})
         activeCircuit = oldCircuit; pitData = oldPitData; game = oldGame
         applyCarPhysics(settings.profile.car)
         await installCircuitRuntime(oldCircuit, oldGame.track, oldGame, graphics, false)
         updateRuntimeCircuitRoute(oldCircuit, oldCareerRoute)
       } else {
-        resetBootScreen(oldCircuit); setBootMap(oldGame.track)
+        resetBootScreen(oldCircuit); setBootMap(oldGame.track,oldCircuit)
         activeCircuit = oldCircuit; pitData = oldPitData; game = oldGame; ren = oldRenderer
         void oldRenderer.streamTiles(oldGame)
         bootProgress('Piste précédente conservée', 1)
@@ -866,10 +949,14 @@ function menuFromSession() {
   if (careerWeekend) { returnCareerToMenu(); return }
   setCam('tv'); menu.reset(); setScreen('menu')
 }
-function startCareer(fresh = false): boolean {
+function startCareer(fresh = false,confirmed=false): boolean {
   const P = settings.profile
   if (isGT(P.car)) { menu?.refresh(); return false }
   const saved = fresh ? null : career ?? loadCareer()
+  if(!confirmed && !params.has('careerAuto') && (!saved || saved.round<careerCalendar().length)) {
+    championshipBoard(saved??newCareer(P.driver,P.difficulty),()=>startCareer(fresh,true),'Continuer vers le Grand Prix')
+    return false
+  }
   career = saved ?? newCareer(P.driver, P.difficulty)
   const driver = driverById(career.driver)
   P.driver = driver.id; P.car = carOfTeam(driver.team); P.difficulty = career.difficulty
@@ -890,7 +977,7 @@ function startCareer(fresh = false): boolean {
   if (track !== activeCircuit.id) {
     saveCareer(career); run = null
     void transitionRuntimeCircuit(track, true).then(ok => {
-      if (ok) { if (startCareer()) clearCareerRoute() }
+      if (ok) { if (startCareer(false,true)) clearCareerRoute() }
       else menu.refresh()
     })
     return false
@@ -946,7 +1033,7 @@ function newSessionRun() {
   if (skipEliminated()) hud.toast('Éliminé : la suite des qualifications est simulée', 2600)
   const id = wk!.cur, laps = id === 'RACE' ? wk!.st.plan.raceLaps : 0
   const prevTel = run?.tel
-  run = newRun('weekend', laps, sessionMinutes(wk!.st.plan, id), id === 'RACE' ? raceFuel(laps) : id.startsWith('Q') ? 8 : wk!.st.fuel)
+  run = newRun('weekend', laps, sessionMinutes(wk!.st.plan, id), id === 'RACE' ? raceFuel(laps, game.track.length) : id.startsWith('Q') ? 8 : wk!.st.fuel)
   run.id = id; if (prevTel) run.tel = prevTel // l'ingénieur s'appuie sur la séance précédente tant qu'on n'est pas ressorti
 }
 function saveRun() { if (wk && run?.kind === 'weekend') { wk.st.rem = run.remaining; wk.st.fuel = run.id && run.id.startsWith('FP') ? run.fuel : wk.st.fuel; wk.save() } }
@@ -964,6 +1051,14 @@ function makeGarage() {
     telemetry: () => run!.tel, laps: () => run!.started ? game.session.timing.laps : [], best: () => run!.started ? game.session.timing.best?.time ?? null : null,
     remaining: () => run!.remaining, spend: sec => { run!.remaining = Math.max(0, run!.remaining - sec); if (run!.started) ffPending += sec }, started: () => run!.started,
     goOut: () => {
+      if(run?.id==='RACE' && !run.started && wk?.st.plan.careerRound!=null && career) {
+        championshipBoard(career,()=>{
+          startSession('race',true)
+          run!.tel=newTelemetry()
+          saveRun()
+        },'Rejoindre la grille')
+        return
+      }
       if (run!.id !== 'RACE' && run!.remaining <= 0) { endSession(); return }
       if (!run!.started) { startSession(sessionKind(run!.id!), true) } else { applySettings(); game.car.fitTyres(settings.setup.compound, settings.blanketF, settings.blanketR); setScreen('drive'); if (game.field) game.placeAtBox(game.field.player.team); setCam(settings.camera) }
       run!.tel = newTelemetry(); saveRun()
@@ -1003,7 +1098,7 @@ function gapTxt(x: { finished: boolean; finishT: number; laps: number; out: stri
 function finishOverlay() {
   const F = game.field; if (!F) return
   const ord = F.ordered(), ld = ord[0]
-  finishClassification(ord.map((x, i) => ({ pos: x.out ? 'NC' : i + 1, code: x.code, time: gapTxt(x, ld, i), me: x.player, color: teamAccent(x.team) })), 'Arrivée · classement', 7000)
+  finishClassification(ord.map((x, i) => ({ pos: x.out ? 'NC' : i + 1, code: x.code, time: gapTxt(x, ld, i), me: x.player, team:x.team, color: teamAccent(x.team) })), 'Arrivée · classement', 7000)
 }
 const RP_SPEEDS = [1, 0.5, 0.25, 2, 4]
 const rpP = new THREE.Vector3(), rpQ = new THREE.Quaternion(), rpFocus = new THREE.Vector3()
@@ -1018,7 +1113,7 @@ function openReplay() {
   const F = game.field; if (!F || rec.length < 2) return
   const me = F.cars.findIndex(r => r.player)
   const ui = replayBar({
-    toggle: () => { if (!rp) return; rp.playing = !rp.playing; rp.ui.play.textContent = rp.playing ? '❚❚' : '▶︎' },
+    toggle: () => { if (!rp) return; rp.playing = !rp.playing; rp.ui.play.innerHTML=glyph(rp.playing?'pause':'play');rp.ui.play.setAttribute('aria-label',rp.playing?'Pause':'Lecture') },
     seek: d => { if (rp) rp.t = THREE.MathUtils.clamp(rp.t + d, rec.t0, rec.t1) },
     scrub: u => { if (rp) rp.t = rec.t0 + (rec.t1 - rec.t0) * u },
     speed: () => { if (!rp) return; rp.sp = (rp.sp + 1) % RP_SPEEDS.length; rp.ui.spd.textContent = '×' + RP_SPEEDS[rp.sp] },
@@ -1046,7 +1141,7 @@ function closeReplay() {
 }
 function replayFrame(dt: number) {
   const F = game.field; if (!rp || !F) { closeReplay(); return }
-  if (rp.playing) { rp.t += dt * RP_SPEEDS[rp.sp]; if (rp.t >= rec.t1) { rp.t = rec.t1; rp.playing = false; rp.ui.play.textContent = '▶︎' } }
+  if (rp.playing) { rp.t += dt * RP_SPEEDS[rp.sp]; if (rp.t >= rec.t1) { rp.t = rec.t1; rp.playing = false; rp.ui.play.innerHTML=glyph('play');rp.ui.play.setAttribute('aria-label','Lecture') } }
   rec.apply(F, specTarget, rp.t) // positions du plateau (l'objet joueur est réécrit par poseHook)
   const k = rp.car, R = F.cars[k]
   if (R && !R.player) { rec.pose(rp.t, k, specTarget.position, specTarget.quaternion); specTarget.updateMatrixWorld(); ren.camFollow = specTarget }
@@ -1085,9 +1180,9 @@ function endSession() {
     const gp: Record<string, number> = {}; for (const x of F.cars) if (x.gridPen) gp[x.id] = x.gridPen; r.gridPen = gp
     if (run.id === 'Q2') r.q2tyre = settings.setup.compound
   }
-  game.paused = true; audio.setMuted(true)
+  game.paused = true; haptics.stop(); audio.setMuted(true)
   if (run.kind === 'quick') {
-    showResults($('results'), { title: 'Course rapide', eyebrow: `Spa-Francorchamps · ${run.laps} tour${run.laps > 1 ? 's' : ''}`, r, driver: settings.profile.driver, race: true, table,
+    showResults($('results'), { title: 'Course rapide', eyebrow: `${activeCircuit.name} · ${run.laps} tour${run.laps > 1 ? 's' : ''}`, r, driver: settings.profile.driver, race: true, table,
       actions: [...replayAction(), { label: 'Rejouer', on: () => startQuick() }, { label: 'Menu', sec: true, on: () => { run = null; menu.reset(); setScreen('menu') } }] })
   } else if (run.kind === 'weekend' && wk) {
     const id = run.id!; wk.finish(r); wk.st.rem = undefined; wk.save()
@@ -1124,7 +1219,7 @@ function endSession() {
       nextCareer ? { label: `Manche suivante · ${nextCareer.gp}`, on: () => { startCareer() } } : { label: 'Terminer le championnat', on: () => returnCareerToMenu(true) },
       { label: 'Menu', sec: true, on: () => returnCareerToMenu(true) },
     ] : null
-    showResults($('results'), { title: WK_LABEL[id], eyebrow: careerFinished ? `Championnat · ${careerCalendar().find(c => c.id === wk!.st.plan.circuit)?.gp ?? wk.st.plan.circuit}` : `Résultats · Grand Prix de Belgique`, r, driver: wk.st.plan.driver, race: id === 'RACE', note: resultNote, table,
+    showResults($('results'), { title: WK_LABEL[id], eyebrow: `${wk.st.plan.careerRound!=null?'Championnat':'Résultats'} · ${careerCalendar().find(c=>c.id===wk!.st.plan.circuit)?.gp ?? activeCircuit.name}`, r, driver: wk.st.plan.driver, race: id === 'RACE', note: resultNote, table,
       summary: nx ? undefined : wk.st.results,
       actions: [...(id === 'RACE' ? replayAction() : []), ...(careerActions ?? (nx ? [{ label: `Continuer · ${WK_LABEL[nx]}`, on: () => { newSessionRun(); openGarage() } }, { label: 'Menu', sec: true, on: () => menuFromSession() }]
         : [{ label: 'Terminer le week-end', on: () => { Weekend.clear(); wk = null; run = null; menu.reset(); setScreen('menu') } }]))] })
@@ -1166,6 +1261,13 @@ function runPre(dt: number) {
 function runPost(dt: number) {
   const r = run!, ev = game.events, c = game.car, k = sessionKindOf(r)
   if (r.ended) return
+  // Laisser la voiture finir sur son élan, y compris au-delà de la ligne.
+  if (k === 'race' && !r.chequered && !game.field?.player.finished && c.fuel <= 0 && c.speed < 1) {
+    if (game.field) game.field.retire(game.field.player, 'Panne d’essence')
+    hud.toast('Abandon · panne d’essence', 3000)
+    endSession()
+    return
+  }
   const w = c.wheels
   const locking = c.brakeApplied > 0.1 && c.speed > 12 && w.some(x => x.contact && Math.abs(x.omega * x.r) < c.speed * 0.5)
   sampleTelemetry(r.tel, { speed: c.speed, tyreT: [w[0].tyre.temp, w[1].tyre.temp, w[2].tyre.temp, w[3].tyre.temp], brakeT: Math.max(...w.map(x => x.brakeT)), locking, scrape: game.maxScrape,
@@ -1387,13 +1489,14 @@ async function main() {
     const track = await loadTrack()
     bootProgress('Trajectoire…', 0.05)
     await new Promise(r => setTimeout(r, 0))
+    bootProgress('Simulation et adhérence…', .08)
     game = new Game(track, 'timetrial', activeCircuit)
     if (pitData) game.pit = new Pitlane(pitData, activeCircuit.pit)
     game.autopilot = true
     const QL = ['low', 'medium', 'high', 'ultra'] as const, q0 = (params.get('q') as typeof settings.quality) || settings.quality
     // un plantage précédent ne baisse PLUS la qualité d'image (résolution, textures, préréglage) : il réduit seulement la mémoire
     // résidente (fenêtre de tuiles, ombre) via memTier — avant, haute → moyenne → basse → sans échec rendait le jeu flou (9 déc.)
-    void QL; const qn = q0 as typeof settings.quality
+    const qn = QL.includes(q0) ? q0 : 'low'
     // KTX2 (textures compressées GPU) sur mobile, ou forcé par ?ktx=1 ; ?ktx=0 pour le désactiver
     const ktx = params.has('ktx') ? params.get('ktx') !== '0' : diag.mobile
     rendererKtx = ktx
@@ -1401,11 +1504,12 @@ async function main() {
     if (!canvas) throw new Error('Canvas de rendu introuvable')
     ren = new Renderer(canvas as HTMLCanvasElement, qn, { safe: diag.safe, mobile: diag.mobile, ktx, onLost: () => gpuLost(), memTier: diag.drop, res: (params.get('res') as typeof settings.res | null) ?? settings.res }, activeCircuit)
     ren.onTile = root => bindPit(root)
-    adapt.setNoPost(!ren.q.gtao && !ren.q.bloom)
+    fieldSafety.setNoPost(!ren.q.gtao && !ren.q.bloom)
     diag.preset = (diag.safe ? 'sans échec (' + ren.q.name + ')' : ren.q.label) + ' · ' + detectDevice().model + ' · DPR max ' + ren.q.dprMax + (ktx ? ' · KTX2' : ' · WebP')
     dlog('préréglage ' + diag.preset)
     crumb('démarrage : rendu créé', memBrief())
-    await ren.load(game, track, (label, f) => bootProgress(label, 0.05 + 0.80 * f))
+    bootProgress('Éclairage et environnement…',.13)
+    await ren.load(game, track, (label, f) => bootProgress(label, 0.13 + 0.72 * f))
     crumb('démarrage : piste chargée', memBrief())
     // v42b : téléphone → le reste de la piste n'est chargé qu'au lancement d'une séance (démarrage = menu/vitrine seulement)
     if (!diag.mobile) void ren.streamTiles(game)
@@ -1416,19 +1520,19 @@ async function main() {
     screens = new PitScreens()
     engineer = new Engineer()
     career = loadCareer()
-    bootProgress('Plateau 2020…', 0.9)
-    await fview.preload((done, total, team) => bootProgress('Voitures · ' + team, 0.9 + 0.08 * done / Math.max(1, total)))
+    bootProgress('Préparation du poste de pilotage…', 0.9)
+    bootProgress('Direction de course…',.93)
     hud = new Hud(); hud.life = tyreLife; hud.buildTyreCard($('hud'))
     tower = new Tower()
     marshals = activeCircuit.marshals ? await fetch(activeCircuit.marshals).then(r => r.ok ? r.json() : null).catch(() => null) : null
-    // commissaires animés : uniquement si les assets du circuit existent déjà ; aucune donnée de circuit ajoutée ici
-    if (marshals && activeCircuit.marshals && ren.q.name !== 'low' && new URLSearchParams(location.search).get('marshals') !== '0') { crew = new MarshalCrew(ren.scene); void crew.load(marshals, activeCircuit.marshals, ren.ktxAny(), ren.q.name === 'medium' ? 160 : 260).catch(e => dlog('commissaires : ' + (e as Error).message)) }
+    installOperations()
     wireSkipButton(() => game.field, skipFormation, (message, duration) => hud.toast(message, duration), () => setScreen('drive'))
     void radio.load().then(() => dlog('radio : banque chargée')).catch(e => dlog('radio indisponible : ' + (e as Error).message))
     wireRadio()
     makeWheel()
     applySettings()
     wireUi(); syncWheelPad()
+    bootProgress('Vitrine et commandes…',.97)
     // menu Apple (vitrine 3D) : pilote choisi appliqué dès le démarrage
     if (settings.profile.driver !== 'ham') applyDriver(settings.profile.driver); else radio.driver = 'ham'
     // lot 8 : la voiture suit l'équipe du pilote ; le volant affiché (écran) est recréé à chaque changement de voiture
@@ -1450,9 +1554,14 @@ async function main() {
       selectCircuit: id => {
         const circuit = trackForGrandPrix(id)
         if (!circuit || !isCircuitEnabled(circuit)) return false
-        S.profile.circuit = id; saveSettings(S)
-        if (circuit === CIRCUIT.id) return false
-        const u = new URL(location.href); u.searchParams.set('circuit', circuit); u.searchParams.delete('auto'); location.href = u.toString()
+        if(transitioning)return true
+        const previous=S.profile.circuit
+        S.profile.circuit=id
+        if(circuit===activeCircuit.id){saveSettings(S);menu.refresh();return false}
+        void transitionRuntimeCircuit(circuit,false).then(ok=>{
+          if(!ok)S.profile.circuit=previous
+          saveSettings(S);menu.refresh()
+        })
         return true
       },
       startQuick: () => startQuick(), startWeekend: fresh => startWeekend(fresh),
@@ -1472,6 +1581,7 @@ async function main() {
     })
     setCam('tv')
     // mobile : départ sans GTAO et à 90 % de résolution ; l'adaptation remonte si l'iPhone tient 60 i/s
+    adapt.configureEffects(!!ren.gtao, !!ren.bloom)
     adapt.baseMs = adapt.targetMs = 1000 / ren.q.fps
     // qualité réduite (mode sans échec / plantage antérieur) : TOUJOURS visible à l'écran, avec la raison
     if (diag.safe) {
@@ -1482,12 +1592,17 @@ async function main() {
       k.onclick = () => reloadSafe(false); b.appendChild(k); b.style.pointerEvents = 'auto'; document.body.appendChild(b)
       setTimeout(() => { b.style.transition = 'opacity .6s'; b.style.opacity = '0'; setTimeout(() => b.remove(), 700) }, 12000)
     }
-    mountCircuitButton()
+    for(const [id,icon,label] of [['bRadioAsk','radio','Radio'],['bPause','pause','Pause'],['bCam','camera','Caméra'],['bWheel','tune','Volant']]) {
+      const b=$(id)
+      if(!b)continue
+      b.innerHTML=glyph(icon); b.setAttribute('aria-label',label)
+    }
     bootProgress('Prêt', 1)
     crumb('démarrage : prêt', memBrief())
     bootDone()
     $('bootGo').hidden = false
-    setBootMessage('Prêt · tourne l’iPhone en paysage')
+    setBootMessage('Prêt')
+    window.setTimeout(()=>{if(!transitioning && screen!=='drive')void prepareGrid()},450)
     const go = async (automatic = false) => {
       $('bootGo').removeEventListener('click', bootClick)
       // dans le geste, SANS attendre : déverrouillage audio iOS puis autorisation gyroscope (les deux appels partent
@@ -1495,10 +1610,9 @@ async function main() {
       dlog('toucher pour démarrer')
       void audio.init().then(() => { audio.setVolume(settings.volume); dlog('audio prêt'); if (audio.ctx && audio.radioIn) { radio.attach(audio.ctx, audio.radioIn); radio.setVolume(settings.radioVol) } }).catch(e => derr(e, 'audio'))
       menuMusic.arm()
-      const gp = !automatic && settings.input.steerMode === 'gyro' ? input.enableGyro() : null
+      const gp = !automatic && settings.input.steerMode === 'gyro' ? setGyro(true) : null
       setScreen('menu')
-      // iPhone : démarrage léger, puis montée en qualité si aucune perte de contexte après 12 s
-      if (gp && !(await gp)) { settings.input.steerMode = 'touch'; applySettings() }
+      if (gp) await gp
     }
     const bootClick = () => { void go() }
     $('bootGo').addEventListener('click', bootClick)

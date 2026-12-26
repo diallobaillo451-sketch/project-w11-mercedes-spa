@@ -27,7 +27,7 @@ assert.equal(THREE.PropertyBinding.sanitizeNodeName('W_FL.L1'), 'W_FLL1', 'three
 { const root = new THREE.Group(); node('FL_spin_wheel_hub.L1', root); node('W_FLOW', root); assert.equal(collectWheels(root).length, 0, 'aucun faux positif') }
 
 // ── 2. vrais fichiers de voitures (GLB base64 du dépôt) : 10 équipes, LOD proche
-const dir = new URL('../../../public/cars/', import.meta.url)
+const dir = new URL('../public/cars/', import.meta.url)
 const teams = ['alfaromeo', 'alphatauri', 'ferrari', 'haas', 'mclaren', 'mercedes', 'racingpoint', 'redbull', 'renault', 'williams']
 let checked = 0
 for (const t of teams) {

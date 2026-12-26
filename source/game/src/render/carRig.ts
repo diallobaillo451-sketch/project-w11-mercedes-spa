@@ -10,7 +10,7 @@ import { W11, type Compound } from '../physics/params.ts'
 import { glossPaint, trackWetMaterial } from './livery.ts'
 import { cloneTyreMaterials, setTyreCompoundColor, tyreCompoundColor } from './tyreColor.ts'
 import { applyCarDirt, updateCarDirt } from './carDirt.ts'
-import { installTyreWear, newWearUniforms, applyWearState, tyreDims, type TyreWearUniforms } from './tyreWearAi.ts'
+import { treadPattern, installTyreWear, newWearUniforms, applyWearState, tyreDims, type TyreWearUniforms } from './tyreWearAi.ts'
 
 const WN = ['FL', 'FR', 'RL', 'RR'] as const
 export class CarRig {
@@ -91,7 +91,7 @@ export class CarRig {
       // direction « vers le sol » dans l'espace objet du pneu (la roue tourne : l'empreinte reste en bas)
       this.wm.copy(m.matrixWorld).invert(); this.wv.set(0, -1, 0).transformDirection(this.wm); U.uDown.value.copy(this.wv)
       if (w.tyre.flatSpot > this.flatSeen[i] + 0.002) { this.flatSeen[i] = w.tyre.flatSpot; U.uFlatDir.value.set(this.wv.y, this.wv.z).normalize() }
-      if (w.tyre.flatSpot < this.flatSeen[i] - 0.5) this.flatSeen[i] = w.tyre.flatSpot // train neuf
+      if (w.tyre.flatSpot < this.flatSeen[i]) this.flatSeen[i] = w.tyre.flatSpot // train neuf
       // écrasement : ≈ fz / raideur verticale (≈ 260 kN/m) rapporté au rayon ; amorti pour suivre les bosses sans scintiller
       const sq = w.contact ? Math.min(0.085, Math.max(0, w.fz) / 260_000 / 0.33) : 0
       U.uSquash.value += (sq - U.uSquash.value) * Math.min(1, dt * 30)
@@ -162,8 +162,8 @@ export class CarRig {
           const an = P.has('caran') ? Number(P.get('caran')) : wk ? 1 : anisotropy
           // plan PBR 15 : les points noirs venaient des atlas WebP ; les textures KTX2 (ASTC sur iPhone) gardent l'anisotropie 4 sur Safari
           for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap'] as const) { const t = s[k]; if (t) t.anisotropy = wk && !P.has('caran') && (t as THREE.CompressedTexture).isCompressedTexture ? Math.min(4, anisotropy) : an } }
-        if (/paint|merc1|livery/i.test(s.name) || (/hub|rim/i.test(s.name) && !/blur/i.test(s.name))) glossPaint(s)
-        if (/carbon/i.test(s.name)) { glossPaint(s)
+        if (s.isMeshStandardMaterial) glossPaint(s)
+        if (/carbon/i.test(s.name)) {
           // anisotropie du carbone (point 8) seulement avec de vraies tangentes (sans elles : lucioles blanches) — Haute/Ultra, hors WebKit
           const g = m.geometry, ua = navigator.userAgent, wk = /AppleWebKit/.test(ua) && !/Chrome|Chromium|Firefox|Edg\//.test(ua), rich = anisotropy >= 16 && !wk
           if (s.isMeshPhysicalMaterial && rich && g.index && g.getAttribute('uv') && g.getAttribute('normal')) { try { if (!g.getAttribute('tangent')) g.computeTangents(); s.anisotropy = 0.45; s.anisotropyRotation = 0 } catch { s.anisotropy = 0 } } else if (s.isMeshPhysicalMaterial) s.anisotropy = 0 }
@@ -278,7 +278,7 @@ export class CarRig {
   /** wheels : états interpolés (compression, angle, braquage). */
   update(car: Vehicle, wheels: { c: number; angle: number; steer: number }[], dt: number) {
     this.root.updateWorldMatrix(true, false); updateCarDirt(car, dt, this.root.matrixWorld.elements[13])
-    if (this.tyreCompound !== car.setup.compound) { this.tyreCompound = car.setup.compound; setTyreCompoundColor(this.tyreMaterials, this.tyreCompound); for (const U of this.wearU) U.uPaintC.value.set(tyreCompoundColor(this.tyreCompound)) }
+    if (this.tyreCompound !== car.setup.compound) { this.tyreCompound = car.setup.compound; setTyreCompoundColor(this.tyreMaterials, this.tyreCompound); for (const U of this.wearU) { U.uPaintC.value.set(tyreCompoundColor(this.tyreCompound)); U.uPattern.value=treadPattern(this.tyreCompound) } }
     const fw = car.wheels
     this.updateWear(car, dt)
     for (let i = 0; i < 4; i++) {

@@ -1,3 +1,4 @@
+import { launchLine, trafficLimit } from '../src/race/pursuit.ts'
 import assert from 'node:assert/strict'
 import { aiDifficultyTuning } from '../src/race/ai-difficulty.ts'
 
@@ -19,7 +20,28 @@ assert.ok(novice.strategyAggression < standard.strategyAggression && standard.st
 assert.ok(novice.strategyMargin > standard.strategyMargin && standard.strategyMargin > expert.strategyMargin,
   'stronger strategists should accept smaller expected pit-stop gains')
 assert.equal(aiDifficultyTuning(-5).value, 40, 'lower values must clamp to the menu minimum')
-assert.equal(aiDifficultyTuning(500).value, 100, 'higher values must clamp to the menu maximum')
-assert.equal(aiDifficultyTuning(Number.NaN).value, 85, 'invalid values must use the default setting')
+assert.equal(aiDifficultyTuning(500).value, 110, 'higher values must clamp to the menu maximum')
+assert.equal(aiDifficultyTuning(Number.NaN).value, 110, 'invalid values must use the default setting')
 assert.ok(expert.pace <= 1.03 && expert.mistakeMultiplier >= 0.5, 'expert tuning must stay inside safe bounds')
 console.log('AI difficulty tests passed: pace, tactics, strategy, mistakes, and bounds')
+import { DRIVING, SPA_GRID } from '../src/race/data.ts'
+assert.deepEqual(Object.keys(DRIVING).sort(),[...SPA_GRID].sort())
+assert.ok(aiDifficultyTuning(110).attackDuration > expert.attackDuration)
+assert.ok(aiDifficultyTuning(110).overtakeMargin < expert.overtakeMargin)
+assert.equal(aiDifficultyTuning(110).pace,expert.pace)
+
+assert.ok(aiDifficultyTuning(110).racecraft>expert.racecraft)
+for(const edge of [4,6,9])for(const line of [-3,0,3]) {
+  const pos=(dir:number,t:number)=>launchLine(line,edge,edge,dir*2.7,dir,t)
+  assert.equal(pos(1,0),2.7)
+  assert.ok(Math.abs(pos(-1,19)-line)<1e-6)
+  for(let t=0;t<=14;t+=.25) {
+    assert.ok(pos(1,t)-pos(-1,t)>2.4)
+    assert.ok(Math.abs(pos(-1,t))<=edge && Math.abs(pos(1,t))<=edge)
+  }
+}
+assert.ok(trafficLimit(24,25,12,1,0,true)>25)
+assert.ok(trafficLimit(61,41,20,1,0,false)<52)
+assert.ok(trafficLimit(0,0,5.7,1,0,true)===0)
+assert.ok(trafficLimit(70,50,24,1,1,false)<trafficLimit(70,50,24,1,0,false))
+assert.ok(trafficLimit(45,45,11,1,0,false)>trafficLimit(45,45,11,0,0,false))

@@ -186,3 +186,49 @@ export function clipWaterInTunnel(mt: THREE.MeshStandardMaterial, tunnel: import
   mt.needsUpdate = true
   return true
 }
+
+/** One 50 cm authoring cube is welded to the painted lines of t03.
+ * Keep the rest of the line mesh and all its original texture coordinates. */
+export function removeSurveyCube(mesh: THREE.Mesh) {
+  const geo=mesh.geometry, pos=geo.getAttribute('position'), ix=geo.index
+  const keep:number[]=[], count=ix?.count??pos.count
+  const inside=(k:number)=>Math.abs(pos.getX(k)-470.714)<.253 &&
+    Math.abs(pos.getY(k)+30.031)<.253 && Math.abs(pos.getZ(k)+472.061)<.253
+  for(let i=0;i<count;i+=3){
+    const a=ix?ix.getX(i):i,b=ix?ix.getX(i+1):i+1,c=ix?ix.getX(i+2):i+2
+    if(!inside(a)||!inside(b)||!inside(c))keep.push(a,b,c)
+  }
+  if(keep.length<count)geo.setIndex(keep)
+  return (count-keep.length)/3
+}
+
+/** Preserve native UV paint, replacing the Austrian kerb atlas's black
+ * gutters with a concrete bed. Grass keeps its original high frequencies,
+ * with compressed contrast to remove the overexposed chalky patches. */
+export function restoreRoadside(m:THREE.MeshStandardMaterial,id:string) {
+  if(m.userData.restored65)return
+  const grass=(id==='monza'||id==='barcelona') && m.userData.w11_class==='grass'
+  const kerb=id==='redbull' && m.userData.w11_class==='kerb'
+  if(!grass&&!kerb)return
+  m.userData.restored65=true
+  m.userData.skipGroundBake=grass||kerb
+  const previous=m.onBeforeCompile,key=m.customProgramCacheKey()
+  if(kerb){m.polygonOffset=true;m.polygonOffsetFactor=-2;m.polygonOffsetUnits=-4}
+  m.onBeforeCompile=(sh,r)=>{
+    previous.call(m,sh,r)
+    sh.fragmentShader=sh.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+      {
+        vec3 base65=diffuseColor.rgb;
+        float lum65=dot(base65,vec3(.2126,.7152,.0722));
+        ${grass?`
+        float blade65=clamp(.65+lum65*3.4,.65,1.58);
+        vec3 turf65=${id==='monza'?'vec3(.063,.104,.032)':'vec3(.092,.116,.039)'};
+        diffuseColor.rgb=mix(base65,turf65*blade65,.68);
+        `:`
+        float gap65=1.-smoothstep(.005,.042,max(base65.r,max(base65.g,base65.b)));
+        diffuseColor.rgb=mix(base65,vec3(.176,.167,.155),gap65);
+        `}
+      }`)
+  }
+  m.customProgramCacheKey=()=>key+'|restore65'+id+Number(kerb)
+}

@@ -1,3 +1,4 @@
+import { emblem } from './identity.ts'
 /** Garage (entre les séances du week-end) et écran de résultats, même langage visuel que le menu. */
 import type { Setup } from '../physics/vehicle.ts'
 import type { Compound } from '../physics/params.ts'
@@ -56,7 +57,7 @@ export class Garage {
   private render() {
     const B = this.body, G = this.G; B.innerHTML = ''; B.scrollTop = 0
     const id = G.wk.cur, d = driverById(G.wk.st.plan.driver)
-    B.append(h('div', 'ap-eyebrow', `${WK_DAY[id]} · Garage ${TEAMS[d.team].name.split(' ')[0]}`)); const t = h('div', 'ap-large'); t.textContent = WK_LABEL[id]; B.append(t)
+    B.append(h('div', 'ap-eyebrow', `${emblem(d.team)}${WK_DAY[id]} · Garage ${TEAMS[d.team].name.split(' ')[0]}`)); const t = h('div', 'ap-large'); t.textContent = WK_LABEL[id]; B.append(t)
     if (this.tab === 'eng') {
       const e = ENG[d.id] ?? { name: 'Ingénieur de course', photo: false }
       const eng = h('div', 'gx-eng'), im = h('img'); im.src = './radio/engineer.webp'; im.onerror = () => { im.style.visibility = 'hidden' }
@@ -95,7 +96,7 @@ export class Garage {
       ctl('Diff. à l’accélération', st(Math.round(D.diffOn * 10), { min: 0, max: 10, step: 1 }, v => String(v), v => { D.diffOn = v / 10 })),
       ctl('Répartition', st(+(D.brakeBias * 100).toFixed(1), { min: 50, max: 65, step: 0.5 }, v => v.toFixed(1).replace('.', ',') + ' %', v => { D.brakeBias = v / 100 }))))
     const wet = this.G.weather === 'rain' || this.G.weather === 'wet' || this.G.weather === 'deluge'
-    B.append(header('Pneus · Pirelli Spa 2020 (C2 · C3 · C4)'), group(
+    B.append(header('Pneus · Pirelli 2020 (C2 · C3 · C4)'), group(
       ctlCol('Composé', seg<Compound>([['C2', 'Dur'], ['C3', 'Medium'], ['C4', 'Tendre'], ['I', 'Inter'], ['W', 'Pluie']], D.compound, v => { D.compound = v; up() }), wet ? 'piste mouillée' : 'piste sèche'),
       ctl('Pression AV', st(D.pressF, { min: 0, max: 3, step: 0.5 }, v => '+' + v.toFixed(1).replace('.', ',') + ' psi', v => { D.pressF = v }), '24,5 min.'),
       ctl('Pression AR', st(D.pressR, { min: 0, max: 3, step: 0.5 }, v => '+' + v.toFixed(1).replace('.', ',') + ' psi', v => { D.pressR = v }), '21,0 min.')))
@@ -142,7 +143,7 @@ export function showResults(root: HTMLElement, o: ResultsOpt) {
   root.append(h('div', 'ap-drag'))
   const panel = h('div', 'ap-panel'), nav = h('div', 'ap-nav'), st = h('div', 'ap-stack'), B = h('div', 'ap-page'), F = h('div', 'ap-foot')
   st.append(B); panel.append(st, F); F.classList.add('row'); B.style.paddingTop = '14px'; void nav
-  B.append(h('div', 'ap-eyebrow', o.eyebrow)); const t = h('div', 'ap-large'); t.textContent = o.title; B.append(t)
+  B.append(h('div', 'ap-eyebrow', emblem(d.team)+o.eyebrow)); const t = h('div', 'ap-large'); t.textContent = o.title; B.append(t)
   const r = o.r, big = h('div', 'rs-big')
   const cell = (k: string, v: string) => { const c = h('div'); c.innerHTML = `<small>${k}</small><b>${v}</b>`; return c }
   if (o.race) big.append(cell('Temps', r.total != null ? fmtTime(r.total) : '—'), cell('Meilleur', fmtTime(r.best)), cell('Vmax', Math.round(r.vmax * 3.6) + ' km/h'))
@@ -150,9 +151,9 @@ export function showResults(root: HTMLElement, o: ResultsOpt) {
   B.append(big)
   const tb = h('table', 'rs-table')
   tb.innerHTML = `<tr><th>Pos</th><th>Pilote</th><th>${o.race ? 'Temps' : 'Meilleur'}</th><th>Tours</th></tr>`
-  if (o.table?.length) for (const x of o.table) { const tr = h('tr'); tr.innerHTML = `<td class="p">${x.pos}</td><td><span class="bar" style="background:${teamAccent(x.team)}"></span><b></b> <small style="opacity:.6">${TEAMS[x.team]?.short ?? ''}</small></td><td class="t">${x.time}${x.pen ? ` <small style="color:#ff6b60">(+${x.pen} s)</small>` : ''}</td><td>${x.laps}</td>`
+  if (o.table?.length) for (const x of o.table) { const tr = h('tr'); tr.innerHTML = `<td class="p">${x.pos}</td><td>${emblem(x.team)}<b></b> <small style="opacity:.6">${TEAMS[x.team]?.short ?? ''}</small></td><td class="t">${x.time}${x.pen ? ` <small style="color:#ff6b60">(+${x.pen} s)</small>` : ''}</td><td>${x.laps}</td>`
     tr.querySelector('b')!.textContent = x.name; if (x.me) tr.style.background = 'rgba(127,127,127,.18)'; tb.append(tr) }
-  else { const tr = h('tr'); tr.innerHTML = `<td class="p">${r.dnf ? 'AB' : r.pos}</td><td><span class="bar"></span><b></b> <small style="opacity:.6">${TEAMS[d.team].short ?? ''}</small></td><td class="t">${o.race ? (r.total != null ? fmtTime(r.total) : '—') : fmtTime(r.best)}</td><td>${r.laps}</td>`
+  else { const tr = h('tr'); tr.innerHTML = `<td class="p">${r.dnf ? 'AB' : r.pos}</td><td>${emblem(d.team)}<b></b> <small style="opacity:.6">${TEAMS[d.team].short ?? ''}</small></td><td class="t">${o.race ? (r.total != null ? fmtTime(r.total) : '—') : fmtTime(r.best)}</td><td>${r.laps}</td>`
   tr.querySelector('b')!.textContent = d.last.toUpperCase(); tb.append(tr) }
   const g = h('div', 'ap-group'); g.style.padding = '4px 8px'; g.append(tb)
   B.append(header('Classement'), g, footnote(o.note ?? ''))

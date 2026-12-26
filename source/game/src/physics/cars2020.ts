@@ -19,6 +19,8 @@ export interface CarPhys {
 /** puissance thermique relative 2020 (E, consensus presse : Mercedes réf. ; Honda ≈ −10 ch ; Renault ≈ −10 ch ;
  *  Ferrari ≈ −35 ch après l'accord confidentiel FIA / directives techniques de fin 2019 sur le débit carburant) */
 export const PU_POWER: Record<PU, number> = { mercedes: 1.0, honda: 0.986, renault: 0.986, ferrari: 0.952 }
+// Estimations de réponse transitoire, pas des données constructeur.
+const SPOOL: Record<PU, number> = { mercedes: .115, honda: .12, renault: .13, ferrari: .125 }
 const mk = (id: string, team: string, pu: PU, chassis: string, ClA: number, CdA: number, spaQ: number, spaTrap: number, spaI1: number, aeroBalF = 0.405, massMin = 746): CarPhys =>
   ({ id, team, pu, chassis, ice: PU_POWER[pu], ClA, CdA, aeroBalF, massMin, spaQ, spaTrap, spaI1 })
 // ClA / CdA : valeurs C (calibrées) — voir le tableau de validation dans docs/RESEARCH_CARS_2020.md
@@ -55,7 +57,7 @@ export const engineSound = (id: string): PU | 'v6tt' => GT_CARS[id]?.sound ?? CA
 export function applyCarPhysics(id: string, keep = 1) {
   const g = GT_CARS[id]
   if (g) {
-    Object.assign(W11, { ...BASE, ...GT3_PHYS, tyre: W11.tyre })
+    Object.assign(W11, { ...BASE, ...GT3_PHYS, tyre: W11.tyre, hasDAS: false })
     Object.assign(W11.tyre, BASE.tyre, GT3_TYRE) // le même objet « tyre » est muté sur place : tyre.ts le lit par référence
     rebuildGears()
     kind = 'gt'; cur = g.id
@@ -68,6 +70,8 @@ export function applyCarPhysics(id: string, keep = 1) {
   if (wasGT) { rebuildGears(); kind = 'f1' }
   const w = CARS2020.w11, bl = (a: number, b: number) => b + (a - b) * keep
   W11.iceEff = BASE_ICE * bl(c.ice, w.ice)
+  W11.spoolTime = bl(SPOOL[c.pu], SPOOL[w.pu])
+  W11.hasDAS = c.id === 'w11'
   W11.ClA = bl(c.ClA, w.ClA); W11.CdA = bl(c.CdA, w.CdA); W11.aeroBalF = c.aeroBalF; W11.massMin = c.massMin
   cur = c.id
   return c

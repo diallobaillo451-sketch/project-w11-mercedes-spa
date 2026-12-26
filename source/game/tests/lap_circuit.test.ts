@@ -4,7 +4,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { Vehicle } from '../src/physics/vehicle.ts'
 import { TrackSurface } from '../src/track/surface.ts'
-import { Barriers } from '../src/track/barriers.ts'
+import { Tunnel } from '../src/track/tunnel.ts'
+import { Barriers, cleanTrackBarriers } from '../src/track/barriers.ts'
 import { buildRacingLine } from '../src/track/racingLine.ts'
 import { Autopilot } from '../src/physics/autopilot.ts'
 import { Session } from '../src/core/session.ts'
@@ -12,13 +13,24 @@ import { Session } from '../src/core/session.ts'
 const dir = (process.env.TRACKDIR ?? 'public/track').replace(/\/?$/, '/')
 const meta = JSON.parse(readFileSync(dir + 'surface.json', 'utf8'))
 const buf = readFileSync(dir + 'surface.bin')
-const track = new TrackSurface(meta, new Uint16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2))
+const circuit = dir.endsWith('track_redbull/') ? 'redbull' : dir.endsWith('track_barcelona/') ? 'barcelona' : ''
+const track = new TrackSurface(meta, new Uint16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2), true, circuit)
+if (circuit === 'barcelona' && meta.N === 4642 && meta.ND === 361) {
+  const mid = Math.round(-meta.D0 / meta.DSTEP)
+  for (let s = -18; s <= 90; s++) {
+    const k = ((s + meta.N) % meta.N) * meta.ND + mid
+    if (track.T.subarray(k-12, k+13).includes(7)) throw Error('Objet parasite sur la grille de départ')
+  }
+}
 let barrierCount = 0
 if (existsSync(dir + 'barriers.bin')) {
   const bb = readFileSync(dir + 'barriers.bin')
   track.barriers = new Barriers(bb.buffer.slice(bb.byteOffset, bb.byteOffset + bb.byteLength))
   barrierCount = track.barriers.n
 }
+if(existsSync(dir+'tunnel.json')) track.tunnel=new Tunnel(JSON.parse(readFileSync(dir+'tunnel.json','utf8')))
+if(existsSync(dir+'pitlane.json'))track.fitPit(JSON.parse(readFileSync(dir+'pitlane.json','utf8')))
+if(dir.endsWith('track_barcelona/') && track.barriers)cleanTrackBarriers(track.barriers,track)
 const line = buildRacingLine(track, 0, Number(process.env.MU ?? 1.35))
 const car = new Vehicle(track); car.setup.steerAssist = 0; car.setup.stability = 0
 const ap = new Autopilot(line, Number(process.env.PACE ?? 1))

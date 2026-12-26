@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict'
+import {MeshPhysicalMaterial,Texture,ShaderLib} from 'three'
+import sharp from 'sharp'
+import {preparePavement,loadPavement} from '../src/render/pavement.ts'
+import {applyMobileGround,mobileGrain} from '../src/render/mobileGround.ts'
+import {applyAsphalt} from '../src/render/asphalt.ts'
+import {meadowCards} from '../src/render/flora/terrain.ts'
+
+const original=mobileGrain()
+const maps={road:new Texture(),gravel:new Texture(),dispose(){}}
+function shader(m:MeshPhysicalMaterial){
+  const sh={...ShaderLib.physical,uniforms:{} as Record<string,{value:unknown}>}
+  m.onBeforeCompile(sh as never,null as never)
+  return sh
+}
+for(const [id,names] of Object.entries({
+  redbull:['Acuredbullring1051Mtl.003_29','Acuredbullring1051Mtl.003_37'],
+  monza:['asph.001','asph.002'],barcelona:['asph.001','asph.002'],
+  nurburgring:['asph.003','asph_new.001','asph_mid.001','asph_old.001','asph_ext_new.001'],
+})){
+  for(const name of names)for(const low of [false,true]){
+    const m=new MeshPhysicalMaterial({name,map:new Texture()})
+    preparePavement(m,id)
+    const color=m.color.clone()
+    preparePavement(m,id)
+    assert(m.color.equals(color)&&color.r<1)
+    assert(m.userData.pavement67>0&&m.userData.pavement67<.12)
+    if(low)applyMobileGround(m,id,original,maps)
+    else assert.equal(applyAsphalt(m,id,maps),'track')
+    const {fragmentShader:frag,uniforms}=shader(m)
+    assert.equal(uniforms[low?'uGrain47':'uAMic'].value,maps.road)
+    assert.equal(frag.match(/const float ref67=/g)?.length,1)
+    assert(frag.includes('roadWaterRoughness('))
+    assert(m.customProgramCacheKey().includes('surface67'))
+    m.map!.dispose();m.dispose()
+  }
+}
+for(const [id,name] of [['monza','asph.003'],['barcelona','asph-grv.002'],['redbull','Acuredbullring1051Mtl.003_36'],['nurburgring','lines.001'],['spa','asph.001']]){
+  const m=new MeshPhysicalMaterial({name,map:new Texture()})
+  preparePavement(m,id)
+  assert.equal(m.userData.pavement67,undefined)
+  assert.equal(m.color.r,1)
+  m.map!.dispose();m.dispose()
+}
+const groove=new MeshPhysicalMaterial({name:'groove.001',transparent:true,opacity:.8})
+for(let i=0;i<2;i++)preparePavement(groove,'barcelona')
+assert.equal(groove.opacity,.8*.48)
+assert.equal(applyAsphalt(groove,'barcelona',maps),null)
+const gravel=new MeshPhysicalMaterial({name:'GravelMat'})
+applyMobileGround(gravel,'monza',original,maps)
+assert.equal(shader(gravel).uniforms.uGrain47.value,maps.gravel)
+const tufts=new MeshPhysicalMaterial({map:new Texture(),alphaTest:.4})
+for(let i=0;i<2;i++)meadowCards(tufts,true)
+assert(tufts.userData.skipGroundBake&&tufts.alphaToCoverage)
+assert.equal(shader(tufts).fragmentShader.match(/float tuft67/g)?.length,1)
+assert(shader(tufts).fragmentShader.includes('nonPerturbedNormal=normal'))
+tufts.map!.dispose();tufts.dispose()
+assert.equal(await loadPavement('spa',true,1),null)
+for(const label of ['fine','worn','gravel'])for(const n of label==='gravel'?[256]:[256,512]){
+  const img=sharp('public/assets/pavement67/'+label+'-'+n+'.png')
+  const meta=await img.metadata()
+  assert.equal(meta.width,n);assert.equal(meta.height,n);assert.equal(meta.channels,4)
+  for(const c of (await img.stats()).channels)assert(Math.abs(c.mean-127.5)<5&&c.stdev>1)
+}
+console.log('OK · track and gravel maps, streamed tiles, decals, exclusion zones, both shader paths')

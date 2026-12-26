@@ -60,18 +60,23 @@ export class ERS {
   mode: ErsMode = 'hotlap'
   kPower = 0             // W courant (+ déploiement, − récupération)
   hPower = 0
+  temperature = 36 // °C, masse thermique équivalente de la batterie et de l'électronique (E)
+  get thermalLimit() { return Math.max(.25, Math.min(1, (82 - this.temperature) / 20)) }
+  cool(dt: number, air: number, speed: number) {
+    const loss = Math.abs(this.kPower) * (this.kPower < 0 ? .08 : .045)
+    this.temperature += dt * (loss - (65 + 2.8 * speed) * (this.temperature - air)) / 52000
+  }
   /** Bilan du dernier tour complet (le compteur « ce tour » est remis à zéro à la ligne). */
   last = { deployed: 0, harvested: 0, hToK: 0 }
   newLap() { this.last = { deployed: this.deployedLap, harvested: this.harvestedLap, hToK: this.hToK }; this.deployedLap = 0; this.harvestedLap = 0; this.hToK = 0 }
   /** Déploiement demandé (W) sur l'arbre selon pédale et mode. */
-  deploy(throttle: number, rpm: number, speed: number, dt: number): number {
-    const hAvail = (throttle > 0.85 && rpm > 9000) ? W11.mguhPower * Math.min(1, (rpm - 9000) / 2500) * (this.mode === 'charge' ? 1 : 1) : 0
+  deploy(throttle: number, rpm: number, speed: number, dt: number, coupling = 1, boost = 1): number {
+    const hAvail = W11.mguhPower * boost * ramp(throttle, .76, .98) * ramp(rpm, 8500, 11500)
     this.hPower = hAvail
-    let want = 0
-    if (throttle > 0.9) {
-      if (this.mode === 'hotlap' || this.mode === 'overtake') want = W11.mgukPower
-      else if (this.mode === 'balanced') want = speed < 80 ? W11.mgukPower : W11.mgukPower * 0.35
-    } else if (throttle > 0.6 && this.mode !== 'charge') want = W11.mgukPower * (throttle - 0.6) / 0.3 * 0.5
+    const pedal = this.mode === 'overtake' ? ramp(throttle, .42, .88) : ramp(throttle, .62, .96)
+    const map = this.mode === 'charge' ? 0 : this.mode === 'balanced' ? 1 - .65 * ramp(speed, 72, 88) : 1
+    const available = Math.min(W11.mgukPower, W11.mgukTorque * rpm * Math.PI / 30)
+    const want = available * map * pedal * coupling * this.thermalLimit
     const fromH = Math.min(want, hAvail)
     let fromES = want - fromH
     const esLeft = Math.min(this.soc, W11.esDeployLap - this.deployedLap)
@@ -79,15 +84,26 @@ export class ERS {
     // surplus H → batterie
     const hSurplus = hAvail - fromH
     if (hSurplus > 0) this.soc = Math.min(W11.esCapacity, this.soc + hSurplus * dt * 0.95)
-    this.soc -= fromES * dt; this.deployedLap += fromES * dt; this.hToK += fromH * dt
+    this.soc = Math.max(0, this.soc - fromES * dt); this.deployedLap += fromES * dt; this.hToK += fromH * dt
     this.kPower = fromH + fromES
     return this.kPower
   }
-  /** Récupération au freinage / lever (W), renvoie la puissance réellement absorbée. */
+  /** Réserver le couple sans créditer l'énergie avant de connaître le mouvement des roues. */
+  harvestLimit(dt: number): number {
+    return Math.max(0, Math.min(W11.mgukPower * this.thermalLimit,
+      (W11.esCapacity - this.soc) / (.92 * dt), (W11.esHarvestLap - this.harvestedLap) / dt))
+  }
+  /** Récupération au freinage / lever (W, côté arbre). */
   harvest(wantW: number, dt: number): number {
-    const room = Math.min(W11.esCapacity - this.soc, W11.esHarvestLap - this.harvestedLap)
-    const p = Math.max(0, Math.min(wantW, W11.mgukPower, room / dt))
-    this.soc += p * dt * 0.92; this.harvestedLap += p * dt; this.kPower = -p
+    const p = Math.max(0, Math.min(wantW, this.harvestLimit(dt)))
+    this.soc = Math.min(W11.esCapacity, this.soc + p * dt * .92)
+    this.harvestedLap += p * dt; this.kPower = -p
     return p
   }
+}
+
+/** Rampe C1 sans discontinuité de couple aux seuils. */
+export function ramp(x: number, lo: number, hi: number) {
+  const u = Math.max(0, Math.min(1, (x - lo) / (hi - lo)))
+  return u * u * (3 - 2 * u)
 }

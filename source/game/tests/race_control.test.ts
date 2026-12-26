@@ -1,3 +1,4 @@
+import { Vehicle } from "../src/physics/vehicle.ts"
 // Direction de course : drapeaux, panneaux, VSC, safety car, drapeau rouge (écarts figés, départ arrêté),
 // limites de piste, commissaires, trafic essais/qualif.
 import { TrackSurface, type SurfaceMeta } from '../src/track/surface.ts'
@@ -39,6 +40,31 @@ sim.classify()
 sim.ctrl.scDeploy('accident')
 assert(sim.ctrl.sc.active && sim.ctrl.sc.lights && sim.ctrl.sc.mode === 'out', 'SC déployée, gyrophares, sortie')
 sim.ctrl.sc.active = false
+
+// Une monoplace immobilisée dans un dégagement n'est pas la tête du train.
+{
+  const field = new RaceSim({ track: tr, line, pit: null, kind: 'race', player: 'ham', seed: 4, laps: 3 })
+  const [stranded, follower, next] = field.cars
+  for (const r of field.cars.slice(3)) r.mode = 'garage'
+  Object.assign(follower, { mode: 'race', s: 10, d: 0, v: 22 })
+  Object.assign(next, { mode: 'race', s: 90, d: 0, v: 30 })
+  Object.assign(stranded, { mode: 'race', s: 30, d: 16, v: 0 })
+  field.ctrl.phase = 'racing'
+  field.ctrl.sc.active = true
+  assert(field.ctrl.carAheadAny(follower, true) === next, 'file SC bloquée par une voiture hors piste')
+  assert(field.ctrl.speedCap(follower, 2, 45) > 20, 'la file SC doit rouler')
+  stranded.d = -13
+  assert(field.ctrl.speedCap(follower, 2, 45) === 0, 'obstacle en bord de piste ignoré')
+  field.ctrl.sc.active = false
+  field.hybridOn = false
+  follower.fuel = 0
+  follower.laps = 1
+  field['stepAi'](follower, 1 / 60)
+  assert(follower.v > 21 && follower.v < 22 && !follower.wantPit, 'panne sèche sans rupture de vitesse')
+  follower.v = .5
+  field['stepAi'](follower, 1 / 60)
+  assert(follower.mode === 'dnf' && !!follower.out, 'abandon à l’arrêt')
+}
 
 // VSC : delta pour une IA
 sim.ctrl.vscDeploy('voiture arrêtée')
@@ -92,3 +118,43 @@ for (const kind of ['practice', 'qualifying'] as const) {
 
 assert(PIT_CREW.mercedes >= 2.2 && PIT_CREW.mercedes <= 3 && PIT_CREW.haas <= 3, 'arrêts entre 2 et 3 s')
 console.log('OK : direction de course (drapeaux, SC, VSC, rouge, commissaires, trafic)')
+
+{
+  const race = new RaceSim({ track: tr, line, pit: null, kind: 'race', player: 'ham', seed: 4, laps: 3 })
+  const car = new Vehicle(tr)
+  car.placeAt(50, 0, 50)
+  race.ctrl.vsc = true
+  let elapsed = 0
+  race.ctrl.vscOver = (_r, _v, _ref, dt) => { elapsed += dt }
+  for (const [compound, expected] of [['C5', 'S'], ['C1', 'H']] as const) {
+    car.fitTyres(compound)
+    race.syncPlayer(car, 1 / 120)
+    assert(race.player.tyre.c === expected && Number.isFinite(race.player.tyre.age), compound)
+  }
+  assert(elapsed === 1 / 60, 'VSC au pas de simulation')
+}
+
+// A lapping car approaching across the timing line signals the next post.
+// Double yellow, green after the incident and VSC supersede blue.
+{
+  const field=new RaceSim({track:tr,line,pit:null,kind:'race',player:'ham',seed:42,laps:8})
+  const control=field.ctrl
+  control.phase='racing'
+  for(const driver of field.cars)driver.mode='garage'
+  const [a,b]=field.cars
+  Object.assign(a,{dist:2*tr.length-10,s:tr.length-10,mode:'race',v:60})
+  Object.assign(b,{dist:tr.length+6,s:6,mode:'race',v:47})
+  control.update(.2)
+  const post=control.postAfter(b.s)
+  assert(post.flag==='blue' && post.panel==='blue','poste bleu, tour de retard')
+  control.incidents.push({r:null,kind:'debris',s:post.s+1,sev:'double',t:0,until:20})
+  control.update(.2)
+  assert(post.flag==='double' && control.postAfter(post.s+1).panel==='green','incident prioritaire')
+  control.vsc=true;control.vscEnd=100
+  control.update(.2)
+  assert(control.posts.every(p=>p.panel==='vsc'),'VSC sur tous les postes')
+  control.vsc=false;control.incidents.length=0
+  b.dist=a.dist+16
+  control.update(.2)
+  assert(!control.posts.some(p=>p.flag==='blue'),'pas de bleu dans un duel')
+}

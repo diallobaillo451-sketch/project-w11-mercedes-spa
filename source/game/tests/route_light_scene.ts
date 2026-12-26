@@ -1,0 +1,161 @@
+import * as T from 'three'
+import { GridReflections } from '../src/render/gridReflections.ts'
+import { testOutput,testTemporal,testCarMotion,testDirect } from './hdr_scene.ts'
+import { RouteLighting,routeLayout } from '../src/render/routeLighting.ts'
+import { applyMobileGround,mobileGrain } from '../src/render/mobileGround.ts'
+import { applyAsphalt,asphaltU } from '../src/render/asphalt.ts'
+import { filterBloom } from '../src/render/bloomFilter.ts'
+import { finishArchitecture } from '../src/render/architecture.ts'
+import { applyWet,applyWetGeneric } from '../src/render/weatherfx.ts'
+import { glossPaint,setPaintTier } from '../src/render/livery.ts'
+import type { TrackSurface } from '../src/track/surface.ts'
+
+const renderer=new T.WebGLRenderer()
+renderer.setSize(32,32)
+const target=new T.WebGLRenderTarget(32,32)
+const scene=new T.Scene(),camera=new T.PerspectiveCamera(42,1,.1,10)
+camera.position.set(0,2,.1)
+camera.lookAt(0,0,0)
+const g=new T.PlaneGeometry(3,3)
+g.rotateX(-Math.PI/2)
+g.setAttribute('aSD', new T.Float32BufferAttribute([0,0,1,0,0,1,0,0,1,0,0,1],3))
+const light=new T.DirectionalLight(0xffffff,1.7)
+light.position.y=3
+scene.add(light)
+const sky=new T.Scene()
+sky.background=new T.Color(.24,.24,.24)
+const pm=new T.PMREMGenerator(renderer)
+const env=pm.fromScene(sky,0,.1,100,{size:32})
+scene.environment=env.texture
+renderer.setRenderTarget(target)
+const {width,height}=routeLayout(48)
+const pixels=new Uint8Array(width*height*4)
+for(let i=0;i<width*height;i++){
+  pixels[4*i]=i%width<98?225:10
+  pixels[4*i+3]=255
+}
+const atlas=new T.DataTexture(pixels,width,height)
+const vis=new T.DataTexture(new Uint8Array([128,0,120,255]),1,1)
+const state=new T.DataTexture(new Uint8Array(4),1,1)
+for(const t of [atlas,vis,state])t.needsUpdate=true
+const field=new RouteLighting({length:48} as TrackSurface,false,atlas,vis,new T.DataTexture(new Uint8Array([128,128,0,255]),1,1),'spa')
+field.uniforms.uFinish57.value.needsUpdate=true
+const grain=mobileGrain()
+asphaltU.uATrk.value=state
+asphaltU.uAMic.value=grain
+asphaltU.uABrk.value=state
+asphaltU.uATP.value.w=1
+const read=()=>{
+  const pix=new Uint8Array(4)
+  renderer.render(scene,camera)
+  renderer.readRenderTargetPixels(target,16,16,1,1,pix)
+  return pix
+}
+const materials=[]
+const structures=[]
+const seam=[]
+for(const tier of ['low','medium','high','ultra']) for(const name of ['asph_new','kerb_new','merc1','ferrari_paint','mclaren_paint','williams_paint','carbon','tyre','hub','visor']){
+  setPaintTier(tier)
+  const m=new T.MeshPhysicalMaterial({name,map:grain})
+  const obj=new T.Mesh(g,m)
+  scene.add(obj)
+  const road = name==='asph_new' || name==='kerb_new'
+  if(!road) glossPaint(m)
+  else {
+    if(tier==='low')applyMobileGround(m,'spa',grain)
+    else applyAsphalt(m,'spa')
+    applyWet(m)
+  }
+  if(road && (tier==='high'||tier==='ultra'))m.diffuseRoughness=.46
+  const mirror=new GridReflections()
+  mirror.limit=tier==='low'?2:5
+  mirror.patch(m)
+  field.patch(m,road)
+  field.setStudio(false)
+  const on=read()[1]
+  if(name==='merc1' && tier==='low'){
+    for(const s of [-.01,24,48.01]){
+      field.uniforms.uCarSD57.value.set(s,0)
+      seam.push(read()[0])
+    }
+  }
+  field.setStudio(true)
+  materials.push([tier,name,on,read()[1]])
+  scene.remove(obj)
+  m.dispose()
+}
+for(const name of ['walls','grails','glass','box-door','grandstand','tentrail_48']){
+  const m=new T.MeshStandardMaterial({name,map:grain})
+  finishArchitecture(m,name==='tentrail_48'?'yas':'spa')
+  applyWetGeneric(m)
+  field.patchStructure(m)
+  field.setStudio(false)
+  const obj=new T.Mesh(g,m)
+  scene.add(obj)
+  structures.push([name,m.userData.route57,...read()])
+  scene.remove(obj)
+  m.dispose()
+}
+// Reflection of a rival on a smooth vertical panel. Changing its colour
+// must change the lobe, and an adaptive quality cut must clear the effect.
+const reflected=[]
+{
+  const sheet=new T.PlaneGeometry(3,3)
+  sheet.rotateY(Math.PI/2)
+  const paint=new T.MeshPhysicalMaterial({name:'ferrari_PAINT',roughness:.22,color:0x101010,clearcoat:1,clearcoatRoughness:.14})
+  const panel=new T.Mesh(sheet,paint)
+  const field=new T.Group(),other=new T.Group(),mirror=new GridReflections()
+  field.name='field'
+  other.userData.team60='mclaren'
+  other.position.x=2.7
+  field.add(other)
+  scene.add(panel,field)
+  camera.position.set(1.5,.5,0)
+  camera.lookAt(0,.5,0)
+  mirror.patch(paint)
+  const rgb=new Uint8Array([255,0,0,255])
+  const t=new T.DataTexture(rgb,1,1)
+  t.needsUpdate=true
+  mirror.uniforms.uGrid63.value=t
+  mirror.uniforms.uAtlasReady63.value=true
+  mirror.update(scene,panel,'ferrari',camera,0)
+  reflected.push([...read()])
+  rgb.set([0,0,255,255]);t.needsUpdate=true
+  reflected.push([...read()])
+  mirror.update(scene,panel,'ferrari',camera,2)
+  reflected.push([...read()])
+  scene.remove(panel,field)
+  mirror.dispose();sheet.dispose();paint.dispose()
+}
+// At quarter resolution a 2x2 glint in a 4x4 box must bloom less
+// than a broad light of equal radiance. Check both HDR extraction shaders.
+const bloom=[]
+const values=new Float32Array(4*4*4)
+const src=new T.DataTexture(values,4,4,T.RGBAFormat,T.FloatType)
+const single=new T.WebGLRenderTarget(1,1)
+renderer.setRenderTarget(single)
+for(const night of [true,false]){
+  const m=new T.ShaderMaterial({
+    uniforms:{tDiffuse:{value:src},luminosityThreshold:{value:1.5}},
+    vertexShader:'varying vec2 vUv; void main(){vUv=uv; gl_Position=vec4(uv*2.-1.,0.,1.);}',
+    side:T.DoubleSide,
+  })
+  filterBloom(m,night,null)
+  const obj=new T.Mesh(g,m)
+  scene.add(obj)
+  for(const [background,peak] of [[1,1],[1,48],[48,48]]){
+    values.fill(background)
+    for(const i of [0,1,4,5])values.fill(peak,i*4,i*4+4)
+    src.needsUpdate=true
+    const px=new Uint8Array(4)
+    renderer.render(scene,camera)
+    renderer.readRenderTargetPixels(single,0,0,1,1,px)
+    bloom.push(px[0])
+  }
+  scene.remove(obj)
+  m.dispose()
+}
+single.dispose()
+src.dispose()
+Object.assign(window,{probeResult:{reflected,direct:testDirect(renderer),colors:testOutput(renderer),temporal:testTemporal(renderer),motion:testCarMotion(renderer),materials,structures,seam,bloom,error:renderer.getContext().getError()}})
+for(const item of [g,field,grain,state,target,env,pm,renderer])item.dispose()

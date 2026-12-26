@@ -25,10 +25,10 @@ attribute float aLife; attribute float aSize; attribute float aAlpha; attribute 
 varying float vLife; varying float vAlpha; varying float vLit; varying float vFade; varying float vSeed;
 uniform float uScale;
 void main() {
-  vLife = aLife; vAlpha = aAlpha; vLit = aLit; vSeed = fract(aSize * 13.37 + position.x * 0.071);
+  vLife = aLife; vAlpha = aAlpha; vLit = aLit; vSeed = fract(float(gl_VertexID) * .618034);
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   float dist = max(0.1, -mv.z);
-  vFade = smoothstep(0.6, 3.5, dist); // pas de voile blanc collé à la caméra
+  vFade = smoothstep(0.8, 4.5, dist); // pas de voile blanc collé à la caméra
   bool live = aLife > 0.0${glow ? ' && aLit > 0.02' : ''};
   gl_PointSize = live ? clamp(aSize * ${glow ? '0.85' : '1.0'} * uScale / dist, 0.0, 420.0) : 0.0;
   gl_Position = projectionMatrix * mv;

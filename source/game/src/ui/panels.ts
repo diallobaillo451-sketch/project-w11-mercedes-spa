@@ -1,3 +1,5 @@
+import { haptics } from '../controls/haptics.ts'
+import { profileLabels } from '../quality/quality.ts'
 /** Panneaux « Réglages voiture », « Options », « À propos » : construits à partir de descripteurs. */
 import type { Settings } from './settings.ts'
 import { leger, setLeger } from '../diag.ts'
@@ -56,25 +58,78 @@ export function setupPanel(body: HTMLElement, s: Settings, onChange: () => void)
     { kind: 'seg', label: 'Pneus Pirelli 2020', hint: 'C1 le plus dur, C5 le plus tendre. I : intermédiaire, W : pluie. Changer = pneus neufs.', opts: [['C1', 'C1'], ['C2', 'C2'], ['C3', 'C3'], ['C4', 'C4'], ['C5', 'C5'], ['I', 'Inter'], ['W', 'Pluie']], get: () => S.compound, set: v => { S.compound = v as typeof S.compound } },
     { kind: 'range', label: 'Chauffe-pneus avant', hint: 'Maximum : 100 °C à l’avant, 80 °C à l’arrière', min: 50, max: 100, step: 5, fmt: v => v + ' °C', get: () => s.blanketF, set: v => { s.blanketF = v } },
     { kind: 'range', label: 'Chauffe-pneus arrière', min: 50, max: 80, step: 5, fmt: v => v + ' °C', get: () => s.blanketR, set: v => { s.blanketR = v } },
-    { kind: 'seg', label: 'DAS (volant qui se tire)', hint: 'Maintiens DAS en ligne droite : un peu plus de vitesse', opts: yesNo, get: () => S.dasEnabled ? '1' : '0', set: v => { S.dasEnabled = v === '1' } },
+    ...s.profile.car === 'w11' ? [{ kind: 'seg', label: 'DAS · Mercedes W11', hint: 'Tirer le volant en ligne droite réduit l’ouverture des roues avant.', opts: yesNo, get: () => S.dasEnabled ? '1' : '0', set: v => { S.dasEnabled = v === '1' } } satisfies Field] : [],
     { kind: 'seg', label: 'DRS', hint: 'S’ouvre seulement dans les zones prévues', opts: [['manual', 'Manuel'], ['auto', 'Auto'], ['off', 'Désactivé']], get: () => !S.drsAllowed ? 'off' : s.autoDrs ? 'auto' : 'manual', set: v => { S.drsAllowed = v !== 'off'; s.autoDrs = v === 'auto' } },
   ], onChange)
 }
-export function optionsPanel(body: HTMLElement, s: Settings, onChange: () => void, h: { calibrate: () => void; enableGyro: () => Promise<boolean>; gyroState: () => string; diag: () => void }) {
+type ControlActions = {
+  direction: (gyro: boolean) => Promise<boolean>
+  calibrate: () => void
+  gyroState: () => string
+  gyroReady: () => boolean
+  diag: () => void
+}
+
+function drivingControls(body: HTMLElement, s: Settings, onChange: () => void, h: ControlActions) {
+  function card(title: string, id: string, a: string, b: string, action: string) {
+    const box = document.createElement('div')
+    box.className = 'f driving'
+    box.innerHTML = `<label>${title}<button class="btn small" id="${id}">${action}</button></label>
+      <div class="seg"><button>${a}</button><button>${b}</button></div><small role="status"></small>`
+    const [button, left, right] = box.querySelectorAll('button')
+    const hint = box.querySelector('small')!
+    function sync(active: boolean, text: string) {
+      left.classList.toggle('on', !active)
+      right.classList.toggle('on', active)
+      left.setAttribute('aria-pressed', String(!active))
+      right.setAttribute('aria-pressed', String(active))
+      button.disabled = !active
+      hint.textContent = text
+    }
+    return { box, button, left, right, sync }
+  }
+  const gyro = card('Direction', 'gyroCenter', 'Tactile', 'Gyroscope', 'Recentrer')
+  gyro.left.dataset.v = 'touch'
+  gyro.right.dataset.v = 'gyro'
+  const syncGyro = () => gyro.sync(h.gyroReady(), h.gyroState())
+  gyro.left.onclick = () => { void h.direction(false); syncGyro() }
+  gyro.right.onclick = async () => {
+    gyro.sync(false, 'Tiens le téléphone droit pendant la détection…')
+    const ok = await h.direction(true)
+    gyro.sync(h.gyroReady(), ok ? h.gyroState() : h.gyroState() + ' · Direction tactile')
+  }
+  gyro.button.onclick = () => {
+    h.calibrate()
+    gyro.sync(true, 'Position droite enregistrée')
+    haptics.menuTap()
+  }
+  syncGyro()
+  const feel = card('Vibrations', 'hapticTest', 'Non', 'Oui', 'Tester')
+  const syncFeel = () => feel.sync(s.haptics, haptics.device)
+  feel.left.onclick = () => { s.haptics = false; onChange(); syncFeel() }
+  feel.right.onclick = () => { s.haptics = true; onChange(); haptics.menuTap(); syncFeel() }
+  feel.button.onclick = () => { haptics.test(); syncFeel() }
+  syncFeel()
+  body.prepend(gyro.box, feel.box)
+}
+
+export function optionsPanel(body: HTMLElement, s: Settings, onChange: () => void, h: ControlActions) {
   const S = s.setup, I = s.input
   render(body, [
-    { kind: 'seg', label: 'Graphismes (le jeu redémarre)', hint: `Appareil : ${detectDevice().model} · conseillé : ${QUALITY[defaultQuality()].label}. 60 et 30 i/s sont les plus fluides.`, full: true, opts: (Object.keys(QUALITY) as QualityName[]).map(k => [k, QUALITY[k].label] as [string, string]), get: () => s.quality, set: v => { s.quality = v as QualityName } },
-    { kind: 'seg', label: 'Résolution (le jeu redémarre)', hint: 'Auto : selon les graphismes choisis. 720p conseillé pour 30 i/s stables.', full: true, opts: [['auto', 'Auto'], ['720', '720p'], ['1080', '1080p'], ['1440', '2K · 1440p']], get: () => s.res ?? 'auto', set: v => { s.res = v as Settings['res'] } },
+    { kind: 'range', label: 'Force des vibrations', min: .1, max: 1, step: .05, fmt: v => Math.round(v * 100) + ' %', get: () => s.hapticGain, set: v => { s.hapticGain = v } },
+    { kind: 'range', label: 'Vibrations du moteur', hint: 'À zéro, tu gardes la boîte, la piste et les chocs.', min: 0, max: 1, step: .05, fmt: v => Math.round(v * 100) + ' %', get: () => s.hapticMotor, set: v => { s.hapticMotor = v } },
+    { kind: 'range', label: 'Inclinaison maximale', min: 15, max: 60, step: 1, fmt: v => v + '°', get: () => I.gyroRange, set: v => { I.gyroRange = v } },
+    { kind: 'range', label: 'Zone neutre', min: 0, max: 0.15, step: 0.01, fmt: v => Math.round(v * 100) + ' %', get: () => I.deadzone, set: v => { I.deadzone = v } },
+    { kind: 'range', label: 'Douceur de direction', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => I.smoothing, set: v => { I.smoothing = v } },
+    { kind: 'range', label: 'Sensibilité au centre', min: 1, max: 2.2, step: 0.05, fmt: v => v.toFixed(2), get: () => I.linearity, set: v => { I.linearity = v } },
+    { kind: 'seg', label: 'Inverser la direction', opts: yesNo, get: () => I.invert ? '1' : '0', set: v => { I.invert = v === '1' } },
+    { kind: 'seg', label: 'Graphismes (le jeu redémarre)', hint: `Appareil : ${detectDevice().model} · conseillé : ${profileLabels[defaultQuality()]}. Cibles de 60 i/s en Fluide et Course, 30 en Qualité et Ultra.`, full: true, opts: (Object.keys(QUALITY) as QualityName[]).map(k => [k, profileLabels[k]] as [string, string]), get: () => s.quality, set: v => { s.quality = v as QualityName } },
+    { kind: 'seg', label: 'Cadence cible', hint: '120 i/s devient disponible lorsque le navigateur fournit durablement 120 rafraîchissements par seconde.', opts: [['auto', 'Auto'], ['30', '30'], ['60', '60'], ['120', '120']], get: () => String(s.frameRate), set: v => { s.frameRate = v === 'auto' ? 'auto' : Number(v) as 30 | 60 | 120 } },
+    { kind: 'seg', label: 'Résolution (le jeu redémarre)', hint: 'Auto adapte la définition au profil et à l’écran.', full: true, opts: [['auto', 'Auto'], ['720', '720p'], ['1080', '1080p'], ['1440', '2K · 1440p']], get: () => s.res ?? 'auto', set: v => { s.res = v as Settings['res'] } },
     { kind: 'seg', label: 'Mode allégé (v41)', hint: 'Recommandé si la course plante sur iPhone : moins de mémoire graphique (voitures IA simplifiées, textures réduites). Le jeu redémarre.', opts: yesNo, get: () => leger() ? '1' : '0', set: v => { if ((v === '1') !== leger()) { setLeger(v === '1'); setTimeout(() => location.reload(), 300) } } },
     { kind: 'seg', label: 'Qualité automatique', hint: 'Si le jeu ralentit, les effets baissent un peu pour rester fluide.', opts: yesNo, get: () => s.adaptive ? '1' : '0', set: v => { s.adaptive = v === '1' } },
     { kind: 'seg', label: 'Afficher les i/s', opts: yesNo, get: () => s.perf ? '1' : '0', set: v => { s.perf = v === '1' } },
     { kind: 'seg', label: 'Grand écran du volant', hint: 'L’écran du volant en grand, en bas. Touche-le pour changer de page.', opts: yesNo, get: () => s.wheelMirror ? '1' : '0', set: v => { s.wheelMirror = v === '1' } },
-    { kind: 'seg', label: 'Direction', hint: h.gyroState(), opts: [['touch', 'Tactile (glisser)'], ['gyro', 'Gyroscope']], get: () => I.steerMode, set: v => { I.steerMode = v as typeof I.steerMode; if (v === 'gyro') void h.enableGyro().then(ok => { if (!ok) { I.steerMode = 'touch'; onChange() } }) } },
-    { kind: 'button', label: 'Gyroscope : position droite', hint: 'Tiens l’iPhone droit puis touche', text: 'Calibrer', act: h.calibrate },
-    { kind: 'range', label: 'Gyroscope : inclinaison max', min: 15, max: 60, step: 1, fmt: v => v + '°', get: () => I.gyroRange, set: v => { I.gyroRange = v } },
-    { kind: 'range', label: 'Zone neutre', min: 0, max: 0.15, step: 0.01, fmt: v => Math.round(v * 100) + ' %', get: () => I.deadzone, set: v => { I.deadzone = v } },
-    { kind: 'range', label: 'Douceur de direction', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => I.smoothing, set: v => { I.smoothing = v } },
-    { kind: 'range', label: 'Sensibilité au centre', min: 1, max: 2.2, step: 0.05, fmt: v => v.toFixed(2), get: () => I.linearity, set: v => { I.linearity = v } },
     { kind: 'seg', label: 'Boîte', opts: [['1', 'Automatique'], ['0', 'Manuelle']], get: () => S.autoGear ? '1' : '0', set: v => { S.autoGear = v === '1' } },
     { kind: 'seg', label: 'Antipatinage', opts: [['0', 'Off'], ['1', 'Moyen'], ['2', 'Fort']], get: () => String(S.tc), set: v => { S.tc = Number(v) } },
     { kind: 'seg', label: 'ABS', opts: [['1', 'Oui'], ['0', 'Non']], get: () => S.abs ? '1' : '0', set: v => { S.abs = v === '1' } },
@@ -90,6 +145,7 @@ export function optionsPanel(body: HTMLElement, s: Settings, onChange: () => voi
     { kind: 'range', label: 'Effet de vitesse', hint: 'Tremblements et flou à haute vitesse (0 = aucun)', min: 0, max: 1, step: 0.1, fmt: v => Math.round(v * 100) + ' %', get: () => s.tcamFx ?? 0.6, set: v => { s.tcamFx = v } },
     { kind: 'button', label: 'Diagnostic', hint: 'Images par seconde et mémoire utilisée', text: 'Ouvrir', act: () => h.diag() },
   ], onChange)
+  drivingControls(body, s, onChange, h)
 }
 export function aboutPanel(body: HTMLElement) {
   render(body, [{ kind: 'html', html: `

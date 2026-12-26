@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="#ffffff"><defs>
+<linearGradient id="glass" x2=".28" y2="1"><stop stop-color="#21374e"/><stop offset=".58" stop-color="#0b1626"/><stop offset="1" stop-color="#030810"/></linearGradient>
+<radialGradient id="lamp"><stop stop-color="#12f9d1" stop-opacity=".42"/><stop offset="1" stop-color="#12f9d1" stop-opacity="0"/></radialGradient>
+<linearGradient id="ray"><stop stop-color="#3ff7e0" stop-opacity="0"/><stop offset=".58" stop-color="#bafffa"/><stop offset="1" stop-color="#12f9d1" stop-opacity="0"/></linearGradient></defs>
+<rect width="512" height="512" fill="url(#glass)"/>
+<ellipse cx="288" cy="340" rx="290" ry="78" fill="url(#lamp)"/>
+<path fill="url(#ray)" d="M0 338H512v2H0z"/>
+<g transform="translate(68 198) scale(2.5 2.85)"><path d="M1 4h12l3 22L33 4h12l2 22L64 4h14L51 36H37l-2-19-15 19H6Z"/><path fill="#6effdf" d="M82 4h19L89 36H76l9-23H74zm26 0h19l-12 32h-13l9-23h-11Z"/><path fill="#6effdf" opacity=".55" d="M133 4h5l-12 32h-5Z"/><path fill="#6effdf" opacity=".24" d="M144 4h5l-12 32h-5Z"/></g></svg>

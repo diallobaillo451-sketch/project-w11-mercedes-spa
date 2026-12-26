@@ -46,7 +46,7 @@ export const GT3_PHYS: Partial<Params> = {
   downshiftBrake: 6800, downshiftLimit: 7900, manualDownLimit: 8400,
   // Freins acier ventilés (6 pistons AV) : couples par roue E ; fading au-delà de ≈ 780 °C
   brakeTorqueF: 3250, brakeTorqueR: 2250, brakeBias: 0.575,
-  brakeHeatCap: 4200, brakeCool: 25, brakeOptLo: 200, brakeOptHi: 750, brakeFadeT: 780, brakeRearHeat: 1,
+  brakeHeatCap: 4200, brakeCool: 25, brakeOptLo: 200, brakeOptHi: 750, brakeFadeT: 780,
   steerLock: 0.5,          // E : braquage roue max (rad), limité selon la vitesse par l'aide
   steeringWheelRatio: 13,  // E : ≈ 2,1 tours de butée à butée
   toeF: -0.0010, toeR: 0.0015,

@@ -1,0 +1,127 @@
+import { W11 } from './params.ts'
+import { engineBrakeTorque, fuelFlowMax, icePower, ramp, throttleMap } from './powertrain.ts'
+import type { Vehicle, Wheel } from './vehicle.ts'
+
+// Variables d'état propres à chaque monoplace. Couples en N·m, puissances en W,
+// températures en °C. Les constantes transitoires sont des estimations.
+export class Mechanics {
+  boost = 0
+  iceW = 0
+  fuelKgS = 0
+  clutch = 0
+  clutchT = 85
+  diffT = 85
+  diffTorque = 0
+  regenTorque = 0 // par roue arrière, côté roue
+  bias = 0
+  frontLoad = 0
+  rearLoad = 0
+  wake = 0
+
+  place(speed: number) {
+    this.boost = .75 * ramp(speed, 5, 50)
+    this.clutch = ramp(speed, 0, 20)
+    this.iceW = this.fuelKgS = this.diffTorque = this.regenTorque = 0
+    this.frontLoad = this.rearLoad = this.wake = 0
+    this.bias = W11.brakeBias
+  }
+
+  /** Moteur, embrayage et coupure de boîte. Le limiteur agit en amont du
+   * débit et du déploiement. Le patinage dissipe la différence de puissance. */
+  crank(v: Vehicle, dt: number, gas: number, brake: number, speed: number,
+        rpm: number, wheelRpm: number, cut: number) {
+    const gt = W11.isGT, load = v.limiter || gas <= .01 || (!gt && v.fuel <= 0) ? 0 : gas
+    const target = load * (.65 + .35 * ramp(rpm, 4000, 9000)) * (v.gear === 0 ? .25 : 1)
+    const tau = target > this.boost ? W11.spoolTime : .32
+    this.boost += (target - this.boost) * (1 - Math.exp(-dt / tau))
+    // Régulation de l'embrayage au départ. La capacité remonte une fois
+    // les arbres synchronisés. Pas de couple entre la boîte et le point mort.
+    const bite = 1 - .36 * ramp(this.clutchT, 360, 600)
+    const held = brake > .7 && Math.abs(speed) < 1 && v.gear === 1
+    const targetClutch = held || v.gear === 0 || (gas <= .02 && wheelRpm < W11.rpmIdle * 1.15)
+      ? 0 : v.clutchSlip ? Math.min(1, .53 + .47 * wheelRpm / rpm) * bite : 1
+    this.clutch = gt ? 1 : Math.min(targetClutch, this.clutch + dt * 10)
+    const coupling = cut * this.clutch
+    const omega = rpm * Math.PI / 30
+    const air = v.env ? Math.pow(v.env.rho / W11.rho, W11.airExp) : 1
+    const fill = gt ? 1 : 1 - .29 * Math.max(0, target - this.boost)
+    const requested = icePower(rpm, load, v.setup.engineMode) * air * (1 - .12 * v.heatDerate) * fill
+    // Moteur débrayé aux feux ou au point mort. Le maintien du régime
+    // consomme du carburant sans échauffer les disques ni débiter la batterie.
+    const unloaded = v.gear === 0 || held
+    const flow = gt ? Math.min(requested / (W11.fuelLHV * W11.fuelEff), W11.fuelFlowCap)
+      : unloaded ? .00036 + .0021 * load : fuelFlowMax(rpm) / 3600 * throttleMap(load) * fill * coupling * (v.setup.engineMode === 'save' ? .93 : 1)
+    const supply = gt || flow === 0 ? 1 : Math.min(1, Math.max(0, v.fuel) / (dt * flow))
+    this.fuelKgS = flow * supply
+    if (v.consumeFuel) v.fuel = supply < 1 ? 0 : Math.max(0, v.fuel - this.fuelKgS * dt)
+    this.iceW = requested * coupling * supply
+    const motorW = v.ers.deploy(load, rpm, speed, dt,
+      v.gear > 0 && brake <= .02 && !v.pitLim ? coupling * supply : 0, this.boost * coupling * supply)
+    let tq = (this.iceW + motorW) / omega
+    if (!v.limiter && wheelRpm >= W11.rpmIdle * 1.15) {
+      const overrun = gt ? (load === 0 ? 1 : 0) : 1 - ramp(load, .005, .125)
+      tq += engineBrakeTorque(rpm) * coupling * overrun
+    }
+    const heat = Math.max(0, tq * (rpm - wheelRpm) * Math.PI / 30)
+    this.clutchT += dt * (heat / 2250 - (this.clutchT - v.airT - 50) * (.028 + .0005 * speed))
+    return tq
+  }
+
+  /** Brake-by-wire. Les deux roues partagent un générateur. Le côté qui
+   * accepte le moins de freinage borne sa consigne. Les disques complètent. */
+  brakes(v: Vehicle, pedal: number, axle: number, ratio: number, rearOmega: number,
+         speed: number, dt: number) {
+    const fl = v.wheels[0], fr = v.wheels[1], rl = v.wheels[2], rr = v.wheels[3]
+    const gt = W11.isGT
+    const demand = pedal * (W11.brakeTorqueF + W11.brakeTorqueR)
+    this.bias = v.setup.brakeBias - (gt ? 0 : .016 * (1 - ramp(pedal, .12, .9)))
+    const front = Math.min(demand * this.bias, W11.brakeTorqueF * 1.25)
+    const rear = Math.min(demand * (1 - this.bias), W11.brakeTorqueR * 1.4)
+    const eb = Math.max(0, -axle / 2)
+    const left = Math.max(0, rear * rl.absF - eb)
+    const right = Math.max(0, rear * rr.absF - eb)
+    let regen = 0
+    if (!gt && v.gear > 0 && speed > 5 && rearOmega > 0 && v.throttleApplied <= .01 &&
+        rl.omega > 0 && rr.omega > 0 && rl.contact && rr.contact &&
+        !(v.damageMode === 'real' && (v.damage.wheelOff[2] || v.damage.wheelOff[3]))) {
+      const liftW = v.ers.mode === 'charge' ? 60000 : 25000
+      const request = pedal > 0 ? Math.min(left, right) : liftW * ramp(speed, 12, 24) / (2 * rearOmega)
+      const accept = (1 - v.ebCut) * ramp(rearOmega * ratio * 30 / Math.PI, W11.rpmIdle, 5800)
+      const ceiling = Math.min(W11.mgukTorque * ratio, v.ers.harvestLimit(dt) / rearOmega) / (2 * W11.driveEff)
+      regen = Math.min(request, ceiling) * accept
+    }
+    this.regenTorque = regen
+    disc(fl, front * fl.absF, 0)
+    disc(fr, front * fr.absF, 0)
+    disc(rl, gt ? Math.max(0, rear - eb) * rl.absF : left - regen, regen)
+    disc(rr, gt ? Math.max(0, rear - eb) * rr.absF : right - regen, regen)
+  }
+
+  /** Embrayages du différentiel. L'impulsion est bornée à la synchronisation
+   * des arbres. Le travail de glissement perdu se transforme en chaleur. */
+  differential(v: Vehicle, dt: number, gas: number, axle: number) {
+    const l = v.wheels[2], r = v.wheels[3], setup = v.setup
+    const drive = ramp(gas, .015, .24)
+    const lock = setup.diffOff + drive * (setup.diffOn - setup.diffOff)
+    const clamp = 105 + lock * (.78 * Math.abs(axle) + (1 - drive) * (790 + this.regenTorque))
+    const capacity = W11.isGT
+      ? 120 + (gas > .05 ? setup.diffOn : setup.diffOff) * (.9 * Math.abs(axle) + (gas <= .05 ? 900 : 0))
+      : clamp * (1 - .3 * ramp(this.diffT, 145, 195))
+    const dw = l.omega - r.omega, inertia = l.I * r.I / (l.I + r.I)
+    const impulse = Math.max(-capacity * dt, Math.min(capacity * dt, dw * inertia))
+    l.omega -= impulse / l.I
+    r.omega += impulse / r.I
+    this.diffTorque = impulse / dt
+    const heat = impulse * (dw - .5 * impulse / inertia)
+    this.diffT += heat / 8000 - dt * (this.diffT - v.airT - 55) * (.012 + .00045 * v.speed)
+  }
+}
+
+function disc(w: Wheel, hydraulic: number, electric: number) {
+  const t = w.brakeT
+  const fade = t < W11.brakeOptLo ? .72 + .28 * Math.max(0, t - 100) / (W11.brakeOptLo - 100)
+    : t > W11.brakeFadeT ? Math.max(.55, 1 - (t - W11.brakeFadeT) / 600) : 1
+  w.discTq = Math.max(0, hydraulic) * fade
+  w.brakeTq = w.discTq + electric
+  w.omegaStart = w.omega
+}

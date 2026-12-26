@@ -1,0 +1,189 @@
+import { Color, Vector4, ClampToEdgeWrapping, SRGBColorSpace, type Texture } from 'three'
+import type { Camera, MeshStandardMaterial, Object3D, Scene } from 'three'
+import { teamAccent } from '../data/drivers.ts'
+import { matRole } from './livery.ts'
+
+import { fieldTeams } from './fieldOcclusion.ts'
+import { lightingMap } from './routeLighting.ts'
+
+/** Face the ray in the neighbour's local frame, including banking and
+ * suspension pitch. Atlas layout is shared with tools/lighting/reflectionAtlas.
+ * Coordinates are metres around the contact plane, not normalized car UVs. */
+const reflected=/* glsl */`
+#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+if(uCount60>0 && dot(vViewPosition,vViewPosition)<900.) {
+  vec3 world63=cameraPosition-vViewPosition*mat3(viewMatrix);
+  vec3 n63=inverseTransformDirection(geometryNormal,viewMatrix);
+  vec3 ray63=inverseTransformDirection(reflect(-geometryViewDir,geometryNormal),viewMatrix);
+  float rough63=material.roughness;
+  #ifdef USE_CLEARCOAT
+    rough63=material.clearcoatRoughness;
+    ray63=inverseTransformDirection(reflect(-geometryViewDir,geometryClearcoatNormal),viewMatrix);
+  #endif
+  float near63=14., cover63=0.;
+  vec3 light63=vec3(0.), transfer63=vec3(1.);
+  for(int i=0;i<GRID60;i++){
+    if(i>=uCount60)break;
+    vec3 rel=world63-uPose60[i].xyz;
+    if(dot(rel,rel)>225.)continue;
+    vec4 right63=uRight63[i];
+    vec3 back63=uBack63[i].xyz;
+    mat3 basis=mat3(right63.xyz,cross(back63,right63.xyz),back63);
+    vec3 o=rel*basis;
+    if(abs(o.x)<1.14 && abs(o.z)<3.12)continue;
+
+    // A close sidepod blocks ambient light and returns some of its own
+    // colour. The response is strongest at axle height on the facing panel.
+    vec3 offset=clamp(o,vec3(-.72,.1,-2.),vec3(.72,.72,2.))-o;
+    float r2=dot(offset,offset);
+    if(r2<9.) {
+      float viewFactor=clamp(dot(n63*basis,offset)*inversesqrt(.03+r2),0.,1.)*
+        (1.-smoothstep(.3,9.,r2))/(1.+1.8*r2);
+      transfer63*=1.-viewFactor*(.50-.29*uTint60[i].rgb);
+    }
+    vec3 d=ray63*basis;
+    // Slabs of the body and wings. A single filtered sample at the entry
+    // face resolves the livery, wing cutouts and the gaps behind the tyres.
+    vec2 inv63=1./mix(min(d.xz,vec2(-.0001)),max(d.xz,vec2(.0001)),step(vec2(0.),d.xz));
+    vec2 center=-o.xz*inv63;
+    vec2 span=vec2(.78,2.28)*abs(inv63);
+    vec2 entry=center-span;
+    float t=max(entry.x,entry.y);
+    if(t<=0. || t>=near63 || t>min(center.x+span.x,center.y+span.y))continue;
+    vec3 p=o+d*t;
+    if(p.y<-.21 || p.y>1.24)continue;
+    bool flank=entry.x>=entry.y;
+    float x=flank ? (d.x<0. ? 96.-30.*p.z : 288.+30.*p.z)
+                  : (d.z<0. ? 432.+30.*p.x : 528.-30.*p.x);
+    vec2 uv=vec2(x,48.*max(right63.w,0.)+clamp(39.-30.*p.y,4.,44.))/vec2(576.,480.);
+    float footprint=max(1.,t*rough63*rough63*20.);
+    vec4 hit=vec4(uTint60[i].rgb,.52);
+    if(uAtlasReady63 && right63.w>=0.) {
+      hit=textureLod(uGrid63,uv,min(3.,log2(footprint)));
+    }
+    float mask=hit.a*(1.-smoothstep(5.,14.,t))*(1.-smoothstep(6.,23.,footprint));
+    if(mask<.008)continue;
+    float energy=dot(iblIrradiance*.23+radiance*.38,vec3(.2126,.7152,.0722));
+    light63=(hit.rgb+.012)*energy;
+    cover63=mask;
+    near63=t;
+  }
+  float fade63=1.-smoothstep(17.,30.,length(vViewPosition));
+  iblIrradiance*=mix(vec3(1.),transfer63,fade63);
+  cover63*=fade63;
+  radiance=mix(radiance,light63,cover63*(1.-smoothstep(.23,.66,material.roughness)));
+  #ifdef USE_CLEARCOAT
+    clearcoatRadiance=mix(clearcoatRadiance,light63,cover63);
+  #endif
+}
+#endif`
+
+const capacity=5
+const vectors=()=>Array.from({length:capacity},()=>new Vector4())
+const colours=new Map<string,Color>()
+function tint(team:string) {
+  let c=colours.get(team)
+  if(!c) {
+    c=new Color(team==='redbull'?'#222f5c':team==='w11'||team==='mercedes'?'#475357':teamAccent(team))
+    colours.set(team,c)
+  }
+  return c
+}
+
+export function appleDevice(ua:string,platform:string,touch:number,gpu:string) {
+  return /iPhone|iPod|iPad/.test(ua) || (platform==='MacIntel' && touch>1) || /Apple (?:GPU|[AM]\d+)/i.test(gpu)
+}
+
+export class GridReflections {
+  readonly uniforms={uPose60:{value:vectors()},uTint60:{value:vectors()},uCount60:{value:0},
+    uRight63:{value:vectors()},uBack63:{value:vectors()},
+    uGrid63:{value:null as Texture|null},uAtlasReady63:{value:false}}
+  private readonly chosen:Object3D[]=[]
+  private readonly distances=new Float32Array(capacity)
+  private readonly patched=new WeakSet<MeshStandardMaterial>()
+  private field?:Object3D
+  limit=capacity
+  get bytes() {
+    // Includes mipmaps. ImageBitmap dimensions are gone after upload.
+    return this.uniforms.uAtlasReady63.value ? 576*48*fieldTeams.length*4*4/3 : 0
+  }
+  async load(signal: AbortSignal) {
+    const tex=await lightingMap('./lighting/grid63.webp',signal,true)
+    if(signal.aborted || tex.image.width!==576 || tex.image.height!==48*fieldTeams.length) {
+      tex.image.close()
+      tex.dispose()
+      return
+    }
+    tex.colorSpace=SRGBColorSpace
+    tex.wrapT=ClampToEdgeWrapping
+    this.uniforms.uGrid63.value=tex
+    this.uniforms.uAtlasReady63.value=true
+  }
+  dispose() {
+    const tex=this.uniforms.uGrid63.value
+    if(tex?.onUpdate)(tex.image as ImageBitmap).close()
+    tex?.dispose()
+    this.uniforms.uGrid63.value=null
+    this.uniforms.uAtlasReady63.value=false
+  }
+  patch(m:MeshStandardMaterial) {
+    if(!this.limit || this.patched.has(m) || m.transparent || !['paint','glass'].includes(matRole(m.name)))return
+    const prev=m.onBeforeCompile,key=m.customProgramCacheKey(),limit=this.limit
+    this.uniforms.uPose60.value.length=this.uniforms.uTint60.value.length=limit
+    this.uniforms.uRight63.value.length=this.uniforms.uBack63.value.length=limit
+    m.onBeforeCompile=(sh,r)=>{
+      prev.call(m,sh,r)
+      Object.assign(sh.uniforms,this.uniforms)
+      sh.fragmentShader=sh.fragmentShader.replace('#include <common>',`#include <common>
+        #define GRID60 ${limit}
+        uniform int uCount60;
+        uniform vec4 uPose60[GRID60],uTint60[GRID60];
+        uniform vec4 uRight63[GRID60],uBack63[GRID60];
+        uniform sampler2D uGrid63;
+        uniform bool uAtlasReady63;`)
+        .replace('#include <lights_fragment_maps>','#include <lights_fragment_maps>\n'+reflected)
+    }
+    m.customProgramCacheKey=()=>key+'|grid63:'+limit
+    m.needsUpdate=true
+    this.patched.add(m)
+  }
+  update(scene:Scene,player:Object3D,model:string,camera:Camera,fx:number) {
+    const u=this.uniforms
+    u.uCount60.value=0
+    if(!this.limit || fx>=2)return
+    if(this.field?.parent!==scene)this.field=scene.children.find(o=>o.name==='field')
+    if(!this.field?.visible)return
+    const cap=fx===1 ? 2 : this.limit
+    const list=this.chosen,dists=this.distances,eye=camera.position
+    list.length=0
+    player.updateWorldMatrix(true,false)
+    this.field.updateWorldMatrix(true,false)
+    const field=this.field.children
+    for(let i=-1;i<field.length;i++) {
+      const o=i<0?player:field[i]
+      if(!o.visible || (i>=0 && !o.userData.team60))continue
+      // AI transforms are assigned manually and may not yet have been drawn.
+      if(i>=0)o.updateWorldMatrix(false,false)
+      const e=o.matrixWorld.elements
+      const d=(e[12]-eye.x)**2+(e[13]-eye.y)**2+(e[14]-eye.z)**2
+      if(d>42*42 || (list.length===cap && d>=dists[cap-1]))continue
+      let j=Math.min(list.length,cap-1)
+      while(j>0 && d<dists[j-1]) { list[j]=list[j-1]; dists[j]=dists[j-1]; j-- }
+      list[j]=o
+      dists[j]=d
+    }
+    if(list.length<2)return
+    for(let i=0;i<list.length;i++) {
+      const o=list[i],e=o.matrixWorld.elements,team=o===player?model:o.userData.team60
+      const c=tint(team)
+      const side=fieldTeams.indexOf(team==='w11'?'mercedes':team)
+      const sx=Math.hypot(e[0],e[1],e[2])||1, sz=Math.hypot(e[8],e[9],e[10])||1
+      u.uRight63.value[i].set(e[0]/sx,e[1]/sx,e[2]/sx,side)
+      u.uBack63.value[i].set(e[8]/sz,e[9]/sz,e[10]/sz,0)
+      const n=Math.hypot(e[8],e[10])||1
+      u.uPose60.value[i].set(e[12],e[13],e[14],e[8]/n)
+      u.uTint60.value[i].set(c.r,c.g,c.b,e[10]/n)
+    }
+    u.uCount60.value=list.length
+  }
+}

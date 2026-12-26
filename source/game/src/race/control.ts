@@ -1,3 +1,5 @@
+import { aiDifficultyTuning } from './ai-difficulty.ts'
+import { DRIVING } from './data.ts'
 /** Lot 8 C — direction de course 2020 : départ (tour de formation, places de grille, 5 feux, faux départ),
  *  drapeaux par poste de commissaires (jaune / double jaune / bleu / rouge / vert, panneaux SC et VSC), safety car
  *  (AMG GT Black Series, sa propre physique de voiture de route), VSC (delta), drapeau rouge (retour dans la voie des
@@ -31,7 +33,8 @@ export class RaceControl {
   greenT = 0
   boxLight: 'red' | 'green' = 'red'
   private boxGreenUntil = 0
-  private blueFor = new Map<number, { t: number; posts: number; warned: boolean }>()
+  private blueCheck = 0
+  private cleared=new Map<number,number>()
   private lastPost = new Map<number, number>()
   fastest: { r: Racer; t: number } | null = null
   constructor(sim: RaceSim) {
@@ -183,10 +186,11 @@ export class RaceControl {
     this.phase = 'racing'; this.lightsN = 0; this.goT = S.t; this.restartHold = false
     S.leaderT.fill(NaN)
     for (const r of S.cars) {
-      r.dist = -S.road(r.s, 0); r.laps = 0; r.lapT0 = NaN; r.secT0 = NaN; r.lastS = r.s; (r as Racer & { _pd?: number })._pd = r.dist
+      r.dist = -S.road(r.s, 0); r.laps = 0; r.lapT0 = r.secT0 = r.dist >= 0 ? S.t : NaN; r.lastS = r.s; (r as Racer & { _pd?: number })._pd = r.dist
       if (r.player || r.out) continue
       r.mode = 'race'
-      const react = 0.18 + S.rng.next() * 0.12 + (S.rng.next() < 0.003 ? 4 : 0)
+      const skill=aiDifficultyTuning(S.difficulty).racecraft
+      const react = (DRIVING[r.id]?.reaction ?? .18) + .075*(1-skill) + S.rng.next() * (.018 + .065*(1-skill) + .04 * (1 - r.sk.cons)) + (S.rng.next() < 0.003 ? 4 : 0)
       r.err = { kind: 'launch', t: react }; r.v = 0
       if (react > 3) { this.msg(`${r.code} a calé sur la grille !`, 'info'); this.incident(r, r.s, 'stopped', 6) }
     }
@@ -205,7 +209,7 @@ export class RaceControl {
       vt = Math.min(vt * 0.7, 64)
       const ah = this.carAheadAny(r); if (ah && ah.mode !== 'grid') { const g = S.road(r.s, ah.s); vt = Math.min(vt, Math.max(0, ah.v + (g - 32) * 0.5)) }
       const slot = S.gridPos(r.slot), togo = S.road(r.s, slot.s), formDone = r.dist - ((r as Racer & { _f0?: number })._f0 ?? r.dist) > S.L * 0.6
-      if (formDone && togo > -2 && togo < 260) { vt = Math.min(vt, Math.sqrt(2 * 4.5 * Math.max(0, togo - 0.2))); if (r.v < 1 && (togo < 0.5 || togo < 6 && r.v < 0.3 && ah?.mode === 'grid')) { r.mode = 'grid'; r.v = 0; r.d = slot.d; r.dist -= S.L } } // 2e cas : bloqué derrière une voiture déjà en place (grille serrée, Marina Bay)
+      if (formDone && togo > -2 && togo < 260) { vt = Math.min(vt, Math.sqrt(2 * 4.5 * Math.max(0, togo - 0.2))); if (r.v < 1 && (togo < 0.5 || togo < 6 && r.v < 0.3 && ah?.mode === 'grid')) { S.placeOnGrid(r) } } // 2e cas : bloqué derrière une voiture déjà en place (grille serrée, Marina Bay)
       return vt
     }
     if (this.red) { const vp = r.prof.v[i] * 0.45; return Math.min(vt, vp) }
@@ -236,9 +240,20 @@ export class RaceControl {
     return false
   }
   weave(r: Racer) { return (this.sc.active && !this.isUnlapping(r)) || (this.red && r.mode !== 'pit') }
-  carAheadAny(r: Racer, ignorePit = false) {
+  carAheadAny(r: Racer, scQueue = false) {
     let best: Racer | null = null, g = 1e9
-    for (const o of this.sim.cars) { if (o === r || !this.sim.onTrack(o) || (ignorePit && o.wantPit) || this.isUnlapping(o)) continue; const d = this.sim.road(r.s, o.s); if (d > 0 && d < g && d < 900) { g = d; best = o } }
+    for (const o of this.sim.cars) {
+      if (o === r || !this.sim.onTrack(o) || (scQueue && o.wantPit) || this.isUnlapping(o)) continue
+      const d = this.sim.road(r.s, o.s)
+      if (d <= 0 || d >= g || d >= 900) continue
+      // A stranded car clear of the white line cannot hold the entire SC train.
+      // Local flags and the driver's actual collision checks still apply.
+      if (scQueue && o.v < 3) {
+        const i = this.sim.idxOf(o.s), t = this.sim.track
+        if (Math.abs(o.d) > (o.d < 0 ? t.wl[i] : t.wr[i]) + 3) continue
+      }
+      g = d; best = o
+    }
     return best
   }
   isUnlapping(r: Racer) { return this.unlap && !!(r as Racer & { _unlap?: boolean })._unlap }
@@ -324,7 +339,29 @@ export class RaceControl {
       this.scDeploy('reprise après drapeau rouge')
     }
   }
-  private bluesLogic(_dt: number) {}
+  private bluesLogic(dt: number) {
+    const S=this.sim
+    this.blueCheck-=dt
+    if(this.phase!=='racing' || this.sc.active || this.vsc || this.red){
+      this.blueCheck=0
+      for(const r of S.cars)r.blueT=0
+      return
+    }
+    if(this.blueCheck>0)return
+    this.blueCheck=.15
+    for(const slow of S.cars){
+      slow.blueT=0
+      if(slow.out||slow.finished||!S.onTrack(slow))continue
+      for(const fast of S.cars){
+        if(fast.out||fast.finished||!S.onTrack(fast)||!this.isBlue(slow,fast))continue
+        const gap=S.road(fast.s,slow.s)
+        if(gap>0 && gap<Math.min(120,fast.v*1.25)){
+          slow.blueT=S.t+.2
+          break
+        }
+      }
+    }
+  }
   /** panneaux des postes : rouge / SC / VSC partout ; sinon jaune (ou double) au poste qui précède un incident actif, vert au poste qui le suit */
   private panels() {
     const S = this.sim, P = this.posts; if (!P.length) return
@@ -336,6 +373,17 @@ export class RaceControl {
       const a = this.postBefore(q.s), b = this.postAfter(q.s)
       if (a.panel !== 'double') { a.panel = q.sev; a.flag = q.sev }
       if (b !== a && b.panel === 'off') { b.panel = 'green'; b.flag = 'green' }
+    }
+    if(S.chequered){
+      const p=this.postAfter(S.L-1)
+      if(p.panel==='off')p.panel=p.flag='chequered'
+    }
+    for(const r of S.cars)if(r.blueT>S.t){
+      const p=this.postAfter(r.s)
+      if(p.panel==='off')p.panel=p.flag='blue'
+    }
+    for(const p of P)if(p.panel==='off' && (this.greenT>S.t || (this.cleared.get(p.n)??0)>S.t)){
+      p.panel=p.flag='green'
     }
   }
   private stewards() {
@@ -421,6 +469,7 @@ export class RaceControl {
       inc.r.out = inc.r.out ?? 'Accident'
       ;(inc.r as Racer & { _goneAt?: number })._goneAt = this.sim.t + 8
     }
+    if(this.posts.length)this.cleared.set(this.postBefore(inc.s).n,this.sim.t+5)
     if (!this.sc.active && !this.vsc && !this.red) this.msg(`Poste ${this.postBefore(inc.s).n} : piste dégagée, drapeau vert`, 'flag')
   }
   clearIncident(r: Racer) { for (const inc of this.incidents.slice()) if (inc.r === r && inc.kind === 'spin') this.endIncident(inc) }
@@ -437,6 +486,7 @@ export class RaceControl {
     if (this.vsc) return 'vsc'
     const y = this.yellowAt(this.sim.player.s)
     if (y) return y
+    if(this.sim.player.blueT>this.sim.t)return 'blue'
     if (this.greenT > this.sim.t) return 'green'
     return ''
   }
