@@ -1,6 +1,8 @@
 """Extract only the relevant CC0 maps from the user's ATLAS bundle.
 Usage: python3 tools/flora-sources.py files.zip /tmp/atlas66
 Then ATLAS_DIR=/tmp/atlas66 node tools/flora-atlas.mjs
+For pavement append --road to the extraction command, then run
+ATLAS_DIR=/tmp/atlas66 node tools/pavement-atlas.mjs
 """
 import csv
 import hashlib
@@ -15,6 +17,9 @@ root.mkdir(exist_ok=True, parents=True)
 prefix = 'ATLAS-Starter-Assets/'
 maps = re.compile(r'(Bark001|Grass004|Ground023|Moss002|Ground031)_1K-JPG_(Color|NormalGL|Roughness|AmbientOcclusion)\.jpg')
 lights = re.compile(r'(forest_slope|goegap|rural_asphalt_road|table_mountain_1|kloofendal_43d_clear|overcast_soil|autumn_park|shanghai_bund)_1k\.hdr')
+if '--road' in sys.argv[3:]:
+    maps = re.compile(r'(Asphalt015|Asphalt025B|Rubber004|Gravel022)_1K-JPG_(Color|Displacement|NormalGL|Roughness|AmbientOcclusion)\.jpg')
+    lights = re.compile(r'(?!)')
 with zipfile.ZipFile(sys.argv[1]) as outer:
     for entry in outer.infolist():
         if not entry.filename.endswith('.zip') or entry.file_size > 160_000_000:
