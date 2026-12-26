@@ -47,7 +47,6 @@ import { resolveLook, finishGround } from './circuitFinish.ts'
 import { Grass } from './grass.ts'
 import { Grove } from './flora/grove.ts'
 import { venues } from './flora/venues.ts'
-import { selectAlpineFaces } from './flora/strips.ts'
 import { Crowd } from './crowd.ts'
 import { applyWeathering, applyGlass } from './weathering.ts'
 import { applyCloudShadow, updateClouds } from './cloudShadow.ts'
@@ -858,7 +857,6 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         if(m.isMesh&&!Array.isArray(m.material)&&this.flora!.replaces(t.id,m.material.name))cards.push(m)
       })
       for(const m of cards){
-        if(cid==='redbull'&&selectAlpineFaces(m.geometry,true))continue
         if(m.children.length)m.visible=false
         else m.removeFromParent()
       }

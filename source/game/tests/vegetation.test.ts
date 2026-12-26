@@ -4,11 +4,12 @@ import {readFileSync as read} from 'node:fs'
 import assert from 'node:assert/strict'
 import {resolve} from 'node:path'
 import * as T from 'three'
+import sharp from 'sharp'
 import {Grove,budgets} from '../src/render/flora/grove.ts'
 import {venues} from '../src/render/flora/venues.ts'
 import {CIRCUITS} from '../src/core/circuit.ts'
 import {species,specimen} from '../src/render/flora/botany.ts'
-import {selectAlpineFaces} from '../src/render/flora/strips.ts'
+import {alpineGeometry,selectAlpineFaces} from '../src/render/flora/strips.ts'
 
 const camera=new T.PerspectiveCamera(62,2.1,.12,9000)
 const sun=new T.Vector3(.2,.8,.42).normalize()
@@ -33,7 +34,39 @@ assert(!venues.redbull.cards.test('Acuredbullring1051Mtl.003_34'))
   assert.equal(selectAlpineFaces(strips,true),6)
   assert.equal(selectAlpineFaces(mixed,false),3)
   assert.deepEqual([...mixed.index!.array],[3,4,5])
+  const data=Uint8Array.from(read('public/assets/flora66/alps.bin')).buffer
+  assert.throws(()=>alpineGeometry(data.slice(0,-30)))
+  const stripsMesh=alpineGeometry(data)
+  assert.equal(stripsMesh.getAttribute('position').count,3068*3)
+  stripsMesh.computeBoundingBox()
+  assert(stripsMesh.boundingBox!.max.y>590&&stripsMesh.boundingBox!.min.y<0)
+  const uv=stripsMesh.getAttribute('uv')
+  for(let i=0;i<uv.count;i++)assert(uv.getY(i)>=0&&uv.getY(i)<=1)
+  stripsMesh.dispose()
 }
+// Compare the actual, decoded sRGB atlases. Reject missing species, an
+// excessive green cast, or an accidental palette change in the phone downsample.
+async function colours(name:string){
+  const {data,info}=await sharp('public/assets/flora66/'+name+'.webp').ensureAlpha().raw().toBuffer({resolveWithObject:true})
+  const size=info.width/8
+  assert.equal(info.height,4*size)
+  return species.map((_,kind)=>{
+    const sums=[0,0,0]
+    let count=0
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+      const i=4*(y*info.width+kind*size+x)
+      if(data[i+3]<150)continue
+      count++
+      for(let c=0;c<3;c++)sums[c]+=data[i+c]
+    }
+    const rgb=sums.map(s=>s/count)
+    assert(count>.22*size*size&&count<.72*size*size)
+    assert(rgb[1]>rgb[0]&&rgb[1]>rgb[2]&&rgb[1]<135&&rgb[1]>65)
+    return rgb
+  })
+}
+const [full,compact]=await Promise.all(['crown','compact'].map(colours))
+for(const i of species.keys())for(let c=0;c<3;c++)assert(Math.abs(full[i][c]-compact[i][c])<6,species[i])
 for(const c of Object.values(CIRCUITS)){
   const site=venues[c.id], file=read('public/assets/flora66/'+c.id+'.bin')
   const data=Uint8Array.from(file).buffer

@@ -5,6 +5,7 @@ import { species,specimen,breadth } from './botany.ts'
 import { venues } from './venues.ts'
 import { groveMaterials } from './material.ts'
 import { canopyShade,terrainFinish } from './terrain.ts'
+import { alpineGeometry } from './strips.ts'
 
 export const budgets={
   low:    {counts:[2,8,105],pixels:[191,112,38],extra:5500,area:2.5},
@@ -83,7 +84,7 @@ export class Grove {
   private bins:Site[][]=Array.from({length:512},()=>[])
   private materials:ReturnType<typeof groveMaterials>
   private textures:T.Texture[]
-  private treeLine?:T.Texture
+  private treeLine?:T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>
   private shade:ReturnType<typeof canopyShade>
   auxiliaryBytes:number
   private profile:typeof budgets[QualityName]
@@ -168,12 +169,18 @@ export class Grove {
     if(q!=='low')files.push(loader.loadAsync(base+'surface.webp'))
     const alpine=id==='redbull'?files.length:-1
     if(alpine>=0)files.push(loader.loadAsync(base+'alpine.webp'))
-    const res=await Promise.allSettled([fetch(base+id+'.bin').then(r=>{if(!r.ok)throw Error(id+' forest '+r.status);return r.arrayBuffer()}),...files] as const)
+    const binary=async(name:string)=>{
+      const r=await fetch(base+name+'.bin')
+      if(!r.ok)throw Error(name+' forest '+r.status)
+      return r.arrayBuffer()
+    }
+    const res=await Promise.allSettled([binary(id),alpine>=0?binary('alps'):null,...files] as const)
     try{
-      const data=res[0]
+      const [data,line]=res
       if(data.status==='rejected')throw data.reason
+      if(line.status==='rejected')throw line.reason
       const tex=files.map((_,i)=>{
-        const v=res[i+1]
+        const v=res[i+2]
         if(v.status==='rejected')throw v.reason
         const t=v.value as T.Texture<HTMLImageElement>
         const strip=i===alpine,width=q==='low'||strip?1024:2048
@@ -183,11 +190,16 @@ export class Grove {
         t.name='flora66_'+i
         return t
       })
+      const geometry=line.value?alpineGeometry(line.value):undefined
       const grove=new Grove(data.value,id,q,tex[0],q==='low'?undefined:tex[1],msaa,night,sector)
-      if(alpine>=0){
-        grove.treeLine=tex[alpine]
+      if(geometry){
+        const material=new T.MeshStandardMaterial({map:tex[alpine],roughness:1,side:T.DoubleSide,alphaTest:.39,alphaToCoverage:msaa})
+        terrainFinish(material,grove.venue,grove.shade,grove.materials.sunlight,true,tex[0],true)
+        const mesh=grove.treeLine=new T.Mesh(geometry,material)
+        mesh.name='flora66_spielberg'
+        mesh.renderOrder=7
+        grove.group.add(mesh)
         grove.textures.push(tex[alpine])
-        grove.auxiliaryBytes+=Math.ceil(1024*128*4*4/3)
       }
       return grove
     }catch(error){
@@ -195,10 +207,9 @@ export class Grove {
       throw error
     }
   }
-  replaces(tile:string,name:string){return this.tiles.has(tile)&&this.venue.cards.test(name)}
+  replaces(tile:string,name:string){return (this.tiles.has(tile)||!!this.treeLine&&tile==='base')&&this.venue.cards.test(name)}
   ground(m:T.MeshStandardMaterial,ridge:boolean){
-    terrainFinish(m,this.venue,this.shade,this.materials.sunlight,ridge,this.textures[0],
-      ridge&&m.name.endsWith('_30')?this.treeLine:undefined)
+    terrainFinish(m,this.venue,this.shade,this.materials.sunlight,ridge,this.textures[0])
   }
   private target(t:Site,k:number){return this.models.get(16*k+(k<2?t.model:0))!}
   private select(cam:T.PerspectiveCamera,pixel:number,load:number,cut:boolean){
@@ -308,6 +319,7 @@ export class Grove {
       }
       s.l0=s.l1=s.l2=0;s.l3=this.far.mesh.geometry.instanceCount
       s.draws=s.l3?1:0;s.triangles=s.l3*2
+      if(this.treeLine){s.draws++;s.triangles+=this.treeLine.geometry.getAttribute('position').count/3}
       for(const b of this.models.values()){
         b.upload()
         const count=b.mesh.geometry.instanceCount
@@ -326,6 +338,7 @@ export class Grove {
     this.group.removeFromParent()
     for(const b of this.models.values())b.mesh.geometry.dispose()
     this.far.mesh.geometry.dispose();this.group.clear()
+    this.treeLine?.geometry.dispose();this.treeLine?.material.dispose()
     this.materials.near.dispose();this.materials.depth.dispose();this.materials.far.dispose()
     this.materials.mass.dispose()
     for(const t of this.textures)t.dispose()

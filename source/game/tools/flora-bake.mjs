@@ -154,7 +154,7 @@ for(const id of Object.keys(CIRCUITS)){
   if(process.argv.length>2&&!process.argv.slice(2).includes(id))continue
   const c=CIRCUITS[id],dir=root+c.sceneDir,tr=root+c.trackDir,profile=venues[id]
   const data=read(tr+'surface.bin'),track=new TrackSurface(J(tr+'surface.json'),new Uint16Array(data.buffer,data.byteOffset,data.length/2))
-  const terrain=new Map(),tiles=[],records=[]
+  const terrain=new Map(),tiles=[],records=[],line=[]
   let before=0,fit=0,tri=0,skip=0,moved=0
   for(const tile of J(dir+'tiles.json').tiles){
     const file=existsSync(dir+tile.file)?tile.file:tile.file.replace('.gltf','_lm.gltf'),j=J(dir+file)
@@ -170,9 +170,25 @@ for(const id of Object.keys(CIRCUITS)){
         if(mt.userData.w11_class==='grass'||/^(grass|terrain|ground|gazon)/i.test(name))ground(m.geometry.clone().applyMatrix4(m.matrixWorld),terrain)
         return
       }
-      if(id==='redbull'&&tile.id==='base')return
       let geo=m.geometry.clone().applyMatrix4(m.matrixWorld)
       if(id==='redbull'){
+        // A strip spans several streamed sectors. Retain its full, authored
+        // world geometry independently of tile swaps. Never bake LOD copies.
+        const forest=geo.clone()
+        selectAlpineFaces(forest,true)
+        const {position:p,uv}=forest.attributes
+        for(const i of forest.index.array){
+          const x=p.getX(i),z=p.getZ(i),v=uv.getY(i)
+          const u=uv.getX(i)+.083*Math.sin(x*.004+z*.006)
+          const vertex=Buffer.alloc(10)
+          vertex.writeInt16LE(Math.round(x*10))
+          vertex.writeInt16LE(Math.round(p.getY(i)*40),2)
+          vertex.writeInt16LE(Math.round(z*10),4)
+          vertex.writeInt16LE(Math.round(u*1024),6)
+          vertex.writeUInt16LE(Math.round(clamp((v+(v<-.5?1:.119))/.118,0,1)*65535),8)
+          line.push(vertex)
+        }
+        if(tile.id==='base')return
         if(!selectAlpineFaces(geo,false))return
         // Discard orphaned strip vertices before computing component bounds.
         geo=geo.toNonIndexed()
@@ -197,6 +213,14 @@ for(const id of Object.keys(CIRCUITS)){
     before+=t.cards.length;tri+=t.tris;fit+=a.adjusted;moved+=a.moved
   }
   if(records.length>profile.limit)throw Error(id+' exceeds maximum')
+  if(id==='redbull'){
+    if(skip||!line.length||line.length%3)throw Error('Incomplete alpine geometry')
+    const header=Buffer.alloc(8)
+    header.write('R661')
+    header.writeUInt32LE(line.length,4)
+    write(out+'/alps.bin',Buffer.concat([header,...line]))
+    console.log(id,'ridge triangles',line.length/3)
+  }
   const header=Buffer.from(JSON.stringify({version:66,id,ranges,tri,fit})+'\n')
   write(out+'/'+id+'.bin',Buffer.concat([header,...records]))
   console.log(id,'cards',before,'sites',records.length,'reprojected',fit,'tri',tri,'retained',skip,'moved',moved)

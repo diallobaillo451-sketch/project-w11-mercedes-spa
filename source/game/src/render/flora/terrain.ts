@@ -27,7 +27,7 @@ export function canopyShade(trees:{x:number,z:number,w:number}[],size:number){
   return {map,uv:new T.Vector4(x,z,sx,sz)}
 }
 
-export function terrainFinish(m:T.MeshStandardMaterial,habitat:Habitat,shade:ReturnType<typeof canopyShade>,weather:T.Vector4,ridge:boolean,atlas:T.Texture,treeLine?:T.Texture){
+export function terrainFinish(m:T.MeshStandardMaterial,habitat:Habitat,shade:ReturnType<typeof canopyShade>,weather:T.Vector4,ridge:boolean,atlas:T.Texture,treeLine=false){
   if(m.userData.verge66||m.transparent)return
   m.userData.verge66=true
   const prev=m.onBeforeCompile,key=m.customProgramCacheKey()
@@ -42,20 +42,11 @@ export function terrainFinish(m:T.MeshStandardMaterial,habitat:Habitat,shade:Ret
     sh.uniforms.uShade66={value:shade.map}
     sh.uniforms.uRegion66={value:shade.uv}
     sh.uniforms.uForestSky66={value:weather}
-    // Both retained bands are one row high. The vertex remap keeps the
-    // horizontal coordinate continuous across repetitions and tile edges.
-    // Modulate phase in world space so different slopes do not line up.
     if(treeLine){
-      sh.uniforms.uLine66={value:treeLine}
-      sh.vertexShader=sh.vertexShader.replace('#include <uv_vertex>',`#include <uv_vertex>
-        vec3 base66=(modelMatrix*vec4(position,1.)).xyz;
-        float shift66=.083*sin(dot(base66.xz,vec2(.004,.006)));
-        vMapUv=vec2(uv.x+shift66,clamp((uv.y+(uv.y<-.5?1.:.119))/.118,0.,1.));`)
-      sh.fragmentShader=sh.fragmentShader.replace('#include <common>',`#include <common>
-        uniform sampler2D uLine66;`)
-        .replace('#include <map_fragment>', 'diffuseColor *= texture2D(uLine66,vMapUv);')
+      sh.fragmentShader=sh.fragmentShader.replace('#include <normal_fragment_begin>',
+        T.ShaderChunk.normal_fragment_begin.replace(/normal \*= faceDirection;/g,''))
         .replace('#include <opaque_fragment>',`
-          outgoingLight += diffuseColor.rgb*.24;
+          outgoingLight += diffuseColor.rgb*vec3(.12,.17,.22);
           #include <opaque_fragment>`)
     }
     sh.vertexShader=sh.vertexShader.replace('#include <common>',`#include <common>
@@ -66,7 +57,7 @@ export function terrainFinish(m:T.MeshStandardMaterial,habitat:Habitat,shade:Ret
     // Reduce its second atmospheric pass only under clear skies.
     if(ridge)sh.vertexShader=sh.vertexShader.replace('#include <fog_vertex>',`#include <fog_vertex>
       #ifdef USE_FOG
-        vFogDepth*=mix(1.,.64,clamp(uForestSky66.w*1.6,0.,1.));
+        vFogDepth*=mix(.96,.57,clamp(uForestSky66.w*1.6,0.,1.));
       #endif`)
     sh.fragmentShader=sh.fragmentShader.replace('#include <common>',`#include <common>
       varying vec3 vLand66;uniform vec3 uVerge66;
@@ -79,8 +70,8 @@ export function terrainFinish(m:T.MeshStandardMaterial,habitat:Habitat,shade:Ret
           float fold=sin(dot(p,vec2(.0071,.011))+vLand66.y*.018);
           float bank=sin(dot(p,vec2(.025,-.014))+.9*fold);
           float stand=sin(dot(p,vec2(-.058,.061))+1.8*bank);
-          vec3 slope=mix(vec3(.48,.83,.69),vec3(.84,1.14,.72),.5+.5*bank);
-          diffuseColor.rgb=mix(diffuseColor.rgb,lum*slope,.53)*(1.08+.22*fold+.11*stand);
+          vec3 slope=mix(vec3(.48,.86,.75),vec3(.83,1.11,.66),.5+.5*bank);
+          diffuseColor.rgb=mix(diffuseColor.rgb,lum*slope,.46)*(1.+.17*fold+.095*stand);
         `:`
           float under=texture2D(uShade66,(p-uRegion66.xy)*uRegion66.zw).r;
           float patch66=sin(dot(p,vec2(.073,.131))+sin(p.y*.207));
