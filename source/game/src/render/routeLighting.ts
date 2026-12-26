@@ -236,7 +236,7 @@ export class RouteLighting {
     }
     const prev=m.onBeforeCompile,key=m.customProgramCacheKey(),lm=!!m.userData.lm
     const gain=road ? .85 : probeGain(m.name)*.83
-    const surface=road && role==='track' ? pavement57(mobile) : ''
+    const surface=road && role==='track' ? pavement57(mobile,!!m.userData.pavement67) : ''
     const extra=surface?'\nuniform sampler2D uSides58; uniform float uSideBlend58;':''
     const body=lighting(road,mobile,lm,gain,this.night,role==='track')
     m.onBeforeCompile=(sh,r)=>{

@@ -4,6 +4,7 @@ import { wetU } from './weatherfx.ts'
 import { landscape } from './finish.ts'
 import { asphaltKind, asphaltU } from './asphalt.ts'
 import { detailKind } from './detail.ts'
+import { binder67, type Pavement } from './pavement.ts'
 
 /** One shared tile for Performance. RG = gradient, B = fine aggregate, A = low frequency mottling.
  * Reuses the projection of road vertices, with no external image or extra draw pass. */
@@ -38,13 +39,15 @@ export function mobileGrain() {
   return map
 }
 
-export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex: THREE.Texture) {
+export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex: THREE.Texture, maps?: Pavement) {
   if (m.userData.mobileGround || m.userData.asph || m.userData.detail || m.transparent || m.alphaTest || m.normalMap) return
   const kind = detailKind(m.name, id) ?? asphaltKind(m.name, id)
   if (!kind) return
   const track = kind === 'track', kerb = kind === 'kerb', projected = track || kerb
   const [span, dry] = landscape(id)
   const turf = kind === 'grass', gravel = kind === 'gravel'
+  const base = track && maps ? m.userData.pavement67 : 0
+  const packed = base ? maps?.road : gravel ? maps?.gravel : null
   const silver = turf && id === 'silverstone'
   const [tileFrequency, dryRoughness] = roadFinish(id)
   const scale = turf ? .49 : gravel ? .34 : track ? .64 * tileFrequency : .64
@@ -66,13 +69,14 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
       sh.uniforms.uABrk = asphaltU.uABrk
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uATrk, uABrk; uniform vec4 uATP; uniform float uWet; varying float vRoadUp;\n' + waterRoughness)
     }
-    sh.uniforms.uGrain47 = { value: tex }
+    sh.uniforms.uGrain47 = { value: packed ?? tex }
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vGrain47;')
       .replace('#include <project_vertex>', `#include <project_vertex>
         vGrain47 = (modelMatrix * vec4(transformed,1.)).xz * ${scale};`)
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uGrain47; varying vec2 vGrain47;')
       .replace('#include <map_fragment>', `#include <map_fragment>
         vec4 micro47 = texture2D(uGrain47, vGrain47) - .5;
+        ${packed ? 'micro47 = vec4(micro47.rg,micro47.a,-micro47.b);' : ''}
         float close47 = 1.0 - smoothstep(12., 55., length(vViewPosition));
         // Second footprint breaks repetition and preserves meso-scale variation beyond 55 m.
         vec4 bed52 = texture2D(uGrain47,mat2(.8,.6,-.6,.8)*vGrain47*${(1 / span).toFixed(4)})-.5;
@@ -100,10 +104,12 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
         float aggregate52 = micro47.a * filteredGrit;
         float fragments52 = surface52.g * valid52;
         wear52 = valid52*clamp(surface52.r*.66+groove52*.26+stop52.b*wheel52*(.18+.82*stop52.r),0.,1.);
+        ${base ? binder67(base,'diffuseColor.rgb') : `
         float grey52 = dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
         float chroma52 = max(max(diffuseColor.r,diffuseColor.g),diffuseColor.b) - min(min(diffuseColor.r,diffuseColor.g),diffuseColor.b);
         float binder52 = up*(1.-smoothstep(.02,.085,chroma52))*smoothstep(.008,.04,grey52)*(1.-smoothstep(.26,.46,grey52));
         diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.975,.994,1.02)*(.034+.55*grey52),binder52*.68);
+        `}
         diffuseColor.rgb *= (1.+.21*age52)*(1.-wear52*(.39+.20*aggregate52));
         diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.17,.125,.076),surface52.a*valid52*.42);
         diffuseColor.rgb *= 1.-fragments52*close47*(.18+.42*smoothstep(.22,.485,micro47.b));
@@ -132,11 +138,11 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
         vec3 lawn49 = mix(vec3(.046,.089,.024),vec3(.104,.154,.047),clamp(turf49*3.4+.12*mow49,0.,1.));
         diffuseColor.rgb = mix(diffuseColor.rgb,lawn49*(.68+clamp(turf49*2.,0.,.66)),.68);
         ` : turf ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.082,.128,.038), .38 * close47);' : ''}
-        diffuseColor.rgb *= 1.0 + close47 * (.38+.62*filteredGrit) * (micro47.b * ${gravel ? '.84' : '.38'} + micro47.a * ${turf ? '.38' : '.15'});
+        diffuseColor.rgb *= 1.0 + close47 * (.38+.62*filteredGrit) * ${packed ? (gravel ? '(1.23*micro47.b)' : '(.86*micro47.b)') : `(micro47.b * ${gravel ? '.84' : '.38'} + micro47.a * ${turf ? '.38' : '.15'})`};
         ${track ? 'diffuseColor.rgb *= mix(1.,.50,wetM) * mix(1.,.82,pool);' : ''}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         ${track ? `roughnessFactor = mix(clamp(roughnessFactor,.62,.94),${dryRoughness.toFixed(2)},.55);` : ''}
-        roughnessFactor = clamp(roughnessFactor - micro47.b * .14 * close47 + age52*.09 + wear52*${track ? "-.25" : ".17"}, .08, 1.);
+        roughnessFactor = clamp(roughnessFactor - ${packed ? 'micro47.a * .27' : 'micro47.b * .14'} * close47 + age52*.09 + wear52*${track ? "-.25" : ".17"}, .08, 1.);
         ${track ? 'roughnessFactor = mix(max(.46,roughnessFactor),.94,fragments52);' : ''}
         ${kerb ? 'roughnessFactor = mix(.51,.91,clamp(wear52+.28*scuff52,0.,1.));' : ''}
         ${track ? 'roughnessFactor = mix(roughnessFactor,roadWaterRoughness(waterMm,pool,length(vViewPosition)),wetM);' : ''}`)
@@ -150,6 +156,6 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
         vec3 grit = mat3(viewMatrix) * vec3(micro47.r,0.,micro47.g);
         normal = normalize(normal + (grit-normal*dot(normal,grit)) * close47 * filteredGrit * ${track ? '(1.-.82*wetM-.14*pool)*(1.-.37*wear52)*' : ''} ${gravel ? '1.1' : '.54'});`)
   }
-  m.customProgramCacheKey = () => key + '|mobile47-' + (silver?'gb':'') + kind + '-' + id
+  m.customProgramCacheKey = () => key + '|mobile47-' + (silver?'gb':'') + kind + '-' + id + (packed?'|surface67':'')
   m.needsUpdate = true
 }

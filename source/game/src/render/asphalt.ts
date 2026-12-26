@@ -22,6 +22,7 @@ import { TRACK_GRID, type TrackEnv } from '../physics/env.ts'
 import { roadFinish, waterRoughness } from './roadFinish.ts'
 import { wetU } from './weatherfx.ts'
 import { groundRole, GROUND_KEEP } from './groundRoles.ts'
+import { binder67, type Pavement } from './pavement.ts'
 
 export type AsphaltKind = 'track' | 'pit' | 'kerb' | 'paint'
 const KIND: [RegExp, AsphaltKind][] = [
@@ -32,6 +33,7 @@ const KIND: [RegExp, AsphaltKind][] = [
 ]
 const NURBURGRING_TRACK = new Set(['asph', 'asph_mid', 'asph_old', 'asph_ext_new'])
 export function asphaltKind(name: string, circuitId?: string): AsphaltKind | null {
+  if (circuitId === 'redbull' && /^Acuredbullring1051Mtl\.003_(29|37)$/.test(name)) return 'track'
   if (circuitId === 'sepang') {
     if (/^Sepang691Mtl_(20|85|86)$/.test(name)) return null
     if (name === 'Sepang691Mtl_22') return 'track'
@@ -231,7 +233,8 @@ vec2 aRip(vec2 p, float t) {
 }
 float aBinder52, aSeal52, aPolish, aWear, aJoint, aRib, aFade, aWetM, aPud, aWmm, aRub, aMb, aDirt, aDist; vec4 aMic;`
 
-function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circuitId?: string) {
+function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circuitId?: string, maps?: Pavement) {
+  const base = maps && kind === 'track' ? mt.userData.pavement67 : 0
   const [frequency, dryRoughness] = roadFinish(circuitId)
   const trk = USES_SD(kind), [baseKN, baseKA] = KS[kind]
   const [KN, KA] = circuitId === 'nurburgring' && kind === 'track'
@@ -240,7 +243,8 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
   const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
   mt.onBeforeCompile = (sh, r) => {
     prev.call(mt, sh, r)
-    sh.uniforms.uAMic = asphaltU.uAMic; sh.uniforms.uATrk = asphaltU.uATrk; sh.uniforms.uABrk = asphaltU.uABrk; sh.uniforms.uATP = asphaltU.uATP
+    sh.uniforms.uAMic = base && maps ? {value:maps.road} : asphaltU.uAMic
+    sh.uniforms.uATrk = asphaltU.uATrk; sh.uniforms.uABrk = asphaltU.uABrk; sh.uniforms.uATP = asphaltU.uATP
     sh.uniforms.uAF = asphaltU.uAF; sh.uniforms.uAR = asphaltU.uAR; sh.uniforms.uWet = wetU.uWet; sh.uniforms.uPlR = asphaltU.uPlR; sh.uniforms.uPlM = asphaltU.uPlM; sh.uniforms.uPlW = asphaltU.uPlW; sh.uniforms.uRoadPlane = asphaltU.uRoadPlane
     sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
       varying vec3 vAW; varying float vAUp;
@@ -333,7 +337,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         aPud = smoothstep(1.9, 3.0, aWmm) * aWetM;
         vec3 col = diffuseColor.rgb;
         col *= 0.86 + 0.28 * big;
-        ${kind === 'track' ? `
+        ${base ? binder67(base,'col') : kind === 'track' ? `
         // Preserve painted artwork. Neutralise only grey, upward-facing road texels.
         float gray = dot(col, vec3(.2126,.7152,.0722));
         float chroma = max(max(col.r,col.g),col.b) - min(min(col.r,col.g),col.b);
@@ -426,14 +430,15 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       }`)
   }
   const circuitVariant = circuitId === 'nurburgring' && kind === 'track' ? '|nurburgring-natural' : ''
-  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|asph47' + kind + circuitVariant + (kind === 'track' ? '|' + circuitId : '')
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|asph47' + kind + circuitVariant + (kind === 'track' ? '|' + circuitId : '') + (base?'|surface67':'')
   mt.needsUpdate = true
 }
 
 /** branche l'asphalte 2.0 sur un matériau de route (une fois) ; retourne la famille ou null */
-export function applyAsphalt(mt: THREE.MeshStandardMaterial, circuitId?: string): AsphaltKind | null {
+export function applyAsphalt(mt: THREE.MeshStandardMaterial, circuitId?: string, maps?: Pavement): AsphaltKind | null {
   const kind = asphaltKind(mt.name, circuitId); if (!kind || mt.userData.detail || mt.userData.asph) return null
+  if (maps && kind === 'track' && mt.transparent) return null
   mt.userData.asph = kind
-  patchMaterial(mt, kind, circuitId)
+  patchMaterial(mt, kind, circuitId, maps)
   return kind
 }

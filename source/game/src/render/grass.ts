@@ -32,7 +32,7 @@ export class Grass {
   cap: number; lastI = -1
   uTime = { value: 0 }
   surf: TrackSurface; range: number
-  constructor(surf: TrackSurface, mask: ArrayBuffer | null, density: number, cap: number, range = 34, det: { col: THREE.Texture; mean: THREE.Vector3 } | null = null, palette?:number) {
+  constructor(surf: TrackSurface, mask: ArrayBuffer | null, density: number, cap: number, range = 34, det: { col: THREE.Texture; mean: THREE.Vector3 } | null = null, palette?:number, wind?:THREE.Vector4) {
     this.surf = surf; this.range = range
     const N = surf.N, ND = surf.ND, D0 = surf.D0, DS = surf.DS
     // masque (tools/coll/grassmask.py) : classe d'herbe par cellule (0 rien, 1 GRASS, 2 grass-side1/4, 3 grass-side2),
@@ -118,15 +118,30 @@ export class Grass {
           transformed.y *= max(vGF, 0.0);
           transformed.xz *= .72 + .28 * vGF;
           float wv = sin(uTime * 1.7 + aTuft.x * 0.35 + aTuft.z * 0.27) * 0.5 + sin(uTime * 3.1 + aTuft.z * 0.9) * 0.25;
-          transformed.xz += position.y * position.y * wv * 0.009 * vGF;
+          ${wind?`
+          float sway67=sin(dot(aTuft.xz,vec2(.043,.061))+uBreeze67.w*1.14);
+          transformed.xz+=position.y*position.y*vGF*(uBreeze67.xy*(.61+.56*sway67)+wv*.003);
+          vTint*=(.86+.065*uv.y)*(1.-.071*uBreeze67.z);
+          `:'transformed.xz += position.y * position.y * wv * 0.009 * vGF;'}
           transformed += aTuft.xyz; vGW = transformed.xz; vGT = uv.y;`)
         .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = vec3(0.0, 1.0, 0.0);')
+      if(wind){
+        sh.uniforms.uBreeze67={value:wind}
+        sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nuniform vec4 uBreeze67;')
+      }
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vGT; varying float vGF; varying vec3 vTint; varying vec2 vGW;' + (det ? '\nuniform sampler2D gCol; uniform vec3 gMean;\n#define GDET' : ''))
         .replace('#include <alphamap_fragment>', 'float gA = texture2D(alphaMap, vAlphaMapUv).g; diffuseColor.a *= clamp((gA - 0.5) / max(fwidth(gA), 1e-4) + 0.5, 0.0, 1.0);')
         .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = pow(vTint, vec3(2.2)) * mix(0.67, 1.03, vGT);\n#ifdef GDET\ndiffuseColor.rgb *= mix(vec3(1.0), clamp(texture2D(gCol, vGW / 1.16).rgb / gMean, 0.59, 1.4), 0.41);\n#endif')
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(mat3(viewMatrix) * vec3(0.0, 1.0, 0.0)); nonPerturbedNormal = normal; /* sans cela le garde-fou anti-NaN (renderer.ts) restaure la normale d origine, inversée sur les faces arrière : touffes éclairées par en dessous = taches noires */')
+      if(wind){
+        // Broad grazing highlights on crossed cards otherwise form pale
+        // streaks above the ground. Keep a little glint on the blade tips.
+        sh.fragmentShader=sh.fragmentShader.replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+          reflectedLight.directSpecular*=.36+.2*vGT;
+          reflectedLight.indirectSpecular*=.38;`)
+      }
     }
-    mt.customProgramCacheKey = () => 'w11grass-' + R + (det ? '-detail' : '') + (meadow ? "-meadow" : "") + (palette??0)
+    mt.customProgramCacheKey = () => 'w11grass-' + R + (det ? '-detail' : '') + (meadow ? "-meadow" : "") + (palette??0) + (wind?'-wind':'')
     this.mesh = new THREE.InstancedMesh(g, mt, cap); this.mesh.count = 0; this.mesh.frustumCulled = false
     this.mesh.receiveShadow = true; this.mesh.castShadow = false; this.mesh.name = 'grass3d'
     // matrices d'instance = identité (la position vient de aTuft)

@@ -1,6 +1,6 @@
 /** Road-aligned layers in metres. Both periods divide the lap exactly,
  * including the negative, unwrapped distances of the start tile. */
-export function pavement57(mobile:boolean) {
+export function pavement57(mobile:boolean,scanned=false) {
   return /* glsl */ `
   float relief58 = 0.;
   float diffuseSpread58 = 1.;
@@ -58,10 +58,12 @@ export function pavement57(mobile:boolean) {
       *(1.-smoothstep(.075,.35,width58))*lane58.b*(.25+.75*lane58.r);
     float skid61=clamp(print61*(.76+ridge61*1.6),0.,1.);
     float grit61=(1.-smoothstep(9.,42.,metres))*(1.-polished*.67);
-    float value = 1.+rock*.85+binder*(.53+.47*polished)-seal*.60-.17*polished;
+    // Scanned pores already modulate diffuse colour. Retain the height,
+    // wear and GGX response of the road-aligned layer without double contrast.
+    float value = 1.+(rock*.85+binder*(.53+.47*polished))${scanned?'*.46':''}-seal*.60-.17*polished;
     value *= 1.-pass58*(.26+.32*binder);
     value *= max(.38,1.+(.5-pass61)*.073-.41*joint61-.34*skid61
-      +grit61*(ridge61*.74-.043));
+      +grit61*(ridge61*${scanned?'.35-.019':'.74-.043'}));
     // Keep fine aggregate neutral. Warm dust collects off-line, too sparse
     // to change the underlying colour of regulatory markings or runoff.
     diffuseColor.rgb *= mix(vec3(1.),vec3(1.115,1.043,.95),dust58);

@@ -43,9 +43,11 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { CameraRig } from './cameras.ts'
 import { Effects } from './effects.ts'
 import { mobileGrain, applyMobileGround } from './mobileGround.ts'
+import { loadPavement, preparePavement, type Pavement } from './pavement.ts'
 import { resolveLook, finishGround } from './circuitFinish.ts'
 import { Grass } from './grass.ts'
 import { Grove } from './flora/grove.ts'
+import { meadowCards } from './flora/terrain.ts'
 import { venues } from './flora/venues.ts'
 import { Crowd } from './crowd.ts'
 import { applyWeathering, applyGlass } from './weathering.ts'
@@ -182,8 +184,8 @@ function modeTerrain(m:THREE.MeshStandardMaterial,id:string){
   if(id==='redbull'&&/^Acuredbullring1051Mtl\.003_(30|93)$/.test(m.name))return true
   const role=groundRole(id,m.name)
   if(role&&role!=='grass')return false
-  return m.userData.detail==='grass'||m.userData.gtint==='grass'||m.userData.w11_class==='grass'&&
-    !(id==='redbull'&&/_10$/.test(m.name))
+  if(id==='redbull'&&/_10$/.test(m.name))return false
+  return m.userData.detail==='grass'||m.userData.mobileGround==='grass'||m.userData.gtint==='grass'||m.userData.w11_class==='grass'
 }
 function texBytes(t: THREE.Texture) {
   if (t.userData.gpuBytes) return t.userData.gpuBytes as number
@@ -614,6 +616,9 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     this.track = new THREE.Group(); this.track.name = 'track'
     const an = Math.min(this.r.capabilities.getMaxAnisotropy(), q.anisotropy); this.an = an
     const mode66=urlQ().get('flora')
+    const low=q.name==='low'
+    const paving=!diag.safe && urlQ().get('pave')!=='0' && urlQ().get(low?'grain':'asph')!=='0'
+      ? loadPavement(this.circuit.id,low,an) : null
     const use66=!urlQ().has('trees')&&!urlQ().has('trees3d')&&!diag.safe &&
       (mode66==='on'||mode66==='sector'&&this.circuit.id==='spa')
     const forest=use66?Grove.load(this.circuit.id,q.name,q.msaa,!!this.circuit.night,mode66==='sector'?'t00':undefined)
@@ -631,14 +636,16 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     // Fetch during sky preparation, but charge only time actually waiting
     // for the maps. A long first PMREM compilation can block bitmap callbacks.
     const deadline = setTimeout(()=>this.lightingRequest.abort(),6000)
-    const [volume,route,bodyData] = await Promise.all([bounce,baked,shell,this.fieldBake])
+    const [volume,route,bodyData,maps] = await Promise.all([bounce,baked,shell,paving,this.fieldBake])
       .finally(()=>clearTimeout(deadline))
     if (this.disposed) {
+      maps?.dispose()
       volume?.dispose()
       route?.dispose()
       return
     }
     this.irradiance = volume
+    this.paving=maps
     this.routeLight = route
     this.routeLight?.prepareWet(game.env.wetness,this.fxLevel)
     if (this.routeLight) dlog('Éclairage de piste · '+this.routeLight.uniforms.uRoute57.value.y+' panoramas')
@@ -739,7 +746,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       // ultra : herbe 3D plus dense (×1,6) et plus loin (42 m) : les brins masquent le sol vu en rasant
       const ultra = q.name === 'ultra'
       if (gm || this.circuit.id === 'silverstone') {
-        this.grass = new Grass(track, gm, ultra ? 1.6 : 1, ultra ? 28000 : 14000, ultra ? 42 : 34, this.detail?.tex.grass ?? null, this.flora?venues[this.circuit.id].ground:undefined)
+        this.grass = new Grass(track, gm, ultra ? 1.6 : 1, ultra ? 28000 : 14000, ultra ? 42 : 34, this.detail?.tex.grass ?? null, this.flora?venues[this.circuit.id].ground:undefined, this.flora?.wind)
         this.scene.add(this.grass.mesh)
         dlog(`herbe 3D : ${this.grass.n} touffes (fenêtre ≤ ${this.grass.cap})`)
       }
@@ -821,6 +828,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     tex += this.irradiance?.bytes ?? 0
     tex += this.reflections.bytes
     tex += this.flora?.auxiliaryBytes ?? 0
+    if(this.paving)tex+=texBytes(this.paving.road)+(this.paving.gravel?texBytes(this.paving.gravel):0)
     const c = this.canvas, px = c.width * c.height
     const canvasBytes = px * 8 * Math.max(1,this.canvasSamples)
     const rt = canvasBytes + (this.directResolve?.bytes ?? 0) + (this.history?.bytes ?? 0) + (this.composer ? px * 8 + px * 12 * (1+this.mainSamples) + (this.gtao ? this.gtao.width * this.gtao.height * 28 : 0) + (this.bloom ? px * 7.3 : 0) : 0)
@@ -881,6 +889,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         // vibreurs / lignes / gomme : priorité de profondeur (sinon ils disparaissent au loin, surtout de nuit) ; Spa (référence) inchangé
         if(cid==='interlagos' && s.userData.w11_src==='rmbla.004 M94')removeSurveyCube(m)
         if(s.isMeshStandardMaterial)restoreRoadside(s,cid)
+        if(cid==='redbull' && s.isMeshStandardMaterial && s.name==='Acuredbullring1051Mtl.003_90')meadowCards(s,q.msaa)
         if (cid !== 'spa') applyDecalOffset(s)
         if (s.isMeshStandardMaterial && cid !== 'spa') fixAccidentalMetal(s)   // grillages au fond noir opaque, panneaux M82 (Interlagos)
       }
@@ -936,7 +945,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         if (gRoles) tintGround(mt, this.circuit.id)
         finishGround(mt, this.circuit.id)
         finishArchitecture(mt, this.circuit.id)
-        if (this.grain47) applyMobileGround(mt, this.circuit.id, this.grain47)
+        if (this.paving && (this.grain47 || this.asph)) preparePavement(mt, this.circuit.id)
+        if (this.grain47) applyMobileGround(mt, this.circuit.id, this.grain47, this.paving)
       }
     })
     if (this.grain47 && this.surf) annotateSD(root, this.surf, this.circuit.id)
@@ -944,7 +954,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) applyDetail(mt as THREE.MeshStandardMaterial, det, cidD, !!gRoles && !GROUND_KEEP.has(this.circuit.id)) }) }
     if (this.asph && this.surf) { // coordonnées de piste (s, d) par sommet de route, puis shader d'asphalte 2.0 (aussi sur les tuiles LOD : mêmes matériaux partagés)
       annotateSD(root, this.surf, this.circuit.id)
-      root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyAsphalt(mt as THREE.MeshStandardMaterial, this.circuit.id) })
+      root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyAsphalt(mt as THREE.MeshStandardMaterial, this.circuit.id, this.paving) })
     }
     root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) { finishStructure(mt as THREE.MeshStandardMaterial); applyWet(mt as THREE.MeshStandardMaterial); if (this.q.name !== 'low' || mt.userData.finish52 || mt.userData.finish || mt.userData.mobileGround) applyWetGeneric(mt as THREE.MeshStandardMaterial) } })
     hookTimeTower(root, this.circuit.id, this.circuit.sceneDir)
@@ -952,7 +962,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     // qui se lit comme un trou entre l'herbe et les tribunes (Red Bull Ring, capture 1 de Baillo) → même clarté que l'asphalte de la piste
     { const k = OFFPAVE[this.circuit.id]; if (k && P.get('offpave') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) {
-        if (!mt.isMeshStandardMaterial || mt.userData.offpave || mt.userData.w11_class !== 'road' || (mt.customProgramCacheKey?.() ?? '').includes('asph')) continue
+        if (!mt.isMeshStandardMaterial || mt.userData.offpave || mt.userData.w11_class !== 'road' ||
+          mt.userData.mobileGround==='track' || mt.userData.asph || mt.userData.pavement67) continue
         mt.userData.offpave = true; mt.color.multiplyScalar(k); const o = mt.userData.w11o; if (o) { o.r *= k; o.g *= k; o.b *= k } } }) }
     // béton gris clair rendu trop sombre (muret sous la tribune de la ligne droite, RBR) : même mécanisme, par nom de matériau
     { const W = WALLK[this.circuit.id]; if (W && P.get('offpave') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
@@ -1263,6 +1274,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   private aerialC = new THREE.Color()
   asph: AsphaltSet | null = null; trkState: TrackState | null = null; surf: TrackSurface | null = null
   private grain47: THREE.DataTexture | null = null
+  private paving: Pavement = null
   flora: Grove | null = null
   grass: Grass | null = null
   crowd: Crowd | null = null
@@ -1723,6 +1735,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     this.flora?.dispose();this.flora=null
     this.treeShadows.depth.dispose(); this.treeShadows.distance.dispose()
     this.grain47?.dispose(); this.grain47 = null
+    this.paving?.dispose(); this.paving=null
     this.trkState?.dispose(); this.trkState = null
     if (this.asph) { this.asph.mic.dispose(); asphaltU.uAMic.value = null; this.asph = null }
     if (this.detail) {

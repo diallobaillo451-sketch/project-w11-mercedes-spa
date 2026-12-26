@@ -84,6 +84,7 @@ export class Grove {
   private bins:Site[][]=Array.from({length:512},()=>[])
   private materials:ReturnType<typeof groveMaterials>
   private textures:T.Texture[]
+  private readonly soil?:T.Texture
   private treeLine?:T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>
   private shade:ReturnType<typeof canopyShade>
   auxiliaryBytes:number
@@ -144,6 +145,7 @@ export class Grove {
     this.profile=budgets[quality]
     this.amounts=this.profile.counts.map(x=>Math.ceil(x*this.venue.render))
     this.maxDetail=Math.ceil(this.profile.extra*this.venue.render)
+    this.soil=surface
     this.textures=surface?[atlas,surface]:[atlas]
     this.shade=canopyShade(this.cells.flatMap(c=>c.trees),quality==='low'?512:1024)
     this.auxiliaryBytes=Math.ceil((this.shade.map.image.width**2+(surface?2048*1024*4:0))*4/3)
@@ -208,8 +210,10 @@ export class Grove {
     }
   }
   replaces(tile:string,name:string){return (this.tiles.has(tile)||!!this.treeLine&&tile==='base')&&this.venue.cards.test(name)}
+  get wind(){return this.materials.wind}
   ground(m:T.MeshStandardMaterial,ridge:boolean){
-    terrainFinish(m,this.venue,this.shade,this.materials.sunlight,ridge,this.textures[0])
+    terrainFinish(m,this.venue,this.shade,this.materials.sunlight,ridge,this.textures[0],false,
+      !ridge&&this.soil&&!m.normalMap ? {map:this.soil,wind:this.wind} : undefined)
   }
   private target(t:Site,k:number){return this.models.get(16*k+(k<2?t.model:0))!}
   private select(cam:T.PerspectiveCamera,pixel:number,load:number,cut:boolean){
