@@ -25,7 +25,7 @@ import { haptics } from './controls/haptics.ts'
 import { W11 } from './physics/params.ts'
 import { CrowdAudio } from './audio/crowdAudio.ts'
 import { AudioEngine, type AudioFrame } from './audio/audio.ts'
-import type { RaceSim } from './race/sim.ts'
+import { raceFuel, type RaceSim } from './race/sim.ts'
 import { TvOverlay } from './ui/tvOverlay.ts'
 const tvOverlay = new TvOverlay()
 import { MenuMusic } from './audio/menuMusic.ts'
@@ -130,7 +130,7 @@ function makeWheel() {
   wheel.mountMirror($('hud'), () => { if (!wheel) return; wheel.page = (wheel.page + 1) % wheel.pages; wheel.say(['COURSE', 'PNEUS', 'ÉNERGIE'][wheel.page], 0.8); audio.beep(1100) })
   wheel.setMirror(settings.wheelMirror)
 }
-const ws = { pitLim: false, ot: false, otT: 0, prevErs: 'hotlap' as string }
+const ws = { pitLim: false, ot: false, otT: 0 }
 type Screen = 'boot' | 'menu' | 'drive' | 'pause' | 'garage' | 'results'
 let screen: Screen = 'boot'
 let transitioning = false, rendererKtx = false
@@ -252,12 +252,12 @@ function applySettings() {
   const tk = settings.setup.compound + settings.blanketF + '/' + settings.blanketR
   if (tk !== appliedTyres || prevC !== settings.setup.compound) { appliedTyres = tk; game.car.fitTyres(settings.setup.compound, settings.blanketF, settings.blanketR) }
   game.car.damageMode = settings.damage
-  game.car.ers.mode = settings.ersMode
+  game.car.ers.mode = ws.ot ? 'overtake' : settings.ersMode
   input.set = settings.input
   document.body.classList.toggle('gyro', settings.input.steerMode === 'gyro' && input.gyroOK)
   haptics.configure(settings.haptics, settings.hapticGain, settings.hapticMotor)
   document.body.classList.toggle('autogear', settings.setup.autoGear)
-  show('bDas', settings.setup.dasEnabled)
+  show('bDas', settings.profile.car === 'w11' && settings.setup.dasEnabled)
   show('perf', settings.perf)
   fieldSafety.enabled = adapt.enabled = settings.adaptive
   if (requestedCadence !== settings.frameRate || (!settings.adaptive && (adapt.step !== 0 || adapt.lock30 || adapt.lock40))) {
@@ -374,7 +374,10 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   // v42b : tuiles restantes chargées à la séance ; v43 : 1,5 s plus tard, après les premiers envois GPU du plateau (pas de pic cumulé)
   if (diag.mobile && ren && game) setTimeout(() => { crumb('tuiles : streaming démarré', memBrief()); void ren.streamTiles(game) }, 1500)
   game.paused = false
+  ws.ot = ws.pitLim = false
+  ws.otT = 0
   applySettings()
+  syncWheelPad()
   const T3 = performance.now()
   crumb('séance : écran de conduite')
   setScreen('drive')
@@ -504,11 +507,15 @@ function wireUi() {
       case 'tc-': S.tc = cl(S.tc - 1, 0, 2); wheel?.say('TC ' + S.tc); break
       case 'tc+': S.tc = cl(S.tc + 1, 0, 2); wheel?.say('TC ' + S.tc); break
       case 'strat': { const M = ['quali', 'race', 'save'] as const; S.engineMode = M[(M.indexOf(S.engineMode as typeof M[number]) + 1) % 3]; wheel?.say(S.engineMode === 'quali' ? 'STRAT 1 QUALI' : S.engineMode === 'race' ? 'STRAT 5 COURSE' : 'STRAT 9 ÉCO'); break }
-      case 'ers': { const E = ['hotlap', 'balanced', 'charge'] as const; settings.ersMode = E[(E.indexOf(settings.ersMode as typeof E[number]) + 1) % 3]; if (!ws.ot) c.ers.mode = settings.ersMode; wheel?.say('ERS ' + settings.ersMode.toUpperCase()); break }
+      case 'ers': { const E = ['hotlap', 'balanced', 'charge'] as const; settings.ersMode = E[(E.indexOf(settings.ersMode as typeof E[number]) + 1) % 3]; wheel?.say('ERS ' + settings.ersMode.toUpperCase()); break }
       case 'page': if (wheel) { wheel.page = (wheel.page + 1) % wheel.pages; wheel.say(['COURSE', 'PNEUS', 'ÉNERGIE'][wheel.page], 1) } break
       case 'drs': input.st.drs = true; break
       case 'pit': ws.pitLim = !ws.pitLim; wheel?.say(ws.pitLim ? 'LIMITEUR 80 km/h' : 'LIMITEUR OFF'); audio.beep(ws.pitLim ? 1320 : 880); break
-      case 'ot': ws.ot = !ws.ot; if (ws.ot) { ws.prevErs = settings.ersMode; c.ers.mode = 'overtake'; ws.otT = 8 } else c.ers.mode = settings.ersMode; wheel?.say(ws.ot ? 'OVERTAKE' : 'OT OFF'); break
+      case 'ot':
+        ws.ot = !ws.ot && c.ers.soc >= .3e6 && !isGT(settings.profile.car)
+        ws.otT = ws.ot ? 8 : 0
+        wheel?.say(ws.ot ? 'OVERTAKE' : 'OT OFF')
+        break
       case 'n': if (c.speed < 2) { c.gear = 0; wheel?.say('NEUTRE') } else wheel?.say('N : à l’arrêt seulement'); break
       case 'radio': askRadio(); wheel?.say('RADIO'); break
       case 'ack': game.session.setFlag('none', 0); radio.say('script_driver_ack', 0); wheel?.say('OK'); break
@@ -621,7 +628,10 @@ function frame(now: number) {
   st.drs = false
   game.ctl.das = settings.setup.dasEnabled && st.das
   game.ctl.pitLim = ws.pitLim
-  if (ws.ot) { ws.otT -= dt; if (ws.otT <= 0 || c.ers.soc < 0.3e6) { ws.ot = false; c.ers.mode = settings.ersMode; syncWheelPad() } }
+  if (ws.ot && screen === 'drive' && !game.paused) {
+    ws.otT -= dt
+    if (ws.otT <= 0 || c.ers.soc < .3e6) { ws.ot = false; c.ers.mode = settings.ersMode; syncWheelPad() }
+  }
   if (run && screen === 'drive') runPre(dt)
   game.advance(screen === 'drive' ? dt : 0)
   const ev = game.events
@@ -781,11 +791,10 @@ let run: Run | null = null, menu!: Menu, garage: Garage | null = null, wk: Weeke
 const sessionKindOf = (r: Run): SessionKind => r.kind === 'quick' ? 'race' : r.id ? sessionKind(r.id) : mode === 'demo' ? 'timetrial' : mode
 const newRun = (kind: Run['kind'], laps: number, minutes: number, fuel: number): Run => ({ kind, laps, remaining: minutes * 60, chequered: false, tel: newTelemetry(), lockPrev: false,
   raceT: 0, lightsT: 0, lightsN: 0, lightsHold: 0.4 + Math.random() * 2.4, lightsDone: false, started: false, ended: false, pen0: 0, fuel })
-const raceFuel = (laps: number) => Math.min(110, 2.45 * laps + 2) // E : ≈ 2,45 kg/tour à Spa (110 kg pour 44 tours)
 function applyDriver(id: string) { const d = driverById(id); void ren.setDriver(id, d.team !== 'mercedes'); radio.driver = id }
 function startQuick() {
   if (isGT(settings.profile.car)) { menu?.refresh(); return }
-  const P = settings.profile; run = newRun('quick', P.laps, 0, raceFuel(P.laps))
+  const P = settings.profile; run = newRun('quick', P.laps, 0, raceFuel(P.laps, game.track.length))
   settings.damage = settings.damage ?? 'real'; startSession('race', true); setScreen('drive')
 }
 interface RuntimeGraphics { quality: QualityName; safe: boolean; mobile: boolean; ktx: boolean }
@@ -1024,7 +1033,7 @@ function newSessionRun() {
   if (skipEliminated()) hud.toast('Éliminé : la suite des qualifications est simulée', 2600)
   const id = wk!.cur, laps = id === 'RACE' ? wk!.st.plan.raceLaps : 0
   const prevTel = run?.tel
-  run = newRun('weekend', laps, sessionMinutes(wk!.st.plan, id), id === 'RACE' ? raceFuel(laps) : id.startsWith('Q') ? 8 : wk!.st.fuel)
+  run = newRun('weekend', laps, sessionMinutes(wk!.st.plan, id), id === 'RACE' ? raceFuel(laps, game.track.length) : id.startsWith('Q') ? 8 : wk!.st.fuel)
   run.id = id; if (prevTel) run.tel = prevTel // l'ingénieur s'appuie sur la séance précédente tant qu'on n'est pas ressorti
 }
 function saveRun() { if (wk && run?.kind === 'weekend') { wk.st.rem = run.remaining; wk.st.fuel = run.id && run.id.startsWith('FP') ? run.fuel : wk.st.fuel; wk.save() } }
@@ -1252,6 +1261,13 @@ function runPre(dt: number) {
 function runPost(dt: number) {
   const r = run!, ev = game.events, c = game.car, k = sessionKindOf(r)
   if (r.ended) return
+  // Laisser la voiture finir sur son élan, y compris au-delà de la ligne.
+  if (k === 'race' && !r.chequered && !game.field?.player.finished && c.fuel <= 0 && c.speed < 1) {
+    if (game.field) game.field.retire(game.field.player, 'Panne d’essence')
+    hud.toast('Abandon · panne d’essence', 3000)
+    endSession()
+    return
+  }
   const w = c.wheels
   const locking = c.brakeApplied > 0.1 && c.speed > 12 && w.some(x => x.contact && Math.abs(x.omega * x.r) < c.speed * 0.5)
   sampleTelemetry(r.tel, { speed: c.speed, tyreT: [w[0].tyre.temp, w[1].tyre.temp, w[2].tyre.temp, w[3].tyre.temp], brakeT: Math.max(...w.map(x => x.brakeT)), locking, scrape: game.maxScrape,

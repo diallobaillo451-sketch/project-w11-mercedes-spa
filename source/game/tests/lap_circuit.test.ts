@@ -13,7 +13,15 @@ import { Session } from '../src/core/session.ts'
 const dir = (process.env.TRACKDIR ?? 'public/track').replace(/\/?$/, '/')
 const meta = JSON.parse(readFileSync(dir + 'surface.json', 'utf8'))
 const buf = readFileSync(dir + 'surface.bin')
-const track = new TrackSurface(meta, new Uint16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2),true,dir.endsWith('track_redbull/')?'redbull':'')
+const circuit = dir.endsWith('track_redbull/') ? 'redbull' : dir.endsWith('track_barcelona/') ? 'barcelona' : ''
+const track = new TrackSurface(meta, new Uint16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2), true, circuit)
+if (circuit === 'barcelona' && meta.N === 4642 && meta.ND === 361) {
+  const mid = Math.round(-meta.D0 / meta.DSTEP)
+  for (let s = -18; s <= 90; s++) {
+    const k = ((s + meta.N) % meta.N) * meta.ND + mid
+    if (track.T.subarray(k-12, k+13).includes(7)) throw Error('Objet parasite sur la grille de départ')
+  }
+}
 let barrierCount = 0
 if (existsSync(dir + 'barriers.bin')) {
   const bb = readFileSync(dir + 'barriers.bin')

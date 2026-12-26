@@ -240,9 +240,20 @@ export class RaceControl {
     return false
   }
   weave(r: Racer) { return (this.sc.active && !this.isUnlapping(r)) || (this.red && r.mode !== 'pit') }
-  carAheadAny(r: Racer, ignorePit = false) {
+  carAheadAny(r: Racer, scQueue = false) {
     let best: Racer | null = null, g = 1e9
-    for (const o of this.sim.cars) { if (o === r || !this.sim.onTrack(o) || (ignorePit && o.wantPit) || this.isUnlapping(o)) continue; const d = this.sim.road(r.s, o.s); if (d > 0 && d < g && d < 900) { g = d; best = o } }
+    for (const o of this.sim.cars) {
+      if (o === r || !this.sim.onTrack(o) || (scQueue && o.wantPit) || this.isUnlapping(o)) continue
+      const d = this.sim.road(r.s, o.s)
+      if (d <= 0 || d >= g || d >= 900) continue
+      // A stranded car clear of the white line cannot hold the entire SC train.
+      // Local flags and the driver's actual collision checks still apply.
+      if (scQueue && o.v < 3) {
+        const i = this.sim.idxOf(o.s), t = this.sim.track
+        if (Math.abs(o.d) > (o.d < 0 ? t.wl[i] : t.wr[i]) + 3) continue
+      }
+      g = d; best = o
+    }
     return best
   }
   isUnlapping(r: Racer) { return this.unlap && !!(r as Racer & { _unlap?: boolean })._unlap }

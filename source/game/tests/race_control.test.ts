@@ -41,6 +41,31 @@ sim.ctrl.scDeploy('accident')
 assert(sim.ctrl.sc.active && sim.ctrl.sc.lights && sim.ctrl.sc.mode === 'out', 'SC déployée, gyrophares, sortie')
 sim.ctrl.sc.active = false
 
+// Une monoplace immobilisée dans un dégagement n'est pas la tête du train.
+{
+  const field = new RaceSim({ track: tr, line, pit: null, kind: 'race', player: 'ham', seed: 4, laps: 3 })
+  const [stranded, follower, next] = field.cars
+  for (const r of field.cars.slice(3)) r.mode = 'garage'
+  Object.assign(follower, { mode: 'race', s: 10, d: 0, v: 22 })
+  Object.assign(next, { mode: 'race', s: 90, d: 0, v: 30 })
+  Object.assign(stranded, { mode: 'race', s: 30, d: 16, v: 0 })
+  field.ctrl.phase = 'racing'
+  field.ctrl.sc.active = true
+  assert(field.ctrl.carAheadAny(follower, true) === next, 'file SC bloquée par une voiture hors piste')
+  assert(field.ctrl.speedCap(follower, 2, 45) > 20, 'la file SC doit rouler')
+  stranded.d = -13
+  assert(field.ctrl.speedCap(follower, 2, 45) === 0, 'obstacle en bord de piste ignoré')
+  field.ctrl.sc.active = false
+  field.hybridOn = false
+  follower.fuel = 0
+  follower.laps = 1
+  field['stepAi'](follower, 1 / 60)
+  assert(follower.v > 21 && follower.v < 22 && !follower.wantPit, 'panne sèche sans rupture de vitesse')
+  follower.v = .5
+  field['stepAi'](follower, 1 / 60)
+  assert(follower.mode === 'dnf' && !!follower.out, 'abandon à l’arrêt')
+}
+
 // VSC : delta pour une IA
 sim.ctrl.vscDeploy('voiture arrêtée')
 assert(sim.ctrl.vsc, 'VSC déployée')

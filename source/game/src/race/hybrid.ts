@@ -28,7 +28,9 @@ export class HybridBank {
   private slots: Slot[] = []
   // The key changes on a pit stop, even if the new set has the same compound.
   private sets = new WeakMap<Racer['tyre'], {compound:Compound; tyres:TyreState[]; wear:number; temp:number}>()
-  private brakes = new WeakMap<Racer,number[]>()
+  private thermal = new WeakMap<Racer, {
+    brakes: number[]; water: number; oil: number; clutch: number; diff: number
+  }>()
   private batteries = new WeakMap<Racer, { ers: ERS; lap: number }>()
   constructor(sim: RaceSim) {
     for (let i = 0; i < MAX; i++) {
@@ -79,7 +81,9 @@ export class HybridBank {
     const r = s.r; if (!r) return
     const c = sim.track.centre(r.s), R = s.v.R, hx = -R[6], hz = -R[8], n = Math.hypot(hx, hz)
     if (n > 1e-6 && r.v > 3) { const a = Math.atan2((hx * -c.tz + hz * c.tx) / n, (hx * c.tx + hz * c.tz) / n); if (Number.isFinite(a) && Math.abs(a) < 0.5) r.lat = r.v * Math.tan(a) }
-    this.brakes.set(r,s.v.wheels.map(w=>w.brakeT))
+    const v = s.v
+    this.thermal.set(r, { brakes: v.wheels.map(w => w.brakeT), water: v.waterT,
+      oil: v.oilT, clutch: v.mechanics.clutchT, diff: v.mechanics.diffT })
     r.q = null; s.r = null
   }
   /** une IA passe en physique : gomme + température du modèle 1D, pièces neuves puis dégâts du modèle 1D, cap de la ligne de course, batterie pleine */
@@ -93,10 +97,16 @@ export class HybridBank {
     const wear = sim.wearOf(r)
     v.fitTyres(comp)
     v.wearMul = sim.wearScale
-    const savedBrakes = this.brakes.get(r)
+    const heat = this.thermal.get(r)
+    v.consumeFuel = sim.kind === 'race'
+    v.waterT = heat?.water ?? 95
+    v.oilT = heat?.oil ?? 105
+    v.heatDerate = Math.max(0, Math.min(1, (v.waterT - 125) / 10))
+    v.mechanics.clutchT = heat?.clutch ?? 85
+    v.mechanics.diffT = heat?.diff ?? 85
     for (let i=0;i<4;i++) {
       const w = v.wheels[i]
-      w.brakeT = savedBrakes?.[i] ?? (w.front ? 420 : 380)
+      w.brakeT = heat?.brakes[i] ?? (w.front ? 420 : 380)
       if (previous?.compound === comp && wear >= previous.wear - .0001) {
         const tyre = w.tyre = previous.tyres[i]
         if (wear > previous.wear + 1e-9) tyre.wear += wear-previous.wear
@@ -154,14 +164,7 @@ export class HybridBank {
       }
       if (r.tyre.punct && !v.wheels.some(w=>w.tyre.puncture>0)) v.wheels[0].tyre.puncture = .02
       if (r.tyre.flat > v.wheels[0].tyre.flatSpot && !v.wheels.some(w=>w.tyre.flatSpot>=r.tyre.flat)) v.wheels[0].tyre.flatSpot = r.tyre.flat
-      // aspiration : voiture devant la plus proche (même logique que pour le joueur)
-      let lead: { gap: number; lat: number } | null = null
-      for (const o of sim.cars) {
-        if (o === r || !sim.onTrack(o)) continue
-        const g = sim.road(r.s, o.s)
-        if (g > 0 && g < 120 && (!lead || g - 5.6 < lead.gap)) lead = { gap: g - 5.6, lat: o.d - r.d }
-      }
-      v.lead = lead
+      v.lead = sim.wakeSource(r)
       const cmd = sim.cmd.get(r.i) ?? { vt: r.v, dT: r.d }
       applyCarPhysics(r.car, AI_TEAM_SPREAD)
       const ctl = s.d.control(sim, r, v, cmd, dt)
@@ -186,7 +189,7 @@ export class HybridBank {
       const battery = this.batteries.get(r)!
       if (battery.lap !== r.laps) { v.ers.newLap(); battery.lap = r.laps }
       // tête-à-queue, immobilisée, épave : retour au modèle 1D avec incident (drapeaux jaunes, SC, abandon)
-      if (s.d.event) { sim.physIncident(r, s.d.event, s.d.yaw); r.q = null; s.r = null }
+      if (s.d.event) { this.release(sim, s); sim.physIncident(r, s.d.event, s.d.yaw) }
     }
     } finally { applyCarPhysics(prev) }
   }

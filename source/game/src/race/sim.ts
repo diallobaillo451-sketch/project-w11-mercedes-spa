@@ -77,6 +77,8 @@ export interface Racer {
 }
 export interface Msg { t: number; text: string; kind: 'rc' | 'info' | 'pen' | 'flag' | 'team' }
 const CL = 5.6 // longueur d'une F1 2020 (m)
+/** Même charge de départ pour le joueur et les IA, réserve de formation incluse. */
+export const raceFuel = (laps: number, length: number) => Math.min(110, 2.45 * (laps + 1) * length / 7004 + 2)
 const CW = 1.9 // largeur + marge (m)
 export const PIT_LIMIT = 80 / 3.6
 const PHYS_BASE = 1
@@ -158,7 +160,7 @@ export class RaceSim {
     // Driver spread within a team only. The chassis gap is already in prof.
     const reference = CARS2020[carOfTeam(team)] ?? CARS2020.w11
     const kq = Math.min(1, reference.spaQ / (SPA_Q[id] ?? reference.spaQ))
-    const fuel = this.kind === 'race' ? Math.min(110, 2.45 * (this.laps + 1) * this.L / 7004 + 2) : 30
+    const fuel = this.kind === 'race' ? raceFuel(this.laps, this.L) : 30
     return { i: this.cars.length, id, code: id.toUpperCase(), num: d.num, team, car: carOfTeam(team), player, sk: SKILL[id] ?? SKILL.lat,
       dist: 0, s: 0, d: 0, v: 0, lat: 0, idx: 0, lastS: 0, laps: 0, lapT0: NaN, secT0: NaN, sector: 0, sectors: [], last: NaN, best: NaN, lapValid: true, lapTimes: [], bestBy: {},
       tyre: { c: this.kind === 'race' ? 'M' : 'S', age: 0, temp: 0.8, flat: 0, punct: 0, used: [] }, fuel,
@@ -291,6 +293,7 @@ export class RaceSim {
   }
   syncPlayer(c: Vehicle, dt = 0) {
     const r = this.player
+    r.fuel = c.fuel
     r.s = c.s; r.d = c.d; r.v = Math.max(0, c.forwardSpeed()); r.idx = c.trackIdx; r.wx = c.pos[0]; r.wy = c.pos[1]; r.wz = c.pos[2]
     // joueur dans la voie des stands (hors de la piste) : même abscisse de course que les IA dans la voie (cf. pitS)
     if (this.pit && this.pitCum) { const hw = c.d >= 0 ? this.track.wrR[c.trackIdx] : this.track.wlR[c.trackIdx]
@@ -313,10 +316,20 @@ export class RaceSim {
     // essais / qualif : le joueur est « en tour lancé » (les IA lui cèdent le passage) quand il roule près du rythme de la trajectoire, hors voie des stands
     if (this.kind !== 'race') { this.hotK += (Math.min(1.3, r.v / Math.max(25, this.line.v[r.idx] * 1.04)) - this.hotK) * (1 - 0.975 ** (dt * 60)); this.playerOnHot = !r.inPit && r.v > 35 && this.hotK > 0.74 }
     else this.playerOnHot = false
-    // aspiration pour la physique du joueur : voiture devant la plus proche (même voie)
-    let best: { gap: number; lat: number } | null = null
-    for (const o of this.cars) { if (o === r || !this.onTrack(o)) continue; const g = this.road(r.s, o.s); if (g > 0 && g < 120 && (!best || g < best.gap)) best = { gap: g - CL, lat: o.d - r.d } }
-    c.lead = best
+    c.lead = this.wakeSource(r)
+  }
+  /** Une voiture côte à côte ne masque pas le sillage de celle juste devant. */
+  wakeSource(r: Racer) {
+    let best: Racer | null = null, gap = 0, cost = Infinity
+    if (r.inPit) return null
+    for (const o of this.cars) {
+      if (o === r || !this.onTrack(o) || o.v < 5) continue
+      const g = this.road(r.s, o.s) - CL
+      if (g <= 0 || g >= 120) continue
+      const score = g / 21 + ((o.d - r.d) / (1.42 + .016 * g)) ** 2
+      if (score < cost) { cost = score; gap = g; best = o }
+    }
+    return best ? { gap, lat: best.d - r.d, speed: best.v } : null
   }
   onTrack(r: Racer) { return r.mode !== 'garage' && r.mode !== 'pit' && r.mode !== 'dnf' && r.mode !== 'redq' && !(r.player && r.inPit) }
   // ───────────── IA
@@ -339,6 +352,14 @@ export class RaceSim {
     if (r.mode === 'garage') { this.garageLogic(r); return }
     if (r.mode === 'dnf' || r.mode === 'redq' || r.mode === 'grid') { r.v = 0; r.lat = 0; return }
     if (r.mode === 'pit') { this.stepPit(r, dt); return }
+    // Pas de ravitaillement en course. Même règle que pour le joueur :
+    // la voiture peut encore franchir la ligne sur son élan.
+    const empty = this.kind === 'race' && r.fuel <= 0 && !r.finished
+    if (empty && r.v < 1 && (r.mode === 'race' || r.mode === 'sc')) {
+      this.retire(r, 'Panne d’essence')
+      C.incident(r, r.s, 'stopped')
+      return
+    }
     const i = r.idx = this.idxOf(r.s), ln = this.line
     // qualif / essais : double jaune dans mon secteur = tour lancé abandonné (on lève, on refroidit les pneus, on relance au tour suivant)
     if (this.kind !== 'race' && r.mode === 'push' && C.yellowAt(r.s) === 'double') { r.mode = 'cool'; r.lapValid = false }
@@ -349,7 +370,7 @@ export class RaceSim {
       if ((wet > 0.42 - 0.12 * lv && left > 1) || (wet > 0.7 && left > 0)) r.wantPit = 'pluie'
     }
     // ─ décision de rentrer
-    if (r.wantPit && r.mode !== 'formation' && this.pit && this.road(r.s, this.pitEntryS) > 0 && this.road(r.s, this.pitEntryS) < r.v * dt + 0.5 && C.pitOpenFor(r)) { this.enterPit(r); return }
+    if (!empty && r.wantPit && r.mode !== 'formation' && this.pit && this.road(r.s, this.pitEntryS) > 0 && this.road(r.s, this.pitEntryS) < r.v * dt + 0.5 && C.pitOpenFor(r)) { this.enterPit(r); return }
     // ─ vitesse cible
     const phys = this.drives(r)
     const ability=aiDifficultyTuning(this.difficulty).racecraft
@@ -424,7 +445,9 @@ export class RaceSim {
       const grip = wetGrip(r.tyre.c,film) * (9.81 * W11.profileMuM + pressure * car.ClA * W11.profileMuA)
       const lateral = Math.min(1, r.v*r.v*k/grip)
       const available = W11.tyre.muX / .78 * grip * Math.sqrt(Math.max(0,1-lateral*lateral))
-      const drive = Math.min(available * .56, r.prof.aMax * car.m / (mass * Math.max(8,r.v)))
+      // Roulement et frein moteur estimés en roue libre pour le modèle réduit.
+      const drive = empty ? -(.16 + Math.min(1.35, r.v * .06))
+        : Math.min(available * .56, r.prof.aMax * car.m / (mass * Math.max(8,r.v)))
       const brake = available * (r.err?.kind === 'lock' ? .65 : .93)
       r.v = Math.max(0, r.v + Math.max(-(brake+drag)*dt, Math.min((drive*(r.err?.kind === 'mech' ? .4 : 1)-drag)*dt, vt-r.v)))
     }
@@ -471,7 +494,11 @@ export class RaceSim {
       const pro = Math.max(0, Math.min(1, (this.difficulty-100)/10))
       const leadTime = free ? .205 - (.095 + .038 * pro) * precision + .065 * this.wearOf(r)
         : .22 - (!inPack && film<.08 && r.mode==='race' ? .062*precision : 0)
-      const anticipation = rainProfile ? Math.min(.25, film * .42) : 0
+      // Freinage dans le sillage. Moins de traînée, moins d'appui à l'avant.
+      // Anticiper la décélération sans réduire la consigne en ligne droite.
+      const wake = this.hybridBank?.vehicleOf(r)?.mechanics.wake ?? 0
+      const anticipation = (rainProfile ? Math.min(.25, film * .42) : 0)
+        + wake * Math.min(.20, Math.max(0, (r.v - 25) * .004))
       // Resolve the braking point continuously between profile samples.
       const offset=(r.s/this.ds-i)+(r.v*(leadTime+anticipation)+3-(free?1.8*precision:0))/this.ds
       const steps=Math.floor(offset), blend=offset-steps
@@ -508,11 +535,6 @@ export class RaceSim {
       r.tyre.age += ds / this.L * style * (1 + block * (1+Math.max(0,r.tyre.temp-1.6)*2))
     }
     if (this.kind === 'race' && !ghost) r.fuel = Math.max(0, r.fuel - ds / this.L * 2.45 * this.L / 7004)
-    if (this.kind === 'race' && r.fuel <= 0 && (r.mode === 'race' || r.mode === 'sc') && r.laps > 0) {
-      r.v = Math.min(r.v, 12); r.wantPit = r.wantPit ?? 'essence'
-      const dry = ((r as Racer & { _dry?: number })._dry ?? 0) + dt; (r as Racer & { _dry?: number })._dry = dry
-      if (dry > 30) this.retire(r, 'Panne d’essence')
-    }
     // ─ erreurs, pannes
     this.errors(r, i, ds, ahead, gA, behind, gB, dt)
     // ─ limites de piste : 4 roues au-delà de la ligne blanche (bord asphalte + 1 m)

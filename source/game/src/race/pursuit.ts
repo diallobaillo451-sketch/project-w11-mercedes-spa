@@ -5,7 +5,9 @@ export const LAUNCH_SECONDS=5.5, GRID_MERGE=14, GRID_END=GRID_MERGE+5
  * so a constant-speed forecast should not close the throttle in every row. */
 export function trafficLimit(speed:number,lead:number,gap:number,skill:number,wet:number,opening:boolean) {
   const net=gap-5.6
-  const headway=.152-.07*skill+.085*wet
+  // Réserve de réaction supplémentaire lorsque les deux voitures se suivent
+  // à haute vitesse. Une voiture décalée peut toujours sortir de l'aspiration.
+  const headway=.152-.07*skill+.085*wet + (opening ? 0 : .065*Math.min(1,Math.max(0,(speed-38)/30)))
   const margin=1.45-.48*skill+.6*wet
   const closing=Math.max(0,speed-lead)
   const space=net-margin-speed*headway

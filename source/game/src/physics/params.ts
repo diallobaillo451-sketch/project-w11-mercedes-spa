@@ -65,6 +65,7 @@ export const W11 = {
   steerLock: 0.32,        // E : braquage roue max (rad) — limité selon la vitesse par l'aide
   steeringWheelRatio: 5.2,// E : angle volant / angle roue
   toeF: -0.0045, toeR: 0.002, // E : pincement AV ouvert (DAS tiré → 0), AR fermé (rad, par roue)
+  hasDAS: true,           // En 2020, seul le châssis W11 a la double direction.
   dasTravel: 0.035,       // E : course du volant DAS (m)
   // ---- Généralisation multi-classes (lot GT). Valeurs par défaut = F1 2020 : comportement strictement inchangé.
   //      Une voiture GT les surcharge dans physics/gt3.ts (applyCarPhysics les remet aux valeurs F1 en quittant la classe).
@@ -85,8 +86,8 @@ export const W11 = {
   tcSlip: 1.12,           // seuil de patinage de l'antipatinage (niveau 1)
   airExp: 0.3,            // puissance ∝ (ρ/ρ0)^airExp : 0,3 = turbo compensé (F1) ; ≈ 0,9 = atmosphérique (GT)
   profileMuM: 2.35, profileMuA: 1.75, // profil de vitesse de la ligne de course : g latéral mécanique / part aéro (calés sur le skidpad, tests/_skid.ts)
-  brakeRearHeat: 0.6,     // part de la puissance de freinage AR transformée en chaleur de disque (F1 : le reste part en récupération MGU-K ; GT : 1)
-  damperKnee: 1e9, damperBlow: 1, // amortisseur digressif : au-delà de la vitesse de piston damperKnee (m/s) la force ne croît plus que de damperBlow × (F1 : désactivé)
+  damperKnee: .48, damperBlow: .42, // E, m/s et fraction de pente après ouverture du clapet
+  spoolTime: .115, // E, constante de temps du turbo assisté à pleine charge, s
   isGT: false,            // classe GT : pas d'ERS/DRS/DAS, interface adaptée
 }
 

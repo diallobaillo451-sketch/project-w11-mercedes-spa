@@ -183,7 +183,12 @@ export class AiDriver {
     else throttle = clamp(holdThrottle(v) + err * 0.2, 0, 1)
     if (this.hardB > 0) { throttle = 0; brake = Math.max(brake, this.hardB); this.hardB = 0 }   // freinage d'urgence derrière une voiture
     // modulation pilote : pas de blocage et budget d'adhérence combiné en courbe
-    const kF = Math.max(-fl.kappa, -fr.kappa)
+    // L'ABS module déjà les roues séparément. Éviter de vider tout le
+    // circuit de freinage pour une roue intérieure presque délestée.
+    const frontLoad = Math.max(1, fl.fz + fr.fz)
+    const kF = car.setup.abs
+      ? Math.max(-fl.kappa * Math.min(1, 2 * fl.fz / frontLoad), -fr.kappa * Math.min(1, 2 * fr.fz / frontLoad))
+      : Math.max(-fl.kappa, -fr.kappa)
     if (brake > 0 && kF > W11.tyre.kPeak * 0.85) this.bScale = Math.max(0.35, this.bScale - 0.01 * k240 * (kF / (W11.tyre.kPeak * 0.85)))
     else this.bScale = Math.min(1, this.bScale + (.015 + precision*.007) * k240)
     const lat = Math.min(1, slipF)
@@ -225,7 +230,7 @@ export class AiDriver {
       this.idleT = v < 1.5 && r.err?.kind !== 'launch' && sim.ctrl.phase === 'racing' && !sim.ctrl.red && !sim.ctrl.sc.active ? this.idleT + dt : 0
       if (this.spinT > 0.3) { this.event = 'spin'; if (XP.CDBG) console.log('SPIN', r.code, 's', r.s.toFixed(0), 'v', v.toFixed(1), 'lead', leadG < 1e8 ? leadG.toFixed(1) : '-', 'k', L.k[i].toFixed(4), 'gS', this.gS.toFixed(2), 'wet', (car.env?.wetness ?? 0).toFixed(2), 'out', car.wheelsOut, 'dmg', car.damage.total.toFixed(2)) }
       // ensablée : 3-4 roues dehors, elle n'avance plus qu'au pas (patine dans le gravier) → la simulation la dégage
-      this.beachT = car.wheelsOut >= 3 && v < 6 ? this.beachT + dt : Math.max(0, this.beachT - dt * 2)
+      this.beachT = car.wheelsOut >= 3 && car.speed < 1 ? this.beachT + dt : Math.max(0, this.beachT - dt * 2)
       // A stopped queue behind a spin is not itself a mechanical failure.
       const queued=leadG<12 && leadV<6
       if (this.stuckT > 4 || (this.beachT > 6 && !XP.NOBEACH) || (this.idleT > (queued ? 14 : 6) && !XP.NOIDLE)) this.event = 'stuck'

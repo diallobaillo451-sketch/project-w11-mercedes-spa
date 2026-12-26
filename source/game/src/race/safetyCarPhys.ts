@@ -20,6 +20,7 @@ export class SafetyCarPhys {
   constructor(sim: RaceSim) {
     this.v = new Vehicle(sim.track)
     this.v.damageMode = 'off'
+    this.v.consumeFuel = false
     this.v.setup.stability = 1; this.v.setup.tc = 2; this.v.setup.abs = true
     this.v.wearMul = 0
     this.v.env = sim.vehicle?.env ?? null

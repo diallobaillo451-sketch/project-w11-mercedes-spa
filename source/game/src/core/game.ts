@@ -189,6 +189,7 @@ export class Game {
   sessionId = 0
   start(kind: SessionKind = this.session.kind) {
     this.sessionId++; this.garageExit = null
+    this.spectate = null; this.spectateT = 0; this.spectateHide = false
     this.time = 0; this.envAcc = 0; this.previousImpact = 0; this.lastStrike = -1
     if (this.autopilot) {
       this.ctl.throttle = 0; this.ctl.brake = 0; this.ctl.steer = 0
@@ -202,9 +203,10 @@ export class Game {
     // course : pole position, sur la grille (E : ~25 m avant la ligne, côté gauche à Spa), à l'arrêt
     else if (kind === 'race') this.car.placeAt(L - 25, -2.2, 0)
     else this.car.placeAt(L - 120, this.lineOffset(L - 120), 0)
-    this.car.ers.soc = 4.0e6
+    // Hors course la charge choisie reste constante pour enchaîner les tours.
+    this.car.consumeFuel = kind === 'race'
     this.car.fuel = 12; this.car.repair(); this.car.fitTyres(); this.lastDmg = 0; this.debris = []
-    if (this.autopilot) this.car.resetSessionState()
+    this.car.resetSessionState()
     // piste de la session : contre-la-montre = piste déjà gommée (fin de qualif), essais = piste plus verte qui évolue
     this.env?.setEvolution(kind === 'timetrial' || kind === 'race' ? 0.75 : kind === 'qualifying' ? 0.6 : 0.35); this.env?.setWeather(this.env.weather)
     if (this.env) { this.car.wind = [...this.env.wind]; this.car.airT = this.env.airT; this.car.trackT = this.env.trackT }
@@ -229,6 +231,15 @@ export class Game {
     const F = this.field
     if (!F) return
     const p = F.player, speed = Math.max(0, this.car.forwardSpeed())
+    // En démonstration le pilote doit aussi suivre le train sous SC. La
+    // consigne passe par les pédales, sans jamais modifier la vitesse réelle.
+    if ((F.ctrl.sc.active || F.ctrl.vsc) && !p.inPit && F.ctrl.phase === 'racing') {
+      const i = F.idxOf(p.s)
+      const cap = F.ctrl.speedCap(p, i, p.prof.v[i])
+      const excess = speed - cap
+      if (excess > -.5) ctl.throttle = 0
+      if (excess > .5) ctl.brake = Math.max(ctl.brake, Math.min(.82, excess * .11))
+    }
     let lead: { gap: number; v: number } | null = null
     for (const r of F.cars) {
       if (r === p || r.mode === 'garage' || r.mode === 'dnf' || r.mode === 'spun' || r.mode === 'grid' || r.mode === 'formation' || r.mode === 'redq' || r.mode === 'pit' || r.mode === 'in' || r.mode === 'out') continue
@@ -264,7 +275,11 @@ export class Game {
       if (this.inPit) ctl.pitLim = true
       ctl.noReverse = false
       if (this.holdT > 0 && this.inPit && this.pitStopT > 0) { ctl.throttle = 0; ctl.brake = 1; ctl.noReverse = true }
-      if (this.field && (this.field.ctrl.phase === 'lights' || this.field.ctrl.phase === 'gridding') && this.car.speed < 3) { ctl.throttle = Math.min(ctl.throttle, 0.25); ctl.brake = Math.max(ctl.brake, this.field.ctrl.phase === 'lights' ? 1 : 0); ctl.noReverse = true }
+      if (this.field && (this.field.ctrl.phase === 'lights' || this.field.ctrl.phase === 'gridding') && this.car.speed < 3) {
+        if (this.field.ctrl.phase === 'lights') ctl.brake = 1
+        else ctl.throttle = Math.min(ctl.throttle, .25)
+        ctl.noReverse = true
+      }
       this.car.step(DT, ctl)
       if (this.car.shiftEvent) { this.shifts++; this.ctl.shiftUp = false; this.ctl.shiftDown = false }
       this.maxScrape = Math.max(this.maxScrape, this.car.scrape)

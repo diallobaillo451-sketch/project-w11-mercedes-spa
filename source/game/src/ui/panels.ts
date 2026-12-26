@@ -58,7 +58,7 @@ export function setupPanel(body: HTMLElement, s: Settings, onChange: () => void)
     { kind: 'seg', label: 'Pneus Pirelli 2020', hint: 'C1 le plus dur, C5 le plus tendre. I : intermédiaire, W : pluie. Changer = pneus neufs.', opts: [['C1', 'C1'], ['C2', 'C2'], ['C3', 'C3'], ['C4', 'C4'], ['C5', 'C5'], ['I', 'Inter'], ['W', 'Pluie']], get: () => S.compound, set: v => { S.compound = v as typeof S.compound } },
     { kind: 'range', label: 'Chauffe-pneus avant', hint: 'Maximum : 100 °C à l’avant, 80 °C à l’arrière', min: 50, max: 100, step: 5, fmt: v => v + ' °C', get: () => s.blanketF, set: v => { s.blanketF = v } },
     { kind: 'range', label: 'Chauffe-pneus arrière', min: 50, max: 80, step: 5, fmt: v => v + ' °C', get: () => s.blanketR, set: v => { s.blanketR = v } },
-    { kind: 'seg', label: 'DAS (volant qui se tire)', hint: 'Maintiens DAS en ligne droite : un peu plus de vitesse', opts: yesNo, get: () => S.dasEnabled ? '1' : '0', set: v => { S.dasEnabled = v === '1' } },
+    ...s.profile.car === 'w11' ? [{ kind: 'seg', label: 'DAS · Mercedes W11', hint: 'Tirer le volant en ligne droite réduit l’ouverture des roues avant.', opts: yesNo, get: () => S.dasEnabled ? '1' : '0', set: v => { S.dasEnabled = v === '1' } } satisfies Field] : [],
     { kind: 'seg', label: 'DRS', hint: 'S’ouvre seulement dans les zones prévues', opts: [['manual', 'Manuel'], ['auto', 'Auto'], ['off', 'Désactivé']], get: () => !S.drsAllowed ? 'off' : s.autoDrs ? 'auto' : 'manual', set: v => { S.drsAllowed = v !== 'off'; s.autoDrs = v === 'auto' } },
   ], onChange)
 }

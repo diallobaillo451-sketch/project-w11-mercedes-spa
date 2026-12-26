@@ -10,7 +10,8 @@ import { gravelDrag } from './gravel.ts'
 import { W11, SURFACE, type Compound } from './params.ts'
 import { mf, muPeak, newTyre, tyreThermal, kindOf, type TyreState, type WearCtx } from './tyre.ts'
 import { TrackEnv, type GripSample } from './env.ts'
-import { ERS, GEAR_RATIOS, REVERSE_RATIO, icePower, engineBrakeTorque, type EngineMode } from './powertrain.ts'
+import { ERS, GEAR_RATIOS, REVERSE_RATIO, ramp, type EngineMode } from './powertrain.ts'
+import { Mechanics } from './mechanics.ts'
 import { newSample, type Surface, type SurfaceSample } from '../track/surface.ts'
 import { BARRIER_KIND, type Barriers } from '../track/barriers.ts'
 import { TunnelSurface, type Tunnel } from '../track/tunnel.ts'
@@ -46,12 +47,14 @@ export const defaultSetup = (): Setup => ({ brakeBias: W11.brakeBias, diffOn: 0.
   autoGear: true, tc: 1, abs: true, steerAssist: 1, stability: 0.3, drsAllowed: !W11.isGT, dasEnabled: !W11.isGT, wingF: 5, wingR: 5, rideF: 0, rideR: 0, pressF: 0, pressR: 0 })
 
 export interface Wheel {
+  omegaStart: number; discTq: number; camber: number
   front: boolean; left: boolean; hub: [number, number, number]; r: number; I: number
   omega: number; angle: number; c: number; cPrev: number; cdot: number; contact: boolean; fz: number; fx: number; fy: number; sink?: number
   kappa: number; alpha: number; steer: number; type: number; tyre: TyreState; brakeT: number; brakeTq: number; driveTq: number
   absF: number; px: number; py: number; pz: number; slipVel: number; groundH: number; sample: SurfaceSample
 }
 const G = 9.81
+const angularWorld = [0, 0, 0]
 const tmp = newSample()
 const gs: GripSample = { mu: 1, aqua: 0, water: 0, rubber: 0, marbles: 0 }
 export interface Damage { frontWing: number; rearWing: number; floor: number; suspension: number[]; total: number
@@ -74,6 +77,8 @@ export class Vehicle {
   cg = [0, W11.cgHeight, 0] // position CG dans le repère « modèle » (origine au sol, milieu empattement)
   wheels: Wheel[] = []
   ers = new ERS()
+  mechanics = new Mechanics()
+  consumeFuel = true
   gear = 1; shiftTimer = 0; rpm = 4000; rpmVis = 4000; clutchSlip = false; limiter = false
   throttleApplied = 0; brakeApplied = 0; tcCut = 0
   drsOpen = false; drsPos = 0; drsAvailable = false; dasPulled = false; dasPos = 0
@@ -95,7 +100,7 @@ export class Vehicle {
   private plankCache: { key: number; src: unknown; ub0: number | undefined; pts: [number, number, number][] } = { key: NaN, src: null, ub0: undefined, pts: [] }
   plankWear = 0; oilT = 105; waterT = 95; heatDerate = 0
   /** voiture devant (aspiration / air sale) : distance (m) et décalage latéral (m) ; null = personne */
-  lead: { gap: number; lat: number } | null = null
+  lead: { gap: number; lat: number; speed?: number } | null = null
   aqua = 0; wetGrip = 1
   private wasOff = [false, false, false, false]
   /** off : aucun dégât ; visual : la voiture se casse à l'écran seulement ; real : + effets sur la physique */
@@ -122,7 +127,7 @@ export class Vehicle {
       const x = (left ? -1 : 1) * (front ? W11.halfTrackF : W11.halfTrackR)
       const z = front ? -b / 2 : b / 2
       return { front, left, hub: [x - this.cg[0], r - this.cg[1], z - this.cg[2]], r, I: front ? W11.wheelInertiaF : W11.wheelInertiaR,
-        omega: 0, angle: 0, c: 0, cPrev: 0, cdot: 0, contact: true, fz: 0, fx: 0, fy: 0, kappa: 0, alpha: 0, steer: 0, type: 1,
+        omega: 0, omegaStart: 0, discTq: 0, camber: 0, angle: 0, c: 0, cPrev: 0, cdot: 0, contact: true, fz: 0, fx: 0, fy: 0, kappa: 0, alpha: 0, steer: 0, type: 1,
         tyre: newTyre(front), brakeT: front ? 420 : 380, brakeTq: 0, driveTq: 0, absF: 1, px: 0, py: 0, pz: 0, slipVel: 0, groundH: 0, sample: newSample() }
     }
     this.wheels = [mk(true, true), mk(true, false), mk(false, true), mk(false, false)]
@@ -183,7 +188,6 @@ export class Vehicle {
     }
     this.vel = [f[0] * speed, f[1] * speed, f[2] * speed]; this.wb = [0, 0, 0]
     this.resetPlacementDynamics()
-    this.gear = speed > 1 ? Math.max(1, GEAR_RATIOS.findIndex(gr => speed / W11.wheelRadiusR * gr * 60 / (2 * Math.PI) < W11.upshiftRpm - 650) + 1) : 1
   }
   /** Place la voiture en (x, z) avec le cap (hx, hz) : garage, voie des stands. Même pose que placeAt (repère aligné sur le sol). */
   placeAtXZ(x: number, z: number, hx: number, hz: number, speed = 0) {
@@ -216,6 +220,15 @@ export class Vehicle {
   /** Retourne les variables dynamiques aux valeurs d'une pose neuve sans remplacer les pneus ni les dégâts. */
   private resetPlacementDynamics() {
     const forward = this.forwardSpeed()
+    const rpmWheel = Math.abs(forward) / W11.wheelRadiusR * 30 / Math.PI
+    const g = GEAR_RATIOS.findIndex(gr => rpmWheel * gr < W11.upshiftRpm - 650)
+    this.gear = g < 0 ? GEAR_RATIOS.length : g + 1
+    this.rpmVis = this.rpm = Math.max(W11.rpmIdle, rpmWheel * this.ratio())
+    this.shiftTimer = this.shiftEvent = this.lastShiftDir = this.reverseHold = 0
+    this.limiter = this.clutchSlip = this.drsOpen = this.dasPulled = this.pitLim = false
+    this.drsPos = this.dasPos = this.tcCut = this.ebCut = this.pitLimCut = 0
+    this.throttleApplied = this.brakeApplied = 0
+    this.mechanics.place(forward)
     this.speed = Math.hypot(this.vel[0], this.vel[1], this.vel[2])
     this.gLat = 0; this.gLong = 0; this.downforce = 0; this.drag = 0
     this.scrape = 0; this.scrapePos = [...this.pos]; this.impact = 0; this.impactPos = [...this.pos]
@@ -226,6 +239,7 @@ export class Vehicle {
       w.I = w.front ? W11.wheelInertiaF : W11.wheelInertiaR; w.omega = forward / w.r; w.angle = 0
       w.c = 0; w.cPrev = 0; w.cdot = 0; w.contact = true; w.fz = 0; w.fx = 0; w.fy = 0
       w.kappa = 0; w.alpha = 0; w.steer = 0; w.type = 1
+      w.omegaStart = w.omega; w.discTq = w.camber = 0
       w.brakeTq = 0; w.driveTq = 0; w.absF = 1; w.px = 0; w.py = 0; w.pz = 0
       w.slipVel = 0; w.groundH = 0; w.sample = newSample(); delete w.sink
     }
@@ -252,7 +266,7 @@ export class Vehicle {
     this.mass = W11.massMin + this.fuel
     const m = this.mass
     const F = SF, Tq = STq; F[0] = F[1] = F[2] = 0; Tq[0] = Tq[1] = Tq[2] = 0 // force et couple (monde) — tampons partagés, sans allocation (phase 17)
-    const wW = this.toWorld(this.wb[0], this.wb[1], this.wb[2], [0, 0, 0]) // ω monde
+    const wW = this.toWorld(this.wb[0], this.wb[1], this.wb[2], angularWorld) // ω monde
     const up = SUP; up[0] = R[3]; up[1] = R[4]; up[2] = R[5]
     const vF = this.forwardSpeed()
     const speed = Math.hypot(this.vel[0], this.vel[1], this.vel[2])
@@ -269,12 +283,12 @@ export class Vehicle {
     const vRef = S.steerAssist >= 2 ? 26 : S.steerAssist >= 1 ? 34 : 1e9
     const lock = W11.steerLock * Math.max(0.11, 1 / (1 + (vF * vF) / (vRef * vRef)))
     // DAS : tiré → pincement AV ≈ 0
-    this.dasPulled = !!ctl.das
+    this.dasPulled = W11.hasDAS && S.dasEnabled !== false && !!ctl.das
     this.dasPos += ((this.dasPulled ? 1 : 0) - this.dasPos) * Math.min(1, dt * 14)
     const toeF = W11.toeF * (1 - this.dasPos)
 
     // DRS : zones + fermeture au freinage
-    if (W11.isGT || !this.drsAvailable || ctl.brake > 0.08) this.drsOpen = false
+    if (W11.isGT || S.drsAllowed === false || !this.drsAvailable || ctl.brake > 0.08) this.drsOpen = false
     else if (ctl.drs) this.drsOpen = true
     this.drsPos += ((this.drsOpen ? 1 : 0) - this.drsPos) * Math.min(1, dt * 9)
 
@@ -296,7 +310,11 @@ export class Vehicle {
     if (this.gear >= 1 && this.shiftTimer <= 0) {
       let want = 0
       if (S.autoGear) {
-        if (this.gear < GEAR_RATIOS.length && this.rpm > W11.upshiftRpm && !this.clutchSlip) want = 1
+        // Une roue qui s'emballe dans le gravier ne doit pas faire monter
+        // les huit rapports à l'arrêt. En manuel le pilote garde la main.
+        const roadRpm = Math.abs(vF) * GEAR_RATIOS[this.gear - 1] * 30 / (Math.PI * W11.wheelRadiusR)
+        if (this.gear < GEAR_RATIOS.length && this.rpm > W11.upshiftRpm && !this.clutchSlip &&
+            (W11.isGT || roadRpm > W11.upshiftRpm * .72)) want = 1
         else if (this.gear > 1) {
           const lower = rpmAt(this.gear - 1)
           const thr = brake > 0.2 ? W11.downshiftBrake : W11.downshiftRpm
@@ -313,10 +331,16 @@ export class Vehicle {
     if (S.tc > 0) {
       // patinage combiné (long. + lat.) des roues AR motrices
       let rho = 0
-      for (const w of [this.wheels[2], this.wheels[3]]) if (w.kappa > 0) rho = Math.max(rho, Math.hypot(w.kappa / W11.tyre.kPeak, w.alpha / W11.tyre.aPeak * 0.7))
+      for (let i = 2; i < 4; i++) {
+        const w = this.wheels[i]
+        if (w.kappa > 0) rho = Math.max(rho, Math.hypot(w.kappa / W11.tyre.kPeak, w.alpha / W11.tyre.aPeak * .7))
+      }
       const lim = S.tc >= 2 ? 0.95 : W11.tcSlip
-      if (rho > lim && vF > 1) this.tcCut = Math.min(0.9, this.tcCut + dt * 40 * (rho / lim - 1))
+      const loose = !W11.isGT && (this.wheels[2].type >= 4 || this.wheels[3].type >= 4)
+      if (rho > lim && (vF > 1 || (loose && this.gear > 0))) this.tcCut = Math.min(0.9, this.tcCut + dt * 40 * (rho / lim - 1))
       else this.tcCut = Math.max(0, this.tcCut - dt * 4)
+      if (loose && this.gear === 1 && vF < 12)
+        throttle = Math.min(throttle, .35 + .65 * ramp(vF, 4, 12))
       throttle *= 1 - this.tcCut
     } else this.tcCut = 0
     // limiteur des stands : régulation douce de l'accélérateur à 80 km/h (bouton PIT du volant)
@@ -333,26 +357,20 @@ export class Vehicle {
     const wheelRpm = Math.abs(rearOmega * ratio * 60 / (2 * Math.PI))
     const clutchRpm = W11.clutchRpm0 + W11.clutchRpmK * throttle
     this.clutchSlip = this.gear !== 0 && wheelRpm < clutchRpm && Math.abs(this.gear) <= 2 && throttle > 0.02
+    const free = this.clutchSlip || this.gear === 0
+    // Montée en régime de l'arbre primaire désaccouplé. Ne jamais ralentir
+    // artificiellement le moteur lorsque les roues imposent déjà son régime.
+    const freeTarget = this.gear === 0 ? W11.rpmIdle + throttle * (W11.rpmMax - W11.rpmIdle) : clutchRpm
     let rpm = this.clutchSlip ? clutchRpm : Math.max(wheelRpm, W11.rpmIdle)
+    if (!W11.isGT && free) {
+      const freeRate = (freeTarget > this.rpm ? 375 : 160) * 30 / (Math.PI * W11.engineInertia)
+      const freeRpm = this.rpm + Math.max(-dt * freeRate, Math.min(dt * freeRate, freeTarget - this.rpm))
+      rpm = Math.max(freeRpm, wheelRpm)
+    }
     this.limiter = rpm > W11.rpmMax
-    const shifting = this.shiftTimer > 0
-    const omegaE = Math.max(100, rpm * 2 * Math.PI / 60)
-    let tCrank: number
-    if (throttle > 0.01) {
-      let p = icePower(rpm, throttle, S.engineMode)
-      // densité de l'air : le turbo compense en partie (E : P ∝ (ρ/ρ0)^0,3) ; surchauffe huile/eau → cartographie de protection
-      if (this.env) p *= Math.pow(this.env.rho / W11.rho, W11.airExp)
-      p *= 1 - 0.12 * this.heatDerate
-      // carburant : débit ∝ puissance (rendement ≈ 50 %), plafonné à 100 kg/h (P : règlement 2020)
-      this.fuel = Math.max(0, this.fuel - Math.min(p / (W11.fuelLHV * W11.fuelEff), W11.fuelFlowCap) * dt)
-      p += this.ers.deploy(throttle, rpm, vF, dt)
-      tCrank = p / omegaE
-    } else { this.ers.deploy(0, rpm, vF, dt); tCrank = engineBrakeTorque(rpm) }
-    if (this.limiter) tCrank = Math.min(tCrank, 0)
-    if (shifting) tCrank *= this.lastShiftDir > 0 ? 0.35 : 0.2
-    if (this.clutchSlip && rpm < W11.clutchRpm0 + 500 && throttle < 0.05) tCrank = 0
-    // embrayage ouvert sous le régime de ralenti sans gaz (anti-calage) : pas de frein moteur à l'arrêt (sinon la voiture recule)
-    if (throttle <= 0.02 && wheelRpm < W11.rpmIdle * 1.15) tCrank = 0
+    const cut = this.shiftTimer > 0 ? (this.lastShiftDir > 0 ? .35 : .2) : 1
+    const mech = this.mechanics
+    let tCrank = mech.crank(this, dt, throttle, brake, vF, rpm, wheelRpm, cut)
     // contrôle de glissement AR du brake-by-wire : frein moteur + récupération limités si l'AR bloque
     const krMin = Math.min(this.wheels[2].kappa, this.wheels[3].kappa)
     if (krMin < -W11.tyre.kPeak * 1.15 && vF > 3) this.ebCut = Math.min(1, this.ebCut + dt * 12)
@@ -363,27 +381,8 @@ export class Vehicle {
     this.rpmVis += (rpm - this.rpmVis) * Math.min(1, dt * 30)
 
     // ---- freins (+ brake-by-wire AR avec récupération MGU-K)
-    const bFade = (T: number) => T < W11.brakeOptLo ? 0.72 + 0.28 * Math.max(0, T - 100) / (W11.brakeOptLo - 100) : T > W11.brakeFadeT ? Math.max(0.55, 1 - (T - W11.brakeFadeT) / 600) : 1
     const fl = this.wheels[0], fr = this.wheels[1], rl = this.wheels[2], rr = this.wheels[3]
-    const tTot = brake * (W11.brakeTorqueF * 2 + W11.brakeTorqueR * 2)
-    let tFront = tTot * S.brakeBias / 2, tRear = tTot * (1 - S.brakeBias) / 2
-    tFront = Math.min(tFront, W11.brakeTorqueF * 1.25); tRear = Math.min(tRear, W11.brakeTorqueR * 1.4)
-    let regen = 0
-    if (brake > 0.02 && vF > 5) {
-      const want = tRear * 2 * Math.abs(rearOmega)
-      const p = this.ers.harvest(Math.min(want, W11.mgukPower), dt)
-      regen = p / Math.max(5, Math.abs(rearOmega)) / 2
-    } else if (throttle < 0.01 && vF > 20) {
-      const p = this.ers.harvest(this.ers.mode === 'charge' ? 60_000 : 25_000, dt)
-      regen = p / Math.max(5, Math.abs(rearOmega)) / 2
-    }
-    regen *= 1 - this.ebCut * 0.8
-    // le BBW retranche le frein moteur du couple AR demandé (répartition conservée)
-    const ebWheel = tAxle < 0 ? -tAxle / 2 : 0
-    tRear = Math.max(0, tRear - ebWheel)
-    fl.brakeTq = tFront * bFade(fl.brakeT) * fl.absF; fr.brakeTq = tFront * bFade(fr.brakeT) * fr.absF
-    const rearFric = Math.max(0, tRear - regen)
-    rl.brakeTq = rearFric * bFade(rl.brakeT) * rl.absF + regen; rr.brakeTq = rearFric * bFade(rr.brakeT) * rr.absF + regen
+    mech.brakes(this, brake, tAxle, ratio, rearOmega, vF, dt)
 
     // ---- aéro
     if (this.env) { this.wind = this.env.wind; this.airT = this.env.airT; this.trackT = this.env.trackT }
@@ -405,21 +404,36 @@ export class Vehicle {
     rh *= 1 - 0.005 * Math.max(-4, Math.min(10, 0.5 * (S0.rideF ?? 0) + 0.5 * (S0.rideR ?? 0)))
     // aileron AR aéroélastique : il fléchit avec la pression dynamique → moins de traînée (et un peu moins d'appui) à haute vitesse (E)
     const flex = Math.max(0, Math.min(1, (va - 55) / 30)); const flexS = flex * flex * (3 - 2 * flex)
-    // aspiration / air sale derrière une voiture (E : −30 % de traînée à 1 longueur, appui −20 % à 10 m, sur ±1,5 m latéraux)
+    // Sillage qui s'élargit et se dissipe. Le décalage latéral agit aussi
+    // sur le refroidissement, y compris au moment de déboîter.
     let tow = 0, dirty = 0
-    if (this.lead && this.lead.gap > 0) { const lat = Math.exp(-((this.lead.lat / 1.5) ** 2)); tow = 0.3 * Math.exp(-this.lead.gap / 30) * lat; dirty = 0.2 * Math.exp(-this.lead.gap / 18) * lat }
+    mech.wake = 0
+    if (this.lead && this.lead.gap > 0) {
+      const gap = this.lead.gap
+      const lat = Math.exp(-((this.lead.lat / (1.42 + .016 * gap)) ** 2)) * ramp(Math.min(axial, this.lead.speed ?? axial), 6, 25)
+      mech.wake = Math.exp(-gap / 21) * lat
+      tow = .30 * Math.exp(-gap / 30) * lat
+      dirty = .24 * mech.wake
+    }
     // dégâts : aileron AV → appui AV perdu (sous-virage), aileron AR → appui AR perdu, fond → appui global ; traînée en hausse
-    const Dm = this.damageMode === 'real' ? this.damage : Vehicle.NO_DMG
+    const Dm = Dq
     const epL = Dm.endplate[0], epR = Dm.endplate[1], bgL = Dm.barge[0], bgR = Dm.barge[1]
     // ailerons (E) : ±1 cran ≈ ±1,1 % d'appui ; l'AR coûte plus de traînée (Spa : réglage bas pour Kemmel)
     const wF = (S0.wingF ?? 5) - 5, wR = (S0.wingR ?? 5) - 5, wingCl = 1 + 0.009 * wF + 0.013 * wR, wingCd = 1 + 0.004 * wF + 0.014 * wR
-    const ClA = (W11.ClA + W11.drsClA * this.drsPos) * wingCl * rh * (1 - 0.22 * Dm.frontWing - 0.3 * Dm.rearWing - 0.3 * Dm.floor - 0.05 * (epL + epR) - 0.04 * (bgL + bgR)) * (1 - 0.015 * flexS) * (1 - dirty)
-    const CdA = (W11.CdA + W11.drsCdA * this.drsPos) * wingCd * (1 + 0.06 * Dm.frontWing + 0.08 * Dm.rearWing + 0.015 * (epL + epR + bgL + bgR)) * (1 - 0.025 * flexS) * (1 - tow)
-    const bal = W11.aeroBalF + 0.006 * (wF - wR) + 0.5 * (cFront - cRear) - 0.06 * this.drsPos - 0.1 * Dm.frontWing + 0.08 * Dm.rearWing - 0.03 * (epL + epR) - 0.08 * dirty
-    const down = qLift * ClA, drag = qd * CdA
-    this.downforce = down; this.drag = drag
+    const vl = vair[0] * R[0] + vair[1] * R[1] + vair[2] * R[2]
+    // Perte d'étanchéité du fond en lacet. La pression sur le volet DRS
+    // ne contribue qu'à l'essieu arrière, et disparaît si l'aileron est cassé.
+    const yawLoss = W11.isGT ? 0 : ramp(Math.abs(vl) / Math.max(12, axial), .035, .34)
+    const platform = qLift * wingCl * rh * (1 - .015 * flexS) * (1 - .30 * Dm.floor - .04 * (bgL + bgR))
+    const bal = Math.max(.22, Math.min(.60, W11.aeroBalF + .006 * (wF - wR) + .5 * (cFront - cRear)))
+    const drs = this.drsPos * (1 - Dm.rearWing)
+    const dF = platform * W11.ClA * bal * (1 - .53 * Dm.frontWing - .12 * (epL + epR)) * (1 - 1.34 * dirty) * (1 - .10 * yawLoss)
+    const dR = platform * (W11.ClA * (1 - bal) * (1 - .51 * Dm.rearWing) + W11.drsClA * drs) * (1 - .77 * dirty) * (1 - .23 * yawLoss)
+    const CdA = (W11.CdA + W11.drsCdA * drs) * wingCd * (1 + 0.06 * Dm.frontWing + 0.08 * Dm.rearWing + 0.015 * (epL + epR + bgL + bgR)) * (1 - 0.025 * flexS) * (1 - tow)
+    const drag = qd * CdA
+    mech.frontLoad = dF; mech.rearLoad = dR
+    this.downforce = dF + dR; this.drag = drag
     if (va > 0.1) { for (let k = 0; k < 3; k++) F[k] -= vair[k] / va * drag }
-    const dF = down * bal, dR = down * (1 - bal)
     const addForceAt = (fx: number, fy: number, fz: number, px: number, py: number, pz: number) => {
       F[0] += fx; F[1] += fy; F[2] += fz
       const rx = px - this.pos[0], ry = py - this.pos[1], rz = pz - this.pos[2]
@@ -431,13 +445,14 @@ export class Vehicle {
     this.toWorld(fl.hub[0] * 0.6, 0, fl.hub[2], pa); addForceAt(-up[0] * dF * (0.5 + aF), -up[1] * dF * (0.5 + aF), -up[2] * dF * (0.5 + aF), this.pos[0] + pa[0], this.pos[1] + pa[1], this.pos[2] + pa[2])
     this.toWorld(fr.hub[0] * 0.6, 0, fr.hub[2], pa); addForceAt(-up[0] * dF * (0.5 - aF), -up[1] * dF * (0.5 - aF), -up[2] * dF * (0.5 - aF), this.pos[0] + pa[0], this.pos[1] + pa[1], this.pos[2] + pa[2])
     // vent de travers : force latérale au centre de poussée (0,35 m derrière le CG, E : CyA ≈ 1,6 m²)
-    { const right = [R[0], R[1], R[2]], vl = vair[0] * right[0] + vair[1] * right[1] + vair[2] * right[2], fy = -0.5 * rho * 1.6 * vl * Math.abs(vl)
-      this.toWorld(0, 0, 0.35, pa); addForceAt(right[0] * fy, right[1] * fy, right[2] * fy, this.pos[0] + pa[0], this.pos[1] + pa[1], this.pos[2] + pa[2]) }
+    { const fy = -.5 * rho * vl * (1.6 * Math.abs(vl) + (W11.isGT ? 0 : .38 * axial))
+      this.toWorld(0, 0, 0.35, pa); addForceAt(R[0] * fy, R[1] * fy, R[2] * fy, this.pos[0] + pa[0], this.pos[1] + pa[1], this.pos[2] + pa[2]) }
     this.toWorld(0, 0, rl.hub[2], pa); addForceAt(-up[0] * dR, -up[1] * dR, -up[2] * dR, this.pos[0] + pa[0], this.pos[1] + pa[1], this.pos[2] + pa[2])
 
     // ---- suspensions
     const hw = SHW; hw[0] = hw[1] = hw[2] = 0
-    for (const w of this.wheels) {
+    for (let wi = 0; wi < 4; wi++) {
+      const w = this.wheels[wi]
       this.toWorld(w.hub[0], w.hub[1], w.hub[2], hw)
       const hx = this.pos[0] + hw[0], hy = this.pos[1] + hw[1], hz = this.pos[2] + hw[2]
       const smp = this.surface.sample(hx, hz, this.hint, w.sample)
@@ -455,9 +470,12 @@ export class Vehicle {
       if (gh - (hy - w.r) > 0.11 && w.contact) gh = w.groundH
       w.groundH = gh
       const uy = Math.max(0.2, up[1])
-      const wi = this.wheels.indexOf(w)
       if (Dq.wheelOff[wi]) { w.contact = false; w.c = -W11.droop; w.fz = 0; w.cdot = 0; w.px = hx; w.py = hy - w.r; w.pz = hz; continue }
-      const rEff = w.r - 0.045 * w.tyre.puncture // pneu crevé : la jante descend vers le sol
+      // Premier harmonique du défaut de circularité après un blocage.
+      // Filtrage par la carcasse pour éviter les chocs à haute fréquence.
+      const flat = w.tyre.flatSpot > 0 && !W11.isGT
+        ? .0016 * w.tyre.flatSpot * (.5 + .5 * Math.cos(w.angle)) / (1 + (w.omega / 180) ** 2) : 0
+      const rEff = w.r - .045 * w.tyre.puncture - flat
       let c = (gh + rEff / Math.max(0.94, smp.ny) - hy) / uy
       // anti-catapulte : une marche brutale (talus, bordure haute, retombée) est absorbée par le flanc du pneu et
       // la structure au lieu d'être vue instantanément par la butée (2,2 MN/m) → plus de voiture « lancée en l'air »
@@ -469,7 +487,7 @@ export class Vehicle {
       else {
         w.contact = true; w.c = c
         w.cdot = (c - w.cPrev) / dt
-        // amortisseur digressif (GT) : la force sature au-delà de la vitesse de piston damperKnee (clapet de décharge) → les vibreurs ne font plus sauter les roues
+        // Amortisseur digressif, clapet de décharge sur les vibreurs.
         const kn = W11.damperKnee, ca = Math.abs(w.cdot), cd = ca <= kn ? w.cdot : Math.sign(w.cdot) * (kn + (ca - kn) * W11.damperBlow)
         let f = Wst + k * c + dmp * (cd > 0 ? cd : cd * 0.75)
         if (c > W11.bumpTravel) f += W11.bumpK * (c - W11.bumpTravel) + dmp * 2 * Math.max(0, cd)
@@ -480,6 +498,16 @@ export class Vehicle {
     // barres antiroulis
     for (let ai = 0; ai < 2; ai++) { const a = ai ? rl : fl, b = ai ? rr : fr, karb = ai ? W11.arbR : W11.arbF
       if (a.contact && b.contact) {
+        // Troisième élément en compression commune. Pas d'effort en roulis pur.
+        if (!W11.isGT) {
+          const travel = (a.c + b.c) * .5 - .010
+          if (travel > 0) {
+            const rate = Math.max(-1, Math.min(1, (a.cdot + b.cdot) * .5))
+            const heave = Math.max(0, travel * (ai ? 58000 : 45000) + 680 * rate * ramp(travel, 0, .006))
+            a.fz = Math.min(WHEEL_LOAD_LIMIT, a.fz + heave)
+            b.fz = Math.min(WHEEL_LOAD_LIMIT, b.fz + heave)
+          }
+        }
         const df = rollTransfer(a.fz, b.fz, karb * (a.c - b.c))
         a.fz += df; b.fz -= df
       }
@@ -488,8 +516,10 @@ export class Vehicle {
     // ---- direction (volant → roues), pincement, Ackermann léger
     const steerAng = steerCmd * lock
     // toe-out : roue G tournée vers la gauche (négatif), D vers la droite (positif) → toeF<0 donc signes ci-dessus
-    fl.steer = steerAng * (steerAng < 0 ? 1.04 : 0.96) + toeF
-    fr.steer = steerAng * (steerAng > 0 ? 1.04 : 0.96) - toeF
+    const ack = W11.isGT ? .04 * Math.abs(steerAng)
+      : .75 * W11.halfTrackF / W11.wheelbase * Math.sin(steerAng) ** 2
+    fl.steer = steerAng - ack + toeF
+    fr.steer = steerAng + ack - toeF
     rl.steer = W11.toeR; rr.steer = -W11.toeR // pincement AR fermé
 
     // ---- pneus + rotation des roues
@@ -500,8 +530,10 @@ export class Vehicle {
     rl.driveTq = driveEach; rr.driveTq = driveEach; fl.driveTq = 0; fr.driveTq = 0
     const fw = SFW, rw = SRW; fw[0] = fw[1] = fw[2] = 0; rw[0] = rw[1] = rw[2] = 0
     const TY = W11.tyre
-    let latHold = Math.max(0, 1 - speed / 3)
-    for (const w of this.wheels) {
+    const latHold = Math.max(0, 1 - speed / 3)
+    const limits = TY.window[S.compound]
+    for (let wi = 0; wi < 4; wi++) {
+      const w = this.wheels[wi]
       if (!w.contact || w.fz <= 0) {
         // roue en l'air : rotation libre
         w.kappa = 0; w.alpha = relaxSlip(w.alpha, 0, speed, dt, TY.relax)
@@ -521,6 +553,20 @@ export class Vehicle {
       const vy = vcx * rw[0] + vcy * rw[1] + vcz * rw[2]
       const sf = SURFACE[w.type] ?? SURFACE[1]
       let mu = muPeak(w.fz, w.tyre, S.compound, w.front) * sf.mu
+      // Carrossage relatif au revêtement, gain en compression et chasse.
+      // L'épaule chargée contribue à la température effective de l'empreinte.
+      const base = w.front ? -.06 : -.035
+      const side = w.left ? -1 : 1
+      const roll = n[0]*R[0] + n[1]*R[1] + n[2]*R[2]
+      w.camber = W11.isGT ? base : Math.max(-.15, Math.min(.15,
+        base - .32 * w.c + side * (.10 * w.steer - roll)))
+      if (!W11.isGT) {
+        const tilt = Math.max(-1, Math.min(1, -10 * w.camber + side * w.fy / 9000))
+        const shoulder = w.tyre.zones[tilt > 0 ? 0 : 2]
+        const outside = Math.max(0, limits[0] - shoulder, shoulder - limits[1])
+        mu *= 1 - .065 * ramp(Math.abs(w.camber - base), .009, .083)
+          - .07 * Math.abs(tilt) * ramp(outside, 2, 28)
+      }
       // A slick running on its shoulder cannot sustain the full lateral
       // peak. Measure roll against the road, so a banked corner on four
       // wheels keeps its grip. Do not mask an impact or constrain rotation.
@@ -531,7 +577,7 @@ export class Vehicle {
         mu*=1-.56*edge*edge*(3-2*edge)
       }
       // suspension faussée (bras tordus) : carrossage / pincement hors réglage → bande de roulement mal posée, moins d'adhérence sur CETTE roue
-      { const sd = this.damage.suspension[this.wheels.indexOf(w)] ?? 0; if (sd > 0.05) mu *= 1 - 0.32 * Math.min(1, sd) }
+      { const sd = Dq.suspension[wi] ?? 0; if (sd > .05) mu *= 1 - .32 * Math.min(1, sd) }
       let wet = 0
       if (this.env) {
         const g = this.env.grip(w.sample.s, w.sample.d, Math.abs(vx), w.tyre.kind, w.front ? W11.tyreWidthF : W11.tyreWidthR, gs)
@@ -545,13 +591,14 @@ export class Vehicle {
         if (w.front) { this.aqua = Math.max(this.aqua * 0.98, g.aqua); this.wetGrip = g.mu }
         if (g.marbles > 0.2 && Math.abs(vx) > 5) w.tyre.pickup = Math.min(1, w.tyre.pickup + g.marbles * 0.12 * dt)
       }
-      if (w.type === 4 || w.type === 5) { w.tyre.dirt = Math.min(1, w.tyre.dirt + dt * 0.35 * Math.min(1, Math.abs(vx) / 15)); this.wasOff[this.wheels.indexOf(w)] = true }
-      else if (this.wasOff[this.wheels.indexOf(w)]) { this.wasOff[this.wheels.indexOf(w)] = false; if (this.env && Math.abs(vx) > 8) this.env.dropDirt(w.sample.s, w.sample.d, 0.5) }
+      if (w.type === 4 || w.type === 5) { w.tyre.dirt = Math.min(1, w.tyre.dirt + dt * 0.35 * Math.min(1, Math.abs(vx) / 15)); this.wasOff[wi] = true }
+      else if (this.wasOff[wi]) { this.wasOff[wi] = false; if (this.env && Math.abs(vx) > 8) this.env.dropDirt(w.sample.s, w.sample.d, 0.5) }
       const fzE = Math.min(w.fz, 14000)
       const Dmax = mu * fzE
       // dérive avec longueur de relaxation
       const aRaw = Math.atan2(vy, Math.max(Math.abs(vx), 2.5))
-      w.alpha += (aRaw - w.alpha) * Math.min(1, dt * Math.max(Math.abs(vx), 3) / TY.relax)
+      w.alpha = W11.isGT ? w.alpha + (aRaw - w.alpha) * Math.min(1, dt * Math.max(Math.abs(vx), 3) / TY.relax)
+        : relaxSlip(w.alpha, aRaw, vx, dt, TY.relax)
       const v0 = Math.max(Math.abs(vx), 3)
       const sy = Math.tan(w.alpha) / TY.aPeak
       const fxy = this.tyreResult, f1 = this.tyreProbe
@@ -562,9 +609,12 @@ export class Vehicle {
         const eps = 0.05
         tyreForce(f1, w.omega + eps, w.r, vx, v0, sy, Dmax)
         const dFdw = Math.max(0, (f1[0] - fxy[0]) / eps)
-        let om = w.omega + h / w.I * (w.driveTq - w.r * fxy[0]) / (1 + h / w.I * w.r * dFdw)
+        const compliance = h / (w.I + h * w.r * dFdw)
+        let om = w.omega + compliance * (w.driveTq - w.r * fxy[0])
         // frein : frottement sec (peut bloquer la roue)
-        const dB = w.brakeTq * h / w.I
+        // Même Jacobienne pour tous les couples. Sinon les freins gagnent
+        // artificiellement en puissance lorsque le pas physique augmente.
+        const dB = w.brakeTq * (W11.isGT ? h / w.I : compliance)
         if (Math.abs(om) <= dB) om = 0; else om -= Math.sign(om) * dB
         // ABS
         w.omega = om
@@ -604,26 +654,23 @@ export class Vehicle {
       const slipP = Math.abs(Fx * (w.omega * w.r - vx)) + Math.abs(Fy * vy)
       const locked = brake > 0.2 && Math.abs(w.omega) < 0.5 && Math.abs(vx) > 8
       const wc = this.wearCtx; wc.mul = this.wearMul; wc.kerb = w.type === 2; wc.off = w.type >= 4; wc.kappa = brake > 0.1 ? w.kappa : 0; wc.brakeT = w.brakeT
-      tyreThermal(w.tyre, slipP, speed, this.airT, this.trackT, dt, S.compound, w.front, w.fz * Math.abs(vx) * 0.002, (w.left ? -1 : 1) * Fy, w.front ? -0.06 : -0.035, locked, wet, wc)
+      tyreThermal(w.tyre, slipP, speed, this.airT, this.trackT, dt, S.compound, w.front, w.fz * Math.abs(vx) * 0.002, (W11.isGT ? side : -side) * Fy, w.camber, locked, wet, wc)
       if (this.env) this.env.pass(w.sample.s, w.sample.d, slipP, Math.abs(vx), dt, w.tyre.wear)
       // crevaison en cours : la pression chute en ~4 s
       if (w.tyre.puncture > 0 && w.tyre.puncture < 1) w.tyre.puncture = Math.min(1, w.tyre.puncture + dt * 0.25)
     }
-    // différentiel autobloquant (embrayages + précharge) — couplage implicite des roues AR
-    {
-      const lockF = throttle > 0.05 ? S.diffOn : S.diffOff
-      const tMax = 120 + lockF * Math.abs(tAxle) * 0.9 + (throttle <= 0.05 ? lockF * 900 : 0)
-      const dw = rl.omega - rr.omega
-      const Ieq = rl.I * rr.I / (rl.I + rr.I)
-      let J = dw * Ieq
-      const Jm = tMax * dt
-      J = Math.max(-Jm, Math.min(Jm, J))
-      rl.omega -= J / rl.I; rr.omega += J / rr.I
+    mech.differential(this, dt, throttle, tAxle)
+    if (mech.regenTorque > 0) {
+      // Travail sur les deux demi-arbres, intégré sur le pas. Un blocage
+      // interrompt la récupération, même si la voiture continue d'avancer.
+      const omegaSum = rearOmega + .5 * (Math.max(0, rl.omega) + Math.max(0, rr.omega))
+      this.ers.harvest(mech.regenTorque * omegaSum * W11.driveEff, dt)
     }
+    if (!W11.isGT) this.ers.cool(dt, this.airT, speed)
     for (const w of this.wheels) {
       w.angle += w.omega * dt
-      const pB = w.brakeTq * Math.abs(w.omega) * (w.front ? 1 : W11.brakeRearHeat)
-      // disques carbone : refroidis par l'air (×1,6 sous la pluie, E), oxydation au-delà de 1000 °C (usure)
+      const pB = w.discTq * (Math.abs(w.omegaStart) + Math.abs(w.omega)) * .5
+      // Disques refroidis par l'air (×1,6 sous la pluie, E).
       w.brakeT += (pB - W11.brakeCool * (0.3 + speed / 15) * (1 + 0.6 * Math.min(1, this.env?.wetness ?? 0)) * (w.brakeT - this.airT)) * dt / W11.brakeHeatCap
     }
 
@@ -642,13 +689,18 @@ export class Vehicle {
         const rx = px - this.pos[0], ry = py - this.pos[1], rz = pz - this.pos[2]
         const vpx = this.vel[0] + wW[1] * rz - wW[2] * ry, vpy = this.vel[1] + wW[2] * rx - wW[0] * rz, vpz = this.vel[2] + wW[0] * ry - wW[1] * rx
         const vn = vpx * smp.nx + vpy * smp.ny + vpz * smp.nz
-        // plancher : appui raide mais borné (≤ 4 g), sans rebond ; la pénétration est corrigée en position
-        const fn = Math.max(0, Math.min(3_000_000 * pen - 40_000 * vn, this.mass * G * 4))
-        if (pen > 0.02) this.pos[1] += (pen - 0.02) * 0.5
+        // Lit de gravier meuble sur les premiers 4 cm (enfoncement maxi du
+        // pneu). Le patin déplace les graviers avant de toucher le sol dur.
+        const loose = smp.type === 5 && !W11.isGT
+        const bed = loose ? Math.min(.04, pen) : 0
+        const hard = pen - bed
+        const damping = loose && hard === 0 ? 4200 * ramp(bed, 0, .012) : 40000
+        const fn = Math.max(0, Math.min(105000 * bed + 3_000_000 * hard - damping * vn, this.mass * G * 4))
+        if (hard > .02) this.pos[1] += (hard - .02) * .5
         const tx = vpx - smp.nx * vn, ty = vpy - smp.ny * vn, tz = vpz - smp.nz * vn, tl = Math.hypot(tx, ty, tz) || 1
         const ff = Math.min(0.45 * fn, this.mass * tl / dt * 0.2)
         addForceAt(smp.nx * fn - tx / tl * ff, smp.ny * fn - ty / tl * ff, smp.nz * fn - tz / tl * ff, px, py, pz)
-        if (tl > 3) { this.scrape = Math.max(this.scrape, Math.min(1, fn / 8000)); this.scrapePos = [px, py, pz] }
+        if (tl > 3 && !loose) { this.scrape = Math.max(this.scrape, Math.min(1, fn / 8000)); this.scrapePos = [px, py, pz] }
         // usure du patin (bois/composite + patins titane) : ∝ effort normal × glissement (E : ~0,3 mm/tour sur un fond très bas)
         this.plankWear += fn * tl * dt * 4e-9
       }
@@ -698,7 +750,8 @@ export class Vehicle {
     this.wheelsOut = out; this.offTrack = out === 4
     this.flipped = this.R[4] < 0.25 ? this.flipped + dt : 0
     // températures huile / eau : chaleur ∝ puissance, refroidissement ∝ débit d'air dans les pontons (vitesse, aspiration = air chaud)
-    { const pw = this.throttleApplied * (this.rpm / W11.coolRpmRef), cool = (0.25 + speed / 40) * (1 - 0.35 * (this.lead ? Math.exp(-this.lead.gap / 20) : 0))
+    { const pw = W11.isGT ? this.throttleApplied * (this.rpm / W11.coolRpmRef) : mech.fuelKgS / W11.fuelFlowCap
+      const cool = (0.25 + speed / 40) * (1 - .35 * mech.wake)
       this.waterT += (pw * W11.waterHeat - cool * (this.waterT - this.airT - 55) * 0.03) * dt
       this.oilT += ((this.waterT + 12 - this.oilT) * 0.08) * dt
       this.heatDerate = Math.max(0, Math.min(1, (this.waterT - 125) / 10)) }
@@ -861,13 +914,16 @@ export class Vehicle {
   repair() { this.damage = newDamage(); this.lost.clear(); this.plankWear = 0 }
   /** état thermique, ERS et aides propre au début d'une démo/course redémarrée. */
   resetSessionState() {
-    this.ers.soc = 4e6; this.ers.deployedLap = 0; this.ers.harvestedLap = 0; this.ers.hToK = 0
+    this.mechanics.place(this.forwardSpeed())
+    this.mechanics.clutchT = this.mechanics.diffT = 85
+    this.ers.temperature = 36
+    this.ers.soc = W11.esCapacity; this.ers.deployedLap = 0; this.ers.harvestedLap = 0; this.ers.hToK = 0
     this.ers.kPower = 0; this.ers.hPower = 0; this.ers.mode = 'hotlap'; this.ers.last = { deployed: 0, harvested: 0, hToK: 0 }
     this.shiftTimer = 0; this.clutchSlip = false; this.limiter = false; this.throttleApplied = 0; this.brakeApplied = 0; this.tcCut = 0
     this.drsOpen = false; this.drsPos = 0; this.dasPulled = false; this.dasPos = 0; this.drsAvailable = false
     this.reverseHold = 0; this.ebCut = 0; this.shiftEvent = 0; this.lastShiftDir = 0; this.time = 0
     this.mass = W11.massMin + this.fuel; this.oilT = 105; this.waterT = 95; this.heatDerate = 0
-    for (const w of this.wheels) { w.brakeT = w.front ? 420 : 380; w.brakeTq = 0; w.driveTq = 0; w.absF = 1; w.angle = 0 }
+    for (const w of this.wheels) { w.brakeT = w.front ? 420 : 380; w.discTq = w.brakeTq = 0; w.driveTq = 0; w.absF = 1; w.angle = 0 }
     const ratio = this.gear === -1 ? REVERSE_RATIO : this.gear > 0 ? GEAR_RATIOS[this.gear - 1] : 0
     const wheelRate = Math.max(Math.abs((this.wheels[2].omega + this.wheels[3].omega) / 2), Math.abs(this.forwardSpeed()) / W11.wheelRadiusR)
     this.rpm = Math.max(W11.rpmIdle, wheelRate * ratio * 60 / (2 * Math.PI)); this.rpmVis = this.rpm

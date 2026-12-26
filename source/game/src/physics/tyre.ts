@@ -110,7 +110,15 @@ export function tyreThermal(ty: TyreState, slipPower: number, speed: number, air
   // 3 zones : le carrossage négatif charge l'épaule intérieure en ligne droite ; l'appui latéral charge l'épaule extérieure
   const tilt = Math.max(-1, Math.min(1, -camber / 0.06 * 0.6 - lat / 9000))
   const te = effTemp(ty)
-  for (let i = 0; i < 3; i++) ty.zones[i] += (te + (i === 1 ? 2 : (1-i)*7*tilt) - ty.zones[i]) * Math.min(1, dt * 2)
+  // Répartir la chaleur, pas en créer. Une pression plus élevée sollicite
+  // le centre. La dissymétrie disparaît à l'arrêt et diminue sous l'eau.
+  const activity = Math.min(1, (flexWork + .016 * slipPower) / 230)
+  const gradient = (6 + 4 * Math.min(1, slipPower / 50000)) * tilt * activity / (1 + wetCool * .09)
+  const crown = (.7 + .32 * (ty.pOff ?? 0)) * activity
+  for (let i = 0; i < 3; i++) {
+    const delta = W11.isGT ? (i === 1 ? 2 : (1-i)*7*tilt) : (i === 1 ? 2*crown : (1-i)*gradient-crown)
+    ty.zones[i] += (te + delta - ty.zones[i]) * Math.min(1, dt * 2)
+  }
   const [lo, hi] = T.window[c]
   // usure mécanique (abrasion) ; × usure du composé ; carcasse cloquée et surchauffe l'accélèrent
   // abrasion super-linéaire en puissance de glissement : (P · (1 + √(P/p0))) — une glissade appuyée, un blocage ou un patinage

@@ -54,6 +54,26 @@ export class TrackSurface implements Surface {
     if(circuit==='redbull' && N===4058 && ND===361 && meta.DSTEP===.25){
       for(const k of redbullKerbs) this.T[k]=2
     }
+    // Grille de Barcelone. Le bake a classé certains marquages affleurants
+    // comme objets (7), ce qui faussait aussi la largeur de la ligne IA.
+    // Ne corriger que les îlots courts, plans et bordés de bitume du départ.
+    if (circuit === 'barcelona' && N === 4642 && ND === 361 && meta.DSTEP === .25) {
+      for (let s = -18; s <= 90; s++) {
+        const row = ((s + N) % N) * ND
+        const mid = row + Math.round(-meta.D0 / meta.DSTEP)
+        for (let k = mid - 24; k <= mid + 24; k++) {
+          if (this.T[k] !== 7 || this.T[k-1] !== 1) continue
+          let end = k + 1
+          while (end <= k + 4 && this.T[end] === 7) end++
+          if (end > k + 4 || this.T[end] !== 1) continue
+          const slope = (raw[end] - raw[k-1]) / (end - k + 1)
+          let flat = true
+          for (let q = k; q < end; q++)
+            if (Math.abs(raw[q] - raw[k-1] - slope * (q - k + 1)) > .021) flat = false
+          if (flat) this.T.fill(1, k, end)
+        }
+      }
+    }
     // circuits-fix : pointes isolées (1 cellule de 25 cm qui sort de ±5 cm ou plus d'un sol régulier, artefact du bake) → médiane des voisines.
     // Un vrai relief (vibreur, bosse) couvre plusieurs cellules et n'est pas touché. Ex. Shanghai s≈1280 : +38 cm au milieu de la piste.
     this.despiked = 0
