@@ -60,7 +60,6 @@ import type { CarSpray } from './render/carSpray.ts'
 import { wetU } from './render/weatherfx.ts'
 import { setCarWetness } from './render/livery.ts'
 import { MarshalCrew } from './render/marshalCrew.ts'
-import { loadSpaPits, openGarageDoors, resetSpaPits, updateGarageAnims } from './render/pitYard.ts'
 import { loadPitDress, pitDressTile, resetPitDress, probePitWall } from './render/pitDress.ts'
 import { TyrePick } from './ui/tyrePick.ts'
 import { wxParams } from './physics/weatherDyn.ts'
@@ -245,7 +244,7 @@ function bindPit(root: THREE.Object3D) {
   if (!game.pit) return
   const a = readPitAnchors(root)
   if (game.adoptPitAnchors(a)) dlog('voie des stands : ancres du circuit (' + (game.pit.anchored ? 'chemin ' + game.pit.n + ' pts' : '') + ')')
-  fview?.adoptScene(root); openGarageDoors(root, game.garage); pitDressTile(root)
+  fview?.adoptScene(root); pitDressTile(root)
 }
 let appliedTyres = '', lastPunct = '00000000'
 function applySettings(install=false) {
@@ -390,7 +389,6 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   setScreen('drive')
   setCam(k === 'demo' ? 'tv' : settings.camera)
   dlog(`séance ${k} : game.start ${Math.round(T1 - T0)} ms · plateau ${Math.round(T2 - T1)} ms · météo+réglages ${Math.round(T3 - T2)} ms · écran ${Math.round(performance.now() - T3)} ms`)
-  // essais et qualifs : la voiture sort de son garage (caméra à l'intérieur), puis le joueur reprend la main dans la voie des stands
   // essais et qualifs : la voiture attend à sa case dans la voie des stands, le joueur sort en accélérant (pas d'animation de sortie)
   if ((k === 'practice' || k === 'qualifying') && game.field) { game.placeAtBox(game.field.player.team) }
   $('hSess').hidden = !run
@@ -678,7 +676,6 @@ function frame(now: number) {
   // background work alive but skip drawing an invisible car at 30 Hz.
   if (screen==='menu' && !ren.show.workshop && ($('menu').dataset.page==='circuit' || !$('panel').hidden)) return
   if (ren.show.active && (screen === 'menu' || screen === 'garage' || screen === 'results')) { ren.showroomFrame(Math.min(dt, 0.05)); garageTick(); if (screen === 'garage' && game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt); return }
-  updateGarageAnims(dt)
   if (screen === 'garage') { garageTick(); if (game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt) }
   const st = input.poll(dt, settings.setup.autoGear)
   const c = game.car
@@ -871,10 +868,18 @@ function updateRuntimeCircuitRoute(circuit: Circuit, inCareer: boolean) {
   document.title = 'PROJECT W11 — ' + circuit.name
   const sub = document.getElementById('brandSub'); if (sub) sub.textContent = 'Mercedes-AMG F1 W11 EQ Performance · ' + circuit.name
 }
-/** stands des autres circuits : perchoirs du muret, bandeaux d'équipe, emplacements peints (render/pitDress.ts) */
-function dressPits() {
+/** À Spa, garder uniquement les stands du circuit pendant la refonte du garage 3D.
+ * La voie des stands et la signalisation sont installées indépendamment. */
+function installPitVisuals() {
+  if (activeCircuit.spaPits) {
+    screens?.setDom(false)
+    screens?.tex.forEach(texture => texture.dispose())
+    screens = null
+    return
+  }
+  screens ??= new PitScreens()
   const d = driverById(settings.profile.driver)
-  return loadPitDress(game, ren, game.field?.player.team ?? d.team, String(d.num)).catch(e => dlog('stands : ' + (e as Error).message))
+  void loadPitDress(game, ren, game.field?.player.team ?? d.team, String(d.num)).catch(e => dlog('stands : ' + (e as Error).message))
 }
 function installOperations(){
   const network=circuitStations(game.track,activeCircuit.id)
@@ -894,11 +899,7 @@ function installOperations(){
 }
 async function loadCircuitAccessories() {
   marshals = activeCircuit.marshals ? await fetch(activeCircuit.marshals).then(r => r.ok ? r.json() : null).catch(() => null) : null
-  if (activeCircuit.spaPits && fview) {
-    try { await loadSpaPits(game, ren, fview, carOfTeam(driverById(settings.profile.driver).team)) }
-    catch (e) { dlog('stands : ' + (e as Error).message) }
-  }
-  else void dressPits()
+  installPitVisuals()
   installOperations()
   screens?.bind(fview?.anchors ?? new Map())
 }
@@ -952,7 +953,7 @@ async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promi
     const track = await loadTrack(target), targetPitData = pitData
     pitData = oldPitData
     fview?.root.removeFromParent(); fview?.resetCircuit()
-    ops?.dispose(); ops=null; crew?.dispose(); crew = null; resetSpaPits(); resetPitDress(); resetTimeTowers(); tower?.bind(null); screens?.bind(new Map()); garage = null; marshals = null
+    ops?.dispose(); ops=null; crew?.dispose(); crew = null; resetPitDress(); resetTimeTowers(); tower?.bind(null); screens?.bind(new Map()); garage = null; marshals = null
     oldDisposed = true
     await oldRenderer.dispose()
     activeCircuit = target; pitData = targetPitData
@@ -969,7 +970,7 @@ async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promi
       if (oldDisposed) {
         resetBootScreen(oldCircuit); setBootMap(oldGame.track,oldCircuit)
         fview?.root.removeFromParent(); fview?.resetCircuit()
-        ops?.dispose(); ops=null; crew?.dispose(); crew = null; resetSpaPits(); resetPitDress()
+        ops?.dispose(); ops=null; crew?.dispose(); crew = null; resetPitDress()
         if (ren !== oldRenderer) await ren.dispose().catch(() => {})
         activeCircuit = oldCircuit; pitData = oldPitData; game = oldGame
         applyCarPhysics(settings.profile.car)
@@ -1580,9 +1581,7 @@ async function main() {
     if (!diag.mobile) void ren.streamTiles(game)
     fview = new FieldView(ren)
     if (ren.track) { bindPit(ren.track); fview.adoptScene(ren.track) }
-    if (activeCircuit.spaPits) void loadSpaPits(game, ren, fview, carOfTeam(driverById(settings.profile.driver).team)).catch(e => dlog('stands : ' + (e as Error).message))
-    else void dressPits()
-    screens = new PitScreens()
+    installPitVisuals()
     engineer = new Engineer()
     career = loadCareer()
     bootProgress('Préparation du poste de pilotage…', 0.9)
