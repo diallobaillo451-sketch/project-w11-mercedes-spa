@@ -20,6 +20,8 @@ scene = bpy.context.scene
 scene.name = asset
 scene.unit_settings.system = 'METRIC'
 scene.unit_settings.scale_length = 1.0
+scene.view_settings.view_transform = 'AgX'
+scene.view_settings.look = 'AgX - Medium High Contrast'
 
 with (folder/'geometry').open('rb') as f:
     for p in parts:
