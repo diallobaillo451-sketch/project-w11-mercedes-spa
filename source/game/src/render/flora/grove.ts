@@ -148,7 +148,7 @@ export class Grove {
     this.soil=surface
     this.textures=surface?[atlas,surface]:[atlas]
     this.shade=canopyShade(this.cells.flatMap(c=>c.trees),quality==='low'?512:1024)
-    this.auxiliaryBytes=Math.ceil((this.shade.map.image.width**2+(surface?2048*1024*4:0))*4/3)
+    this.auxiliaryBytes=Math.ceil((2*this.shade.map.image.width**2+(surface?2048*1024*4:0))*4/3)
     this.group.name='forest66'
     this.materials=groveMaterials(atlas,surface,this.venue,msaa,night)
     for(const model of kinds)for(const level of [0,1]){
@@ -176,7 +176,9 @@ export class Grove {
       if(!r.ok)throw Error(name+' forest '+r.status)
       return r.arrayBuffer()
     }
-    const res=await Promise.allSettled([binary(id),alpine>=0?binary('alps'):null,...files] as const)
+    const hills=!sector && (id==='spa'||id==='redbull')
+    const sites=hills?binary(id+'72').catch(()=>binary(id)):binary(id)
+    const res=await Promise.allSettled([sites,alpine>=0?binary('alps'):null,...files] as const)
     try{
       const [data,line]=res
       if(data.status==='rejected')throw data.reason

@@ -2,7 +2,7 @@ import seatMasks from './seatMasks.json' with { type: 'json' }
 /** Public des tribunes (tous circuits) : places détectées sur la géométrie réelle des gradins (crowdfix/gen.py : marche plus
  *  basse côté piste, plus haute derrière, rien au-dessus — places flottantes / enterrées retirées, tribunes vides remplies),
  *  personnes assises low-poly instanciées par blocs de 40 m, deux niveaux de détail (proche : corps + bras + tête + casquette,
- *  ≈ 64 triangles ; loin : 2 quads ; au-delà de 700 m : rien). Variété : 20 couleurs de maillot (dont couleurs d'équipes),
+ *  100 triangles ; loin : 2 quads ; au-delà de 700 m : rien). Variété : 20 couleurs de maillot (dont couleurs d'équipes),
  *  casquettes sur une partie du public, teintes de peau, tailles. Animation dans le shader (aucun coût CPU par personne) :
  *  balancement, et bras levés / public debout pendant les temps forts (départ, dépassement, drapeau à damier, safety car).
  *  Drapeaux agités (≈ 3 % du public, une seule InstancedMesh, tissu ondulant au vertex shader). La nuit, les gradins sont
@@ -24,16 +24,39 @@ function part(g: THREE.BufferGeometry, col: number, fixed: number, arm = 0) {
   ng.setAttribute('aArm', new THREE.BufferAttribute(new Float32Array(n).fill(arm), 1)); ng.deleteAttribute('uv')
   return ng
 }
+// Horizontal cross sections of a seated figure. Share smooth normals between
+// rings and omit hidden joints. The old box silhouette used 104 triangles.
+type Ring = [y:number,z:number,rx:number,rz:number,x?:number]
+function form(sides:number,rings:Ring[],cap=false) {
+  const pos:number[]=[],tri:number[]=[]
+  rings.forEach(([y,z,rx,rz,x=0],r)=>{
+    for(let i=0;i<sides;i++){
+      const a=2*Math.PI*i/sides
+      pos.push(x+rx*Math.sin(a),y,z+rz*Math.cos(a))
+      const k=r*sides+i,j=r*sides+(i+1)%sides
+      if(r)tri.push(k-sides,j-sides,k,k,j-sides,j)
+    }
+  })
+  if(cap){
+    const start=(rings.length-1)*sides
+    for(let i=1;i<sides-1;i++)tri.push(start,start+i,start+i+1)
+  }
+  const g=new THREE.BufferGeometry()
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3))
+  g.setIndex(tri)
+  g.computeVertexNormals()
+  return g
+}
 function nearGeo() {
-  const pants = 0x2b2f3a
+  const arm=(side:number)=>part(form(3,[
+    [.48,.27,.059,.067,side*.164],[.65,.015,.066,.09,side*.235],[.925,-.012,.077,.089,side*.184],
+  ]),0xffffff,0,1)
   return mergeGeometries([
-    part(new THREE.BoxGeometry(0.38, 0.16, 0.5).translate(0, 0.38, 0.18), pants, 1),
-    part(new THREE.BoxGeometry(0.34, 0.42, 0.14).translate(0, 0.21, 0.4), pants, 1),
-    part(new THREE.BoxGeometry(0.4, 0.52, 0.24).translate(0, 0.72, -0.02), 0xffffff, 0),
-    part(new THREE.BoxGeometry(0.1, 0.42, 0.11).translate(-0.25, 0.74, 0.0), 0xffffff, 0, 1),
-    part(new THREE.BoxGeometry(0.1, 0.42, 0.11).translate(0.25, 0.74, 0.0), 0xffffff, 0, 1),
-    part(new THREE.IcosahedronGeometry(0.115, 0).scale(0.9, 1.05, 0.95).translate(0, 1.13, 0), 0xffffff, 2),
-    part(new THREE.CylinderGeometry(0.105, 0.11, 0.06, 6).translate(0, 1.22, 0), 0xffffff, 3),
+    part(form(4,[[.04,.37,.175,.094],[.34,.235,.215,.29],[.46,.16,.213,.282]],true),0x293345,1),
+    part(form(6,[[.397,.017,.19,.133],[.865,.011,.233,.152],[1.028,.04,.102,.091]],true),0xffffff,0),
+    arm(-1),arm(1),
+    part(new THREE.IcosahedronGeometry(.115).scale(.86,1.08,1.02).translate(0,1.114,.062),0xffffff,2),
+    part(form(4,[[1.163,.09,.124,.159],[1.234,.053,.085,.085]],true),0xffffff,3),
   ])!
 }
 function farGeo() {
@@ -53,7 +76,15 @@ const VS_BEGIN = `#include <begin_vertex>
   float cheer = uCheer * step(0.25, who) * (0.6 + 0.4 * sin(uTime * 7.0 + ph));
   float stand = smoothstep(0.0, 0.6, uCheer) * step(0.35, who);
   transformed.x += sin(uTime * 1.3 + ph) * 0.025 * (transformed.y);
-  if (aArm > 0.5) { float sh = 0.95; float r = clamp(cheer * 1.3, 0.0, 1.0); transformed.y = mix(transformed.y, 2.0 * sh - transformed.y + 0.05, r); transformed.x *= 1.0 + r * 0.6; }
+  if (aArm > .5) {
+    // Swing through the spectator's front plane around the shoulder rather
+    // than scaling arms through zero at half cheer.
+    float angle72 = clamp(cheer * (1.1 + .26*who),0.,1.)*2.39;
+    float s72=sin(angle72),c72=cos(angle72);
+    transformed.yz=vec2(.913,0.)+mat2(c72,-s72,s72,c72)*(transformed.yz-vec2(.913,0.));
+    transformed.x*=1.+.25*cheer;
+  }
+  transformed.z += (.085*who-.036)*smoothstep(.42,1.14,position.y);
   transformed.y += stand * (transformed.y > 0.3 ? 0.28 : 0.1) + cheer * 0.06 * max(0.0, sin(uTime * 9.0 + ph));
   vLift = uNight;`
 export class Crowd {
@@ -107,6 +138,11 @@ export class Crowd {
         .replace('#include <color_vertex>', `#include <color_vertex>
           #ifdef USE_INSTANCING_COLOR
             vColor.xyz = aFix < 0.5 ? instanceColor.xyz : aFix < 1.5 ? color.xyz : aFix < 2.5 ? aSkin : aCap;
+            if(aArm>.5 && position.y<.68)vColor.xyz=aSkin;
+            if(aFix<.5 && position.y<.25)vColor.xyz=vec3(.024,.033,.052);
+            float occlusion72=.40+.60*smoothstep(.22,.96,position.y);
+            if(aFix>1.5 && aFix<2.5)occlusion72*=.68+.26*smoothstep(1.02,1.16,position.y);
+            vColor.xyz*=occlusion72;
           #endif`)
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vLift;')
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vLift * 0.22;')
@@ -141,9 +177,12 @@ export class Crowd {
         phase[2*k+1] = hash(id, 13) * 256
         p.set(A[id * 4], A[id * 4 + 1], A[id * 4 + 2]); c.add(p)
         q.setFromAxisAngle(Y, Math.PI - A[id * 4 + 3] + (hash(id, 1) - 0.5) * 0.5)
-        const sc = 0.9 + hash(id, 2) * 0.2; s.set(sc, sc * (0.95 + hash(id, 3) * 0.1), sc)
+        const sc = 0.9 + hash(id, 2) * 0.2; s.set(sc*(.81+hash(id,16)*.32), sc * (0.935 + hash(id, 3) * .13), sc)
         m.compose(p, q, s); im.setMatrixAt(k, m)
-        col.setHex(SHIRTS[Math.floor(hash(id, 4) * SHIRTS.length)]).multiplyScalar(0.6 + hash(id, 5) * 0.25); im.setColorAt(k, col)
+        col.setHex(SHIRTS[Math.floor(hash(id, 4) * SHIRTS.length)]).multiplyScalar(.41 + hash(id, 5) * .36)
+        const cloth=.213*col.r+.715*col.g+.072*col.b
+        col.multiplyScalar(.81).addScalar(.19*cloth)
+        im.setColorAt(k, col)
         col.setHex(SKIN[Math.floor(hash(id, 6) * SKIN.length)]); skin[k * 3] = col.r * 255 + .49; skin[k * 3 + 1] = col.g * 255 + .49; skin[k * 3 + 2] = col.b * 255 + .49
         // casquette : 45 % du public (couleur d'équipe), sinon cheveux sombres
         if (hash(id, 7) < 0.45) col.setHex(SHIRTS[Math.floor(hash(id, 8) * SHIRTS.length)]).multiplyScalar(0.7); else col.setRGB(0.05 + hash(id, 9) * 0.12, 0.04 + hash(id, 9) * 0.08, 0.03)

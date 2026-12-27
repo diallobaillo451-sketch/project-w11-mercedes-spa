@@ -182,6 +182,7 @@ let KTX: KTX2Loader | null = null, KTX_LIST: Record<string, [number, number]> = 
 const GL_FILTER: Record<number, THREE.TextureFilter> = { 9728: THREE.NearestFilter, 9729: THREE.LinearFilter, 9984: THREE.NearestMipmapNearestFilter, 9985: THREE.LinearMipmapNearestFilter, 9986: THREE.NearestMipmapLinearFilter, 9987: THREE.LinearMipmapLinearFilter }
 const GL_WRAP: Record<number, THREE.Wrapping> = { 33071: THREE.ClampToEdgeWrapping, 33648: THREE.MirroredRepeatWrapping, 10497: THREE.RepeatWrapping }
 function modeTerrain(m:THREE.MeshStandardMaterial,id:string){
+  if(id==='spa'&&m.name==='construction_dirt.001')return true
   if(id==='redbull'&&/^Acuredbullring1051Mtl\.003_(30|93)$/.test(m.name))return true
   const role=groundRole(id,m.name)
   if(role&&role!=='grass')return false
@@ -563,7 +564,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       try {
         const { tex, meta } = await loadSky(this.circuit.skyDir ?? './assets/sky/', false, Math.min(this.r.capabilities.getMaxAnisotropy(), 4), this.circuit.skyDir ? null : KTX /* ciel dédié (nuit) : WebP seulement, pas de .ktx2 à essayer */)
         const NT = this.circuit.night
-        this.dome = new SkyDome(tex, meta, 215, n0('skyI', NT?.skyI ?? 3.2))
+        this.dome = new SkyDome(tex, meta, 215, n0('skyI', NT?.skyI ?? 3.2), !NT)
         { const DU = this.dome.mat.uniforms; DU.uCir.value = NT || this.q.name === 'low' ? 0 : 1; DU.uVol.value = this.q.name === 'ultra' ? 1 : 0 }   // ultra #9
         if (NT) this.dome.mat.uniforms.uSunI.value = n0('moonDisk', NT.moonDisk) // disque lunaire (même direction que la lumière directionnelle)
         this.sunDir.copy(this.dome.sunDir)
@@ -628,7 +629,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     const paving=!diag.safe && urlQ().get('pave')!=='0' && urlQ().get(low?'grain':'asph')!=='0'
       ? loadPavement(this.circuit.id,low,an) : null
     const use66=!urlQ().has('trees')&&!urlQ().has('trees3d')&&!diag.safe &&
-      (mode66==='on'||mode66==='sector'&&this.circuit.id==='spa')
+      (mode66==='on'||mode66==='sector'&&this.circuit.id==='spa'||
+       mode66===null&&(this.circuit.id==='spa'||this.circuit.id==='redbull'))
     const forest=use66?Grove.load(this.circuit.id,q.name,q.msaa,!!this.circuit.night,mode66==='sector'?'t00':undefined)
       .catch(e=>{dlog('Végétation d’origine · '+String(e));return null}):null
     // détail gravier / herbe de près (CC0) : chargé avant les tuiles pour être appliqué dès la première ; ?det=0 pour comparer
@@ -1098,7 +1100,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     if (fog) { fog.density = B.fog * (1 + 2 * co * co + 2.5 * Math.min(1, e.rainRate / 9) + 8 * dl); fog.color.copy(B.fogC).lerp(new THREE.Color(0.36, 0.38, 0.41), co).multiplyScalar(1 - 0.18 * dl) }   // déluge : rideau de pluie, on voit à peine le virage suivant
     // perspective aérienne (nouveau rendu) : diffusion de Mie vers l'avant — face au soleil, le voile du lointain se réchauffe et
     // s'éclaircit (lobe Henyey-Greenstein g ≈ 0,75), dos au soleil il reste bleuté ; plus fort quand le soleil est bas. Coût : CPU seulement.
-    if (fog && this.q.name !== 'low' && !this.circuit.night && urlQ().get('aerial') !== '0') {
+    if (fog && !this.circuit.night && urlQ().get('aerial') !== '0') {
       const md = this.v3.set(0, 0, -1).applyQuaternion(this.cams.cam.quaternion).dot(this.sunDir), g = 0.75
       const hg = (1 - g * g) / Math.pow(1 + g * g - 2 * g * md, 1.5) / ((1 - g * g) / Math.pow((1 - g) * (1 - g), 1.5))   // 0…1 (1 = plein soleil)
       const low = 0.45 + 0.55 * (1 - THREE.MathUtils.smoothstep(this.sunDir.y, 0.15, 0.8)), k = Math.min(0.3, hg * 2.4) * low * (1 - co)
@@ -1107,7 +1109,12 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     // Weather changes the colour of the air at the horizon as well as
     // the track. Keep the two in linear light, including night venues.
     if (fog && this.dome) this.dome.mat.uniforms.uFog.value.set(fog.color.r,fog.color.g,fog.color.b)
-    this.sun.intensity = B.sun * (1 - 0.9 * co); this.scene.environmentIntensity = B.env * (1 - 0.5 * co); this.hemi.intensity = B.hemi * (1 + 1.1 * co) * (1 - 0.2 * dl)
+    // Let clear weather separate the sunlit faces from the cool sky fill.
+    // Keep the existing overcast and lamp balance as the sun disappears.
+    const clear=this.circuit.night?0:1-co
+    this.sun.intensity = B.sun * (1 - .9*co) * (1 + .21*clear)
+    this.scene.environmentIntensity = B.env * (1 - .5*co) * (1 - .075*clear)
+    this.hemi.intensity = B.hemi * (1 + 1.1*co) * (1 - .2*dl) * (1 - .18*clear)
     { const q = urlQ(), f = q.get('treefill'), sp = q.get('treespec')
       TreesOrig.treeUniforms.uFill.value = 0.1 * this.scene.environmentIntensity
       treeUniforms.uFill.value = (f !== null ? +f : 0.1) * this.scene.environmentIntensity; if (sp !== null) treeUniforms.uSpec.value = +sp; const tr = q.get('treetrans'), db = q.get('treedbg'); if (tr !== null) treeUniforms.uTrans.value = +tr; if (db !== null) treeUniforms.uDbg.value = +db }

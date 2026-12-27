@@ -30,6 +30,7 @@ export class CameraRig {
   /** caméras bord de piste : au ras du dégagement (1 m de haut, 1,2 m au-delà du bord), en deçà des murs */
   private sidePoints: THREE.Vector3[] = []
   private yawS = 0
+  private lastChassis = new THREE.Vector3()
   private hp = [0, 0]; private hv = [0, 0]
   cockpitFov = 52
   dbgPose: { p: THREE.Vector3; l: THREE.Vector3; fov: number } | null = null
@@ -130,7 +131,7 @@ export class CameraRig {
         else c.rotateX(-0.05 + this.tg[1] * fx)   // plongée au freinage, léger cabré à l'accélération (horizon toujours lisible : ±0,7°)
         if (e > 0) c.rotateY(Math.PI * e)
         // FOV vertical de 52° (≈ 92° horizontal en paysage 19,5:9) : moins grand-angle, sans copier les curseurs propres à un autre jeu
-        fov = ck ? this.cockpitFov + 3 * sp ** 1.4 : 62 + 7 * fx * this.flow * (1-e) // l’élargissement de la vitesse reste propre au cockpit ; T-cam revient à 62°
+        fov = ck ? this.cockpitFov + 3 * sp ** 1.4 : 56 + 6 * fx * this.flow * (1-e) // l’élargissement de la vitesse reste propre au cockpit ; T-cam revient à 62°
         break
       }
       case 'cine': {
@@ -180,9 +181,9 @@ export class CameraRig {
         break
       }
       case 'close': case 'chase': {
-        // ultra #1 : poursuite basse et sportive façon F1 24 — 1,25 m de haut (2,1 avant), 6,1 m derrière, recul de 0,6 m à fond
-        const spk = Math.min(1, speed / 90)
-        const dist = this.mode === 'close' ? 4.4 + spk * 0.35 : 6.1 + spk * 0.6, h = this.mode === 'close' ? 1.05 : 1.25
+        const spk = THREE.MathUtils.clamp(speed/90,0,1)
+        const close = this.mode === 'close'
+        const dist = close ? 4.8 + spk * .22 : 5.84 + spk * .38, h = close ? 1.07 : 1.46
         // cap lissé (la caméra suit le vecteur vitesse/cap sans copier chaque oscillation)
         const yaw = Math.atan2(-fwd.x, -fwd.z)
         let dy = yaw - this.yawS; dy = Math.atan2(Math.sin(dy), Math.cos(dy))
@@ -190,16 +191,18 @@ export class CameraRig {
         const yawBack = this.yawS + Math.PI * e
         const bx = Math.sin(yawBack) * dist, bz = Math.cos(yawBack) * dist
         this.tmp2.set(car.position.x + bx, car.position.y + h, car.position.z + bz)
-        this.pos.lerp(this.tmp2, this.first ? 1 : 1 - Math.exp(-dt * 14))
-        if (this.first) this.pos.copy(this.tmp2)
+        // Dampen the boom relative to the chassis. Filtering world positions
+        // added nearly six metres of lag at 320 km/h and hid the car in motion.
+        if (this.first || this.lastChassis.distanceToSquared(car.position)>400) this.pos.copy(this.tmp2)
+        else this.pos.sub(this.lastChassis).add(car.position).lerp(this.tmp2,1-Math.exp(-dt*14))
+        this.lastChassis.copy(car.position)
         c.position.copy(this.pos)
-        this.look.set(car.position.x - Math.sin(yawBack) * 6, car.position.y + 0.7, car.position.z - Math.cos(yawBack) * 6)
-        this.look.set(car.position.x - Math.sin(yawBack) * 8, car.position.y + 0.55, car.position.z - Math.cos(yawBack) * 8)
+        this.look.set(car.position.x - Math.sin(yawBack) * 6, car.position.y + .49, car.position.z - Math.cos(yawBack) * 6)
         // vibration subtile : croît avec la vitesse² + à-coups (vibreurs / chocs via this.shake), amplitude ≤ 1,5 cm
         const sa = 0.0035 * spk * spk + this.shake * 0.012
         c.position.x += Math.sin(t * 47) * sa; c.position.y += Math.sin(t * 61 + 0.7) * sa * 0.8
         c.lookAt(this.look)
-        fov = 56 + 14 * spk ** 1.5   // champ qui s'ouvre avec la vitesse (56° arrêté → 70° à 325 km/h)
+        fov = (close?56:50) + 8 * spk ** 1.5
         break
       }
       case 'tv': {

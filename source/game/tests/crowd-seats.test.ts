@@ -37,6 +37,11 @@ for (const c of Object.values(CIRCUITS)) {
     const a=crowd.chunks[j].im,b=crowd.chunks[j+1].im
     assert.equal(a.instanceMatrix,b.instanceMatrix)
     assert.equal(a.instanceColor,b.instanceColor)
+    if(j===0){
+      assert.equal(a.geometry.attributes.position.count/3,100)
+      assert.equal(b.geometry.attributes.position.count/3,4)
+      assert.ok(a.geometry.attributes.normal.array.every(Number.isFinite))
+    }
   }
   console.log(c.id,n,total(true))
   if (c.id==='silverstone') {

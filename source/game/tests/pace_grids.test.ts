@@ -33,12 +33,29 @@ for (const gp of ['bra','emi'] as const) {
 const rig=new CameraRig(2,1200,{length:0} as never),car=new T.Group(),eye=new T.Vector3(0,1.2,.15)
 rig.setMode('tcam')
 rig.update(car,eye,eye,0,1/60,0,0)
-assert.equal(rig.cam.fov,62)
+assert.equal(rig.cam.fov,56)
 for(let j=0;j<120;j++)rig.update(car,eye,eye,92,1/60,0,0)
-assert.ok(rig.cam.fov>66 && rig.cam.fov<67)
+assert.ok(Math.abs(rig.cam.fov-59.6)<.06)
 rig.tcamFx=0
 for(let j=0;j<120;j++)rig.update(car,eye,eye,92,1/60,0,0)
-assert.ok(rig.cam.fov<62.06)
+assert.ok(Math.abs(rig.cam.fov-56)<.06)
+// At 270 km/h the old world-space smoothing added 4–5 m to the
+// deliberate pullback. Hold the rear axle at the same size across cadences.
+for(const hz of [30,60,120]){
+  rig.setMode('chase')
+  car.position.set(0,0,0)
+  for(let n=0;n<3*hz;n++){
+    car.position.z-=75/hz
+    rig.update(car,eye,eye,75,1/hz,0,0)
+  }
+  rig.cam.updateMatrixWorld()
+  assert(Math.abs(rig.cam.position.z-car.position.z-6.1567)<.01)
+  const wheelX=new T.Vector3(1,.3,car.position.z+1.82).project(rig.cam).x
+  assert(Math.abs(wheelX-.212)<.003)
+  car.position.z=0
+  rig.update(car,eye,eye,0,1/hz,0,0)
+  assert(Math.abs(rig.cam.position.z-5.84)<.01)
+}
 const vis=new TrackVisibility(),track=new T.Group(),tile=new T.Group()
 track.add(tile)
 const wall=new T.Mesh(new T.BoxGeometry(150,2,1))

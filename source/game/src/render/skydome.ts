@@ -29,6 +29,14 @@ void main() {
   gx.x -= floor(gx.x + 0.5); gy.x -= floor(gy.x + 0.5); // pas de couture à la jonction 0/1 de l'équirectangulaire
   vec3 e = min(textureGrad(tSky, uv, gx, gy).rgb, vec3(0.996));
   vec3 L = e / (1.0 - e) * uS * uI;
+  // Soft polarisation of the clear blue sky. Preserve the solar halo,
+  // neutral clouds and moonlight. PMREM is generated from this same dome.
+  #ifdef DAY_DOME
+    float mu72=dot(d,uSunDir);
+    float blue72=smoothstep(.04,.31,(L.b-L.r)/max(.001,L.b));
+    float scatter72=blue72*(1.-mu72*mu72)*(1.-uCov)*smoothstep(.0,.32,el);
+    L*=1.-scatter72*vec3(.39,.25,.13);
+  #endif
   // sous l'horizon (rarement visible : relief, arbres) : ligne d'horizon assombrie
   L *= mix(0.55, 1.0, smoothstep(-0.10, 0.0, el));
   // brume d'horizon (perspective aérienne) : même couleur que le brouillard de la scène
@@ -82,14 +90,14 @@ export class SkyDome {
   mesh: THREE.Mesh; mat: THREE.ShaderMaterial; meta: SkyMeta; tex: THREE.Texture
   /** direction du soleil (monde) pour un azimut voulu ; l'élévation est celle de la photo */
   sunDir = new THREE.Vector3()
-  constructor(tex: THREE.Texture, meta: SkyMeta, azimuthDeg: number, intensity: number) {
+  constructor(tex: THREE.Texture, meta: SkyMeta, azimuthDeg: number, intensity: number, day=true) {
     this.tex = tex; this.meta = meta
     const el = THREE.MathUtils.degToRad(meta.sun.elev)
     this.sunDir.setFromSphericalCoords(1, Math.PI / 2 - el, THREE.MathUtils.degToRad(azimuthDeg))
     // décalage u pour que le soleil photographié tombe sur sunDir : u(d) = atan(z, x)/2π + 0,5 + off
     const uWant = Math.atan2(this.sunDir.z, this.sunDir.x) / (2 * Math.PI) + 0.5
     const hz = meta.horizon
-    this.mat = new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: FS, side: THREE.BackSide, depthWrite: false, depthTest: true, fog: false,
+    this.mat = new THREE.ShaderMaterial({ defines:day?{DAY_DOME:1}:{},vertexShader: VS, fragmentShader: FS, side: THREE.BackSide, depthWrite: false, depthTest: true, fog: false,
       uniforms: { tSky: { value: tex }, uS: { value: meta.scale }, uVMax: { value: meta.vMax }, uUOff: { value: meta.sun.u - uWant }, uI: { value: intensity },
         uSunI: { value: 1 }, uHaze: { value: 0.35 }, uCov: { value: 0 }, uDark: { value: 0 }, uCir: { value: 1 }, uVol: { value: 0 }, uCT: { value: 0 }, uWind: { value: new THREE.Vector2(0.021, 0.008) }, uSunDir: { value: this.sunDir }, uFog: { value: new THREE.Vector3(hz[0], hz[1], hz[2]).multiplyScalar(intensity) } } })
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(50, 48, 24), this.mat)

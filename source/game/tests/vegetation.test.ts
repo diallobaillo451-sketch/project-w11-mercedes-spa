@@ -68,7 +68,22 @@ async function colours(name:string){
 const [full,compact]=await Promise.all(['crown','compact'].map(colours))
 for(const i of species.keys())for(let c=0;c<3;c++)assert(Math.abs(full[i][c]-compact[i][c])<6,species[i])
 for(const c of Object.values(CIRCUITS)){
-  const site=venues[c.id], file=read('public/assets/flora66/'+c.id+'.bin')
+  const site=venues[c.id], name='public/assets/flora66/'+c.id
+  const original=read(name+'.bin')
+  const file=['spa','redbull'].includes(c.id)?read(name+'72.bin'):original
+  assert.equal(file.byteLength,original.byteLength)
+  assert.equal(file.indexOf(10),original.indexOf(10))
+  if(file!==original){
+    let moved=0
+    for(let i=file.indexOf(10)+1;i<file.length;i+=12){
+      if(original.subarray(i,i+12).equals(file.subarray(i,i+12)))continue
+      moved++
+      const height=file.readUInt16LE(i+6)*.01,width=file.readUInt16LE(i+8)*.01
+      assert(height>=site.height[0]&&height<=site.height[1])
+      assert(width>=site.crown[0]&&width<=site.crown[1])
+    }
+    assert(moved>0)
+  }
   const data=Uint8Array.from(file).buffer
   assert.equal(site.mix.reduce((n,m)=>n+m[1],0),100)
   assert.throws(()=>new Grove(data.slice(0,-12),c.id,'low',new T.Texture(),undefined,false,false))
