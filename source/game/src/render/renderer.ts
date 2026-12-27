@@ -904,7 +904,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         if(s.isMeshStandardMaterial) linearMaps(s)
         const surface = s.isMeshStandardMaterial && asphaltKind(s.name,cid)
         for(const tex of [s.map,s.normalMap,s.roughnessMap,s.metalnessMap,s.aoMap,s.alphaMap]){
-          if(!tex)continue
+          if(!tex || tex.userData.cpuFreed)continue
           if(surface) roadSampler(tex,this.roadAn)
           else if(tex.anisotropy<an) tex.anisotropy=an
         }

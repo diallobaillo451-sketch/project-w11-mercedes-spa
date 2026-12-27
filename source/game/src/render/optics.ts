@@ -5,13 +5,16 @@ import * as T from 'three'
 export function linearMaps(material: T.MeshStandardMaterial) {
   const p = material as T.MeshPhysicalMaterial
   for (const map of [p.normalMap,p.roughnessMap,p.metalnessMap,p.aoMap,p.clearcoatMap,p.clearcoatNormalMap,p.clearcoatRoughnessMap,p.anisotropyMap]) {
-    if (!map || map.colorSpace === T.NoColorSpace || map === p.map || map === p.emissiveMap) continue
+    if (!map || map.userData.cpuFreed || map.colorSpace === T.NoColorSpace || map === p.map || map === p.emissiveMap) continue
     map.colorSpace = T.NoColorSpace
     map.needsUpdate = true
   }
 }
 
 export function roadSampler(map:T.Texture, samples:number) {
+  // A streamed tile can reuse an already resident atlas. Marking it dirty
+  // would upload zero-length mip buffers after Renderer.freeUploaded.
+  if(map.userData.cpuFreed)return
   const compressed = (map as T.CompressedTexture).isCompressedTexture
   const filter = compressed && (map.mipmaps?.length ?? 0)<2 ? T.LinearFilter : T.LinearMipmapLinearFilter
   if (map.anisotropy === samples && map.minFilter === filter && (compressed || map.generateMipmaps)) return

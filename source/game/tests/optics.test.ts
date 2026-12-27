@@ -25,6 +25,11 @@ roadSampler(compressed,8)
 assert.equal(compressed.minFilter,T.LinearFilter)
 assert.equal(compressed.generateMipmaps,false)
 assert.equal(compressed.anisotropy,8)
+compressed.userData.cpuFreed=true
+const version=compressed.version
+roadSampler(compressed,16)
+assert.equal(compressed.version,version)
+assert.equal(compressed.anisotropy,8)
 function compile(m:T.Material){
   const shader={...T.ShaderLib.physical,uniforms:{}}
   m.onBeforeCompile(shader as never,null as never)
