@@ -66,6 +66,7 @@ import { adaptExposure, WeatherGrade, OutputGrade, DirectWeatherGrade, directGra
 import { SunFlare } from './sunflare.ts'
 import { PlanarWet } from './planarWet.ts'
 import { blobTex, CONTACT_WIDTH, CONTACT_LENGTH } from './contactShadow.ts'
+import { bindRelief, footprint, parseRelief, readRelief, type Relief } from './relief.ts'
 import { CarFxPlus, type FxCar } from './carFxPlus.ts'
 import { TrackVisibility } from './trackVisibility.ts'
 import { newSample } from '../track/surface.ts'
@@ -342,6 +343,10 @@ export class Renderer {
   private readonly lightingRequest = new AbortController()
   private readonly routeAllowed: boolean
   fieldBake:Promise<ArrayBuffer|null>|null=null
+  private relief:Relief|null=null
+  reliefVertices=0
+  footprintData:Uint8Array|null=null
+  private contactPatch?:THREE.Mesh<THREE.PlaneGeometry,THREE.MeshBasicMaterial>
   readonly reflections=new GridReflections()
   appleGPU=false
   lightRival(m:THREE.MeshStandardMaterial) {
@@ -539,6 +544,9 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     // ciel photographique HDRI (CC0) ; repli : ciel physique Preetham (?sky=0 pour comparer)
     const P0 = urlQ(), n0 = (k: string, d: number) => P0.has(k) ? Number(P0.get(k)) : d
     const signal = this.lightingRequest.signal
+    const reliefOn=!diag.safe && P0.get('relief')!=='0'
+    const relief=reliefOn ? readRelief(this.circuit.id,signal).then(parseRelief) : null
+    const formation=reliefOn ? readRelief('formation',signal) : null
     // Shared by both drivers of each team and the selectable player cars.
     if(this.routeAllowed && this.reflections.limit)
       void this.reflections.load(signal).catch(()=>dlog('Reflets du plateau en mode simplifié'))
@@ -636,7 +644,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     // Fetch during sky preparation, but charge only time actually waiting
     // for the maps. A long first PMREM compilation can block bitmap callbacks.
     const deadline = setTimeout(()=>this.lightingRequest.abort(),6000)
-    const [volume,route,bodyData,maps] = await Promise.all([bounce,baked,shell,paving,this.fieldBake])
+    const [volume,route,bodyData,maps,reliefData,contactData] = await Promise.all([bounce,baked,shell,paving,relief,formation,this.fieldBake])
       .finally(()=>clearTimeout(deadline))
     if (this.disposed) {
       maps?.dispose()
@@ -647,6 +655,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     this.irradiance = volume
     this.paving=maps
     this.routeLight = route
+    this.relief=reliefData
+    this.footprintData=contactData
     this.routeLight?.prepareWet(game.env.wetness,this.fxLevel)
     if (this.routeLight) dlog('Éclairage de piste · '+this.routeLight.uniforms.uRoute57.value.y+' panoramas')
     if (q.name === 'low' && urlQ().get('grain') !== '0') {
@@ -711,7 +721,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     })
     this.car.add(this.rig.root)
     { // ombre de contact sous la voiture du joueur (même texture que les IA) : occlusion du plancher et des pneus
-      const cs = new THREE.Mesh(new THREE.PlaneGeometry(CONTACT_WIDTH, CONTACT_LENGTH).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTex(), color:0x000000, transparent: true, depthWrite: false, opacity: 0.85, polygonOffset: true, polygonOffsetFactor: -2 }))
+      const cs = new THREE.Mesh(new THREE.PlaneGeometry(CONTACT_WIDTH, CONTACT_LENGTH).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: footprint(contactData,'w11')??blobTex(), color:0x000000, transparent: true, depthWrite: false, opacity: 0.85, polygonOffset: true, polygonOffsetFactor: -2 }))
+      this.contactPatch=cs
       cs.position.set(0, 0.025, 0); cs.renderOrder = 1; cs.name = 'contact_shadow'; this.car.add(cs) }
     // reflets réels de l'environnement sur la voiture (sonde cube dynamique), sinon IBL du ciel seul
     const P = urlQ()
@@ -983,6 +994,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) if ((mt as THREE.MeshStandardMaterial).isMeshStandardMaterial) applyGlass(mt as THREE.MeshStandardMaterial, cid) })
     if (this.nlmP) { const nlm = await this.nlmP; if (nlm) applyNightTile(root, nlm, this.surf ?? null, this.circuit.id === 'yas') }   // nuit : lightmap d'émission; vibreurs rayés Marina uniquement
     if (useLM && this.lmU && urlQ().get('lm') !== '0') { const e = this.lmTiles.get(t.id)!, r = applyLightmap(root, e.U); this.lmStat = { tiles: this.lmTiles.size, meshes: (this.lmStat?.meshes ?? 0) + r.meshes, materials: (this.lmStat?.materials ?? 0) + r.materials }; dlog(`lightmap ${t.id} : ${r.meshes} maillages, ${r.materials} matériaux`) }
+    if(!lod && this.relief) this.reliefVertices+=bindRelief(g,t.id,this.relief)
     const light = this.routeLight
     if (light || this.irradiance || this.flora) root.traverse(o => {
       const m = o as THREE.Mesh
@@ -1142,9 +1154,17 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   }
   show = new Showroom(); showPanel = 0.46
   private studioEnv: THREE.WebGLRenderTarget | null = null
+  private resetContact() {
+    const patch=this.contactPatch
+    if(!patch)return
+    patch.position.y=.025
+    patch.rotation.set(0,0,0)
+    patch.material.opacity=.85
+  }
   /** studio : environnement « boîtes à lumière » (RoomEnvironment → PMREM, ~3 Mo) créé à l'entrée du menu, libéré avant la course */
   enterShowroom() {
     if (!this.rig) return
+    this.resetContact()
     if (!this.studioEnv) { const pm = new THREE.PMREMGenerator(this.r); const room = new RoomEnvironment(); this.studioEnv = pm.fromScene(room, .035, .1, 100, {size:this.mobile?64:128}); pm.dispose(); room.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose() } }) }
     this.show.enter(this.car, this.studioEnv.texture); this.bindCarEnvironment(); this.rig.setCockpit(false); this.ckPrev = false; this.resize()
   }
@@ -1237,8 +1257,13 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     if (old !== this.w11Rig && old !== rig!) { if (prevId !== 'w11' && prevId !== id) this.stash(prevId, old, prevSeat) }
     rig!.adoptDriver(old); rig!.onPartLost = old.onPartLost
     this.car.remove(old.root); this.car.add(rig!.root); this.rig = rig!
-    const contact = this.car.getObjectByName('contact_shadow')
-    if (contact) contact.scale.z = id === 'gt296' ? 2.66 / 3.641 : 1
+    const contact=this.contactPatch
+    if(contact){
+      this.resetContact()
+      contact.scale.z=id==='gt296'?2.66/3.641:1
+      contact.material.map?.dispose()
+      contact.material.map=footprint(this.footprintData,id)??blobTex()
+    }
     this.patchProbes(rig!.root)
     this.directWeather?.bind(rig!.root)
     this.bindCarEnvironment()
@@ -1598,6 +1623,18 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       o.c = p.c + (w.c - p.c) * a; o.angle = p.angle + (w.angle - p.angle) * a; o.steer = p.steer + (w.steer - p.steer) * a }
     if (this.wheelHook) this.wheelHook(wheels, dt)
     this.rig.update(c, wheels, dt)
+    // Let the shadow follow the contact plane, not chassis roll or garage jacks.
+    // Same interpolated travel and ride-height reference as the wheel meshes.
+    const patch=this.contactPatch
+    if(patch && this.footprintData && this.carId!=='gt296'){
+      const f=(wheels[0].c+wheels[1].c)*.5-c.setup.rideF*.001
+      const b=(wheels[2].c+wheels[3].c)*.5-c.setup.rideR*.001
+      const roll=(wheels[1].c-wheels[0].c+wheels[3].c-wheels[2].c)*.5
+      patch.position.y=.024+(b+f)*.5-(game.pitShow?.lift??0)
+      patch.rotation.set((f-b)/3.64,0,roll/1.58)
+      patch.material.opacity=.88-.22*(c.wheels[0].contact?0:1)-.22*(c.wheels[1].contact?0:1)
+        -.22*(c.wheels[2].contact?0:1)-.22*(c.wheels[3].contact?0:1)
+    }
     // particules : plancher qui frotte → étincelles ; blocage / patinage → fumée
     if (game.maxScrape > 0.05) this.fx.spark(c.scrapePos, c.vel, game.maxScrape)
     if (game.maxImpact > 0.5) this.fx.spark(c.impactPos, c.vel, 2)
@@ -1726,6 +1763,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     this.parked.clear(); this.lodIn.clear()
     this.irradiance?.dispose(); this.irradiance = null
     this.routeLight?.dispose(); this.routeLight = null
+    this.relief=null;this.footprintData=null;this.contactPatch=undefined
     this.probe?.dispose(); this.probe = null
     this.tprobes?.dispose(); this.tprobes = null
     this.scene.environment = null

@@ -53,8 +53,8 @@ export function blobTex() {
 /** Project three heights along the sun onto the vehicle's tangent plane.
  * No extra geometry, shadow maps or per-car uniform updates. Alpha remains
  * local contact occlusion, including at night or under cloud cover. */
-export function gridShadow(sun:THREE.Vector3, light:THREE.DirectionalLight, night:boolean) {
-  const m=new THREE.MeshBasicMaterial({map:blobTex(),transparent:true,depthWrite:false,
+export function gridShadow(sun:THREE.Vector3, light:THREE.DirectionalLight, night:boolean,map=blobTex()) {
+  const m=new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false,
     polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1,toneMapped:false})
   const power={value:0}
   m.onBeforeRender=()=>{

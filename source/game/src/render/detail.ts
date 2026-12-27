@@ -38,15 +38,39 @@ export async function loadDetail(base: string, ktx: KTX2Loader | null, an: numbe
   return { tex: out }
 }
 export function detailKind(name: string, cid?: string): DetailKind | null {
+  if(cid==='redbull' && name==='Acuredbullring1051Mtl.003_26')return 'gravel'
   const n = name; for (const [re, k] of KIND) if (re.test(n)) return k
   // phase 10 · rôle lu dans la physique (herbe / gravier aux noms génériques)
   if (cid && !GROUND_KEEP.has(cid)) { const r = groundRole(cid, n); if (r === 'grass' || r === 'gravel') return r }
   return null
 }
+// These two meshes have stretched UVs and a strong baked colour cast. Retain
+// the source's coarse lightness but place scree and soil in metric space.
+export function mineralLayer(cid:string|undefined,name:string,mobile:boolean) {
+  const bank=cid==='spa' && name==='construction_dirt.001'
+  if(!bank && !(cid==='redbull' && name==='Acuredbullring1051Mtl.003_26'))return ''
+  return /* glsl */`{
+    vec2 p71=${mobile?'vGrain47/.34':'vDW.xz'};
+    float source71=dot(diffuseColor.rgb,vec3(.213,.715,.072));
+    float bed71=${mobile?'bed52.b+.5':'dBlend'};
+    float grit71=${mobile?'texture2D(uGrain47,p71*.22).a':'w11patch(p71*.6)'};
+    float shift71=${mobile?'texture2D(uGrain47,p71*.013).r':'w11patch(p71*.063)'};
+    ${bank?`
+      float cover71=smoothstep(.35,.7,shift71*.65+.37*bed71+.52*(grit71-.5));
+      vec3 soil71=mix(vec3(.139,.099,.062),vec3(.052,.085,.023),cover71);
+      diffuseColor.rgb=soil71*(.65+.54*grit71+.22*bed71+.28*(clamp(source71,0.,.6)-.34));
+    `:`
+      vec3 flint71=mix(vec3(.129,.123,.114),vec3(.212,.183,.143),bed71);
+      diffuseColor.rgb=flint71*(.67+.40*grit71+.24*shift71+.69*(clamp(source71,0.,.5)-.267));
+    `}
+  }`
+}
+
 /** branche le détail sur un matériau (chaîné avec les autres modifications de shader, ex. AO cuite) */
 export function applyDetail(mt: THREE.MeshStandardMaterial, set: DetailSet, cid?: string, enh = false) {
   const k = detailKind(mt.name, cid); if (!mt.isMeshStandardMaterial || !k || mt.userData.detail || mt.userData.asph) return false
   const silver = k === 'grass' && cid === 'silverstone'
+  const mineral = mineralLayer(cid,mt.userData.w11_src??mt.name,false)
   mt.userData.detail = k
   const d = set.tex[k], p = P[k], prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey
   mt.onBeforeCompile = (sh, r) => {
@@ -72,6 +96,7 @@ export function applyDetail(mt: THREE.MeshStandardMaterial, set: DetailSet, cid?
         dUV1 = vDW.xz * dP.x; dUV2 = mat2(0.8, -0.6, 0.6, 0.8) * vDW.xz * dP.x * 0.37 + 0.17;
         dRelief = 0.0;
         dBlend = w11patch(vDW.xz / dLand.x);
+        ${mineral}
         float blend = mix(0.52, 0.87, dBlend);
         vec2 du1 = dFdx(dUV1), dv1 = dFdy(dUV1), du2 = dFdx(dUV2), dv2 = dFdy(dUV2);
         if (dW > 0.0) {
@@ -129,7 +154,7 @@ export function applyDetail(mt: THREE.MeshStandardMaterial, set: DetailSet, cid?
         normal = normalize(normal + (pert - normal * dot(pert, normal)) * dW * dP.z);
       }`)
   }
-  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|det' + (silver?'gb':'') + k + (enh ? 'e' : '')
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|det' + (silver?'gb':'') + k + (enh ? 'e' : '') + (mineral?'|soil71'+cid:'')
   mt.needsUpdate = true
   return true
 }

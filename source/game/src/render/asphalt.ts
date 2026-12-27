@@ -22,7 +22,7 @@ import { TRACK_GRID, type TrackEnv } from '../physics/env.ts'
 import { roadFinish, waterRoughness } from './roadFinish.ts'
 import { wetU } from './weatherfx.ts'
 import { groundRole, GROUND_KEEP } from './groundRoles.ts'
-import { binder67, type Pavement } from './pavement.ts'
+import { binder67, surveyedRoad, type Pavement } from './pavement.ts'
 
 export type AsphaltKind = 'track' | 'pit' | 'kerb' | 'paint'
 const KIND: [RegExp, AsphaltKind][] = [
@@ -56,6 +56,7 @@ export function asphaltKind(name: string, circuitId?: string): AsphaltKind | nul
     if (r === 'runoff') return 'pit'
   }
   // Fallback for tiles streamed before the ground vote is conclusive.
+  if (circuitId && surveyedRoad(circuitId,name)) return 'track'
   if (/^(asph|asph_old|asphalt|asphalt_dark|Asphalt(02|03)?Mat)(\.\d+)?$/i.test(name)) return 'track'
   return null
 }

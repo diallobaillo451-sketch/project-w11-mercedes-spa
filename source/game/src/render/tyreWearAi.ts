@@ -42,12 +42,13 @@ export function newWearUniforms(halfW: number, detail = 1): TyreWearUniforms {
 }
 const VERT_PARS = /* glsl */`
 uniform float uSquash, uHalfW, uRad, uSeatDepth; uniform vec3 uDown;
-varying float vGround59; varying vec3 vTyP; varying vec3 vTyN; varying vec3 vTyR;`
+varying float vGround59; varying vec3 vTyP; varying vec3 vTyN; varying vec3 vTyR; varying vec3 vAxle71;`
 const VERT = /* glsl */`
 { vTyP = transformed / uRad; vTyN = objectNormal;
   // pneus v2 : direction radiale en espace vue (profil du flanc) ; « vers le sol » calculé ici depuis la matrice du maillage
   // (rotation × échelle uniforme → la transposée suffit) : marche aussi pour les voitures IA, sans calcul CPU par roue
   vTyR = normalMatrix * vec3(0.0, vTyP.yz);
+  vAxle71 = normalize(normalMatrix[0]);
   vec3 dO = transpose(mat3(modelMatrix)) * vec3(0.0, -1.0, 0.0);
   vec2 dn = normalize(dO.yz + vec2(1e-5)); float dd = dot(vTyP.yz, dn), lim = 1.0 - uSquash;
   float nearC = smoothstep(lim - 0.45, lim, dd) * step(0.5, length(vTyP.yz));
@@ -59,6 +60,8 @@ const VERT = /* glsl */`
 const FRAG_PARS = /* glsl */`
 uniform float uTyreWater, uPattern; uniform float uWear, uGrain, uBlister, uPickup, uFlat, uDirt, uZone, uSide, uHalfW, uRad, uDetail, uSpin; uniform vec2 uFlatDir; uniform sampler2D uWearTex; uniform vec3 uPaintC;
 varying float vGround59; varying vec3 vTyP; varying vec3 vTyN; varying vec3 vTyR;
+varying vec3 vAxle71;
+float crown71; float polish71;
 float tyRubber60; float tyGroove; float tyTread; vec4 tyS; float tyH; float tyPaint;
 vec3 tyBump(vec3 sp, vec3 sn, float h, float fd) {
   vec3 sx = dFdx(sp), sy = dFdy(sp), r1 = cross(sy, sn), r2 = cross(sn, sx);
@@ -104,9 +107,17 @@ const FRAG_COLOR = /* glsl */`
   #endif
   float shear = smoothstep(.19, .74, tyS.r);
   float edge = smoothstep(.48, .96, abs(xw));
+  // The loaded centre polishes first. Shoulder scuffing and the mould seam
+  // vary across the width, independent of wheel spin. Filter at distance.
+  float close71 = 1.-smoothstep(.035,.19,fwidth(xw));
+  float seam71 = 1.-smoothstep(.004,.023+fwidth(xw),abs(xw+.12*uSide));
+  float stria71 = sin(47.*xw+1.6*sin(11.*xw))*.16 + (tyS.a-.5)*.88;
+  crown71 = xw*(.065+.30*edge)*tyTread;
+  polish71 = clamp(.83-.72*edge+close71*(stria71-.44*seam71),0.,1.)*(1.-abr);
   vec3 worn = vec3(.054,.055,.057) * (.82 + shear * .56);
   vec3 tread = mix(vec3(rubber * (.78 + .29 * tyS.a + .15 * shear)), worn, abr);
-  tread *= 1.0 - edge * .18 * (1.0 - abr);
+  tread += vec3(.009,.0095,.010)*(.82+.6*edge)*(1.-abr);
+  tread *= 1.0 + close71*(.34*stria71-.15*seam71)*(1.-abr);
   tread = mix(tread, vec3(0.13, 0.125, 0.12), grain * 0.8);        // crêtes de grainage plus claires
   tread = mix(tread, vec3(0.025), blis);                           // cratères de cloques
   tread = mix(tread, vec3(0.05, 0.048, 0.045), pick);              // billes de gomme
@@ -168,7 +179,7 @@ const FRAG_SIDE = /* glsl */`
   c*=1.-.26*uTyreWater*tyTread;
   diffuseColor.rgb = c; }`
 const FRAG_ROUGH = /* glsl */`
-roughnessFactor = mix(roughnessFactor, mix(0.61, 0.92, smoothstep(0.0, 0.68, uWear)), tyTread);
+roughnessFactor = mix(roughnessFactor, mix(.675,.89,smoothstep(0.,.68,uWear))-.19*polish71, tyTread);
 roughnessFactor = mix(roughnessFactor, mix(0.7, 0.64, tyPaint), 1.0 - tyTread);   // flanc : caoutchouc moulé satiné, peinture un peu plus lisse
 roughnessFactor = mix(roughnessFactor, 0.42, uFlat * tyTread * smoothstep(0.98, 1.0, dot(normalize(vTyP.yz), uFlatDir)));
 roughnessFactor=clamp(roughnessFactor+.14*tyRubber60+.1*(tyS.a-.5)+.17*tyGroove
@@ -178,6 +189,7 @@ const FRAG_NORMAL = /* glsl */`
 #ifndef USE_NORMALMAP
   normal = normalize(mix(normal, normalize(vTyR), .91 * tyTread));
 #endif
+normal = normalize(normal + vAxle71*crown71);
 normal = tyBump(-vViewPosition, normal, tyH * mix(.0013,.0024,uDetail), faceDirection);
 // profil du flanc : le maillage est presque plat ; on courbe la normale vers l'extérieur à l'épaule (arrondi vers la bande) et vers
 // la jante au talon → le flanc prend le volume « ballon » d'un vrai pneu 18 pouces à la lumière
@@ -207,7 +219,7 @@ export function installTyreWear(material: THREE.MeshStandardMaterial, U: TyreWea
         reflectedLight.indirectSpecular*=1.-.82*vGround59;`)
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + FRAG_NORMAL)
   }
-  material.customProgramCacheKey = () => prevKey + '|tyre-wear-v4'
+  material.customProgramCacheKey = () => prevKey + '|tyre-wear-v5'
   material.needsUpdate = true
 }
 /** état d'un pneu → uniformes (lissés pour éviter tout « saut » visuel) */

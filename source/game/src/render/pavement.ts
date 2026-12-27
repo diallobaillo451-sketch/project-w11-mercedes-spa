@@ -10,6 +10,19 @@ type Recipe = {
   rubber?: number
 }
 const recipes: Record<string,Recipe> = {
+  spa: {tile:'worn',base:0.078,samples:{'asph-grv.001':0.219,'asph_new.001':0.067},rubber:0.64},
+  silverstone: {tile:'worn',base:0.091,samples:{'asph.001':0.15}},
+  marina: {tile:'fine',base:0.108,samples:{'11001Mtl_14':0.259}},
+  bahrain: {tile:'fine',base:0.115,samples:{'Material_41.001_71':0.262,'Material_41.001_93':0.427}},
+  hungaroring: {tile:'worn',base:0.093,samples:{'drs_floor_a_01.001_56':0.24,'drs_floor_a_01.001_76':0.259}},
+  interlagos: {tile:'worn',base:0.098,samples:{'asph.001':0.281}},
+  imola: {tile:'fine',base:0.079,samples:{'asphalt.001':0.08,'asphalt_dark.001':0.08}},
+  albertpark: {tile:'fine',base:0.088,samples:{'PAT_rolex.004_65':0.127}},
+  shanghai: {tile:'fine',base:0.092,samples:{'advert_side_a_22':0.128}},
+  yas: {tile:'fine',base:0.109,samples:{'tentrail_32':0.127}},
+  magnycours: {tile:'worn',base:0.089,samples:{'TYREWALLD1.004_13':0.125}},
+  montreal: {tile:'worn',base:0.094,samples:{'AsphaltMat':0.186,'Asphalt02Mat':0.211,'Asphalt03Mat':0.186}},
+  sepang: {tile:'fine',base:0.094,samples:{'Sepang691Mtl_22':0.222}},
   barcelona: {tile:'fine',base:.106,samples:{'asph.001':.235,'asph.002':.235},rubber:.48},
   monza: {tile:'worn',base:.073,samples:{'asph.001':.235,'asph.002':.235},rubber:.88},
   redbull: {tile:'fine',base:.089,samples:{
@@ -19,6 +32,10 @@ const recipes: Record<string,Recipe> = {
     'asph.003':.145,'asph_new.001':.145,'asph_mid.001':.115,
     'asph_old.001':.115,'asph_ext_new.001':.227,
   }},
+}
+
+export function surveyedRoad(id:string,name:string) {
+  return Object.hasOwn(recipes[id]?.samples??{},name)
 }
 
 export async function loadPavement(id:string,low:boolean,anisotropy:number) {
@@ -49,7 +66,8 @@ export function preparePavement(m:T.MeshStandardMaterial,id:string) {
   if(m.transparent){
     // The exported tyre prints are already blended over the simulated rubber.
     // Keep their alpha pattern and avoid a second layer of simulated asphalt.
-    if(recipe.rubber && /^groove\.\d+$/.test(m.name)){
+    if(recipe.rubber && (/^groove\.\d+$/.test(m.name) ||
+       (id==='spa' && /^groove(?:[123]|_custom)\.\d+$/.test(m.name)))){
       m.opacity*=recipe.rubber
       d.decal67=true
     }

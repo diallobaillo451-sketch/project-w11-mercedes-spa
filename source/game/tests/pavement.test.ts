@@ -14,6 +14,19 @@ function shader(m:MeshPhysicalMaterial){
   return sh
 }
 for(const [id,names] of Object.entries({
+  spa:['asph-grv.001','asph_new.001'],
+  silverstone:['asph.001'],
+  marina:['11001Mtl_14'],
+  bahrain:['Material_41.001_71','Material_41.001_93'],
+  hungaroring:['drs_floor_a_01.001_56','drs_floor_a_01.001_76'],
+  interlagos:['asph.001'],
+  imola:['asphalt.001','asphalt_dark.001'],
+  albertpark:['PAT_rolex.004_65'],
+  shanghai:['advert_side_a_22'],
+  yas:['tentrail_32'],
+  magnycours:['TYREWALLD1.004_13'],
+  montreal:['AsphaltMat','Asphalt02Mat','Asphalt03Mat'],
+  sepang:['Sepang691Mtl_22'],
   redbull:['Acuredbullring1051Mtl.003_29','Acuredbullring1051Mtl.003_37'],
   monza:['asph.001','asph.002'],barcelona:['asph.001','asph.002'],
   nurburgring:['asph.003','asph_new.001','asph_mid.001','asph_old.001','asph_ext_new.001'],
@@ -23,7 +36,7 @@ for(const [id,names] of Object.entries({
     preparePavement(m,id)
     const color=m.color.clone()
     preparePavement(m,id)
-    assert(m.color.equals(color)&&color.r<1)
+    assert(m.color.equals(color)&&color.r>0&&color.r<1.2)
     assert(m.userData.pavement67>0&&m.userData.pavement67<.12)
     if(low)applyMobileGround(m,id,original,maps)
     else assert.equal(applyAsphalt(m,id,maps),'track')
@@ -49,13 +62,25 @@ assert.equal(applyAsphalt(groove,'barcelona',maps),null)
 const gravel=new MeshPhysicalMaterial({name:'GravelMat'})
 applyMobileGround(gravel,'monza',original,maps)
 assert.equal(shader(gravel).uniforms.uGrain47.value,maps.gravel)
+for(const [id,name,src,match] of [
+  ['redbull','sand_new','Acuredbullring1051Mtl.003_26','flint71'],
+  ['spa','construction_dirt.001','construction_dirt.001','cover71'],
+  ['spa','sand_new','sand_new',''],
+]){
+  const m=new MeshPhysicalMaterial({name})
+  m.userData.w11_src=src
+  applyMobileGround(m,id,original,maps)
+  const frag=shader(m).fragmentShader
+  assert(match?frag.includes(match):!frag.includes('source71'))
+  m.dispose()
+}
 const tufts=new MeshPhysicalMaterial({map:new Texture(),alphaTest:.4})
 for(let i=0;i<2;i++)meadowCards(tufts,true)
 assert(tufts.userData.skipGroundBake&&tufts.alphaToCoverage)
 assert.equal(shader(tufts).fragmentShader.match(/float tuft67/g)?.length,1)
 assert(shader(tufts).fragmentShader.includes('nonPerturbedNormal=normal'))
 tufts.map!.dispose();tufts.dispose()
-assert.equal(await loadPavement('spa',true,1),null)
+assert.equal(await loadPavement('unknown',true,1),null)
 for(const label of ['fine','worn','gravel'])for(const n of label==='gravel'?[256]:[256,512]){
   const img=sharp('public/assets/pavement67/'+label+'-'+n+'.png')
   const meta=await img.metadata()

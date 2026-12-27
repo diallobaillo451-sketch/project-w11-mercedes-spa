@@ -3,7 +3,7 @@ import { roadFinish, waterRoughness } from './roadFinish.ts'
 import { wetU } from './weatherfx.ts'
 import { landscape } from './finish.ts'
 import { asphaltKind, asphaltU } from './asphalt.ts'
-import { detailKind } from './detail.ts'
+import { detailKind, mineralLayer } from './detail.ts'
 import { binder67, type Pavement } from './pavement.ts'
 
 /** One shared tile for Performance. RG = gradient, B = fine aggregate, A = low frequency mottling.
@@ -49,6 +49,7 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
   const base = track && maps ? m.userData.pavement67 : 0
   const packed = base ? maps?.road : gravel ? maps?.gravel : null
   const silver = turf && id === 'silverstone'
+  const mineral = mineralLayer(id,m.userData.w11_src??m.name,true)
   const [tileFrequency, dryRoughness] = roadFinish(id)
   const scale = turf ? .49 : gravel ? .34 : track ? .64 * tileFrequency : .64
   const prev = m.onBeforeCompile, key = m.customProgramCacheKey()
@@ -81,6 +82,7 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
         // Second footprint breaks repetition and preserves meso-scale variation beyond 55 m.
         vec4 bed52 = texture2D(uGrain47,mat2(.8,.6,-.6,.8)*vGrain47*${(1 / span).toFixed(4)})-.5;
         float age52 = bed52.a * (1.-smoothstep(42.,135.,length(vViewPosition)));
+        ${mineral}
         float wear52 = 0.;
         float filteredGrit = 1.-smoothstep(.012,.065,max(fwidth(vGrain47.x),fwidth(vGrain47.y)));
         ${track ? `
@@ -156,6 +158,6 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
         vec3 grit = mat3(viewMatrix) * vec3(micro47.r,0.,micro47.g);
         normal = normalize(normal + (grit-normal*dot(normal,grit)) * close47 * filteredGrit * ${track ? '(1.-.82*wetM-.14*pool)*(1.-.37*wear52)*' : ''} ${gravel ? '1.1' : '.54'});`)
   }
-  m.customProgramCacheKey = () => key + '|mobile47-' + (silver?'gb':'') + kind + '-' + id + (packed?'|surface67':'')
+  m.customProgramCacheKey = () => key + '|mobile47-' + (silver?'gb':'') + kind + '-' + id + (packed?'|surface67':'') + (mineral?'|soil71':'')
   m.needsUpdate = true
 }

@@ -12,6 +12,7 @@ import { urlQ } from '../urlq.ts'
 import * as THREE from 'three'
 import type { RearGlow } from './rearGlow.ts'
 import { gridShadow, CONTACT_WIDTH, CONTACT_LENGTH } from './contactShadow.ts'
+import { footprint } from './relief.ts'
 import { measureRear, buildRearLights, makeRearLightMats, bindRearLightMats, setRearLights, rainLightState, type RearLightMats } from './rearLightUnit.ts'
 import type { RaceSim, Racer } from '../race/sim.ts'
 import { disposeTree, loadGLB, type Renderer } from './renderer.ts'
@@ -602,10 +603,16 @@ export class FieldView {
   }
   private buildViews(sim: RaceSim) {
     this.reveal = this.ren.mobile && lite() && urlQ().get('reveal') !== '0' ? 2 : 99; this.revealT = 0
+    // All blobs share a plane, with one contact texture per team.
+    this.views[0]?.blob.geometry.dispose()
+    for (const mat of new Set(this.views.map(v=>v.blob.material as THREE.MeshBasicMaterial))) {
+      mat.map?.dispose()
+      mat.dispose()
+    }
     for (const v of this.views) { v.obj.removeFromParent(); v.blob.removeFromParent(); for (const m of v.tyreMaterials) m.dispose() }
     this.rank.length = 0; this.hidden.clear(); this.denseGrid = false
     this.views = []
-    const bm = gridShadow(this.ren.sunDir,this.ren.sun,!!this.ren.circuit.night)
+    const shadows=new Map<string,THREE.MeshBasicMaterial>()
     const bg = new THREE.PlaneGeometry(CONTACT_WIDTH, CONTACT_LENGTH).rotateX(-Math.PI / 2)
     for (const r of sim.cars) {
       if (r.player) continue
@@ -635,6 +642,12 @@ export class FieldView {
       setTyreCompoundColor(tyreMaterials, r.tyre.c)
       for(const m of tyreMaterials)this.ren.lightRival(m)
       for (const t of tw) { t.u.uPaintC.value.set(tyreCompoundColor(r.tyre.c)); t.u.uPattern.value = treadPattern(r.tyre.c) }
+      const team=this.ren.footprintData?r.team:'fallback'
+      let bm=shadows.get(team)
+      if(!bm){
+        bm=gridShadow(this.ren.sunDir,this.ren.sun,!!this.ren.circuit.night,footprint(this.ren.footprintData,team)??undefined)
+        shadows.set(team,bm)
+      }
       const blob = new THREE.Mesh(bg, bm); blob.matrixAutoUpdate = false; blob.renderOrder = 1
       this.attachHelmet(top, r)
       this.root.add(lod, blob); this.views.push({ tw, brk: false, r, obj: lod, wheels, tyreMaterials, tyreCompound: r.tyre.c, blob, pitch: 0, roll: 0, spin: 0, steerVis: 0, hasHi: !!h, drsPivots, drsPos: 0, fw, rw, dmgK: -1, rl, harv: 0 })
