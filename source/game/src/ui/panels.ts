@@ -43,24 +43,29 @@ function render(body: HTMLElement, fields: Field[], onChange: () => void) {
     body.appendChild(el)
   }
 }
-const pct = (v: number) => (v * 100).toFixed(1).replace('.', ',') + ' %'
+const pct = (v: number) => String(+(v * 100).toFixed(2)).replace('.', ',') + ' %'
 const yesNo: [string, string][] = [['1', 'Oui'], ['0', 'Non']]
 
-export function setupPanel(body: HTMLElement, s: Settings, onChange: () => void) {
+export function setupPanel(body: HTMLElement, s: Settings, onChange: () => void, cockpit=false) {
   const S = s.setup
-  render(body, [
-    { kind: 'range', label: 'Répartition de freinage (AV)', hint: 'Vers l’avant : plus stable, mais tourne moins au freinage', min: 0.52, max: 0.62, step: 0.0025, fmt: pct, get: () => S.brakeBias, set: v => { S.brakeBias = v } },
-    { kind: 'range', label: 'Différentiel à l’accélération', hint: 'Plus haut : plus de motricité, tourne moins', min: 0.1, max: 0.9, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => S.diffOn, set: v => { S.diffOn = v } },
-    { kind: 'range', label: 'Différentiel au freinage', hint: 'Plus haut : plus stable au freinage', min: 0.05, max: 0.8, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => S.diffOff, set: v => { S.diffOff = v } },
+  const controls:Field[] = [
+    { kind: 'range', label: 'Répartition de freinage (AV)', hint: 'Vers l’avant : plus stable, mais tourne moins au freinage', min: 0.50, max: 0.65, step: 0.0025, fmt: pct, get: () => S.brakeBias, set: v => { S.brakeBias = v } },
+    { kind: 'range', label: 'Différentiel à l’accélération', hint: 'Plus haut : plus de motricité, tourne moins', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => S.diffOn, set: v => { S.diffOn = v } },
+    { kind: 'range', label: 'Différentiel au freinage', hint: 'Plus haut : plus stable au freinage', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => S.diffOff, set: v => { S.diffOff = v } },
     { kind: 'seg', label: 'Mode moteur', opts: [['quali', 'Qualif'], ['race', 'Course'], ['save', 'Économie']], get: () => S.engineMode, set: v => { S.engineMode = v as typeof S.engineMode } },
     { kind: 'seg', label: 'Mode ERS', opts: [['hotlap', 'Hotlap'], ['overtake', 'Dépass.'], ['balanced', 'Équilibré'], ['charge', 'Recharge']], get: () => s.ersMode, set: v => { s.ersMode = v as typeof s.ersMode } },
+  ]
+  if(cockpit) {
+    controls.push({kind:'html',html:'<small>Les réglages mécaniques sont verrouillés en piste. Pour changer de pneus, rentre aux stands.</small>'})
+  } else controls.push(
     { kind: 'seg', label: 'Météo', hint: 'Du sec au déluge. La piste sèche ou se mouille petit à petit.', opts: [['dry', 'Sec'], ['damp', 'Humide'], ['wet', 'Pluie'], ['rain', 'Forte pluie'], ['deluge', 'Déluge']], get: () => s.weather, set: v => { s.weather = v as typeof s.weather } },
     { kind: 'seg', label: 'Pneus Pirelli 2020', hint: 'C1 le plus dur, C5 le plus tendre. I : intermédiaire, W : pluie. Changer = pneus neufs.', opts: [['C1', 'C1'], ['C2', 'C2'], ['C3', 'C3'], ['C4', 'C4'], ['C5', 'C5'], ['I', 'Inter'], ['W', 'Pluie']], get: () => S.compound, set: v => { S.compound = v as typeof S.compound } },
     { kind: 'range', label: 'Chauffe-pneus avant', hint: 'Maximum : 100 °C à l’avant, 80 °C à l’arrière', min: 50, max: 100, step: 5, fmt: v => v + ' °C', get: () => s.blanketF, set: v => { s.blanketF = v } },
     { kind: 'range', label: 'Chauffe-pneus arrière', min: 50, max: 80, step: 5, fmt: v => v + ' °C', get: () => s.blanketR, set: v => { s.blanketR = v } },
     ...s.profile.car === 'w11' ? [{ kind: 'seg', label: 'DAS · Mercedes W11', hint: 'Tirer le volant en ligne droite réduit l’ouverture des roues avant.', opts: yesNo, get: () => S.dasEnabled ? '1' : '0', set: v => { S.dasEnabled = v === '1' } } satisfies Field] : [],
     { kind: 'seg', label: 'DRS', hint: 'S’ouvre seulement dans les zones prévues', opts: [['manual', 'Manuel'], ['auto', 'Auto'], ['off', 'Désactivé']], get: () => !S.drsAllowed ? 'off' : s.autoDrs ? 'auto' : 'manual', set: v => { S.drsAllowed = v !== 'off'; s.autoDrs = v === 'auto' } },
-  ], onChange)
+  )
+  render(body,controls,onChange)
 }
 type ControlActions = {
   direction: (gyro: boolean) => Promise<boolean>

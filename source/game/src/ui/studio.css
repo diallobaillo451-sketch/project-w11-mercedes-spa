@@ -230,7 +230,7 @@ body:is([data-screen=menu],[data-screen=boot]) #rotate{display:none}
 }
 @media (prefers-reduced-motion:reduce){.ap *,.btn,.ico{transition:none!important;animation:none!important}}
 @media (prefers-reduced-transparency:no-preference) {
-  #menu:not([data-page=home]) .ap-panel,#panel .glass.card,#pause .glass.card,.standings61::backdrop,.ap .ap-alert{-webkit-backdrop-filter:blur(16px) saturate(135%)!important;backdrop-filter:blur(16px) saturate(135%)!important}
+  #menu:not([data-page=home]) .ap-panel,#panel:not(.setup70) .glass.card,#pause .glass.card,.standings61::backdrop,.ap .ap-alert{-webkit-backdrop-filter:blur(16px) saturate(135%)!important;backdrop-filter:blur(16px) saturate(135%)!important}
 }
 
 

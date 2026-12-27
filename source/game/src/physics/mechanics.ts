@@ -65,7 +65,7 @@ export class Mechanics {
     let tq = (this.iceW + motorW) / omega
     if (!v.limiter && wheelRpm >= W11.rpmIdle * 1.15) {
       const overrun = gt ? (load === 0 ? 1 : 0) : 1 - ramp(load, .005, .125)
-      tq += engineBrakeTorque(rpm) * coupling * overrun
+      tq += engineBrakeTorque(rpm) * coupling * overrun * (gt ? 1 : v.setup.coast*.01)
     }
     const heat = Math.max(0, tq * (rpm - wheelRpm) * Math.PI / 30)
     this.clutchT += dt * (heat / 2250 - (this.clutchT - v.airT - 50) * (.028 + .0005 * speed))
@@ -78,8 +78,8 @@ export class Mechanics {
          speed: number, dt: number) {
     const fl = v.wheels[0], fr = v.wheels[1], rl = v.wheels[2], rr = v.wheels[3]
     const gt = W11.isGT
-    const demand = pedal * (W11.brakeTorqueF + W11.brakeTorqueR)
-    this.bias = v.setup.brakeBias - (gt ? 0 : .016 * (1 - ramp(pedal, .12, .9)))
+    const demand = pedal * (W11.brakeTorqueF + W11.brakeTorqueR) * (gt ? 1 : v.setup.brakePower*.01)
+    this.bias = v.setup.brakeBias - (gt ? 0 : v.setup.migration*.01 * (1 - ramp(pedal, .12, .9)))
     const front = Math.min(demand * this.bias, W11.brakeTorqueF * 1.25)
     const rear = Math.min(demand * (1 - this.bias), W11.brakeTorqueR * 1.4)
     const eb = Math.max(0, -axle / 2)
@@ -111,10 +111,10 @@ export class Mechanics {
     // L'actionneur hydraulique ne peut pas passer instantanément d'une
     // consigne à l'autre. Montée en pression et détente distinctes (E).
     if (!this.diffLoaded) { this.diffLock = command; this.diffLoaded = true }
-    else this.diffLock += (command - this.diffLock) *
+    else if(command!==this.diffLock) this.diffLock += (command - this.diffLock) *
       (1 - Math.exp(-dt / (command > this.diffLock ? .052 : .032)))
     const lock = this.diffLock
-    const clamp = 105 + lock * (.78 * Math.abs(axle) + (1 - drive) * (790 + this.regenTorque))
+    const clamp = setup.preload + lock * (.78 * Math.abs(axle) + (1 - drive) * (790 + this.regenTorque))
     const capacity = W11.isGT
       ? 120 + (gas > .05 ? setup.diffOn : setup.diffOff) * (.9 * Math.abs(axle) + (gas <= .05 ? 900 : 0))
       : clamp * (1 - .3 * ramp(this.diffT, 145, 195))

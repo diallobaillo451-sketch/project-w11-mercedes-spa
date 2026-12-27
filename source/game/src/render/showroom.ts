@@ -2,6 +2,7 @@
  *  studio (sol laqué à fondu radial, fond dégradé, éclairage clé / contre-jour / remplissage, ombre douce), plateau
  *  tournant et caméra « ressort » (cadrages voiture / pilote / casque), glisser pour tourner. Thème clair / sombre. */
 import * as THREE from 'three'
+import type { SetupView } from './setupView.ts'
 
 export type ShowShot = 'hero' | 'driver' | 'helmet' | 'side' | 'rear'
 const SHOTS: Record<ShowShot, { yaw: number; pitch: number; dist: number; tgt: [number, number, number]; fov: number }> = {
@@ -12,6 +13,7 @@ const SHOTS: Record<ShowShot, { yaw: number; pitch: number; dist: number; tgt: [
   helmet: { yaw: 0.75, pitch: 0.16, dist: 1.25, tgt: [0, 0.0, 0], fov: 24 },
 }
 export class Showroom {
+  workshop:SetupView|null=null
   scene = new THREE.Scene(); cam = new THREE.PerspectiveCamera(28, 1, 0.05, 200); active = false
   private key = new THREE.DirectionalLight(0xfff8ef, 2.45); private rim = new THREE.DirectionalLight(0xa2e9ff, 3.3); private fill = new THREE.DirectionalLight(0xf2f9ff, 1.1)
   private hemi = new THREE.HemisphereLight(0xdfe8ff, 0x1a1a1f, 0.35)
@@ -105,6 +107,7 @@ export class Showroom {
   }
   exit(car: THREE.Object3D) {
     if (!this.active) return
+    this.workshop?.dispose(); this.workshop=null
     this.scene.environment = null; this.floorM.envMap = null
     this.active = false; (this.carParent ?? this.scene).add(car); car.position.copy(this.carPos); car.quaternion.copy(this.carQ); car.updateMatrixWorld(true)
     this.key.shadow.map?.dispose(); (this.key.shadow as unknown as { map: null }).map = null // ombre du studio libérée en course
@@ -116,13 +119,13 @@ export class Showroom {
   private corner=new THREE.Vector3()
   private stage:HTMLElement|null=null
   update(dt: number, aspect: number, leftPanel: number) {
-    const S = SHOTS[this.shot]
-    const tg = this.h.set(...S.tgt)
+    const view=this.workshop, S = view?.shot ?? SHOTS[this.shot]
+    const tg = this.h.fromArray(S.tgt)
     if (this.shot === 'helmet' && this.helmet) { this.helmet.getWorldPosition(tg); tg.y += 0.02 }
     else if (this.shot === 'driver' && this.helmet) { this.helmet.getWorldPosition(tg); tg.y -= 0.12 }
     this.idleT += dt
-    if (this.spin && !this.dragging && this.idleT > 5 && (this.shot === 'hero')) this.userYaw += dt * .062
-    if (this.shot !== 'hero' && !this.dragging) this.userYaw *= Math.exp(-dt * 1.5)
+    if (!view && this.spin && !this.dragging && this.idleT > 5 && (this.shot === 'hero')) this.userYaw += dt * .062
+    if (!view && this.shot !== 'hero' && !this.dragging) this.userYaw *= Math.exp(-dt * 1.5)
     // ressort critique amorti (sensation « UIKit spring ») vers le cadrage voulu
     const k = 60, c = 2 * Math.sqrt(k) * 0.92, step = (x: number, v: number, to: number) => { const a = k * (to - x) - c * v; v += a * dt; return [x + v * dt, v] }
     ;[this.yaw, this.vYaw] = step(this.yaw, this.vYaw, S.yaw + this.userYaw); [this.pitch, this.vPitch] = this.dragging ? [this.pitch, 0] : step(this.pitch, this.vPitch, S.pitch)
@@ -136,7 +139,7 @@ export class Showroom {
     // viewport. This also accounts for the asymmetry of the nose at 3/4.
     const W=innerWidth,H=innerHeight
     this.stage??=document.querySelector<HTMLElement>('#menu .ap-hero')
-    const rect=this.stage?.getBoundingClientRect()
+    const rect=(view?.stage ?? this.stage)?.getBoundingClientRect()
     const menu=rect && rect.width>0
     const left=menu?rect.left:W*leftPanel
     const width=menu?rect.width:W-left
@@ -158,6 +161,10 @@ export class Showroom {
       const zoom=Math.min(width*1.94/(W*(x1-x0)),height*1.56/(H*(y1-y0)),2.8)
       this.cam.zoom=zoom;ox=(x0+x1)*zoom*W*.25;oy=(y0+y1)*zoom*H*.25
     } else this.cam.zoom=Math.min(1,width/W*1.35)
+    if(view) {
+      if(this.dist<=5)this.cam.zoom=Math.min(height/H,width/W*1.6)
+      this.cam.zoom*=view.zoom;ox*=view.zoom;oy*=view.zoom
+    }
     this.cam.setViewOffset(W,H,W*.5-(left+width*.5)+ox,H*.5-(top+height*.52)-oy,W,H)
     this.cam.updateProjectionMatrix()
   }

@@ -1242,7 +1242,11 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     this.patchProbes(rig!.root)
     this.directWeather?.bind(rig!.root)
     this.bindCarEnvironment()
-    if (this.show.active) { rig!.setCockpit(false); this.show.refit(this.car) }
+    if (this.show.active) {
+      rig!.setCockpit(false)
+      this.show.refit(this.car)
+      this.show.workshop?.switchCar(rig!)
+    }
     this.carId = id; this.inflight = this.inflight === id ? null : this.inflight
     dlog('voiture : ' + id); this.onCarChanged?.()
   }

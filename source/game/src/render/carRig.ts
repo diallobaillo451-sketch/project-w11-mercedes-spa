@@ -275,16 +275,27 @@ export class CarRig {
     { const lf = D.frontWing > 0.7, lr = D.rearWing > 0.65; for (const o of this.dmgFrontX) o.visible = !lf; for (const o of this.dmgRearX) o.visible = !lr }
     for (let i = 0; i < 4; i++) { const s = D.suspension[i] ?? 0; if (s > 0.05) this.hubs[i].rotation.z = (i % 2 ? -1 : 1) * s * 0.18 }
   }
+  showCompound(compound: Compound) {
+    if (this.tyreCompound === compound) return
+    this.tyreCompound = compound
+    setTyreCompoundColor(this.tyreMaterials, compound)
+    for (const U of this.wearU) {
+      U.uPaintC.value.set(tyreCompoundColor(compound))
+      U.uPattern.value = treadPattern(compound)
+    }
+  }
   /** wheels : états interpolés (compression, angle, braquage). */
   update(car: Vehicle, wheels: { c: number; angle: number; steer: number }[], dt: number) {
     this.root.updateWorldMatrix(true, false); updateCarDirt(car, dt, this.root.matrixWorld.elements[13])
-    if (this.tyreCompound !== car.setup.compound) { this.tyreCompound = car.setup.compound; setTyreCompoundColor(this.tyreMaterials, this.tyreCompound); for (const U of this.wearU) { U.uPaintC.value.set(tyreCompoundColor(this.tyreCompound)); U.uPattern.value=treadPattern(this.tyreCompound) } }
+    this.showCompound(car.setup.compound)
     const fw = car.wheels
     this.updateWear(car, dt)
     for (let i = 0; i < 4; i++) {
       const w = wheels[i], hub = this.hubs[i], b = this.base[i]
-      hub.position.set(b.x, b.y + w.c, b.z)
-      hub.rotation.set(0, -w.steer, 0)
+      const drop = W11.isGT ? 0 : (i < 2 ? car.setup.rideF : car.setup.rideR) * .001
+      hub.position.set(b.x, b.y + w.c - drop, b.z)
+      const tilt = W11.isGT ? 0 : ((i < 2 ? car.setup.camberF+3.4 : car.setup.camberR+2) * Math.PI / 180)
+      hub.rotation.set(0, -w.steer, i%2 ? -tilt : tilt)
       this.spins[i].rotation.x = -w.angle
       // flou de jante à haute vitesse (modèle d'origine : jantes « BLUR »)
       const fast = Math.abs(fw[i].omega) * fw[i].r > 33

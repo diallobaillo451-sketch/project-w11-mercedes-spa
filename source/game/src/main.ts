@@ -6,6 +6,11 @@ import './ui/apple8.css'
 import './ui/visor.css'
 import './ui/noblur.css'
 import './ui/studio.css'
+import './ui/setupStudio.css'
+import { setupStudio } from './ui/setupStudio.ts'
+import { SetupView } from './render/setupView.ts'
+import { applyCockpitSettings } from './physics/setupBook.ts'
+import type { Setup } from './physics/vehicle.ts'
 import { championshipBoard, glyph } from './ui/paddock.ts'
 import * as THREE from 'three'
 import { TrackSurface } from './track/surface.ts'
@@ -127,7 +132,7 @@ function makeWheel() {
   wheel = ren.rig ? new WheelDisplay(ren.rig.root) : null
   if (!wheel) return
   wheel.life = tyreLife
-  wheel.mountMirror($('hud'), () => { if (!wheel) return; wheel.page = (wheel.page + 1) % wheel.pages; wheel.say(['COURSE', 'PNEUS', 'ÉNERGIE'][wheel.page], 0.8); audio.beep(1100) })
+  wheel.mountMirror($('hud'), () => { if (!wheel) return; wheel.page = (wheel.page + 1) % wheel.pages; wheel.say(['COURSE', 'PNEUS', 'ÉNERGIE', 'CHÂSSIS'][wheel.page], 0.8); audio.beep(1100) })
   wheel.setMirror(settings.wheelMirror)
 }
 const ws = { pitLim: false, ot: false, otT: 0 }
@@ -243,14 +248,16 @@ function bindPit(root: THREE.Object3D) {
   fview?.adoptScene(root); openGarageDoors(root, game.garage); pitDressTile(root)
 }
 let appliedTyres = '', lastPunct = '00000000'
-function applySettings() {
+function applySettings(install=false) {
+  const driving=!install && (screen==='drive'||screen==='pause')
   const prevC = game.car.setup.compound
-  Object.assign(game.car.setup, settings.setup)
+  if(driving) applyCockpitSettings(game.car.setup,settings.setup)
+  else Object.assign(game.car.setup, settings.setup)
   wheel?.setMirror(settings.wheelMirror)
   // météo : la piste se mouille / s'assèche ; pneus : un changement de composé ou de couvertures monte un train neuf
-  if (game.env.weather !== settings.weather) game.setWeather(settings.weather)
-  const tk = settings.setup.compound + settings.blanketF + '/' + settings.blanketR
-  if (tk !== appliedTyres || prevC !== settings.setup.compound) { appliedTyres = tk; game.car.fitTyres(settings.setup.compound, settings.blanketF, settings.blanketR) }
+  if (!driving && game.env.weather !== settings.weather) game.setWeather(settings.weather)
+  const tk = [settings.setup.compound,settings.blanketF,settings.blanketR,settings.setup.pressF,settings.setup.pressR].join('/')
+  if (!driving && (tk !== appliedTyres || prevC !== settings.setup.compound)) { appliedTyres = tk; game.car.fitTyres(settings.setup.compound, settings.blanketF, settings.blanketR) }
   game.car.damageMode = settings.damage
   game.car.ers.mode = ws.ot ? 'overtake' : settings.ersMode
   input.set = settings.input
@@ -305,8 +312,8 @@ function setupField(k: SessionKind | 'demo') {
   if (kind === 'race') {
     F.ctrl.startFormation()
     // règle 2020 : le top 10 part avec les pneus du meilleur tour de Q2
-    const q2t = wk?.result('Q2')?.q2tyre
-    if (q2t && run.kind === 'weekend' && F.player.slot < 10) { settings.setup.compound = q2t as typeof settings.setup.compound; hud.toast('Top 10 : départ avec les pneus de Q2 (' + q2t + ')', 2600) }
+    const q2t = run.kind === 'weekend' ? wk?.startCompound(settings.weather) : undefined
+    if (q2t) { settings.setup.compound = q2t; hud.toast('Top 10 : départ avec les pneus de Q2 (' + q2t + ')', 2600) }
   }
   tower?.bind(F)
   fview ??= new FieldView(ren); fview.root.visible = true
@@ -376,7 +383,7 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   game.paused = false
   ws.ot = ws.pitLim = false
   ws.otT = 0
-  applySettings()
+  applySettings(true)
   syncWheelPad()
   const T3 = performance.now()
   crumb('séance : écran de conduite')
@@ -431,12 +438,66 @@ async function setGyro(enabled: boolean) {
   return ok
 }
 let panelBack: Screen = 'menu', panelQ = '', panelR = ''
+let finishStudio:((apply:boolean)=>void)|null=null
+const fuelKey=()=>[settings.profile.car,activeCircuit.id,settings.profile.laps].join('/')
+function quickFuel() {
+  const choice=settings.gridFuel
+  return choice?.key===fuelKey() && Number.isFinite(choice.kg) ? Math.min(110,Math.max(1,choice.kg)) : raceFuel(settings.profile.laps,game.track.length)
+}
+function openStudio(initial:Setup,fuel:number,save:(draft:Setup,kg:number)=>void) {
+  if(finishStudio || !ren.rig || (screen!=='menu' && screen!=='garage'))return
+  const origin=screen, mounted=ren.show.active, shot=ren.show.shot
+  const inGarage=origin==='garage', car=settings.profile.car
+  if (!CARS2020[car]) return
+  if(!mounted)ren.enterShowroom()
+  ren.show.setShot('side')
+  show(origin,false);show('panel',true)
+  const cleanup=setupStudio($('panel'),{
+    car,initial,fuel,garage:inGarage,options:settings,track:activeCircuit.id,trackName:activeCircuit.name,
+    fuelAdvice:inGarage?run!.fuel:raceFuel(settings.profile.laps,game.track.length),
+    lockedCompound:inGarage ? wk?.startCompound(settings.weather) : undefined,
+    preview:stage=>{
+      if(ren.carId!==car)stage.classList.add('carPending')
+      return ren.show.workshop=new SetupView(stage,ren.rig!,{...game.car.setup})
+    },
+    cancel:()=>finishStudio?.(false),
+    commit(draft,kg,opt) {
+      if(!inGarage) {
+        settings.blanketF=opt.blanketF;settings.blanketR=opt.blanketR;settings.autoDrs=opt.autoDrs
+        settings.weather=opt.weather;settings.ersMode=opt.ersMode
+      }
+      save(draft,kg)
+    },
+  })
+  finishStudio=apply=>{
+    finishStudio=null
+    ren.show.workshop?.dispose();ren.show.workshop=null
+    ren.show.setShot(shot)
+    if(!mounted)ren.exitShowroom()
+    show('panel',false);show(origin,true)
+    cleanup(apply)
+    if(!inGarage)menu.refresh()
+  }
+}
 function openPanel(which: 'setup' | 'options' | 'about' | 'diag') {
+  if(which==='setup' && screen==='menu' && !isGT(settings.profile.car)) {
+    openStudio(settings.setup,quickFuel(),(s,kg)=>{
+      Object.assign(settings.setup,s)
+      settings.gridFuel={key:fuelKey(),kg}
+      applySettings()
+      ren.rig?.showCompound(s.compound)
+    })
+    return
+  }
   panelBack = screen; panelQ = settings.quality; panelR = settings.res ?? 'auto'
   $('panelTitle').textContent = which === 'setup' ? 'Réglages voiture' : which === 'options' ? 'Options' : which === 'diag' ? 'Diagnostic' : 'À propos'
   const body = $('panelBody')
   const prevQ = settings.quality
-  if (which === 'setup') setupPanel(body, settings, applySettings)
+  if (which === 'setup') {
+    const cockpit=screen!=='menu'
+    if(cockpit)$('panelTitle').textContent='Réglages au volant'
+    setupPanel(body,settings,()=>{applySettings();syncWheelPad()},cockpit)
+  }
   else if (which === 'options') optionsPanel(body, settings, () => {
     applySettings()
     if (settings.quality !== prevQ || (settings.res ?? 'auto') !== panelR) hud.toast('Qualité appliquée au prochain chargement', 2600)
@@ -453,6 +514,7 @@ function openPanel(which: 'setup' | 'options' | 'about' | 'diag') {
   if (game) game.paused = true
 }
 function closePanel() {
+  if(finishStudio){finishStudio(true);return}
   show('panel', false)
   if (panelBack === 'menu') setScreen('menu'); else setScreen('pause')
   // rechargement seulement si la qualité a été CHANGÉE dans ce panneau (?q= de l'URL peut différer du réglage enregistré)
@@ -461,7 +523,7 @@ function closePanel() {
 
 function syncWheelPad() {
   const S = settings.setup, c = game.car
-  $('wBB').textContent = (S.brakeBias * 100).toFixed(1).replace('.', ','); $('wDin').textContent = String(Math.round(S.diffOff * 10)); $('wDout').textContent = String(Math.round(S.diffOn * 10)); $('wTC').textContent = String(S.tc)
+  $('wBB').textContent = String(+(S.brakeBias * 100).toFixed(2)).replace('.', ','); $('wDin').textContent = String(Math.round(S.diffOff * 100)); $('wDout').textContent = String(Math.round(S.diffOn * 100)); $('wTC').textContent = String(S.tc)
   $('wStrat').textContent = S.engineMode === 'quali' ? 'STRAT 1' : S.engineMode === 'race' ? 'STRAT 5' : 'STRAT 9'; $('wErs').textContent = 'ERS ' + ({ hotlap: 'HOT', balanced: 'BAL', charge: 'CHG', overtake: 'OT' } as Record<string, string>)[c.ers.mode]
   for (const [id, on] of [['wPit', ws.pitLim], ['wOt', ws.ot], ['bPit', ws.pitLim], ['bOt', ws.ot]] as [string, boolean][]) $(id).classList.toggle('on', on)
   $('bPit').classList.add('pit'); $('bOt').classList.add('ot')
@@ -498,17 +560,17 @@ function wireUi() {
   const wAct = (a: string) => {
     const c = game.car, S = settings.setup, cl = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
     switch (a) {
-      case 'bb-': S.brakeBias = cl(+(S.brakeBias - 0.005).toFixed(3), 0.5, 0.65); wheel?.say('BBAL ' + (S.brakeBias * 100).toFixed(1)); break
-      case 'bb+': S.brakeBias = cl(+(S.brakeBias + 0.005).toFixed(3), 0.5, 0.65); wheel?.say('BBAL ' + (S.brakeBias * 100).toFixed(1)); break
-      case 'din-': S.diffOff = cl(+(S.diffOff - 0.1).toFixed(2), 0, 1); wheel?.say('DIFF ENTRÉE ' + Math.round(S.diffOff * 10)); break
-      case 'din+': S.diffOff = cl(+(S.diffOff + 0.1).toFixed(2), 0, 1); wheel?.say('DIFF ENTRÉE ' + Math.round(S.diffOff * 10)); break
-      case 'dout-': S.diffOn = cl(+(S.diffOn - 0.1).toFixed(2), 0, 1); wheel?.say('DIFF SORTIE ' + Math.round(S.diffOn * 10)); break
-      case 'dout+': S.diffOn = cl(+(S.diffOn + 0.1).toFixed(2), 0, 1); wheel?.say('DIFF SORTIE ' + Math.round(S.diffOn * 10)); break
+      case 'bb-': S.brakeBias = cl(+(S.brakeBias - 0.0025).toFixed(4), 0.5, 0.65); wheel?.say('BBAL ' + String(+(S.brakeBias * 100).toFixed(2))); break
+      case 'bb+': S.brakeBias = cl(+(S.brakeBias + 0.0025).toFixed(4), 0.5, 0.65); wheel?.say('BBAL ' + String(+(S.brakeBias * 100).toFixed(2))); break
+      case 'din-': S.diffOff = cl(+(S.diffOff - 0.05).toFixed(2), 0, 1); wheel?.say('DIFF ENTRÉE ' + Math.round(S.diffOff * 100) + ' %'); break
+      case 'din+': S.diffOff = cl(+(S.diffOff + 0.05).toFixed(2), 0, 1); wheel?.say('DIFF ENTRÉE ' + Math.round(S.diffOff * 100) + ' %'); break
+      case 'dout-': S.diffOn = cl(+(S.diffOn - 0.05).toFixed(2), 0, 1); wheel?.say('DIFF SORTIE ' + Math.round(S.diffOn * 100) + ' %'); break
+      case 'dout+': S.diffOn = cl(+(S.diffOn + 0.05).toFixed(2), 0, 1); wheel?.say('DIFF SORTIE ' + Math.round(S.diffOn * 100) + ' %'); break
       case 'tc-': S.tc = cl(S.tc - 1, 0, 2); wheel?.say('TC ' + S.tc); break
       case 'tc+': S.tc = cl(S.tc + 1, 0, 2); wheel?.say('TC ' + S.tc); break
       case 'strat': { const M = ['quali', 'race', 'save'] as const; S.engineMode = M[(M.indexOf(S.engineMode as typeof M[number]) + 1) % 3]; wheel?.say(S.engineMode === 'quali' ? 'STRAT 1 QUALI' : S.engineMode === 'race' ? 'STRAT 5 COURSE' : 'STRAT 9 ÉCO'); break }
       case 'ers': { const E = ['hotlap', 'balanced', 'charge'] as const; settings.ersMode = E[(E.indexOf(settings.ersMode as typeof E[number]) + 1) % 3]; wheel?.say('ERS ' + settings.ersMode.toUpperCase()); break }
-      case 'page': if (wheel) { wheel.page = (wheel.page + 1) % wheel.pages; wheel.say(['COURSE', 'PNEUS', 'ÉNERGIE'][wheel.page], 1) } break
+      case 'page': if (wheel) { wheel.page = (wheel.page + 1) % wheel.pages; wheel.say(['COURSE', 'PNEUS', 'ÉNERGIE', 'CHÂSSIS'][wheel.page], 1) } break
       case 'drs': input.st.drs = true; break
       case 'pit': ws.pitLim = !ws.pitLim; wheel?.say(ws.pitLim ? 'LIMITEUR 80 km/h' : 'LIMITEUR OFF'); audio.beep(ws.pitLim ? 1320 : 880); break
       case 'ot':
@@ -527,6 +589,7 @@ function wireUi() {
   $('bWheel').addEventListener('click', () => { const p = $('wheelPad'); p.hidden = !p.hidden; $('bWheel').classList.toggle('on', !p.hidden); syncWheelPad() })
   addEventListener('keydown', e => {
     if (screen === 'boot') return
+    if (finishStudio) { if(e.code==='Escape')finishStudio(false);return }
     if (e.code === 'Escape' || e.code === 'KeyP') setScreen(screen === 'pause' ? 'drive' : screen === 'drive' ? 'pause' : screen)
     if (e.code === 'KeyC' && screen === 'drive') $('bCam').click()
     if (e.code === 'KeyB' && screen === 'drive' && !e.repeat && !$('bBack').hidden) setBack(true)
@@ -613,7 +676,7 @@ function frame(now: number) {
   if (rp) { replayFrame(dt); return }
   // The circuit page covers the entire 3D viewport. Leave music and
   // background work alive but skip drawing an invisible car at 30 Hz.
-  if (screen==='menu' && ($('menu').dataset.page==='circuit' || !$('panel').hidden)) return
+  if (screen==='menu' && !ren.show.workshop && ($('menu').dataset.page==='circuit' || !$('panel').hidden)) return
   if (ren.show.active && (screen === 'menu' || screen === 'garage' || screen === 'results')) { ren.showroomFrame(Math.min(dt, 0.05)); garageTick(); if (screen === 'garage' && game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt); return }
   updateGarageAnims(dt)
   if (screen === 'garage') { garageTick(); if (game.field && run?.started && !run.ended && game.field.kind !== 'race') game.field.update(dt) }
@@ -794,7 +857,7 @@ const newRun = (kind: Run['kind'], laps: number, minutes: number, fuel: number):
 function applyDriver(id: string) { const d = driverById(id); void ren.setDriver(id, d.team !== 'mercedes'); radio.driver = id }
 function startQuick() {
   if (isGT(settings.profile.car)) { menu?.refresh(); return }
-  const P = settings.profile; run = newRun('quick', P.laps, 0, raceFuel(P.laps, game.track.length))
+  const P = settings.profile; run = newRun('quick', P.laps, 0, quickFuel())
   settings.damage = settings.damage ?? 'real'; startSession('race', true); setScreen('drive')
 }
 interface RuntimeGraphics { quality: QualityName; safe: boolean; mobile: boolean; ktx: boolean }
@@ -1039,6 +1102,7 @@ function newSessionRun() {
 function saveRun() { if (wk && run?.kind === 'weekend') { wk.st.rem = run.remaining; wk.st.fuel = run.id && run.id.startsWith('FP') ? run.fuel : wk.st.fuel; wk.save() } }
 function openGarage() {
   if (!wk || !run) return
+  if (run.id==='RACE' && run.started) return
   if (run.id === 'RACE') { // pas de garage pendant la course : préparation sur la grille puis départ
     if (!run.started) { garage = makeGarage(); setScreen('garage'); garage.open(); return }
   }
@@ -1047,6 +1111,7 @@ function openGarage() {
 function makeGarage() {
   return new Garage($('garage'), {
     wk: wk!, setup: settings.setup, weather: settings.weather,
+    edit:openStudio,
     fuel: () => run!.fuel, setFuel: kg => { run!.fuel = kg; if (run!.id?.startsWith('FP')) wk!.st.fuel = kg; if (run!.started) game.car.fuel = kg },
     telemetry: () => run!.tel, laps: () => run!.started ? game.session.timing.laps : [], best: () => run!.started ? game.session.timing.best?.time ?? null : null,
     remaining: () => run!.remaining, spend: sec => { run!.remaining = Math.max(0, run!.remaining - sec); if (run!.started) ffPending += sec }, started: () => run!.started,

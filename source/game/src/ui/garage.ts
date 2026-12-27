@@ -1,14 +1,16 @@
 import { emblem } from './identity.ts'
 /** Garage (entre les séances du week-end) et écran de résultats, même langage visuel que le menu. */
 import type { Setup } from '../physics/vehicle.ts'
+import { adjust, adjustments, displayValue, mechanicalKeys, type Adjuster } from '../physics/setupBook.ts'
 import type { Compound } from '../physics/params.ts'
-import { WK_ORDER, WK_SHORT, WK_LABEL, WK_DAY, WORK_MIN, applyProposal, engineerProposals, type Proposal, type SessionResult, type Telemetry, type Weekend, type WkSessionId } from '../core/weekend.ts'
+import { WK_ORDER, WK_SHORT, WK_LABEL, WK_DAY, preparationMinutes, applyProposal, engineerProposals, type Proposal, type SessionResult, type Telemetry, type Weekend, type WkSessionId } from '../core/weekend.ts'
 import { driverById, teamAccent, TEAMS } from '../data/drivers.ts'
 import { ctl, ctlCol, footnote, fmtClock, fmtTime, group, h, haptic, header, row, seg, stepper, toggle } from './kit.ts'
 import type { ShowShot } from '../render/showroom.ts'
 
 export interface GarageHost {
   wk: Weekend; setup: Setup; weather: string
+  edit(s:Setup,kg:number,save:(draft:Setup,kg:number)=>void):void
   fuel(): number; setFuel(kg: number): void
   telemetry(): Telemetry; laps(): { time: number; sectors: number[]; valid: boolean }[]; best(): number | null
   remaining(): number; spend(sec: number): void; started(): boolean
@@ -26,7 +28,10 @@ export class Garage {
     this.draft = { ...G.setup }; this.draftFuel = G.fuel()
     const cur = G.wk.cur, nxt = G.started() ? cur : cur
     const pr = engineerProposals(G.telemetry(), G.setup, nxt, G.wk.st.plan.weather, G.fuel(), G.wk.st.plan.raceLaps)
-    this.props = pr.list; this.text = pr.text
+    const locked=G.wk.startCompound(G.weather)
+    if(locked)this.draft.compound=locked
+    this.props = locked ? pr.list.filter(p=>p.key!=='compound') : pr.list
+    this.text = pr.text
     const d = driverById(G.wk.st.plan.driver)
     r.style.setProperty('--tc', teamAccent(d.team))
     r.append(h('div', 'ap-drag'))
@@ -48,12 +53,12 @@ export class Garage {
   tick() { if (!this.clock) return; const G = this.G, id = G.wk.cur; this.clock.textContent = `${WK_DAY[id]} · ${WK_SHORT[id]} · ${id === 'RACE' ? G.wk.st.plan.raceLaps + ' tours' : fmtClock(G.remaining()) + ' restantes'}` }
   /** différences brouillon ↔ réglage monté sur la voiture */
   private pending(): (keyof Setup | 'fuel')[] {
-    const k: (keyof Setup | 'fuel')[] = ['wingF', 'wingR', 'rideF', 'rideR', 'diffOn', 'diffOff', 'brakeBias', 'pressF', 'pressR', 'compound']
+    const k: (keyof Setup | 'fuel')[] = [...mechanicalKeys,'compound']
     const out = k.filter(x => (this.draft as unknown as Record<string, unknown>)[x] !== (this.G.setup as unknown as Record<string, unknown>)[x])
-    if (Math.round(this.draftFuel) !== Math.round(this.G.fuel())) out.push('fuel')
+    if (Math.abs(this.draftFuel-this.G.fuel())>.001) out.push('fuel')
     return out
   }
-  private workMin() { return this.pending().reduce((a, k) => a + (WORK_MIN[k] ?? 2), 0) }
+  private workMin() { return preparationMinutes(this.pending()) }
   private render() {
     const B = this.body, G = this.G; B.innerHTML = ''; B.scrollTop = 0
     const id = G.wk.cur, d = driverById(G.wk.st.plan.driver)
@@ -82,26 +87,29 @@ export class Garage {
     F.append(s, b)
   }
   private setupForm(B: HTMLElement) {
-    const D = this.draft, up = () => this.footer(), id = this.G.wk.cur
-    const st = (v: number, o: { min: number; max: number; step: number }, f: (v: number) => string, on: (v: number) => void) => stepper(v, o, f, x => { on(x); up() })
-    B.append(header('Aérodynamique'), group(
-      ctl('Aileron AV', st(D.wingF, { min: 1, max: 11, step: 1 }, v => String(v), v => { D.wingF = v })),
-      ctl('Aileron AR', st(D.wingR, { min: 1, max: 11, step: 1 }, v => String(v), v => { D.wingR = v }))))
-    B.append(footnote('5 : réglage de base. Plus haut : plus d’appui en virage, moins de vitesse en ligne droite.'))
-    B.append(header('Suspension'), group(
-      ctl('Hauteur AV', st(D.rideF, { min: -4, max: 10, step: 1 }, v => (v > 0 ? '+' : '') + v + ' mm', v => { D.rideF = v })),
-      ctl('Hauteur AR', st(D.rideR, { min: -4, max: 10, step: 1 }, v => (v > 0 ? '+' : '') + v + ' mm', v => { D.rideR = v }))))
-    B.append(header('Transmission · freins'), group(
-      ctl('Diff. au freinage', st(Math.round(D.diffOff * 10), { min: 0, max: 10, step: 1 }, v => String(v), v => { D.diffOff = v / 10 })),
-      ctl('Diff. à l’accélération', st(Math.round(D.diffOn * 10), { min: 0, max: 10, step: 1 }, v => String(v), v => { D.diffOn = v / 10 })),
-      ctl('Répartition', st(+(D.brakeBias * 100).toFixed(1), { min: 50, max: 65, step: 0.5 }, v => v.toFixed(1).replace('.', ',') + ' %', v => { D.brakeBias = v / 100 }))))
+    const editor=h('button','ap-btn','Atelier 3D · Tous les réglages')
+    editor.onclick=()=>{if(!this.busy)this.G.edit(this.draft,this.draftFuel,(s,fuel)=>{
+      this.draft=s;this.draftFuel=fuel;this.render()
+    })}
+    B.append(editor)
+    const D = this.draft, up = () => this.footer()
+    const control=(key:Adjuster)=>{
+      const a=adjustments.find(v=>v.key===key)!
+      return ctl(a.name, stepper(displayValue(D,a), a,
+        v=>String(+v.toFixed(2)).replace('.',',')+' '+a.unit, v=>{adjust(D,a,v);up()}))
+    }
+    B.append(header('Aérodynamique'), group(control('wingF'),control('wingR')))
+    B.append(header('Suspension'), group(control('rideF'),control('rideR')))
+    B.append(header('Transmission · freins'), group(control('diffOff'),control('diffOn'),control('brakeBias')))
+    const locked = this.G.wk.startCompound(this.G.weather)
     const wet = this.G.weather === 'rain' || this.G.weather === 'wet' || this.G.weather === 'deluge'
-    B.append(header('Pneus · Pirelli 2020 (C2 · C3 · C4)'), group(
-      ctlCol('Composé', seg<Compound>([['C2', 'Dur'], ['C3', 'Medium'], ['C4', 'Tendre'], ['I', 'Inter'], ['W', 'Pluie']], D.compound, v => { D.compound = v; up() }), wet ? 'piste mouillée' : 'piste sèche'),
-      ctl('Pression AV', st(D.pressF, { min: 0, max: 3, step: 0.5 }, v => '+' + v.toFixed(1).replace('.', ',') + ' psi', v => { D.pressF = v }), '24,5 min.'),
-      ctl('Pression AR', st(D.pressR, { min: 0, max: 3, step: 0.5 }, v => '+' + v.toFixed(1).replace('.', ',') + ' psi', v => { D.pressR = v }), '21,0 min.')))
-    if (id !== 'RACE') B.append(header('Carburant'), group(ctl('Essence à bord', st(Math.round(this.draftFuel), { min: 5, max: 110, step: 5 }, v => v + ' kg', v => { this.draftFuel = v }), `≈ ${Math.floor(this.draftFuel / 2.45)} tours`)))
-    B.append(footnote('Rien ne change avant « Préparer la voiture ». Durée : hauteur ≈ 12 min, aileron arrière ≈ 6 min, avant ≈ 2 min.'))
+    B.append(header('Pneus · Pirelli 2020'), group(
+      locked ? row({title:'Départ sur le train de Q2',sub:locked}) :
+      ctlCol('Composé', seg<Compound>([['C1','C1'],['C2','C2'],['C3','C3'],['C4','C4'],['C5','C5'],['I','Inter'],['W','Pluie']], D.compound, v => { D.compound = v; up() }), wet ? 'piste mouillée' : 'piste sèche'),
+      control('pressF'),control('pressR')))
+    B.append(header('Carburant'), group(ctl('Essence à bord', stepper(this.draftFuel, { min: 1, max: 110, step: .5 },
+      v => String(v).replace('.',',')+' kg', v => { this.draftFuel = v;up() }))))
+    B.append(footnote('Valide la préparation pour monter les pièces. Les équipes travaillent en parallèle sur les deux essieux.'))
   }
   private lapsTab(B: HTMLElement) {
     const L = this.G.laps(), best = this.G.best()
@@ -119,7 +127,7 @@ export class Garage {
     w.innerHTML = `<svg class="gx-ring" viewBox="0 0 86 86"><circle cx="43" cy="43" r="${R}" stroke="rgba(255,255,255,.18)"/><circle class="p" cx="43" cy="43" r="${R}" stroke="var(--a-tint)" stroke-dasharray="${C}" stroke-dashoffset="${C}" transform="rotate(-90 43 43)"/></svg><div class="lbl"></div>`
     this.root.append(w)
     const lbl = w.querySelector('.lbl')!, pc = w.querySelector('circle.p') as SVGCircleElement
-    const steps = n.map(k => ({ wingF: 'Aileron avant', wingR: 'Aileron arrière', rideF: 'Hauteur avant', rideR: 'Hauteur arrière', diffOn: 'Différentiel', diffOff: 'Différentiel', brakeBias: 'Répartition de freinage', pressF: 'Pressions avant', pressR: 'Pressions arrière', compound: 'Train de pneus', fuel: 'Carburant' } as Record<string, string>)[k] ?? k)
+    const steps = n.map(k => adjustments.find(a=>a.key===k)?.name ?? (k==='fuel'?'Carburant':'Train de pneus'))
     const T = Math.min(4200, 1400 + min * 120), t0 = performance.now()
     const anim = () => {
       const f = Math.min(1, (performance.now() - t0) / T); pc.style.strokeDashoffset = String(C * (1 - f)); lbl.textContent = f < 1 ? `${steps[Math.min(steps.length - 1, Math.floor(f * steps.length))]}… ${Math.round(f * min)} / ${min} min` : 'Voiture prête'

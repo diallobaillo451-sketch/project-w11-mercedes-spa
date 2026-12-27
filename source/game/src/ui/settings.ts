@@ -7,6 +7,7 @@ import type { CamMode } from '../render/cameras.ts'
 import { defaultProfile, type Profile } from './menu.ts'
 import type { FrameRate } from '../quality/pacer.ts'
 export interface Settings {
+  gridFuel?: {key:string;kg:number}
   frameRate: FrameRate
   setup: Setup; ersMode: ErsMode; input: InputSettings; quality: QualityName; adaptive: boolean
   /** résolution de rendu (auto = celle du préréglage) */

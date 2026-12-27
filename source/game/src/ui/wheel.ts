@@ -29,7 +29,7 @@ export function tyreWearColour(w: number) { return w < 0.35 ? '#19e04f' : w < 0.
 /** fenêtre de température du composé (source unique : params.ts ; GT ≈ 22 °C plus bas) */
 export function tyreWin(cmp: string): [number, number] { const w = (W11.tyre.window as Record<string, [number, number]>)[cmp] ?? [90, 112], o = W11.isGT ? 22 : 0; return [w[0] - o, w[1] - o] }
 export class WheelDisplay {
-  page = 0; pages = 3
+  page = 0; pages = 4
   private cv = document.createElement('canvas'); private g: CanvasRenderingContext2D; tex: THREE.CanvasTexture
   private lcv = document.createElement('canvas'); private lg: CanvasRenderingContext2D; ltex: THREE.CanvasTexture
   private acc = 0; ok = false; msg = ''; msgT = 0
@@ -160,11 +160,24 @@ export class WheelDisplay {
       const line = `${life ? life.laps : 0} T SUR LE TRAIN · ${life && life.laps ? '−' + dl.toFixed(1) + '%/T · ' : ''}${cliffS}`
       g.fillStyle = worst >= CLIFF ? '#ff3b30' : ltc < 3 ? '#ff9f0a' : '#d7f3ff'; this.fit(line, 800, 34, W - 32); g.textAlign = 'center'; g.textBaseline = 'middle'
       g.fillText(line, W / 2, by + 26)
+    } else if (this.page === 3) {
+      // CHÂSSIS • mesures instantanées de la plate-forme et des 4 roues.
+      const p=c.platform, bw=W/2-12, bh=Math.floor((H-top-80)/3)-8
+      const mm=(x:number)=>(x*1000).toFixed(1)
+      const load=(x:number)=>(x/1000).toFixed(2)
+      this.box(8, top, bw, bh, 'HAUTEUR AV · MM', mm(p.front),p.front<.003?'#ff9f0a':'#fff')
+      this.box(W/2+4, top, bw, bh, 'HAUTEUR AR · MM', mm(p.rear),p.rear<.03?'#ff9f0a':'#fff')
+      this.box(8, top+bh+8, bw, bh, 'CHARGE AV · %', (p.frontShare*100).toFixed(1))
+      this.box(W/2+4, top+bh+8, bw, bh, 'APPUI · kN', load(c.downforce),'#00f0d8')
+      this.box(8, top+2*(bh+8), bw, bh, 'TRANSFERT AV · kN', load(p.transferF))
+      this.box(W/2+4, top+2*(bh+8), bw, bh, 'TRANSFERT AR · kN', load(p.transferR))
+      g.fillStyle=p.separation>.2?'#ff9f0a':'#b8cad6'; this.font(800, 28);g.textAlign='center';g.textBaseline='middle'
+      g.fillText('− GAUCHE   /   + DROITE      ·      DÉCROCHAGE FOND '+Math.round(p.separation*100)+' %',W/2,H-34)
     } else {
       // ÉNERGIE / RÉGLAGES
       const bw = W / 2 - 12, bh = Math.floor((H - top - 80) / 3) - 8
-      this.box(8, top, bw, bh, 'BBAL %', (c.setup.brakeBias * 100).toFixed(1)); this.box(W / 2 + 4, top, bw, bh, 'MOTEUR', ENG_L[c.setup.engineMode] ?? c.setup.engineMode, '#fff', 50)
-      this.box(8, top + bh + 8, bw, bh, 'DIFF IN / OUT', Math.round(c.setup.diffOff * 10) + ' / ' + Math.round(c.setup.diffOn * 10)); this.box(W / 2 + 4, top + bh + 8, bw, bh, 'ERS', ERS_L[c.ers.mode] ?? '', '#ffd23f', 50)
+      this.box(8, top, bw, bh, 'BBAL %', (c.setup.brakeBias * 100).toFixed(2)); this.box(W / 2 + 4, top, bw, bh, 'MOTEUR', ENG_L[c.setup.engineMode] ?? c.setup.engineMode, '#fff', 50)
+      this.box(8, top + bh + 8, bw, bh, 'DIFF IN / OUT · %', Math.round(c.setup.diffOff * 100) + ' / ' + Math.round(c.setup.diffOn * 100)); this.box(W / 2 + 4, top + bh + 8, bw, bh, 'ERS', ERS_L[c.ers.mode] ?? '', '#ffd23f', 50)
       this.box(8, top + (bh + 8) * 2, bw, bh, 'FUEL KG', c.fuel.toFixed(1)); this.box(W / 2 + 4, top + (bh + 8) * 2, bw, bh, 'SOC MJ', (c.ers.soc / 1e6).toFixed(2), '#ffd23f')
       const dm = c.damage; g.fillStyle = dm.total > 0.05 ? '#ff9f0a' : '#5f7482'; this.font(800, 30); g.textAlign = 'center'; g.textBaseline = 'middle'
       g.fillText(dm.total > 0.05 ? `DÉGÂTS AV ${Math.round(dm.frontWing * 100)}% · AR ${Math.round(dm.rearWing * 100)}% · FOND ${Math.round(dm.floor * 100)}%` : `TC ${c.setup.tc} · PATIN ${c.plankWear.toFixed(1)} MM · EAU ${Math.round(c.waterT)}°`, W / 2, H - 34)

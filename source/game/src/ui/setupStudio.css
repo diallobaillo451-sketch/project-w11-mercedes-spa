@@ -1,0 +1,93 @@
+#panel.setup70 {
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+  --mint:#68f1d9;--muted:#b7c8d8;--edge:1px solid #d5eaff25;--surface:linear-gradient(145deg,#172739fa,#0a1422f5);
+  background:linear-gradient(180deg,#06101ffd 0,#06101fce 65px,transparent 35%,transparent 72%,#01061090);
+  padding:max(8px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(9px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
+  z-index:90; gap:0; color:#f6fafc; font-variant-numeric:tabular-nums;
+}
+#panel.setup70 .glass.card {
+  padding:0; margin:0; width:100%;height:100%;max-width:none;max-height:none;min-width:0;
+  background:none;box-shadow:none;border:0;border-radius:0;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+  overflow:hidden;gap:8px;
+}
+#panel.setup70 .phead{height:42px;flex-shrink:0;gap:14px;letter-spacing:normal}
+#panel.setup70 #panelTitle{display:flex;align-items:center;justify-content:center;flex:1;min-width:0;font-size:clamp(15px,1.7vw,22px);gap:10px}
+#panel.setup70 #panelTitle strong,#panel.setup70 #panelTitle span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#panel.setup70 #panelTitle>span:last-child{font-size:.77em;font-weight:500;color:var(--muted)}
+#panel.setup70 #panelTitle svg,#panel.setup70 #panelTitle img{height:28px;width:40px;object-fit:contain}
+#panel.setup70 button,#panel.setup70 select{
+  border:0;background:#ffffff0b;cursor:pointer;font:inherit;color:inherit;font-weight:570;
+  border-radius:20px;letter-spacing:-.012em;padding:0 12px;min-height:36px;line-height:1.1;white-space:nowrap;
+}
+#panel.setup70 button:active{background:#ffffff30;transform:scale(.97)}
+#panel.setup70 button:focus-visible,#panel.setup70 select:focus-visible{outline:2px solid var(--mint);outline-offset:-2px}
+#panel.setup70 button[aria-pressed=true]{color:var(--mint);background:#60e9d51c;box-shadow:inset 0 0 0 1px #6ef9df47}
+#panel.setup70 select{color-scheme:dark;min-width:0;padding:0 8px;max-width:65%;text-overflow:ellipsis}
+#panel.setup70 option{background:#142333;color:white}
+#panel.setup70 .tuneCancel,#panel.setup70 #panelClose{font-size:14px;padding:0 18px}
+#panel.setup70 #panelClose{background:var(--mint);color:#08241f;font-weight:720}
+#panel.setup70 #panelBody{display:grid;grid-template-areas:'nav nav' 'list scene';grid-template-rows:auto minmax(0,1fr);
+  grid-template-columns:clamp(300px,38vw,460px) minmax(0,1fr);gap:10px 12px;padding:0;
+  min-height:0;min-width:0;flex:1;overflow:hidden;font-size:clamp(13px,1.22vw,16px);background:none;touch-action:auto}
+#panel.setup70 .tuneNav{grid-area:nav;display:flex;position:relative;overflow-x:auto;scrollbar-width:none;gap:3px;touch-action:pan-x;background:#0d1929ed;border:var(--edge);border-radius:24px;padding:3px}
+#panel.setup70 .tuneNav button{flex:1;background-color:transparent;padding:0 clamp(10px,1.35vw,22px);color:var(--muted)}
+#panel.setup70 .tuneNav button[aria-pressed=true]{background:var(--mint);color:#08241f}
+.setup70 .tuneRail,.setup70 .tuneNote{border:var(--edge);border-radius:22px;background:var(--surface);box-shadow:0 8px 28px #03101a4a;overflow:hidden}
+.setup70 .tuneRail{grid-area:list;display:flex;flex-direction:column;min-width:0}
+.setup70 .tuneReset{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:10px;border-bottom:var(--edge);color:var(--mint);font-size:.94em}
+#panel.setup70 .tuneReset select{flex:1}
+#panel.setup70 .tuneReset button{padding:0 9px}
+.setup70 .tuneList{overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;padding:4px 8px 12px;scrollbar-width:thin;scrollbar-color:#97b9c84a transparent}
+.setup70 .tuneItem,.setup70 .tuneChoice{display:flex;flex-direction:column;gap:3px;border-radius:15px;padding:7px 10px 9px;margin:3px 0}
+.setup70 .tuneItem.focused{background:linear-gradient(115deg,#55dbc51d,#3d758c12);box-shadow:inset 0 0 0 1px #67ddce4c}
+.setup70 .tuneChoice,.setup70 .tuneLine,.setup70 .tuneScale{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.setup70 .tuneChoice{padding:7px}
+#panel.setup70 .tuneName{padding:0;min-height:26px;text-align:left;background:none;white-space:normal;flex:1}
+.setup70 .tuneItem output{font-weight:640;letter-spacing:-.025em;font-size:1.11em}
+.setup70 .focused output,.setup70 .changed output{color:var(--mint)}
+.setup70 .changed output:before{content:'•';margin-right:5px}
+#panel.setup70 .step,#panel.setup70 .lens{padding:0;width:36px;font-size:20px;font-weight:400}
+#panel.setup70 input[type=range]{--a-tint:var(--mint);--a-bg3:#465566;min-width:0;flex:1;width:0;height:32px;margin:0;cursor:pointer;touch-action:none}
+#panel.setup70 input[type=range]::-webkit-slider-thumb{height:20px;width:20px;margin-top:-8px}
+.setup70 .tuneList small{display:block;color:var(--muted);padding:10px;font-size:.95em;line-height:1.45}
+.setup70 .tuneStage{grid-area:scene;display:flex;flex-direction:column;position:relative;min-width:0;min-height:0}
+.setup70 .tuneOrbit.ap-drag{position:relative;inset:auto;cursor:grab;flex:1;touch-action:none}
+.setup70 .tuneStage:has(.carPending){background:#112132;border-radius:20px}
+.setup70 .carPending:after{content:'Chargement du modèle 3D…';display:grid;place-items:center;height:100%;color:var(--muted)}
+.setup70 .tuneTools{display:flex;align-self:center;gap:4px;order:-1;padding:3px;border:var(--edge);border-radius:28px;background:#06131feb;z-index:2}
+.setup70 .tuneResults{position:absolute;inset:50px 0 0;z-index:3;overflow-y:auto;touch-action:pan-y;background:var(--surface);border:var(--edge);padding:10px 15px;border-radius:20px}
+.setup70 .tuneResults table{width:100%;border-collapse:collapse;font-weight:600;text-align:right}
+.setup70 .tuneResults td{padding:9px 3px;border-bottom:var(--edge)}
+.setup70 .tuneResults td:first-child{text-align:left}
+.setup70 .tuneResults td:nth-child(3){color:var(--mint)}
+.setup70 .tuneResults small{display:block;color:var(--muted);margin:7px 0}
+@media(max-height:520px) {
+  .setup70 .tuneResults{inset:42px 0 0;padding:5px 10px}
+  .setup70 .tuneResults td{padding:3px}
+}
+.setup70 .tuneNote{align-self:center;width:min(100%,650px);padding:14px 19px}
+.setup70 .tuneInfo{display:flex;align-items:center;gap:10px;font-size:1.1em}
+.setup70 .tuneCurrent{margin-left:auto;color:var(--mint);font-weight:640}
+.setup70 .tuneMode{font-size:.72em;color:var(--muted);font-weight:680;letter-spacing:.065em;text-transform:uppercase}
+.setup70 .tuneNote p{font-size:.98em;color:var(--muted);margin:6px 0 0;line-height:1.35}
+@media(max-height:520px),(max-width:850px) {
+  #panel.setup70 .phead{height:34px}
+  #panel.setup70 .glass.card{gap:5px}
+  #panel.setup70 #panelBody{gap:6px 8px;font-size:12px;grid-template-columns:clamp(258px,38vw,355px) minmax(0,1fr)}
+  #panel.setup70 .tuneNav button{padding:0 9px;min-height:30px}
+  #panel.setup70 .tuneTools button,#panel.setup70 .tuneReset button,#panel.setup70 .tuneReset select{min-height:32px;padding:0 9px}
+  #panel.setup70 .tuneReset{padding:6px}
+  .setup70 .tuneNote{padding:8px 12px;border-radius:16px}
+  .setup70 .tuneNote p{font-size:12px;margin:3px 0 0;line-height:1.24}
+  .setup70 .tuneItem{padding:4px 9px 5px;gap:1px}
+  .setup70 .tuneList{padding:1px 5px 8px}
+}
+@media(max-width:720px) {
+  #panel.setup70 #panelTitle>span:last-child,.setup70 .tuneMode{display:none}
+  #panel.setup70 .phead{gap:5px}
+  #panel.setup70 .tuneCancel,#panel.setup70 #panelClose{padding:0 11px;font-size:12px}
+  #panel.setup70 .tuneTools button{padding:0 7px}
+}
+@media(orientation:portrait){
+  #panel.setup70 #panelBody{grid-template-areas:'nav' 'scene' 'list';grid-template-columns:100%;grid-template-rows:auto minmax(0,1fr) minmax(0,1fr)}
+}

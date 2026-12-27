@@ -280,6 +280,7 @@ export class Menu {
       }
       case 'quick': {
         title('Étape 4 sur 4', 'Course rapide', 'Tu pars en tête, aux feux')
+        el.append(group(row({title:'Préparer la voiture', sub:'Réglages 3D · pneus · carburant',onTap:()=>H.openPanel('setup')})))
         el.append(header('Course'), this.distanceControls('quick'))
         this.conditions(el)
         el.append(header('Adversaires'), group(
