@@ -335,7 +335,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         float mar = 0.0, inC = 0.0;
         ${track}
         aWetM = smoothstep(0.03, 0.5, aWmm);
-        aPud = smoothstep(1.9, 3.0, aWmm) * aWetM;
+        aPud = roadPool(aWmm, .5 + .83*(big-.5) + .36*(.5-aMic.a)) * aWetM;
         vec3 col = diffuseColor.rgb;
         col *= 0.86 + 0.28 * big;
         ${base ? binder67(base,'col') : kind === 'track' ? `
@@ -375,7 +375,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         ${kind === 'paint' ? /* glsl */`
         // phase 9 · lignes blanches : peinture usée (gomme et salissure), légèrement moins blanche par endroits
         col *= 1.0 - 0.28 * smoothstep(0.55, 0.9, aN(p * 2.3) * 0.7 + aN(p * 9.0) * 0.3);` : ''}
-        col *= mix(1.0, 0.50, aWetM) * mix(1.0, 0.82, aPud);                                               // mouillé : sombre
+        col *= mix(1.,.55,aWetM) * mix(1.,.84,aPud);
         diffuseColor.rgb = col;
       }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
@@ -387,7 +387,8 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         rb = mix(rb,.47,aSeal52);
         ${kind === 'kerb' ? 'rb = mix(rb * 0.82, 0.95, aWear);' : ''}
         rb *= mix(1.0, 0.80 + 0.45 * aMic.b, aFade * A_KN);                                                 // sommets de granulats polis / liant mat
-        rb = max(.43, rb * (1.0 - 0.32 * aRub)); rb = mix(rb, 0.97, clamp(aMb + aDirt, 0.0, 1.0));                          // gomme lisse ; gravillons, terre mats
+        ${kind==='track' ? 'rb = roadDry(rb,.5+(aMic.b-.5)*aFade,aRub+.52*aPolish,aMb+aDirt);' :
+          'rb = max(.43, rb*(1.-.32*aRub)); rb=mix(rb,.97,clamp(aMb+aDirt,0.,1.));'}
         ${kind === 'paint' ? 'rb *= 0.72;' : ''}                                                              // peinture plus lisse que l'asphalte (reflet, glisse sous la pluie)
         float wr = roadWaterRoughness(aWmm, aPud, aDist);                  // film mince → rugueux, flaque → miroir
         ${kind === 'kerb' ? 'wr = max(wr, 0.31 + 0.16 * aWear);' : ''}
@@ -410,7 +411,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       #endif`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       {
-        float k = uAF.z * A_KN * aFade * (1.0 - clamp(aWetM * 0.78 + aPud * 0.2 + aRub * 0.25, 0.0, 0.96));
+        float k = uAF.z * A_KN * aFade * (1.0 - clamp(aWetM * 0.81 + aPud * 0.19 + aRub * 0.25, 0.0, 0.995));
         ${kind === 'kerb' ? `
         vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
         vec3 rx = cross(dy, normal), ry = cross(normal, dx);

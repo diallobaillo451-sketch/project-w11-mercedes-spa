@@ -101,12 +101,17 @@ export function attachHistory(pass: ShaderPass, camera: PerspectiveCamera, ao: G
     fragmentShader:accumulate,
   })
   const U=filter.uniforms
-  pass.uniforms.uReuse59=U.uReuse59
+  // The HDR resolve reads the same transforms and the history alpha
+  // (linear depth), without blurring the history itself.
+  pass.material.defines.SHUTTER74=1
+  Object.assign(pass.uniforms,{uReuse59:U.uReuse59,uReproject:U.uReproject,uClip:U.uClip,uOffset:U.uOffset})
   if(cars) {
     ao.normalMaterial.dispose()
     Object.assign(ao,{normalMaterial:cars.normals})
     filter.material.defines.CAR_MOTION60=cars.transforms.length
     Object.assign(U,{uNormals60:{value:ao.normalTexture},uChassis60:{value:cars.transforms}})
+    pass.material.defines.CAR_MOTION60=cars.transforms.length
+    Object.assign(pass.uniforms,{uNormals60:U.uNormals60,uChassis60:U.uChassis60})
   }
   const makeTarget=()=>new WebGLRenderTarget(1,1,{type:HalfFloatType,depthBuffer:false})
   let history=makeTarget(),next=makeTarget()

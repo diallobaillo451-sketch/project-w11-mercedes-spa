@@ -3,6 +3,7 @@
  *  (peinture, carbone, pneu, jante, décal, feu). Une peinture à metalness 0,8 sous le ciel
  *  HDRI sort argentée : on la ramène à une peinture vernie (métal bas + clearcoat). */
 import * as THREE from 'three'
+import { linearMaps } from './optics.ts'
 import { urlQ } from '../urlq.ts'
 
 export type Pbr = THREE.MeshStandardMaterial
@@ -112,6 +113,7 @@ export function glossPaint(mt: Pbr) {
   if (mt.userData.liv) return
   mt.userData.liv = 1
   const role = matRole(mt.name), p = mt as THREE.MeshPhysicalMaterial
+  linearMaps(mt)
   if (role === 'carbon') { carbon(mt); return }
   if (role === 'hub') { rim(mt); return }
   // Preserve the tyre wear shader, transparency, decals and emissive brake animation.
@@ -188,9 +190,8 @@ export function glossPaint(mt: Pbr) {
           #ifdef USE_CLEARCOAT
             // Decals on satin paint reflect through a thinner, smoother
             // finish. Their actual contours come from the livery atlas.
-            float film63=ink*smoothstep(.24,.32,material.clearcoatRoughness);
-            material.clearcoat=mix(material.clearcoat,.49,film63);
-            material.clearcoatRoughness=mix(material.clearcoatRoughness,.23,film63);
+            float film63=ink*.32;
+            material.clearcoatRoughness=mix(material.clearcoatRoughness,.04,film63);
             material.clearcoatRoughness=min(1.,sqrt(material.clearcoatRoughness*material.clearcoatRoughness+variance59));
           #endif`)
         .replace('#include <opaque_fragment>', `
@@ -206,8 +207,9 @@ export function glossPaint(mt: Pbr) {
   mt.envMapIntensity = TIER === 'low' ? .74 : .8
   if (p.isMeshPhysicalMaterial) {
     // Preserve a broad graphite base and resolve the narrower lacquer reflection separately.
-    p.clearcoat = lacquer && graphite ? .48 : finish.coat
-    p.clearcoatRoughness = lacquer && graphite ? .235 : finish.blur
+    p.ior = 1.5
+    p.clearcoat = lacquer ? 1 : finish.coat
+    p.clearcoatRoughness = lacquer ? (graphite ? .049 : finish === finishes.satin ? .060 : finish === finishes.pearl ? .043 : .035) : finish.blur
     p.specularIntensity = finish.spec
     if (rich() && !p.clearcoatNormalMap) { p.clearcoatNormalMap = peelTex(); p.clearcoatNormalScale = new THREE.Vector2(0.06, 0.06); coatWeather(p) }
   }
@@ -287,7 +289,8 @@ function applyWetness(mt: Pbr, w: number) {
   const p = mt as THREE.MeshPhysicalMaterial
   if (p.isMeshPhysicalMaterial) {
     p.clearcoat = dry.coat + (1 - dry.coat) * .75 * w
-    p.clearcoatRoughness = THREE.MathUtils.lerp(dry.cr, .15, w)
+    // Do not turn polished clearcoat matte when a film of water forms.
+    p.clearcoatRoughness = THREE.MathUtils.lerp(dry.cr, Math.min(.15,dry.cr*.72), w)
   }
 }
 function forgetWetMaterial(event: { target: THREE.Material }) {

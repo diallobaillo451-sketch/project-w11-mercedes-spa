@@ -72,9 +72,11 @@ export function pavement57(mobile:boolean,scanned=false) {
     diffuseSpread58 = (1.-.84*water)*(.94-.57*polished);
     diffuseColor.rgb *= mix(1.,value,amount*(1.-.78*water));
     float dryR = mix(roughnessFactor,uFinishScale57.z,.44)+.21*rock+.15*binder;
-    dryR = mix(dryR,.49+.11*binder,polished);
-    dryR += .107*ridge61*grit61-.09*skid61-.145*joint61;
-    roughnessFactor = mix(roughnessFactor,clamp(dryR-seal*.21,.46,.95),dry);
+    float laneGloss = smoothstep(.10,.74,polished+.31*skid61);
+    dryR = mix(dryR,clamp(.377+.25*binder+.13*rock,.30,.45),laneGloss);
+    dryR += (1.-.8*laneGloss)*(.107*ridge61*grit61-.09*skid61-.145*joint61);
+    dryR = mix(dryR-seal*.21,.92,dust58*(1.-laneGloss));
+    roughnessFactor = mix(roughnessFactor,clamp(dryR,.30,.95),dry);
     // Partially filled pores keep a broken sheen. A continuous pool
     // submerges the aggregate and uses the existing water normal alone.
     float pool57 = ${mobile ? 'pool' : 'aPud'};

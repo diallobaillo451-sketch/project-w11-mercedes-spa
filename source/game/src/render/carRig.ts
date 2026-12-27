@@ -11,6 +11,7 @@ import { glossPaint, trackWetMaterial } from './livery.ts'
 import { cloneTyreMaterials, setTyreCompoundColor, tyreCompoundColor } from './tyreColor.ts'
 import { applyCarDirt, updateCarDirt } from './carDirt.ts'
 import { treadPattern, installTyreWear, newWearUniforms, applyWearState, tyreDims, type TyreWearUniforms } from './tyreWearAi.ts'
+import { bindRimExposure } from './wheelExposure.ts'
 
 const WN = ['FL', 'FR', 'RL', 'RR'] as const
 export class CarRig {
@@ -77,6 +78,7 @@ export class CarRig {
         let c = per.get(m.material); if (!c) { c = (m.material as THREE.MeshStandardMaterial).clone(); installTyreWear(c, U); per.set(m.material, c); mine.push(c) }
         m.material = c
         if (!ref) { ref = m; const d = tyreDims(m); U.uRad.value = d.rad; U.uHalfW.value = d.halfW } })
+      bindRimExposure(this.spins[i],U.uSpin)
       this.wearU.push(U); this.tyreMesh.push(ref)
     }
     // pneus hors roues (rechanges éventuels) : gardent le matériau partagé
@@ -298,7 +300,7 @@ export class CarRig {
       hub.rotation.set(0, -w.steer, i%2 ? -tilt : tilt)
       this.spins[i].rotation.x = -w.angle
       // flou de jante à haute vitesse (modèle d'origine : jantes « BLUR »)
-      const fast = Math.abs(fw[i].omega) * fw[i].r > 33
+      const fast = Math.abs(fw[i].omega) * fw[i].r > 21
       for (const m of this.blur[i]) m.visible = fast
       for (const m of this.sharp[i]) m.visible = !fast || !this.blur[i].length
       const T = fw[i].brakeT, g = Math.max(0, Math.min(1, (T - 480) / 520))

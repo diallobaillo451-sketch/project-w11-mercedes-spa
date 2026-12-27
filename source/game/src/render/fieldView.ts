@@ -592,6 +592,7 @@ export class FieldView {
       instances.add(v.obj); instances.add(v.blob)
       v.obj.removeFromParent(); v.blob.removeFromParent(); geos.add(v.blob.geometry)
       for (const m of v.tyreMaterials) mats.add(m)
+      for(const wheel of v.tw)for(const m of wheel.rims??[])mats.add(m)
       for (const m of [v.blob.material].flat()) { mats.add(m); for (const val of Object.values(m)) if ((val as THREE.Texture)?.isTexture) tx.add(val as THREE.Texture) }
     }
     for (const m of mats) m.dispose(); for (const g of geos) g.dispose(); for (const t of tx) t.dispose()
@@ -609,7 +610,7 @@ export class FieldView {
       mat.map?.dispose()
       mat.dispose()
     }
-    for (const v of this.views) { v.obj.removeFromParent(); v.blob.removeFromParent(); for (const m of v.tyreMaterials) m.dispose() }
+    for (const v of this.views) { v.obj.removeFromParent(); v.blob.removeFromParent(); for(const wheel of v.tw)for(const m of wheel.rims??[])m.dispose(); for (const m of v.tyreMaterials) m.dispose() }
     this.rank.length = 0; this.hidden.clear(); this.denseGrid = false
     this.views = []
     const shadows=new Map<string,THREE.MeshBasicMaterial>()

@@ -99,7 +99,7 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
         float fallbackMm = up * uWet * (.25 + 2.8 * smoothstep(.05,.34,bed52.a) * smoothstep(.3,.9,uWet));
         float waterMm = mix(fallbackMm, 4. * surface52.b, valid52);
         float wetM = smoothstep(.03,.50,waterMm);
-        float pool = smoothstep(1.9,3.,waterMm);
+        float pool = roadPool(waterMm,.5+.51*bed52.a-.4*micro47.b);
         // Polishing is broader than an individual tyre print. Follow the actual
         // groove through corners and retain the original patches and paint.
         float groove52 = stop52.b * (1.-smoothstep(.55,2.25,lane52));
@@ -141,11 +141,11 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
         diffuseColor.rgb = mix(diffuseColor.rgb,lawn49*(.68+clamp(turf49*2.,0.,.66)),.68);
         ` : turf ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.082,.128,.038), .38 * close47);' : ''}
         diffuseColor.rgb *= 1.0 + close47 * (.38+.62*filteredGrit) * ${packed ? (gravel ? '(1.23*micro47.b)' : '(.86*micro47.b)') : `(micro47.b * ${gravel ? '.84' : '.38'} + micro47.a * ${turf ? '.38' : '.15'})`};
-        ${track ? 'diffuseColor.rgb *= mix(1.,.50,wetM) * mix(1.,.82,pool);' : ''}`)
+        ${track ? 'diffuseColor.rgb *= mix(1.,.55,wetM) * mix(1.,.84,pool);' : ''}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         ${track ? `roughnessFactor = mix(clamp(roughnessFactor,.62,.94),${dryRoughness.toFixed(2)},.55);` : ''}
         roughnessFactor = clamp(roughnessFactor - ${packed ? 'micro47.a * .27' : 'micro47.b * .14'} * close47 + age52*.09 + wear52*${track ? "-.25" : ".17"}, .08, 1.);
-        ${track ? 'roughnessFactor = mix(max(.46,roughnessFactor),.94,fragments52);' : ''}
+        ${track ? 'roughnessFactor = roadDry(roughnessFactor,.5-micro47.a*close47,wear52,fragments52+surface52.a*valid52);' : ''}
         ${kerb ? 'roughnessFactor = mix(.51,.91,clamp(wear52+.28*scuff52,0.,1.));' : ''}
         ${track ? 'roughnessFactor = mix(roughnessFactor,roadWaterRoughness(waterMm,pool,length(vViewPosition)),wetM);' : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -156,7 +156,7 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
         vec3 g52 = dFdx(shape52)*rx52 + dFdy(shape52)*ry52;
         normal = normalize(normal + g52 * (.005/max(abs(j52),1.e-8))*sign(j52));` : ''}
         vec3 grit = mat3(viewMatrix) * vec3(micro47.r,0.,micro47.g);
-        normal = normalize(normal + (grit-normal*dot(normal,grit)) * close47 * filteredGrit * ${track ? '(1.-.82*wetM-.14*pool)*(1.-.37*wear52)*' : ''} ${gravel ? '1.1' : '.54'});`)
+        normal = normalize(normal + (grit-normal*dot(normal,grit)) * close47 * filteredGrit * ${track ? '(1.-.82*wetM-.17*pool)*(1.-.37*wear52)*' : ''} ${gravel ? '1.1' : '.54'});`)
   }
   m.customProgramCacheKey = () => key + '|mobile47-' + (silver?'gb':'') + kind + '-' + id + (packed?'|surface67':'') + (mineral?'|soil71':'')
   m.needsUpdate = true

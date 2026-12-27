@@ -10,6 +10,7 @@ varying vec3 vDir;
 void main() { vDir = position; gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0); gl_Position.z = gl_Position.w; } // indépendant de la position de la caméra (sondes cube comprises)`
 const FS = /* glsl */`
 uniform sampler2D tSky; uniform float uS, uVMax, uUOff, uI, uSunI, uHaze; uniform vec3 uSunDir, uFog;
+uniform float uSolarScale;
 uniform float uCov, uDark, uCT; uniform vec2 uWind; uniform float uCir, uVol;   // ultra #9 : cirrus d'altitude (toujours, sauf Performance) ; uVol : nuages en couches (Haute qualité)   // nuages : couverture 0..1, noirceur (orage), temps (s), dérive du vent
 varying vec3 vDir;
 const float PI = 3.141592653589793;
@@ -24,7 +25,10 @@ void main() {
   vec3 d = normalize(vDir);
   float el = asin(clamp(d.y, -1.0, 1.0));
   float u = atan(d.z, d.x) / (2.0 * PI) + 0.5 + uUOff;
-  float vr = clamp((PI * 0.5 - el) / PI / uVMax, 0.0, 0.999);
+  // Match the photographed halo to the light and its PMREM. A vertical
+  // scale on the direction leaves the entire horizon and zenith fixed.
+  float photoEl=atan(d.y*uSolarScale,length(d.xz));
+  float vr = clamp((PI * 0.5 - photoEl) / PI / uVMax, 0.0, 0.999);
   vec2 uv = vec2(u, 1.0 - vr), gx = dFdx(uv), gy = dFdy(uv);
   gx.x -= floor(gx.x + 0.5); gy.x -= floor(gy.x + 0.5); // pas de couture à la jonction 0/1 de l'équirectangulaire
   vec3 e = min(textureGrad(tSky, uv, gx, gy).rgb, vec3(0.996));
@@ -78,6 +82,12 @@ void main() {
     vec3 cc = mix(vec3(1.0, 0.98, 0.95), vec3(1.0, 0.72, 0.55), lowSun) * uI * (1.05 + 0.6 * pow(max(dot(d, uSunDir), 0.0), 6.0));
     L = mix(L, cc, cir * 0.42);
   }
+  #ifdef DAY_DOME
+    // Keep detail in the bright, forward-facing cloud deck under ACES.
+    // The PMREM clone has no sun disk, so this is a camera-only adjustment.
+    float forward74=smoothstep(.57,1.,dot(d,uSunDir));
+    L*=1.-vec3(.39,.30,.15)*forward74*(1.-uCov)*clamp(uSunI,0.,1.);
+  #endif
   // soleil : disque (0,27°) + halo serré (le bloom fait l'éblouissement) ; masqué par les nuages
   float c = dot(d, uSunDir);
   L += uSunI * sunVis * (smoothstep(0.999985, 0.999992, c) * 60.0 + pow(max(c, 0.0), 1800.0) * 3.0 + pow(max(c, 0.0), 90.0) * 0.12);
@@ -88,17 +98,18 @@ void main() {
 
 export class SkyDome {
   mesh: THREE.Mesh; mat: THREE.ShaderMaterial; meta: SkyMeta; tex: THREE.Texture
-  /** direction du soleil (monde) pour un azimut voulu ; l'élévation est celle de la photo */
+  /** One direction for the solar disc, shadows and indirect light. */
   sunDir = new THREE.Vector3()
   constructor(tex: THREE.Texture, meta: SkyMeta, azimuthDeg: number, intensity: number, day=true) {
     this.tex = tex; this.meta = meta
-    const el = THREE.MathUtils.degToRad(meta.sun.elev)
+    const source = THREE.MathUtils.degToRad(meta.sun.elev)
+    const el = day ? THREE.MathUtils.degToRad(31) : source
     this.sunDir.setFromSphericalCoords(1, Math.PI / 2 - el, THREE.MathUtils.degToRad(azimuthDeg))
     // décalage u pour que le soleil photographié tombe sur sunDir : u(d) = atan(z, x)/2π + 0,5 + off
     const uWant = Math.atan2(this.sunDir.z, this.sunDir.x) / (2 * Math.PI) + 0.5
     const hz = meta.horizon
     this.mat = new THREE.ShaderMaterial({ defines:day?{DAY_DOME:1}:{},vertexShader: VS, fragmentShader: FS, side: THREE.BackSide, depthWrite: false, depthTest: true, fog: false,
-      uniforms: { tSky: { value: tex }, uS: { value: meta.scale }, uVMax: { value: meta.vMax }, uUOff: { value: meta.sun.u - uWant }, uI: { value: intensity },
+      uniforms: { uSolarScale:{value:day ? Math.tan(source)/Math.tan(el) : 1}, tSky: { value: tex }, uS: { value: meta.scale }, uVMax: { value: meta.vMax }, uUOff: { value: meta.sun.u - uWant }, uI: { value: intensity },
         uSunI: { value: 1 }, uHaze: { value: 0.35 }, uCov: { value: 0 }, uDark: { value: 0 }, uCir: { value: 1 }, uVol: { value: 0 }, uCT: { value: 0 }, uWind: { value: new THREE.Vector2(0.021, 0.008) }, uSunDir: { value: this.sunDir }, uFog: { value: new THREE.Vector3(hz[0], hz[1], hz[2]).multiplyScalar(intensity) } } })
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(50, 48, 24), this.mat)
     this.mesh.frustumCulled = false; this.mesh.renderOrder = -10; this.mesh.name = 'skydome'

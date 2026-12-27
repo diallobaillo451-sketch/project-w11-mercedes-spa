@@ -49,9 +49,9 @@ export async function loadPavement(id:string,low:boolean,anisotropy:number) {
     tex.colorSpace=T.NoColorSpace
     tex.flipY=false
     tex.wrapS=tex.wrapT=T.RepeatWrapping
-    // Only the micro-surface tile. Keep the original track, paint and
-    // brake marks at the profile's full anisotropy.
-    tex.anisotropy=low?1:Math.min(anisotropy,2)
+    tex.anisotropy=tile==='gravel'?1:anisotropy
+    tex.generateMipmaps=true
+    tex.minFilter=T.LinearMipmapLinearFilter
     return tex
   }
   const [road,gravel]=await Promise.all([load(recipe.tile).catch(()=>null),low?load('gravel').catch(()=>null):null])

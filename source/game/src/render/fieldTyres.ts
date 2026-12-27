@@ -1,10 +1,11 @@
 import * as THREE from 'three'
 import type { Vehicle } from '../physics/vehicle.ts'
 import { collectWheels } from './wheelRig.ts'
+import { bindRimExposure } from './wheelExposure.ts'
 import { applyWearState, installTyreWear, newWearUniforms, tyreDims, type TyreWearUniforms } from './tyreWearAi.ts'
 
 type Material = THREE.MeshStandardMaterial
-export interface FieldTyre { index: number; u: TyreWearUniforms; flat: number; zSign: number }
+export interface FieldTyre { rims?: Material[]; index: number; u: TyreWearUniforms; flat: number; zSign: number }
 
 /** Share each individual wheel across the two articulated levels. Do not edit the prototype
  * or install a wheel-local shader on a distant merged chassis. */
@@ -45,6 +46,11 @@ export function bindFieldTyres(root: THREE.Object3D, materials: Material[], deta
     }
     spin.traverse(bind)
     if(second.length===4)second[index].spin.traverse(bind)
+    const tyre=result.find(t=>t.index===index)
+    if(tyre && detail>0) {
+      tyre.rims=[]
+      bindRimExposure(spin,tyre.u.uSpin,tyre.rims)
+    }
   })
   return result
 }

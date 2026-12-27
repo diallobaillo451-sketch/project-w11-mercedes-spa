@@ -55,6 +55,48 @@ export function hdrResolve(saturation:number,contrast:number,sharpness:number,ha
         return bad58(s)?fallback:clamp(s,0.,48.);
       }
       ${edgeResolve}
+      #ifdef SHUTTER74
+      uniform bool uReuse59;
+      uniform mat4 uReproject;
+      uniform vec2 uClip,uOffset;
+      #ifdef CAR_MOTION60
+        uniform sampler2D uNormals60;
+        uniform mat4 uChassis60[CAR_MOTION60];
+      #endif
+      // 180 degree shutter, centred on the current sample. Reject depths on
+      // the other side of a silhouette. Cars use their own motion transforms.
+      vec3 expose74(vec3 c,vec2 uv,vec2 px,inout float amount){
+        if(!uReuse59 || uK<=.001) return c;
+        float z=textureLod(tDiffuse,uv,0.).a;
+        if(z<=uClip.x || z>=uClip.y*.995) return c;
+        float depth=uClip.y*(z-uClip.x)/(z*(uClip.y-uClip.x));
+        vec4 clip=vec4(uv*2.-1.,depth*2.-1.,1.);
+        vec4 old=uReproject*clip;
+        #ifdef CAR_MOTION60
+          int id=int(-textureLod(uNormals60,uv+uOffset*px,0.).a)-1;
+          if(id>=0 && id<CAR_MOTION60)old=uChassis60[id]*clip;
+        #endif
+        if(old.w<=0.)return c;
+        vec2 trail=(old.xy/old.w-clip.xy)*.25;
+        float pixels=length(trail/px);
+        if(pixels<.65)return c;
+        // Limit the footprint at low frame rates and during abrupt pans.
+        trail*=min(1.,18./pixels);
+        amount=smoothstep(.65,3.,pixels)*smoothstep(.0,.17,uK);
+        vec3 total=c;
+        float weight=1.;
+        for(int i=-2;i<=2;i++){
+          if(i==0)continue;
+          vec2 pos=uv+float(i)*.20*trail;
+          vec4 tap=textureLod(tDiffuse,pos,0.);
+          if(bad58(tap.rgb) || tap.a<=0.)continue;
+          float w=1.-smoothstep(.055,.20,abs(tap.a-z)/z);
+          total+=tap.rgb*w;
+          weight+=w;
+        }
+        return mix(c,total/weight,amount);
+      }
+      #endif
       void main(){
         vec2 px=1./vec2(textureSize(tDiffuse,0));
         vec2 uv=vUv;
@@ -76,12 +118,17 @@ export function hdrResolve(saturation:number,contrast:number,sharpness:number,ha
         c=clamp(c,0.,48.);
         vec2 d=vUv-vec2(.5,.52);
         float speed58=uK*smoothstep(.35,1.04,length(d*vec2(uAsp,1.)))*smoothstep(.06,.38,vUv.y);
+        #ifdef SHUTTER74
+          speed58=0.;
+          c=expose74(c,uv,px,speed58);
+        #else
         if(speed58>.025){
           // A short exposure only in the periphery, with a limit in pixels.
           vec2 stride58=d*min(.007*speed58,4.5/max(1.,length(d/px)));
           vec3 trail58=read58(uv-stride58,c)*.45+read58(uv-2.*stride58,c)*.35+read58(uv-3.*stride58,c)*.2;
           c=mix(c,trail58,min(.68,speed58*.82));
         }
+        #endif
         if(cas>0. && speed58<.5){
           vec3 l=read58(uv-vec2(px.x,0.),c),r=read58(uv+vec2(px.x,0.),c);
           vec3 t=read58(uv+vec2(0.,px.y),c),b=read58(uv-vec2(0.,px.y),c);

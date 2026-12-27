@@ -81,6 +81,7 @@ export function gridShadow(sun:THREE.Vector3, light:THREE.DirectionalLight, nigh
     sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vCaster61;')
       .replace('#include <map_fragment>',`
       float ao61=texture2D(map,vMapUv).a;
+      ao61+=.36*ao61*(1.-ao61);
       vec2 d61=vCaster61.xy;
       float shade61=texture2D(map,vMapUv-d61*.16).r;
       shade61=max(shade61,texture2D(map,vMapUv-d61*.46).g);

@@ -7,6 +7,7 @@
  *  Le flanc s'écrase sous la charge (empreinte aplatie + bombé latéral) : ≈ 3 cm à pleine charge aérodynamique.
  *  Coût : 2 lectures de l’atlas et un relief par dérivées, aucun appel de dessin en plus. */
 import * as THREE from 'three'
+import { angularSamples, wheelExposure } from './wheelExposure.ts'
 import { beadWet } from './livery.ts'
 
 export function treadPattern(compound:string) {
@@ -59,6 +60,7 @@ const VERT = /* glsl */`
   transformed.x *= 1.0 + 0.55 * uSquash * nearC; }`
 const FRAG_PARS = /* glsl */`
 uniform float uTyreWater, uPattern; uniform float uWear, uGrain, uBlister, uPickup, uFlat, uDirt, uZone, uSide, uHalfW, uRad, uDetail, uSpin; uniform vec2 uFlatDir; uniform sampler2D uWearTex; uniform vec3 uPaintC;
+uniform float uExposure74;
 varying float vGround59; varying vec3 vTyP; varying vec3 vTyN; varying vec3 vTyR;
 varying vec3 vAxle71;
 float crown71; float polish71;
@@ -139,7 +141,7 @@ const FRAG_SIDE = /* glsl */`
   vec3 c = diffuseColor.rgb; float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
   tyPaint = clamp(max((mx - mn - 0.04) / 0.18, (mx - 0.13) / 0.2), 0.0, 1.0) * side;
   // flou de rotation : à grande vitesse le lettrage se fond en anneau (lecture du texte à mip très flou, masque recalculé)
-  float bk = smoothstep(9.0, 38.0, uSpin) * side * smoothstep(0.62, 0.72, r);
+  float bk = smoothstep(18.0, 42.0, uSpin) * side * smoothstep(0.62, 0.72, r);
 #ifdef USE_MAP
   if (bk > 0.01) { vec3 cb = textureLod(map, vMapUv, 5.0).rgb; float bmx = max(cb.r, max(cb.g, cb.b)), bmn = min(cb.r, min(cb.g, cb.b));
     float bp = clamp(max((bmx - bmn - 0.02) / 0.25, (bmx - 0.08) / 0.3), 0.0, 1.0);
@@ -208,10 +210,14 @@ export function installTyreWear(material: THREE.MeshStandardMaterial, U: TyreWea
   const prev = material.onBeforeCompile, prevKey = material.customProgramCacheKey()
   material.onBeforeCompile = (shader, renderer) => {
     prev.call(material, shader, renderer)
-    Object.assign(shader.uniforms, U, { uTyreWater: beadWet })
+    Object.assign(shader.uniforms, U, { uTyreWater: beadWet, uExposure74: wheelExposure })
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\n' + VERT_PARS).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERT)
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + FRAG_PARS)
-      .replace('#include <map_fragment>', '#include <map_fragment>\n' + FRAG_COLOR)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        vec2 vWheel74=vTyP.yz;
+        float wheelMask74=smoothstep(.56,.75,length(vWheel74))*smoothstep(.2,.8,abs(vTyN.x))
+          *(1.-smoothstep(9.,24.,length(vViewPosition)));
+        ${angularSamples}` + FRAG_COLOR)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + FRAG_SIDE)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + FRAG_ROUGH)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>

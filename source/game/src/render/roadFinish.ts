@@ -13,10 +13,25 @@ export function roadFinish(id?: string): [number, number] {
   return pavement[id as CircuitId] ?? [1, .82]
 }
 
-// Filter distant puddle highlights as their projected footprint shrinks.
+// The B channel of the scanned aggregate is centred on .5. The same
+// transfer function drives the compact and full shading paths. Keep large
+// changes tied to the rubber grid, not a repeating stripe in world XZ.
 export const waterRoughness = /* glsl */ `
 float roadWaterRoughness(float mm, float pool, float distanceM) {
-  float filmRoughness = mix(.50, .20, smoothstep(.30, 1.80, mm));
-  float poolRoughness = mix(.075, .16, smoothstep(12., 90., distanceM));
+  float filmRoughness = mix(.53, .125, smoothstep(.16, 1.15, mm));
+  float poolRoughness = mix(.058, .12, smoothstep(10., 90., distanceM));
   return mix(filmRoughness, poolRoughness, pool);
+}
+float roadPool(float mm, float relief) {
+  // Partial filling in ordinary rain (1.5 mm), continuous in a deluge.
+  float basin = clamp(relief,0.,1.);
+  return smoothstep(.65, 1.6, mm + .67*(basin-.5));
+}
+float roadDry(float substrate, float stone, float polish, float debris) {
+  float dust = clamp(debris,0.,1.);
+  float grain = smoothstep(.25,.75,stone);
+  float polished = mix(.30,.45,grain);
+  float openBed = mix(clamp(substrate,.65,.86),.92,grain*grain);
+  float worn = max(smoothstep(.12,.79,polish),.81*(1.-smoothstep(.19,.42,stone)));
+  return mix(mix(openBed,polished,worn),.94,dust);
 }`

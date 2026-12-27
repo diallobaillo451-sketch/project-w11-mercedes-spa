@@ -63,13 +63,13 @@ export function resolveLook(circuit: Circuit, params: URLSearchParams) {
     return raw && Number.isFinite(+raw) && +raw >= 0 ? +raw : fallback
   }
   return {
-    tm: params.get('tm') ?? 'gt7',
-    exp: number('exp',night?.exp ?? exp),
+    tm: params.get('tm') ?? 'aces',
+    exp: number('exp',night?.exp ?? exp * 1.11),
     envH: number('envH',night?.env ?? envH),
     env: number('env',.30),
     sat: number('sat',night?.sat ?? sat),
     con: number('con',night?.con ?? con),
-    sun: number('sun',night?.moon ?? sky.sun),
+    sun: number('sun',night?.moon ?? sky.sun * 1.23),
     hemi: number('hemi',night?.hemi ?? sky.fill),
     tint: night?.moonColor ?? sky.tint,
   }

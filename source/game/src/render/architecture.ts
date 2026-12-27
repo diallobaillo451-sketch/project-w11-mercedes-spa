@@ -1,4 +1,5 @@
 import type { MeshStandardMaterial } from 'three'
+import { interior } from './facades.ts'
 
 export type Finish = 'glass' | 'concrete' | 'steel' | 'panel' | 'canopy' | 'garage' | 'suite' | 'tower' | 'stone' | 'cladding' | 'seat' | 'rubber' | 'roof'
 
@@ -32,6 +33,8 @@ export function finishOf(id: string, name: string, cls: string): Finish | null {
   if (/^(walls?|concrete-barrie-(red|raw))([.]|$)/i.test(name)) return 'concrete'
   if (/^(barriers?|tecpro|wallpaint)([._-]|$)/i.test(name)) return 'panel'
   if (/^(grails?|grail_tess|guardrailmat|metals|galvanized)([.]|$)/i.test(name)) return 'steel'
+  if (/^(Hotel\.glasses|glass_B|window_doors|Glass-blend)(\.|$)/i.test(name)) return 'glass'
+  if (/^(HotelConcrete|Hotel|building|buildings)(\.|$)/i.test(name)) return name.startsWith('HotelConcrete') ? 'concrete' : 'cladding'
   if (cls === 'glass' || /^(glass|windows?|vitre)([_.]|$)/i.test(name)) return 'glass'
   if (cls === 'banner' || /^(billboard|advert|sponsor)([_.]|$)/i.test(name)) return 'panel'
   if (/^(guardrail|armco|railings?|steel|metallic|metal)([_.]|$)/i.test(name)) return 'steel'
@@ -45,8 +48,8 @@ export function finishOf(id: string, name: string, cls: string): Finish | null {
 }
 
 const response: Record<Finish, [number, number]> = {
-  glass: [0,.24], suite: [0,.28], steel: [.86,.48], garage: [.14,.58],
-  concrete: [0,.86], panel: [0,.51], canopy: [0,.77], tower: [0,.54],
+  glass: [0,.05], suite: [0,.05], steel: [.86,.48], garage: [.14,.58],
+  concrete: [0,.85], panel: [0,.51], canopy: [0,.77], tower: [0,.54],
   stone: [0,.84], cladding: [0,.65], seat: [0,.57], rubber: [0,.87], roof: [0,.81]
 }
 
@@ -94,6 +97,8 @@ export function finishArchitecture(m: MeshStandardMaterial, id: string) {
     }
     m.customProgramCacheKey = () => key + (door ? '|pit-door' : '|facade')
   }
+  if (['glass','suite','tower','cladding','stone','concrete'].includes(finish) ||
+      (finish==='garage' && !/door|metals/i.test(m.name))) interior(m,finish)
   if (finish === 'glass' || finish === 'suite') {
     if (m.transparent) m.depthWrite = false
     m.envMapIntensity *= 1.18
@@ -136,7 +141,7 @@ export function nightFinish(finish: Finish | undefined, yas: boolean) {
       float offices52 = mix(.29,smoothstep(.45,.86,seed52),1.-smoothstep(.2,.82,max(delta52.x,delta52.y)));
       vec3 lamp52 = mix(vec3(1.,.61,.32),vec3(.62,.85,1.),smoothstep(.63,.91,seed52));
       totalEmissiveRadiance += lamp52*offices52*pane52*smoothstep(3.,11.,h52)*vertical52*.83*uWin;
-      roughnessFactor = mix(roughnessFactor,.31,pane52*vertical52);`
+      roughnessFactor = mix(roughnessFactor,.05,pane52*vertical52);`
     : finish === 'stone' ? `
       float uplight52 = (1.-smoothstep(2.,24.,h52))*vertical52;
       totalEmissiveRadiance += diffuseColor.rgb*vec3(.84,.5,.21)*uplight52*(.55+lux52);`
