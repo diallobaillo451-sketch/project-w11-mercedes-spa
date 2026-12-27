@@ -1,9 +1,20 @@
 // Pluie (phase 5) : déluge, aquaplaning selon pneu/vitesse, trajectoire qui sèche, contrôle de course.   node tests/rain_phase5.test.ts
 import assert from 'node:assert/strict'
-import { TrackEnv, WEATHER } from '../src/physics/env.ts'
+import { drainageSpeed, TrackEnv, WEATHER } from '../src/physics/env.ts'
 
 const L = 5000, line = () => 0
 const g = { mu: 1, aqua: 0, water: 0, rubber: 0, marbles: 0 }
+{
+  const check = new TrackEnv(400, () => 0)
+  for (const [kind,mm] of [['slick',.42], ['inter',1.65], ['wet',3.3]] as const) {
+    check.water.fill(mm)
+    const speed = drainageSpeed(kind, mm, .405, .20)
+    assert.ok(speed < drainageSpeed(kind, mm, .305, .20))
+    assert.ok(speed > drainageSpeed(kind, mm, .405, .10))
+    assert.ok(Math.abs(check.grip(10,0,speed,kind,.405,g).aqua-.20)<1e-5)
+  }
+  assert.equal(drainageSpeed('slick',0,.405,.2), Infinity)
+}
 // 1. le déluge existe et mouille plus que la forte pluie
 assert.ok(WEATHER.deluge.rain > WEATHER.rain.rain * 2, 'déluge > 2 × forte pluie')
 const e = new TrackEnv(L, line); e.setWeather('deluge'); e.update(0.1)

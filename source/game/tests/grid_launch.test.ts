@@ -55,6 +55,9 @@ async function run() {
   const p=F.player
   if(process.env.SOLO)p.mode="garage"
   const checkpoints:number[][]=[]
+  // BENCH=1 HZ=60 HMAX=10 SEC=32 node tests/grid_launch.test.ts
+  // Durée de simulation seule, feux éteints. Aucune conversion en FPS GPU.
+  const costs:number[] | null = process.env.BENCH === '1' ? [] : null
   const log=F.cars.map(r=>({driver:r.id,slot:r.slot+1,t100:0,t200:0,loss:0,peak:0,brake:0,vmax:0}))
   let green=-1,frames=0,incidents=0
   const incident=F.physIncident.bind(F)
@@ -85,7 +88,9 @@ async function run() {
       }
       Object.assign(g.ctl,input)
     }
+    const begin = costs && green >= 0 ? performance.now() : 0
     g.advance(1/hz)
+    if (costs && green >= 0) costs.push(performance.now()-begin)
     if(F.ctrl.phase==='racing'&&green<0)green=F.t
     if(green<0)continue
     const elapsed=F.t-green
@@ -109,6 +114,12 @@ async function run() {
     }
   }
   if(green<0||p.slot!==15||F.cars.length!==20||log.some(x=>!Number.isFinite(x.vmax)))throw Error('Invalid start')
+  if (costs?.length) {
+    costs.sort((a,b)=>a-b)
+    const ms=(q:number)=>Number(costs[Math.floor(costs.length*q)].toFixed(3))
+    console.log(JSON.stringify({circuit:selectedId, hz, cap:F.hybridMax, n:costs.length,
+      simulationMs:{median:ms(.5), p95:ms(.95), p99:ms(.99)}}))
+  }
   if (process.env.MAX_DIP && log.some(r=>r.driver!=='lat' && r.loss>Number(process.env.MAX_DIP))) throw Error('Early speed loss exceeded limit')
   console.log(JSON.stringify({circuit:selectedId,diff:DIFF,cap:F.hybridMax,incidents,damaged:F.cars.filter(r=>!r.player&&r.dmg.fw+r.dmg.rw>.2).length,damage:g.car.damage.total,checkpoints,log}))
 }

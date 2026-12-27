@@ -25,6 +25,17 @@ export const WEATHER: Record<Weather, { rain: number; water: number; air: number
 }
 /** capacité d'évacuation d'eau par pneu à 300 km/h (L/s) : P pour pluie/inter (Pirelli 2017→2020), E pour le slick (pas de rainures) */
 export const EVAC: Record<TyreKind, number> = { slick: 4, inter: 30, wet: 85 }
+
+/** Vitesse (m/s) correspondant à une fraction d'aquaplanage donnée.
+ * Inverse du calcul de TrackEnv.grip, en résolvant pour x = √v.
+ * Sert uniquement à la planification. Les roues voient le vrai film local. */
+export function drainageSpeed(kind: TyreKind, water: number, width: number, fraction: number) {
+  if (water <= .05 || width <= 0) return Infinity
+  const a = width * water / (1 + 1.5 * fraction)
+  const b = EVAC[kind] / Math.sqrt(83.3)
+  const x = (b + Math.sqrt(b*b + 6*a)) / (2*a)
+  return x*x
+}
 const NB = 26, D0 = -9.75, DD = 0.75 // cases latérales de 0,75 m de −9,75 à +9,75 m
 const SS = 8                           // cases longitudinales de 8 m
 /** dimensions de la grille de piste (s, d), lues par le rendu (src/render/asphalt.ts) pour afficher gomme, eau et gravillons au bon endroit */
@@ -44,10 +55,14 @@ export class TrackEnv {
   wind = [0, 0, 0]; private gust = [0, 0]; windBase = [-2.2, 1.6] // E : vent dominant de sud-ouest ≈ 2,7 m/s
   lapsTraffic = 0
   private lineD: (s: number) => number
+  private lineOffset: Float64Array
+  private lineWeight: Float64Array
   private seed = 1
   constructor(length: number, lineD: (s: number) => number) {
     this.L = length; this.NS = Math.ceil(length / SS); this.lineD = lineD
     const n = this.NS * NB
+    this.lineOffset = new Float64Array(this.NS).fill(NaN)
+    this.lineWeight = new Float64Array(n)
     this.rubber = new Float32Array(n); this.marbles = new Float32Array(n); this.water = new Float32Array(n); this.puddle = new Float32Array(n); this.dirt = new Float32Array(n)
     // flaques : points bas pseudo-aléatoires mais stables (même piste à chaque session), plus fréquents près des bords
     for (let i = 0; i < this.NS; i++) for (let j = 0; j < NB; j++) {
@@ -158,8 +173,17 @@ export class TrackEnv {
     let wsum = 0, wn = 0
     for (let i = 0; i < this.NS; i++) {
       const ld = this.lineD(i * SS + SS / 2), jl = Math.max(0, Math.min(NB - 1, Math.floor((ld - D0) / DD))), rl = this.rubber[i * NB + jl]
+      // Rebuild only rows affected by a new racing line. Same precision and
+      // same order of updates for rubber, drainage, marbles and gusts.
+      if (this.lineOffset[i] !== ld) {
+        this.lineOffset[i] = ld
+        for (let j = 0; j < NB; j++) {
+          const d = D0 + (j + .5) * DD - ld
+          this.lineWeight[i * NB + j] = Math.exp(-(d * d) / 2)
+        }
+      }
       for (let j = 0; j < NB; j++) {
-        const k = i * NB + j, off = Math.abs(D0 + (j + 0.5) * DD - ld), onLine = Math.exp(-(off * off) / 2)
+        const k = i * NB + j, off = Math.abs(D0 + (j + 0.5) * DD - ld), onLine = this.lineWeight[k]
         let w = this.water[k]
         w += (rain * this.puddle[k] - DRAIN * w - (w > 0 ? evap : 0)) * dt
         w -= w * 0.012 * pass * onLine // gerbes du plateau : la trajectoire sèche en premier

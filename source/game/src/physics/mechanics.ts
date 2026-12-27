@@ -12,18 +12,23 @@ export class Mechanics {
   clutchT = 85
   diffT = 85
   diffTorque = 0
+  diffLock = 0
+  private diffLoaded = false
   regenTorque = 0 // par roue arrière, côté roue
   bias = 0
   frontLoad = 0
   rearLoad = 0
   wake = 0
+  tow = 0
 
   place(speed: number) {
     this.boost = .75 * ramp(speed, 5, 50)
     this.clutch = ramp(speed, 0, 20)
     this.iceW = this.fuelKgS = this.diffTorque = this.regenTorque = 0
-    this.frontLoad = this.rearLoad = this.wake = 0
+    this.frontLoad = this.rearLoad = this.wake = this.tow = 0
     this.bias = W11.brakeBias
+    this.diffLoaded = false
+    this.diffLock = 0
   }
 
   /** Moteur, embrayage et coupure de boîte. Le limiteur agit en amont du
@@ -102,7 +107,13 @@ export class Mechanics {
   differential(v: Vehicle, dt: number, gas: number, axle: number) {
     const l = v.wheels[2], r = v.wheels[3], setup = v.setup
     const drive = ramp(gas, .015, .24)
-    const lock = setup.diffOff + drive * (setup.diffOn - setup.diffOff)
+    const command = setup.diffOff + drive * (setup.diffOn - setup.diffOff)
+    // L'actionneur hydraulique ne peut pas passer instantanément d'une
+    // consigne à l'autre. Montée en pression et détente distinctes (E).
+    if (!this.diffLoaded) { this.diffLock = command; this.diffLoaded = true }
+    else this.diffLock += (command - this.diffLock) *
+      (1 - Math.exp(-dt / (command > this.diffLock ? .052 : .032)))
+    const lock = this.diffLock
     const clamp = 105 + lock * (.78 * Math.abs(axle) + (1 - drive) * (790 + this.regenTorque))
     const capacity = W11.isGT
       ? 120 + (gas > .05 ? setup.diffOn : setup.diffOff) * (.9 * Math.abs(axle) + (gas <= .05 ? 900 : 0))

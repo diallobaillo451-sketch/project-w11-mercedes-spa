@@ -224,7 +224,10 @@ export class Game {
     const c = this.car
     this.prev.pos[0] = c.pos[0]; this.prev.pos[1] = c.pos[1]; this.prev.pos[2] = c.pos[2]
     this.prev.q[0] = c.q[0]; this.prev.q[1] = c.q[1]; this.prev.q[2] = c.q[2]; this.prev.q[3] = c.q[3]
-    this.prevWheels = c.wheels.map(w => ({ c: w.c, angle: w.angle, steer: w.steer }))
+    for (let i=0; i<c.wheels.length; i++) {
+      const w = c.wheels[i], p = this.prevWheels[i] ??= { c: 0, angle: 0, steer: 0 }
+      p.c = w.c; p.angle = w.angle; p.steer = w.steer
+    }
   }
   /** En session, l'autopilote garde une marge au lieu de traverser le peloton sur la ligne idéale. */
   private followFieldTraffic(ctl: Controls) {

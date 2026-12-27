@@ -8,24 +8,14 @@ import { gravelDrag } from './gravel.ts'
  * Pas fixe (240 Hz par défaut). Aucune dépendance à three.js → testable sous Node.
  */
 import { W11, SURFACE, type Compound } from './params.ts'
-import { mf, muPeak, newTyre, tyreThermal, kindOf, type TyreState, type WearCtx } from './tyre.ts'
+import { combinedForce, relaxationLength, muPeak, newTyre, tyreThermal, kindOf, type TyreState, type WearCtx } from './tyre.ts'
 import { TrackEnv, type GripSample } from './env.ts'
 import { ERS, GEAR_RATIOS, REVERSE_RATIO, ramp, type EngineMode } from './powertrain.ts'
 import { Mechanics } from './mechanics.ts'
+import { Slipstream } from './slipstream.ts'
 import { newSample, type Surface, type SurfaceSample } from '../track/surface.ts'
 import { BARRIER_KIND, type Barriers } from '../track/barriers.ts'
 import { TunnelSurface, type Tunnel } from '../track/tunnel.ts'
-
-// Caller-owned scratch buffers keep the implicit tyre solve allocation-free.
-function tyreForce(out: Float64Array, om: number, radius: number, vx: number, v0: number, sy: number, limit: number) {
-  const kap = (om * radius - vx) / v0
-  const sx = kap / W11.tyre.kPeak, slip = Math.hypot(sx, sy)
-  out[2] = kap
-  if (slip < 1e-9) { out[0] = out[1] = 0; return }
-  const mag = limit * mf(slip)
-  out[0] = mag * sx / slip * W11.tyre.muX
-  out[1] = -mag * sy / slip
-}
 
 export interface Controls {
   throttle: number; brake: number; steer: number        // 0..1, 0..1, -1 (gauche) .. 1 (droite)
@@ -100,7 +90,8 @@ export class Vehicle {
   private plankCache: { key: number; src: unknown; ub0: number | undefined; pts: [number, number, number][] } = { key: NaN, src: null, ub0: undefined, pts: [] }
   plankWear = 0; oilT = 105; waterT = 95; heatDerate = 0
   /** voiture devant (aspiration / air sale) : distance (m) et décalage latéral (m) ; null = personne */
-  lead: { gap: number; lat: number; speed?: number } | null = null
+  lead: Slipstream | { gap: number; lat: number; speed?: number } | null = null
+  private singleWake = new Slipstream()
   aqua = 0; wetGrip = 1
   private wasOff = [false, false, false, false]
   /** off : aucun dégât ; visual : la voiture se casse à l'écran seulement ; real : + effets sur la physique */
@@ -149,7 +140,6 @@ export class Vehicle {
   /** multiplicateur d'usure de la séance (course courte compressée comme pour les IA : RaceSim.wearScale), 1 hors course */
   wearMul = 1
   private tyreResult = new Float64Array(3)
-  private tyreProbe = new Float64Array(3)
   private wearCtx: WearCtx = { mul: 1, kerb: false, off: false, kappa: 0 }
   fitTyres(c = this.setup.compound, blanketF?: number, blanketR?: number) {
     this.setup.compound = c
@@ -406,15 +396,16 @@ export class Vehicle {
     const flex = Math.max(0, Math.min(1, (va - 55) / 30)); const flexS = flex * flex * (3 - 2 * flex)
     // Sillage qui s'élargit et se dissipe. Le décalage latéral agit aussi
     // sur le refroidissement, y compris au moment de déboîter.
-    let tow = 0, dirty = 0
-    mech.wake = 0
-    if (this.lead && this.lead.gap > 0) {
-      const gap = this.lead.gap
-      const lat = Math.exp(-((this.lead.lat / (1.42 + .016 * gap)) ** 2)) * ramp(Math.min(axial, this.lead.speed ?? axial), 6, 25)
-      mech.wake = Math.exp(-gap / 21) * lat
-      tow = .30 * Math.exp(-gap / 30) * lat
-      dirty = .24 * mech.wake
+    const source = this.lead
+    let flow: Slipstream | null = null
+    if (source instanceof Slipstream) flow = source
+    else if (source) {
+      this.singleWake.steady(source.gap, source.lat, axial, source.speed ?? axial)
+      flow = this.singleWake
     }
+    const tow = mech.tow = flow?.tow ?? 0
+    mech.wake = flow?.wash ?? 0
+    const dirty = .24 * mech.wake
     // dégâts : aileron AV → appui AV perdu (sous-virage), aileron AR → appui AR perdu, fond → appui global ; traînée en hausse
     const Dm = Dq
     const epL = Dm.endplate[0], epR = Dm.endplate[1], bgL = Dm.barge[0], bgR = Dm.barge[1]
@@ -598,17 +589,15 @@ export class Vehicle {
       // dérive avec longueur de relaxation
       const aRaw = Math.atan2(vy, Math.max(Math.abs(vx), 2.5))
       w.alpha = W11.isGT ? w.alpha + (aRaw - w.alpha) * Math.min(1, dt * Math.max(Math.abs(vx), 3) / TY.relax)
-        : relaxSlip(w.alpha, aRaw, vx, dt, TY.relax)
+        : relaxSlip(w.alpha, aRaw, vx, dt, relaxationLength(fzE, w.tyre.pressure, w.front))
       const v0 = Math.max(Math.abs(vx), 3)
       const sy = Math.tan(w.alpha) / TY.aPeak
-      const fxy = this.tyreResult, f1 = this.tyreProbe
+      const fxy = this.tyreResult
       // rotation implicite (2 sous-pas)
       const sub = 2, h = dt / sub
-      tyreForce(fxy, w.omega, w.r, vx, v0, sy, Dmax)
+      let slope = combinedForce(fxy, w.omega, w.r, vx, v0, sy, Dmax, true)
       for (let k = 0; k < sub; k++) {
-        const eps = 0.05
-        tyreForce(f1, w.omega + eps, w.r, vx, v0, sy, Dmax)
-        const dFdw = Math.max(0, (f1[0] - fxy[0]) / eps)
+        const dFdw = Math.max(0, slope)
         const compliance = h / (w.I + h * w.r * dFdw)
         let om = w.omega + compliance * (w.driveTq - w.r * fxy[0])
         // frein : frottement sec (peut bloquer la roue)
@@ -618,7 +607,7 @@ export class Vehicle {
         if (Math.abs(om) <= dB) om = 0; else om -= Math.sign(om) * dB
         // ABS
         w.omega = om
-        tyreForce(fxy, w.omega, w.r, vx, v0, sy, Dmax)
+        slope = combinedForce(fxy, w.omega, w.r, vx, v0, sy, Dmax, k+1 < sub)
       }
       // différentiel traité après la boucle
       w.kappa = fxy[2]
@@ -671,7 +660,7 @@ export class Vehicle {
       w.angle += w.omega * dt
       const pB = w.discTq * (Math.abs(w.omegaStart) + Math.abs(w.omega)) * .5
       // Disques refroidis par l'air (×1,6 sous la pluie, E).
-      w.brakeT += (pB - W11.brakeCool * (0.3 + speed / 15) * (1 + 0.6 * Math.min(1, this.env?.wetness ?? 0)) * (w.brakeT - this.airT)) * dt / W11.brakeHeatCap
+      w.brakeT += (pB - W11.brakeCool * (0.3 + speed / 15 * (1 - .22 * mech.wake)) * (1 + 0.6 * Math.min(1, this.env?.wetness ?? 0)) * (w.brakeT - this.airT)) * dt / W11.brakeHeatCap
     }
 
     // ---- contact plancher / patin (étincelles)
@@ -781,9 +770,16 @@ export class Vehicle {
       let pen = 0, nx = 0, nz = 0, kind = 0
       if (tw && tw.pen > 0) { pen = tw.pen; nx = tw.nx; nz = tw.nz; kind = 3 }
       for(let step=steps; !tw && step>0;step--){
-        const [a,b]=B.cell(ox+mx*step/steps,oz+mz*step/steps)
-        for (let j = a; j < b; j++) {
+        const cell = B.cellIndex(ox+mx*step/steps,oz+mz*step/steps)
+        if (cell < 0) continue
+        const b = B.off[cell + 1]
+        // Rejeter seulement les segments hors de toute la trajectoire balayée.
+        const xMin = Math.min(ox,px)-rc, xMax = Math.max(ox,px)+rc
+        const zMin = Math.min(oz,pz)-rc, zMax = Math.max(oz,pz)+rc
+        for (let j = B.off[cell]; j < b; j++) {
           const si = B.idx[j] * 4, x1 = B.S[si], z1 = B.S[si + 1], x2 = B.S[si + 2], z2 = B.S[si + 3]
+          if ((x1 < xMin && x2 < xMin) || (x1 > xMax && x2 > xMax) ||
+              (z1 < zMin && z2 < zMin) || (z1 > zMax && z2 > zMax)) continue
           const ex = x2 - x1, ez = z2 - z1, L2 = ex * ex + ez * ez || 1e-9
           let t = ((px - x1) * ex + (pz - z1) * ez) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t
           const qx = x1 + ex * t, qz = z1 + ez * t, dx = px - qx, dz = pz - qz, dist = Math.hypot(dx, dz)

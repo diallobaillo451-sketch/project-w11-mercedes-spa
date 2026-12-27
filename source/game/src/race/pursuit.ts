@@ -1,4 +1,13 @@
+import { ramp } from '../physics/powertrain.ts'
+
 export const LAUNCH_SECONDS=5.5, GRID_MERGE=14, GRID_END=GRID_MERGE+5
+
+// Ramener le couloir de l'adversaire à notre abscisse. Sans cette
+// correction, une IA suit la corde du virage suivant 20 m trop tôt.
+// À hauteur de l'autre voiture c'est sa position réelle qui prime.
+export function passingLane(leadD:number, here:number, there:number, gap:number, length:number) {
+  return leadD + (here - there) * ramp(gap, length, 20)
+}
 
 /** The planner and the physical driver share one distance budget. Speeds are
  * m/s, gaps centre-to-centre. During launch the car in front is accelerating,

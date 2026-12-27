@@ -143,10 +143,15 @@ export class TrackSurface implements Surface {
     const span = hint < 0 ? N : 12
     const start = hint < 0 ? 0 : hint - span
     const step = hint < 0 ? 4 : 1
-    for (let k = start; k <= (hint < 0 ? N - 1 : hint + span); k += step) {
-      const i = ((k % N) + N) % N
+    // Balayage dans le même ordre, y compris les égalités sur la ligne de
+    // départ. Un seul modulo au lieu de deux par station et par sonde.
+    const stop = hint < 0 ? N - 1 : hint + span
+    let i = start >= 0 && start < N ? start : ((start % N) + N) % N
+    for (let k = start; k <= stop; k += step) {
       const dx = x - this.cx[i], dz = z - this.cz[i], d = dx * dx + dz * dz
       if (d < bd) { bd = d; best = i }
+      i += step
+      if (i >= N) i -= N
     }
     if (hint < 0) return this.project(x, z, best)
     // loin de la ligne centrale (voie des stands, route de sortie autour de La Source) : la recherche locale peut rester

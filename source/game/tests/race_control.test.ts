@@ -30,6 +30,26 @@ function lineOf(t: TrackSurface): RacingLine {
 }
 
 const tr = straight(), line = lineOf(tr)
+// Le sillage est partagé par le joueur et les IA de part et d'autre de la ligne.
+{
+  const field = new RaceSim({ track: tr, line, pit: null, kind: 'race', player: 'ham', seed: 4, laps: 3 })
+  const [first, last] = field.cars.filter(r => !r.player)
+  for (const r of field.cars) r.mode = 'garage'
+  field.ctrl.phase = 'racing'
+  Object.assign(first, { mode: 'race', s: 15.6, d: 0, v: 50 })
+  Object.assign(field.player, { mode: 'race', s: 390, d: 0, v: 50 })
+  Object.assign(last, { mode: 'race', s: 364.4, d: 0, v: 50 })
+  field.step(1/60)
+  const playerFlow = field.wakeSource(field.player)
+  assert(field.wakeSource(first) === null, 'air libre en tête')
+  assert(!!playerFlow && Math.abs(playerFlow.gap-20)<1e-6, 'aspiration à travers la ligne')
+  assert(field.wakeSource(last)!.tow > playerFlow!.tow, 'deux sillages pour la dernière IA')
+  field.player.inPit = true
+  first.mode = 'garage'
+  field.step(1/60)
+  assert(field.wakeSource(field.player) === null, 'pas de sillage reçu aux stands')
+  assert(field.wakeSource(last)?.gap === 0, 'pas de sillage émis depuis les stands')
+}
 const sim = new RaceSim({ track: tr, line, pit: null, kind: 'race', player: 'ham', seed: 4, laps: 3 })
 sim.ctrl.phase = 'racing'
 for (const r of sim.cars) { if (!r.player) { r.mode = 'race'; r.v = 40 } }

@@ -8,6 +8,9 @@ export const BARRIER_KIND = {
   4: { name: 'objet', e: 0.2, mu: 0.5, absorb: 0.25 },    // poteaux, panneaux, postes de commissaires…
 } as Record<number, { name: string; e: number; mu: number; absorb: number }>
 export class Barriers {
+  // Indice compact en accès direct, 0 désigne une cellule vide. Le tableau
+  // trié d'origine reste le repli pour une carte très étendue ou clairsemée.
+  private lookup: Uint16Array | null = null
   n: number; S: Float32Array; K: Uint8Array; keys: Uint32Array; off: Uint32Array; idx: Uint32Array
   x0: number; z0: number; C: number; gw: number
   constructor(buf: ArrayBuffer) {
@@ -19,15 +22,25 @@ export class Barriers {
     this.keys = new Uint32Array(buf, o, nc); o += nc * 4
     this.off = new Uint32Array(buf, o, nc + 1); o += (nc + 1) * 4
     this.idx = new Uint32Array(buf, o, this.off[nc])
+    const size = nc ? this.keys[nc - 1] + 1 : 0
+    if (nc < 65536 && size <= 262144) {
+      this.lookup = new Uint16Array(size)
+      for (let i = 0; i < nc; i++) this.lookup[this.keys[i]] = i + 1
+    }
   }
   /** indices [a, b) dans idx des segments proches du point (x, z) (cellule de 8 m, marge 1,6 m incluse) */
   cell(x: number, z: number): [number, number] {
+    const i = this.cellIndex(x, z)
+    return i < 0 ? [0, 0] : [this.off[i], this.off[i + 1]]
+  }
+  cellIndex(x: number, z: number) {
     const gx = Math.floor((x - this.x0) / this.C), gy = Math.floor((z - this.z0) / this.C)
-    if (gx < 0 || gx >= this.gw || gy < 0) return [0, 0]
+    if (gx < 0 || gx >= this.gw || gy < 0) return -1
     const key = gy * this.gw + gx, k = this.keys
+    if (this.lookup) return (this.lookup[key] || 0) - 1
     let lo = 0, hi = k.length - 1
-    while (lo <= hi) { const m = (lo + hi) >> 1, v = k[m]; if (v === key) return [this.off[m], this.off[m + 1]]; if (v < key) lo = m + 1; else hi = m - 1 }
-    return [0, 0]
+    while (lo <= hi) { const m = (lo + hi) >> 1, v = k[m]; if (v === key) return m; if (v < key) lo = m + 1; else hi = m - 1 }
+    return -1
   }
 }
 /** segments de barrière extraits par erreur SUR la piste ou les vibreurs (murs invisibles : Barcelone virage 2, vibreurs…) :

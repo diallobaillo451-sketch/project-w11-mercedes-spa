@@ -1,5 +1,16 @@
 import * as THREE from 'three'
 
+// Three visits even hidden children during the scene matrix pass. Only the
+// selected chassis needs world transforms. Keep the whole tree attached for
+// materials, wheel animation, mirrors and disposal. Do not patch Three itself.
+export function deferHiddenLevel(this: THREE.Object3D, force?: boolean) {
+  if (!this.visible || this.parent?.visible === false) {
+    this.matrixWorldNeedsUpdate = true
+    return
+  }
+  THREE.Object3D.prototype.updateMatrixWorld.call(this, force)
+}
+
 // Bounds after decoding quantised positions and applying the full node hierarchy.
 // The longest measured LOD is 5.70 m. A single DETAIL mesh can span both wings.
 export function rejectBrokenParts(root: THREE.Object3D) {

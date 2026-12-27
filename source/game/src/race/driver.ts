@@ -72,7 +72,10 @@ export class AiDriver {
       const io = o.idx ?? i, mine = L.e[io % N] + this.dev
       // voiture bien plus lente (accident, retour de piste, épingle bouchée) : couloir élargi, on lève le pied tôt
       const lane = +(XP.LANE ?? 2.1) + Math.min(1.6, Math.max(0, v - o.v - 6) * 0.06)
-      if (g > 0 && (ad < lane || (!grid && Math.abs(o.d - mine) < lane)) && g < leadG) { leadG = g; leadV = o.v }
+      // À l'arrêt côte à côte, la ligne idéale peut traverser l'obstacle.
+      // Une fois engagé dans le couloir libre, se fier au gabarit et au cap.
+      const passingStop = v < 8 && o.v < 3 && g < 9 && ad > 2.65
+      if (g > 0 && (ad < lane || (!grid && !passingStop && Math.abs(o.d - mine) < lane)) && g < leadG) { leadG = g; leadV = o.v }
       // de près, dans les virages lents (épingle), l'écart latéral (s, d) trompe : test géométrique dans MON repère (capot vers l'avant)
       if (!XP.NOGEO && Math.abs(g) < 22) {
         const wx = o.wx - car.pos[0], wz = o.wz - car.pos[2], fwd = -(wx * R[6] + wz * R[8]), lat = wx * R[0] + wz * R[2]
@@ -91,7 +94,10 @@ export class AiDriver {
     const look = Math.min(baseLook, 6 + 2.4 / Math.sqrt(Math.max(curveAhead, 0.002)))
     const j = (i + Math.round(look / ds)) % N
     // marge au bord : demi-voie (0,8 m) + pneu + sécurité → les 4 roues restent sur la piste (à 0,9 m, deux roues mordaient l'herbe)
-    const edge = XP.EDGE ? +XP.EDGE : 1.35
+    // Se réserver une marge de sortie en duel rapide ou dans le sillage.
+    const reserve = clamp((v - 40) / 23, 0, 1) * clamp((curveAhead * v * v - 4) / 18, 0, 1)
+      * Math.min(1, car.mechanics.wake + Math.abs(this.dev) * .22)
+    const edge = XP.EDGE ? +XP.EDGE : 1.35 + .85 * reserve
     const target=L.e[j]+this.dev
     // At low speed a moving racing line can steer a stationary car across its box.
     const straight=grid ? clamp((5-age)/2.8,0,1) : 0
@@ -130,6 +136,7 @@ export class AiDriver {
     // retour du gouverneur : lent en courbe (là où l'on a décroché), rapide en ligne droite où il n'y a rien à perdre
     else this.gS = Math.min(1, this.gS + dt * (XP.GSLOW ? 0.05 : curveAhead < 0.0025 ? 0.5 : +(XP.GSR ?? (.05+.18*skill))))
     let vt = vCmd * this.gS
+    vt *= 1 - .04 * reserve
     const film = car.env?.wetness ?? 0
     if (film > .55 && vCmd > 45) {
       const wetSpeed = clamp((film - .55) / .85, 0, 1) * clamp((vCmd - 45) / 20, 0, 1)
@@ -195,7 +202,12 @@ export class AiDriver {
     brake *= this.bScale * Math.sqrt(Math.max(0.08, 1 - lat * lat * 0.9))
     const latR = Math.min(1, slipR)
     // hors trajectoire : on ne réaccélère pas tant que l'écart n'est pas résorbé
-    if (latErr > 1.2 && lat > 0.8) throttle = Math.min(throttle, Math.max(0.15, 0.6 - 0.08 * latErr))
+    if (latErr > 1.2 && lat > 0.8) {
+      // En repartant dans le gravier, le braquage gonfle l'angle de
+      // dérive à très basse vitesse. Laisser passer le couple de démarrage.
+      const restart = car.wheelsOut >= 2 && leadG > 12 ? .22 * clamp(1 - v / 7, 0, 1) : 0
+      throttle = Math.min(throttle, Math.max(0.15 + restart, 0.6 - 0.08 * latErr))
+    }
     // dérive arrière : on dose l'accélérateur ; à très basse vitesse l'angle de dérive n'a plus de sens (épingle bouchée, voiture qui repart)
     { const tc0 = +(XP.TCM ?? (film<.04 && latErr<.8 ? .6+.16*precision : .6)); if (latR > tc0 && (v > 10 || XP.LOWOLD)) throttle *= Math.max(0.3, 1 - (latR - tc0) * 1.5) }
     // The vehicle already cuts wheelspin. Avoid a second torque cut on a

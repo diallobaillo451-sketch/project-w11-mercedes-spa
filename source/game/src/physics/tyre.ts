@@ -17,6 +17,39 @@ let B = Math.tan(Math.PI / (2 * T.C)), BC = T.C // B dépend de C : recalculé s
 /** Formule magique normalisée : pic = 1 à s = 1. */
 export function mf(s: number): number { if (T.C !== BC) { BC = T.C; B = Math.tan(Math.PI / (2 * T.C)) } return Math.sin(T.C * Math.atan(B * s)) }
 
+/** Force combinée et dérivée longitudinale analytique. Le solveur implicite
+ * utilise la pente au point de fonctionnement exact, aussi au passage de
+ * zéro. Le dernier appel de chaque roue n'a pas besoin de la dérivée. */
+export function combinedForce(out: Float64Array, omega: number, radius: number, vx: number,
+  v0: number, sy: number, limit: number, needSlope: boolean) {
+  if (T.C !== BC) { BC = T.C; B = Math.tan(Math.PI / (2 * T.C)) }
+  const kap = (omega * radius - vx) / v0
+  const sx = kap / T.kPeak, s2 = sx*sx + sy*sy
+  out[2] = kap
+  const scale = limit * T.muX
+  if (s2 < 1e-16) {
+    out[0] = scale * T.C * B * sx
+    out[1] = -limit * T.C * B * sy
+    return scale * T.C * B * radius / (v0 * T.kPeak)
+  }
+  const slip = Math.sqrt(s2), angle = T.C * Math.atan(B * slip)
+  const ratio = Math.sin(angle) / slip
+  out[0] = scale * ratio * sx
+  out[1] = -limit * ratio * sy
+  if (!needSlope) return 0
+  const radial = T.C * B * Math.cos(angle) / (1 + B * B * s2)
+  return scale * (radial * sx*sx + ratio * sy*sy) * radius / (s2 * v0 * T.kPeak)
+}
+
+/** Longueur de relaxation (m). Une empreinte chargée s'allonge, une
+ * carcasse plus gonflée réagit plus vite. Bornes estimées hors crevaison. */
+export function relaxationLength(load: number, pressure: number, front: boolean) {
+  const relativeLoad = load / (front ? T.fz0 : 1.25 * T.fz0)
+  const relativePressure = pressure / (front ? T.pColdF : T.pColdR)
+  return T.relax * Math.min(1.24, Math.max(.83,
+    1 + .115 * (relativeLoad - 1) / (1 + .4 * relativeLoad) + .36 * (1.08 - relativePressure)))
+}
+
 export interface TyreState {
   temp: number; core: number; wear: number; pressure: number; slipPower: number
   /** garage : pression à froid au-dessus du minimum Pirelli (psi) */

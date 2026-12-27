@@ -3,7 +3,31 @@ import * as T from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { readFileSync } from 'node:fs'
-import { absent, fieldBudget, rejectBrokenParts } from '../src/render/fieldLod.ts'
+import { absent, deferHiddenLevel, fieldBudget, rejectBrokenParts } from '../src/render/fieldLod.ts'
+
+{
+  const car = new T.LOD(), level = new T.Group(), wheel = new T.Object3D()
+  level.add(wheel)
+  car.addLevel(level,0)
+  level.updateMatrixWorld = deferHiddenLevel
+  car.position.set(1,2,3)
+  car.updateMatrixWorld(true)
+  level.visible = false
+  car.position.x = 14
+  wheel.position.x = .8
+  car.updateMatrixWorld(true)
+  assert.equal(wheel.matrixWorld.elements[12],1)
+  level.visible = true
+  car.updateMatrixWorld()
+  assert.equal(wheel.matrixWorld.elements[12],14.8)
+  car.visible = false
+  car.position.x = 20
+  car.updateMatrixWorld(true)
+  assert.equal(wheel.matrixWorld.elements[12],14.8)
+  car.visible = true
+  car.updateMatrixWorld()
+  assert.equal(wheel.matrixWorld.elements[12],20.8)
+}
 
 const scene = new T.Group()
 const body = new T.Mesh(new T.BoxGeometry(2,1.1,5.7))

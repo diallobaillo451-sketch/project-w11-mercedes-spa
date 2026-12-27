@@ -18,7 +18,7 @@ import { effTemp, type TyreState } from '../physics/tyre.ts'
 export type { DriveCmd } from './driver.ts'
 
 const MAX = 19 // emplacements alloués : tout le plateau ; sim.hybridMax borne le nombre réellement actif
-const SUB = 1 / 240, SUB_FAR = 1 / 120, FINE = 4
+const SUB = 1 / 240, SUB_FAR = 1 / 120, FINE = Number((globalThis as any).process?.env?.FINE ?? 4)
 /** gomme du modèle 1D → composé Pirelli du modèle physique */
 export const COMP: Record<string, Compound> = { S: 'C4', M: 'C3', H: 'C2', I: 'I', W: 'W' }
 
@@ -40,40 +40,66 @@ export class HybridBank {
       this.slots.push({ v, r: null, d: new AiDriver(), acc: 0, far: false })
     }
   }
-  active(r: Racer) { return this.slots.some(s => s.r === r) }
-  /** corps rigide d'une IA en physique complète (null si elle est en 1D) : contacts, impulsions */
-  vehicleOf(r: Racer): Vehicle | null { for (const s of this.slots) if (s.r === r) return s.v; return null }
-  /** choisit 2 devant + 2 derrière, en gardant celles qui sont encore dans le top 6 */
-  pick(sim: RaceSim, near: Set<number>) {
-    const pl = sim.player
-    // mode TV / spectateur : la physique complète se recentre sur la voiture regardée (le joueur est alors arrêté ou hors course)
-    const p = sim.focus && sim.focus !== pl ? sim.focus : pl
-    const cap = Math.max(1, Math.min(MAX, Math.round(sim.hybridMax))), half = Math.ceil(cap / 2)
-    const pool = sim.cars.filter(o => o !== pl && sim.onTrack(o) && o.mode !== 'pit' && o.mode !== 'grid' && o.mode !== 'garage' && o.mode !== 'dnf' && o.mode !== 'redq' && o.mode !== 'spun')
-    const gap = (o: Racer) => sim.road(p.s, o.s)
-    const ahead = pool.filter(o => gap(o) >= 0).sort((a, b) => gap(a) - gap(b))
-    const behind = pool.filter(o => gap(o) < 0).sort((a, b) => gap(b) - gap(a))
-    const ideal: Racer[] = [...ahead.slice(0, half), ...behind.slice(0, cap - half)]
-    for (const o of [...ahead.slice(half), ...behind.slice(cap - half)]) { if (ideal.length >= cap) break; ideal.push(o) }
-    const ranked = pool.slice().sort((a, b) => Math.abs(gap(a)) - Math.abs(gap(b)))
-    const keep: Racer[] = []
-    for (const id of near) {
-      const r = sim.cars[id]
-      if (!r) continue
-      const rank = ranked.indexOf(r)
-      if (rank >= 0 && rank < cap + 2) keep.push(r)
+  private assigned: (Slot | undefined)[] = []
+  private gap = new Float64Array(MAX + 1)
+  private ahead: Racer[] = []
+  private behind: Racer[] = []
+  private closest: Racer[] = []
+  private next: Racer[] = []
+  private activeSlots: Slot[] = []
+  active(r: Racer) { return this.assigned[r.i]?.r === r }
+  vehicleOf(r: Racer): Vehicle | null {
+    const s = this.assigned[r.i]
+    return s?.r === r ? s.v : null
+  }
+  /** Petites listes stables, sans création d'objets à chaque image. */
+  private insert(list: Racer[], r: Racer) {
+    let k = list.length
+    while (k && this.gap[list[k - 1].i] > this.gap[r.i]) {
+      list[k] = list[k-1]
+      k--
     }
-    const next: Racer[] = []
-    for (const r of keep) { if (next.length < cap) next.push(r) }
-    for (const r of ideal) { if (next.length >= cap) break; if (!next.includes(r)) next.push(r) }
-    near.clear()
-    for (const r of next) near.add(r.i)
-    const want = new Set(next)
-    for (const s of this.slots) if (s.r && !want.has(s.r)) { this.release(sim, s) }
+    list[k] = r
+  }
+  private fill(list: Racer[], start: number, end: number, cap: number) {
+    for (let i = start; i < end && this.next.length < cap; i++)
+      if (!this.next.includes(list[i])) this.next.push(list[i])
+  }
+  pick(sim: RaceSim, near: Set<number>) {
+    const p = sim.focus ?? sim.player
+    const cap = Math.max(1, Math.min(MAX, Math.round(sim.hybridMax))), half = Math.ceil(cap / 2)
+    const { ahead, behind, next, closest } = this
+    ahead.length = behind.length = next.length = closest.length = 0
+    for (const o of sim.cars) {
+      if (o === sim.player || !sim.onTrack(o) || o.mode === 'grid' || o.mode === 'spun') continue
+      const gap = sim.road(p.s, o.s)
+      this.gap[o.i] = Math.abs(gap)
+      this.insert(gap >= 0 ? ahead : behind, o)
+      this.insert(closest, o)
+    }
+    // Conserver les mêmes places tant que le rang reste dans la marge de 2.
+    for (const id of near) {
+      const r = sim.cars[id], rank = closest.indexOf(r)
+      if (rank >= 0 && rank < cap + 2 && next.length < cap) next.push(r)
+    }
+    const front = Math.min(half,ahead.length), rear = Math.min(cap-half,behind.length)
+    this.fill(ahead, 0, front, cap)
+    this.fill(behind, 0, rear, cap)
+    // The reserve is for empty positions on one side, not for drivers
+    // already retained inside the hysteresis band.
+    const reserve = cap - front - rear, extra = Math.min(reserve, ahead.length - front)
+    this.fill(ahead, front, front + extra, cap)
+    this.fill(behind, rear, Math.min(behind.length, rear + reserve - extra), cap)
+    let unchanged = near.size === next.length, j = 0
+    if (unchanged) for (const id of near) if (next[j++].i !== id) { unchanged = false; break }
+    if (!unchanged) {
+      near.clear()
+      for (const r of next) near.add(r.i)
+    }
+    for (const s of this.slots) if (s.r && !near.has(s.r.i)) this.release(sim, s)
     for (const r of next) {
-      if (this.slots.some(x => x.r === r)) continue
-      const s = this.slots.find(x => !x.r)
-      if (s) this.assign(sim, s, r)
+      if (this.active(r)) continue
+      for (const s of this.slots) if (!s.r) { this.assign(sim, s, r); break }
     }
   }
   /** retour au modèle 1D : la dérive latérale reprend le cap réel de la voiture (la voiture 1D se dessine « tangente + dérive ») → pas de saut de cap visible */
@@ -84,12 +110,14 @@ export class HybridBank {
     const v = s.v
     this.thermal.set(r, { brakes: v.wheels.map(w => w.brakeT), water: v.waterT,
       oil: v.oilT, clutch: v.mechanics.clutchT, diff: v.mechanics.diffT })
+    this.assigned[r.i] = undefined
     r.q = null; s.r = null
   }
   /** une IA passe en physique : gomme + température du modèle 1D, pièces neuves puis dégâts du modèle 1D, cap de la ligne de course, batterie pleine */
   private assign(sim: RaceSim, s: Slot, r: Racer) {
     const v = s.v
     s.r = r
+    this.assigned[r.i] = s
     v.env = sim.vehicle?.env ?? v.env
     v.setup.engineMode = sim.kind === 'race' ? 'race' : 'quali'
     const comp = COMP[r.tyre.c] ?? 'C3'
@@ -142,10 +170,15 @@ export class HybridBank {
   step(sim: RaceSim, dt: number) {
     const prev = currentCar()
     // niveau de détail : rang de distance à la voiture suivie (joueur, ou voiture regardée en TV)
-    const foc = sim.focus && sim.focus !== sim.player ? sim.focus : sim.player
-    const act = this.slots.filter(x => x.r).sort((a, b) => Math.abs(sim.road(foc.s, a.r!.s)) - Math.abs(sim.road(foc.s, b.r!.s)))
-    const fine = Number(((globalThis as any).process?.env ?? {}).FINE ?? FINE)   // FINE=19 (Node) : tout à 240 Hz pour comparer
-    act.forEach((x, k) => { x.far = k >= fine && Math.abs(sim.road(foc.s, x.r!.s)) > 60 })
+    const act = this.activeSlots
+    act.length = 0
+    for (const s of this.slots) if (s.r) {
+      let k = act.length
+      while (k && this.gap[act[k-1].r!.i] > this.gap[s.r.i]) { act[k] = act[k-1]; k-- }
+      act[k] = s
+    }
+    for (let k = 0; k < act.length; k++)
+      act[k].far = k >= FINE && this.gap[act[k].r!.i] > 60
     try {
     for (const s of this.slots) {
       const r = s.r
@@ -172,7 +205,7 @@ export class HybridBank {
       s.acc = Math.min(s.acc + dt, 8 * hs)
       while (s.acc >= hs * 0.999) { v.step(hs, ctl); s.acc -= hs }
       // physique en vrac (NaN) : voiture détruite plutôt que de contaminer la simulation
-      if (!Number.isFinite(v.s) || !Number.isFinite(v.d) || !Number.isFinite(v.pos[0]) || !Number.isFinite(v.pos[2]) || !Number.isFinite(v.vel[0])) { sim.physIncident(r, 'wreck', 0); r.q = null; s.r = null; continue }
+      if (!Number.isFinite(v.s) || !Number.isFinite(v.d) || !Number.isFinite(v.pos[0]) || !Number.isFinite(v.pos[2]) || !Number.isFinite(v.vel[0])) { sim.physIncident(r, 'wreck', 0); this.assigned[r.i] = undefined; r.q = null; s.r = null; continue }
       this.readTyres(sim,v,r)
       const prevS = r.s
       r.s = v.s; r.d = v.d; r.v = Math.max(0, v.forwardSpeed()); r.idx = v.trackIdx

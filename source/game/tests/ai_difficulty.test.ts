@@ -1,4 +1,4 @@
-import { launchLine, trafficLimit } from '../src/race/pursuit.ts'
+import { launchLine, passingLane, trafficLimit } from '../src/race/pursuit.ts'
 import assert from 'node:assert/strict'
 import { aiDifficultyTuning } from '../src/race/ai-difficulty.ts'
 
@@ -41,6 +41,14 @@ for(const edge of [4,6,9])for(const line of [-3,0,3]) {
   }
 }
 assert.ok(trafficLimit(24,25,12,1,0,true)>25)
+// Chicane à deux cordes opposées. Le rival est un mètre à droite de sa ligne.
+assert.equal(passingLane(-3,4,-4,25,5.6),5)
+assert.equal(passingLane(-3,4,-4,5,5.6),-3)
+assert.equal(passingLane(-3,0,0,25,5.6),-3)
+for(let gap=5;gap<20;gap+=.1) {
+  const delta = passingLane(-3,4,-4,gap+.1,5.6) - passingLane(-3,4,-4,gap,5.6)
+  assert.ok(delta >= 0 && delta < .1)
+}
 assert.ok(trafficLimit(61,41,20,1,0,false)<52)
 assert.ok(trafficLimit(0,0,5.7,1,0,true)===0)
 assert.ok(trafficLimit(70,50,24,1,1,false)<trafficLimit(70,50,24,1,0,false))

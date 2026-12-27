@@ -6,7 +6,7 @@ import { loadPaintDetail, restorePaintDetail } from './paintDetail.ts'
  *  Les prototypes d'équipe sont chargés en arrière-plan (preload) : la grille est pleine
  *  avant les feux. Ancres Ty consommées si elles sont dans la scène, ignorées sinon. */
 import { bindFieldOcclusion, fieldTeams, shadeShell } from './fieldOcclusion.ts'
-import { absent, fieldBudget, rejectBrokenParts } from './fieldLod.ts'
+import { absent, deferHiddenLevel, fieldBudget, rejectBrokenParts } from './fieldLod.ts'
 import { capMips, dropTopMip, shrinkUncompressed } from './texCap.ts'
 import { urlQ } from '../urlq.ts'
 import * as THREE from 'three'
@@ -621,6 +621,10 @@ export class FieldView {
       lod.autoUpdate = false
       lod.matrixAutoUpdate = false; lod.name = 'ai_' + r.id; lod.userData.team60=r.team
       const parts = h ? [h, a, b] : [a, b]
+      for (const part of parts) {
+        if (part.updateMatrixWorld === THREE.Object3D.prototype.updateMatrixWorld)
+          part.updateMatrixWorld = deferHiddenLevel
+      }
       const wheels = parts.flatMap(collectWheels), drsPivots = parts.flatMap(collectDrs)
       const tyreMaterials = cloneTyreMaterials(parts)
       const fw: THREE.Object3D[] = [], rw: THREE.Object3D[] = []

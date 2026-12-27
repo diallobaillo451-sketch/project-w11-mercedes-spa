@@ -65,9 +65,13 @@ export function applyCarPhysics(id: string, keep = 1) {
   }
   const c = CARS2020[id] ?? CARS2020.w11
   const wasGT = kind === 'gt'
-  if (wasGT) Object.assign(W11.tyre, BASE.tyre)
-  Object.assign(W11, { ...BASE, tyre: W11.tyre })
-  if (wasGT) { rebuildGears(); kind = 'f1' }
+  // En peloton les sept paramètres par châssis ci-dessous sont les seuls
+  // à changer. La restauration du modèle complet est réservée au retour GT.
+  if (wasGT) {
+    Object.assign(W11.tyre, BASE.tyre)
+    Object.assign(W11, { ...BASE, tyre: W11.tyre })
+    rebuildGears(); kind = 'f1'
+  }
   const w = CARS2020.w11, bl = (a: number, b: number) => b + (a - b) * keep
   W11.iceEff = BASE_ICE * bl(c.ice, w.ice)
   W11.spoolTime = bl(SPOOL[c.pu], SPOOL[w.pu])
