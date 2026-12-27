@@ -18,7 +18,7 @@
 // v32 : perf globale iPhone — petites pièces de la voiture sans ombre portée (−60 appels de rendu / image) + correctifs v31
 // v33 : ultra-réalisme — pneus v2 (IA + joueur), préréglage Moyenne 720p 30 i/s + choix de résolution, feux arrière modélisés, nuit Yas/Marina, foules, plan PBR, ciel en couches, étalonnage TV, bloom de jour resserré
 // v34 : optimisation globale — voitures IA fusionnées (moins d'appels de rendu), voile solaire corrigé (bloom de jour sur l'excès seulement), géométrie compressée (meshopt), lightmaps allégées, Montréal et Magny-Cours, écran de démarrage avec captures réelles, textes simplifiés
-// V70 atelier et châssis. La navigation recharge le HTML et Vite change les URL du JS et du CSS.
+// V71 conserve les circuits en cache. Les ombres Blender ont leur propre répertoire versionné.
 // Conserver les circuits, textures et sons inchangés déjà téléchargés.
 const V = 'w11-v67-pavement'
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(['./', './index.html', './manifest.webmanifest', './assets/spa/tiles.json']).catch(() => {}))) })

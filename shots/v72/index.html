@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d10">
+<link rel="icon" href="data:,">
+<title>W11 · Avant et après la V72</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b0d10;color:#f9fafc;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(100% - 32px,960px);margin:clamp(16px,5vh,64px) auto}
+header,footer,.title{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{padding-bottom:18px;border-bottom:1px solid #282d32}
+strong{font-size:20px;letter-spacing:-.6px;font-style:italic}
+small,b{font-size:11px;font-weight:650;letter-spacing:.11em;text-transform:uppercase}
+small{color:#74e9d8;margin-left:12px}
+a{color:#74e9d8;font-size:14px;text-decoration:none}
+h1{font-size:clamp(24px,4.7vw,46px);margin:28px 0 16px;letter-spacing:-.046em}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
+button{color:#d2d7de;background:#191e23;border:1px solid #34393e;border-radius:20px;padding:9px 14px;cursor:pointer;font:550 14px/1.2 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+button[aria-pressed=true]{color:#09221e;background:#74e9d8;border-color:#74e9d8}
+button:focus-visible,figure:focus-within{outline:2px solid white;outline-offset:3px}
+figure{margin:0;position:relative;overflow:hidden;border-radius:14px;aspect-ratio:2;background:#202733;--at:42%}
+img,input{width:100%;height:100%;position:absolute;inset:0;display:block;margin:0}
+#old{clip-path:inset(0 calc(100% - var(--at)) 0 0)}
+input{cursor:ew-resize;opacity:0;touch-action:pan-y;z-index:3}
+i{position:absolute;height:100%;width:2px;background:#fff;left:var(--at);transform:translateX(-1px);box-shadow:0 0 4px #0006}
+i:after{content:"‹  ›";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);white-space:pre;text-align:center;line-height:38px;font-size:20px;font-style:normal;color:#101619;background:#fff;border-radius:50%;width:38px;box-shadow:0 2px 10px #0004}
+b{position:absolute;top:12px;padding:6px 10px;background:#090e14cb;border-radius:6px}
+b:first-of-type{left:12px}b:last-of-type{right:12px;color:#74e9d8}
+h2{font-size:20px;font-weight:600;letter-spacing:-.025em;margin:19px 0 6px}
+p{margin:0 0 18px;font-size:15px;line-height:1.55;color:#bbc1c9}
+footer{padding-top:16px;border-top:1px solid #282d32;color:#9da5ae;font-size:13px;line-height:1.45;flex-wrap:wrap}
+@media (max-width:560px){button{padding:7px 11px}b{top:7px;font-size:10px}small{font-size:10px}h1{margin-top:20px}p{font-size:14px}}
+.wet{margin-top:34px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
+.wet img{position:static;aspect-ratio:2;height:auto;border-radius:12px;margin:0 0 8px}
+.wet a{font-size:15px;color:#dfe3e9}
+</style>
+<main>
+<header><div><strong>W11</strong><small>V70 / V72</small></div><a id="open" href="../../?circuit=spa&amp;v=72">Ouvrir le jeu ›</a></header>
+<h1>Au ras de la piste</h1>
+<nav aria-label="Choisir le point de vue"></nav>
+<figure>
+<img id="current" src="spa-after.png" alt="Après la mise à jour">
+<img id="old" src="spa-before.png" alt="Avant la mise à jour">
+<b>V70</b><b>V72</b><i aria-hidden="true"></i>
+<input type="range" min="0" max="100" value="42" aria-label="Part de l’image avant la mise à jour">
+</figure>
+<section aria-live="polite"><h2></h2><p></p></section>
+<footer><span>Même position sur la piste. Le cadrage évolue avec la caméra.</span><span>Jeu en WebGL · 896 × 448 · Profil Performance</span></footer>
+<h2>En piste</h2>
+<div class="wet" style="margin-top:12px">
+<a href="spa-speed.png"><img src="spa-speed.png" alt="Caméra en poursuite dans la descente à Spa">Spa · Essai de cadrage à 270 km/h ›</a>
+<a href="spa-cockpit.png"><img src="spa-cockpit.png" alt="Perspective depuis le cockpit à Spa">Spa · Vue pilote ›</a>
+</div>
+<p style="margin-top:20px">Captures WebGL sur ordinateur en rendu logiciel. Le test à 270 km/h utilise une trajectoire imposée. Les images montrent le cadrage et les matériaux. La fluidité sur téléphone reste à mesurer.</p>
+</main>
+<script>
+const views=[
+ ['spa','Spa · talus','Spa-Francorchamps · 420 m','À gauche, la lisière suit le dénivelé du talus. Les épicéas et les feuillus proviennent de groupes trop serrés ailleurs sur le circuit. Les raccords du bitume restent visibles sur la trajectoire.'],
+ ['gravel','Spielberg · gravier','Red Bull Ring · 2 520 m','À droite du vibreur, la couleur des graviers varie avec la densité des pierres et la poussière. Observez aussi la lumière sur les épaules des pneus.'],
+ ['grid','Spielberg · départ','Red Bull Ring · 85 m','Regardez sous le fond plat et autour des roues arrière. Chaque écurie dispose d’une empreinte calculée dans Blender à partir de sa monoplace.'],
+ ['tyres','Spielberg · pneus','Red Bull Ring · 820 m','En caméra embarquée, la bande de roulement et les épaules des pneus avant accrochent la lumière différemment.'],
+ ['straight','Spa · ligne droite','Spa-Francorchamps · 130 m','La caméra de poursuite cadre la monoplace de plus près. Elle garde un recul stable à haute vitesse et amortit les changements de direction.'],
+ ['weather','Spa · météo','Spa-Francorchamps · Sec et pluie','Les deux vues sont prises dans la V72. Déplacez le curseur pour observer les reflets des arbres et du feu arrière sur la piste humide.'],
+]
+const $=s=>document.querySelector(s)
+function reveal(){
+ const v=$('input').value
+ $('figure').style.setProperty('--at',v+'%')
+ $('b:first-of-type').hidden=v<20
+ $('b:last-of-type').hidden=v>80
+}
+$('input').oninput=reveal
+function select(idx){
+ const [id,label,title,text]=views[idx]
+ const wet=id==='weather'
+ $('#old').src=wet?'straight-after.png':id+'-before.png'
+ $('#current').src=wet?'spa-rain.png':id+'-after.png'
+ $('#old').alt=wet?'Spa sur piste sèche':'Avant la mise à jour'
+ $('#current').alt=wet?'Spa sous la pluie':'Après la mise à jour'
+ $('b:first-of-type').textContent=wet?'Sec':'V70'
+ $('b:last-of-type').textContent=wet?'Pluie':'V72'
+ $('input').ariaLabel=wet?'Part de la piste sèche':'Part de l’image avant la mise à jour'
+ $('h2').textContent=title
+ $('p').textContent=text
+ $('#open').href='../../?circuit='+(title.startsWith('Spa')?'spa':'redbull')+'&v=72'
+ document.querySelectorAll('button').forEach((el,i)=>el.setAttribute('aria-pressed',String(i===idx)))
+ $('input').value=42
+ reveal()
+}
+views.forEach((v,i)=>{
+ const b=document.createElement('button')
+ b.textContent=v[1]
+ b.onclick=()=>select(i)
+ $('nav').append(b)
+})
+select(0)
+</script></html>
