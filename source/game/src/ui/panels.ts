@@ -148,7 +148,7 @@ export function optionsPanel(body: HTMLElement, s: Settings, onChange: () => voi
     { kind: 'seg', label: 'Musique du menu', opts: yesNo, get: () => s.music ? '1' : '0', set: v => { s.music = v === '1' } },
     { kind: 'range', label: 'Volume musique', min: 0, max: 1, step: 0.05, fmt: v => Math.round(v * 100) + ' %', get: () => s.musicVol, set: v => { s.musicVol = v } },
     { kind: 'range', label: 'Effet de vitesse', hint: 'Tremblements et flou à haute vitesse (0 = aucun)', min: 0, max: 1, step: 0.1, fmt: v => Math.round(v * 100) + ' %', get: () => s.tcamFx ?? 0.6, set: v => { s.tcamFx = v } },
-    { kind: 'button', label: 'Diagnostic', hint: 'Images par seconde et mémoire utilisée', text: 'Ouvrir', act: () => h.diag() },
+    { kind: 'button', label: 'Diagnostic', hint: 'Performances, incidents et export du relevé', text: 'Ouvrir', act: () => h.diag() },
   ], onChange)
   drivingControls(body, s, onChange, h)
 }

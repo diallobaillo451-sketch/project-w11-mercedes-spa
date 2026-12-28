@@ -8,6 +8,9 @@ import './ui/noblur.css'
 import './ui/studio.css'
 import './ui/setupStudio.css'
 import './ui/race.css'
+import './ui/recorder.css'
+import { recorder } from './quality/recorder.ts'
+import { startMonitor } from './quality/monitor.ts'
 import { setupStudio } from './ui/setupStudio.ts'
 import { SetupView } from './render/setupView.ts'
 import { applyCockpitSettings } from './physics/setupBook.ts'
@@ -142,6 +145,26 @@ let screen: Screen = 'boot'
 let transitioning = false, rendererKtx = false
 let mode: SessionKind | 'demo' = 'demo'
 decideSafe(params)
+let sessionStart=0
+startMonitor(activeCircuit.id,()=>{
+  const info=ren.r.info,m=diag.gpu,c=game.car
+  const heap=(performance as Performance & {memory?:{usedJSHeapSize:number}}).memory
+  const mib=(bytes:number)=>Math.round(bytes/1048576)
+  return {
+    ...audio.health,
+    metres:Math.round(c.s),offset:Math.round(c.d*10)/10,kph:Math.round(c.speed*3.6),
+    lap:game.field?.player.laps??lapsDone,camera:ren.cams.mode,car:ren.carId,
+    weather:game.env.weather,rain:Math.round(game.env.rainRate*10)/10,wet:Math.round(game.env.wetness*100)/100,
+    opponents:game.field?fview?.views.length??0:0,phase:game.field?.ctrl.phase??'solo',
+    quality:ren.q.name,hdr:!!ren.composer,adaptive:settings.adaptive,scale:Math.round(ren.scale*100)/100,
+    effects:adapt.fx,width:ren.canvas.width,height:ren.canvas.height,shadow:ren.sun.shadow.mapSize.x,
+    calls:info.render.calls,triangles:info.render.triangles,textures:info.memory.textures,
+    geometries:info.memory.geometries,programs:info.programs?.length??null,
+    tiles:ren.tilesInScene,tile:ren.lastTile,limit:diag.limit,refresh:Math.round(diag.hz),
+    gpuEstimateMiB:m?mib(m.total):null,texturesMiB:m?mib(m.tex):null,heapMiB:heap?mib(heap.usedJSHeapSize):null
+  }
+})
+Object.assign(recorder.current.device,{safe:diag.safe,recovery:diag.drop})
 
 let lastLabel = ''
 let bootProgressValue = 0
@@ -199,6 +222,7 @@ function resetBootScreen(circuit: Circuit) {
 }
 window.addEventListener('resize', () => { if (bootMapTrack) drawTrackLoadingMap($('bootMap') as HTMLCanvasElement, bootMapTrack) }, { passive: true })
 function bootProgress(label: string, f: number) {
+  if(label!==lastLabel)recorder.event('loading',{step:label,percent:Math.round(f*100)},true)
   diag.lastProgress = performance.now(); if (label !== lastLabel) { lastLabel = label; dlog(label) }
   setBootMessage(label + (diag.safe ? ' · mode sans échec' : ''))
   const next = Number.isFinite(f) ? Math.max(0, Math.min(1, f)) : 0
@@ -262,6 +286,7 @@ function prepareGrid() {
   return gridReady??=view.preload((n,total)=>{
     if(view!==fview)return
     gridDone=n;gridTotal=total
+    if(n===total || n===1)recorder.event('teams',{count:n,total},true)
     if(sessionCover && waitingField)gridProgress(true)
   }).catch(err=>dlog('Préparation du plateau · '+String(err)))
 }
@@ -324,6 +349,7 @@ function applySettings(install=false) {
     if (fview) fview.perf = 0
   }
   audio.setVolume(settings.volume)
+  if(screen==='drive')audio.setMuted(settings.muted)
   // rétroviseurs rendus en direct retirés (phase 8) : deux rendus de scène en plus par image, trop chers sur iPhone ; ?mirrors=1 pour les essais
   // plan PBR 18 : rétroviseurs réels 256 × 112, un miroir par image (30 Hz chacun), en Haute qualité 30 seulement (vue cockpit) ; ?mirrors=0/1
   ren?.mirrors?.setQuality(params.get('mirrors') === '1' || (ren?.q.name === 'ultra' && params.get('mirrors') !== '0') ? 'low' : 'off')
@@ -420,6 +446,8 @@ function setupWeather(k: SessionKind | 'demo') {
 function startSession(k: SessionKind | 'demo', keepRun = false) {
   if (isGT(settings.profile.car) && k !== 'timetrial' && k !== 'practice' && k !== 'demo') { dlog('mode indisponible pour la GT : pas de plateau GT'); return }
   if (!keepRun) run = null
+  sessionStart=performance.now()
+  recorder.stage('session',activeCircuit.id,k)
   markSession(); sessFrames = 0; ren.fastFreeUntil = performance.now() + 25000
   crumb('séance ' + k + ' : début', memBrief())
   audio.wantGT(isGT(settings.profile.car))
@@ -468,6 +496,8 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   else hud.toast(k === 'timetrial' ? 'Contre-la-montre · tour lancé' : k === 'practice' ? (run?.id ? WK_LABEL[run.id] : 'Essais libres') + ' · départ des stands' : 'Démo : pilote automatique')
 }
 function setScreen(s: Screen) {
+  if(s!==screen)recorder.stage(s,activeCircuit.id)
+  if(s==='menu'||s==='results'||s==='garage')audio.leaveField()
   screen = s
   if (s !== 'drive') {
     haptics.stop()
@@ -607,7 +637,7 @@ function wireUi() {
     const a = b.dataset.act!
     if (a === 'timetrial' || a === 'practice' || a === 'demo') startSession(a)
     else if (a === 'garage') openGarage()
-    else if (a === 'setup' || a === 'options' || a === 'about') openPanel(a)
+    else if (a === 'setup' || a === 'options' || a === 'about' || a === 'diag') openPanel(a)
     else if (a === 'resume') setScreen('drive')
     else if (a === 'skipSafety') {
       const F = game.field
@@ -769,7 +799,10 @@ function frame(now: number) {
     if (ws.otT <= 0 || c.ers.soc < .3e6) { ws.ot = false; c.ers.mode = settings.ersMode; syncWheelPad() }
   }
   if (run && screen === 'drive') runPre(dt)
+  const measuring=screen==='drive' && recorder.enabled && !sessionCover
+  const simStart=measuring?performance.now():0
   game.advance(screen === 'drive' ? dt : 0)
+  const simMs=measuring?performance.now()-simStart:0
   const ev = game.events
   // tours sur le train : chrono de la séance, ou compteur de tours de la course (le chrono ne tourne pas en course)
   { const fl = game.field?.kind === 'race' ? game.field.player.laps : -1, lapDone = fl >= 0 ? fl !== lifeLapSeen && lifeLapSeen >= 0 : !!ev.lap
@@ -793,8 +826,13 @@ function frame(now: number) {
   ren.cams.tcamFx = params.get('tcamfx') !== null ? +params.get('tcamfx')! : settings.tcamFx ?? 0.6
   ops?.bind((fview?.anchors.get('anchor_pit_exit_light')??fview?.anchors.get('pit_exit_light'))?.node)
   ops?.update(dt,ren.cams.cam.position)
-  ren.frame(game, dt, shake)
+  const gpuMs=measuring?ren.gpuSample.begin(now):null
+  const renderStart=measuring?performance.now():0
+  try { ren.frame(game, dt, shake) }
+  finally { if(measuring)ren.gpuSample.end() }
+  const renderMs=measuring?performance.now()-renderStart:0
   if(sessionCover){
+    recorder.event('first-frame',{ms:Math.round(performance.now()-sessionStart),teams:game.field?gridDone:0},true)
     sessionCover=false; $('gridWait').hidden=true
     last=performance.now(); pacer.reset()
   }
@@ -816,7 +854,7 @@ function frame(now: number) {
   const radialV = dt > 0 ? -(dist - prevDist) / dt : 0; prevDist = dist
   tmp.copy(carW).sub(cam.position).normalize()
   const right = rightV.set(1, 0, 0).applyQuaternion(cam.quaternion)
-  const inside = ren.cams.mode === 'cockpit' || ren.cams.mode === 'tcam' || ren.cams.mode === 'nose' || ren.cams.mode === 'wheel' || ren.cams.mode === 'rear'
+  const inside = ren.cams.mode === 'helmet' || ren.cams.mode === 'cockpit' || ren.cams.mode === 'tcam' || ren.cams.mode === 'nose' || ren.cams.mode === 'wheel' || ren.cams.mode === 'rear'
   let grassA = 0, gravelA = 0
   for (const w of c.wheels) { if (!w.contact) continue; if (w.type === 4) grassA += 0.25; else if (w.type === 5) gravelA += 0.25 }
   camF.set(0, 0, -1).applyQuaternion(cam.quaternion); camU.set(0, 1, 0).applyQuaternion(cam.quaternion); carF.set(0, 0, -1).applyQuaternion(ren.car.quaternion)
@@ -920,6 +958,7 @@ function frame(now: number) {
     fpsAcc = 0; fpsN = 0; cpuSum = 0
   }
   const ka = $('steerKnob'); ka.style.setProperty('--s', String(st.steer))
+  if(measuring && screen==='drive')recorder.frame(now,pacer.target,performance.now()-workStart,simMs,renderMs,gpuMs)
 }
 
 
@@ -1024,6 +1063,7 @@ async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promi
   if (id === activeCircuit.id) { updateRuntimeCircuitRoute(target, inCareer); return true }
   transitioning = true
   const oldCircuit = activeCircuit, oldGame = game, oldRenderer = ren, oldPitData = pitData, oldScreen = screen
+  recorder.stage('switch',target.id)
   const graphics: RuntimeGraphics = { quality: ren.q.name, safe: diag.safe, mobile: ren.mobile, ktx: rendererKtx }
   const oldCareerRoute = wk?.st.plan.careerRound != null || params.has('careerCircuit')
   let oldDisposed = false
@@ -1071,6 +1111,7 @@ async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promi
     return false
   } finally {
     transitioning = false; last = performance.now(); skipAcc = 0
+    recorder.stage(screen,activeCircuit.id)
   }
 }
 function clearCareerRoute() {
@@ -1746,6 +1787,8 @@ async function main() {
     bootProgress('Prêt', 1)
     crumb('démarrage : prêt', memBrief())
     bootDone()
+    recorder.current.bootMs=diag.bootMs
+    recorder.event('ready',{ms:diag.bootMs,quality:ren.q.name,ktx:diag.ktx},true)
     $('bootGo').hidden = false
     setBootMessage('Prêt')
     if(!diag.mobile)window.setTimeout(()=>{if(!transitioning && screen!=='drive' && !diag.safe)void prepareGrid()},450)

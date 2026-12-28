@@ -7,7 +7,7 @@ import { patina } from './finish.ts'
 import * as THREE from 'three'
 import type { Game } from '../core/game.ts'
 
-export const wetU = { uWet: { value: 0 }, uRainT: { value: 0 }, uRain: { value: 0 } }
+export const wetU = { uCloudFilm:{value:0}, uWet: { value: 0 }, uRainT: { value: 0 }, uRain: { value: 0 } }
 const ROAD = /^(road|asph|groove|Parking|kerb|curb|rumble|pit|line|white|paint|concrete-fl|tarmac)/i
 /** chaussée : branche le mouillé sur un matériau de piste (une fois) */
 export function applyWet(mt: THREE.MeshStandardMaterial) {

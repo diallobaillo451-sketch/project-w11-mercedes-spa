@@ -31,15 +31,16 @@ export class AiEngines {
     void (async () => {
       try {
         const map = await (await fetch(dir + 'engine-map.json')).json() as { samples: Sample[] }
-        const bufs = await Promise.all(map.samples.map(async s => {
+        // Select the six audible layers before downloading and decoding.
+        const byRpm = (a:Sample,b:Sample)=>a.rpm_measured-b.rpm_measured
+        const on = map.samples.filter(s=>s.load==='on').sort(byRpm)
+        const off = map.samples.filter(s=>s.load==='off').sort(byRpm)
+        const pick = on.length <= MAX_ON ? on : Array.from({length:MAX_ON},(_,k)=>on[Math.round(k*(on.length-1)/(MAX_ON-1))])
+        const bufs = await Promise.all([...pick,...off.slice(-1)].map(async s => {
           const ab = await (await fetch(dir + s.file)).arrayBuffer()
-          return { s, buf: await new Promise<AudioBuffer>((res, rej) => this.ctx.decodeAudioData(ab.slice(0), res, rej)) }
+          return { rpm:s.rpm_measured, buf: await new Promise<AudioBuffer>((res, rej) => this.ctx.decodeAudioData(ab, res, rej)) }
         }))
-        const on = bufs.filter(x => x.s.load === 'on').map(x => ({ rpm: x.s.rpm_measured, buf: x.buf })).sort((a, b) => a.rpm - b.rpm)
-        const off = bufs.filter(x => x.s.load === 'off').map(x => ({ rpm: x.s.rpm_measured, buf: x.buf })).sort((a, b) => a.rpm - b.rpm)
-        // au plus MAX_ON boucles de charge, réparties sur la plage (iPhone : nombre de sources borné)
-        const pick = on.length <= MAX_ON ? on : Array.from({ length: MAX_ON }, (_, k) => on[Math.round(k * (on.length - 1) / (MAX_ON - 1))])
-        this.banks.set(pu, { on: pick, off: off.slice(-1) })
+        this.banks.set(pu, {on:bufs.slice(0,pick.length),off:bufs.slice(pick.length)})
       } catch { this.banks.set(pu, null) }
     })()
     return null
@@ -54,9 +55,21 @@ export class AiEngines {
     bus.connect(lp); lp.connect(pan); pan.connect(this.out); if (this.send) pan.connect(this.send)
     return { id: null, pu: '', layers: [], bus, lp, pan, dist: 0, dop: 1, load: 0, age: 0 }
   }
-  private bind(v: Voice, c: AiEngineCar, b: Bank) {
-    for (const l of v.layers) { try { l.src.stop() } catch { /* */ } l.src.disconnect(); l.g.disconnect() }
+  private release(v:Voice){
+    const t=this.ctx.currentTime
+    for (const l of v.layers) {
+      l.g.gain.setTargetAtTime(0,t,.007)
+      l.src.onended=()=>{l.src.disconnect();l.g.disconnect()}
+      l.src.stop(t+.045)
+    }
     v.layers = []
+    v.id=null;v.load=0
+  }
+  silence(){
+    for(const v of this.voices)if(v.id!==null)this.release(v)
+  }
+  private bind(v: Voice, c: AiEngineCar, b: Bank) {
+    this.release(v)
     for (const [set, load] of [[b.on, 'on'], [b.off, 'off']] as const) for (const s of set) {
       const src = this.ctx.createBufferSource(); src.buffer = s.buf; src.loop = true
       const g = this.ctx.createGain(); g.gain.value = 0; src.connect(g); g.connect(v.bus)
@@ -72,12 +85,17 @@ export class AiEngines {
     const want = cars.slice(0, VOICES)
     // voix stables : une voiture garde sa voix tant qu'elle reste dans les plus proches (pas de coupure en plein passage)
     const free = this.voices.filter(v => !want.some(c => c.id === v.id))
-    for (const v of free) { v.bus.gain.setTargetAtTime(0, t, 0.06); v.age += dt }
+    for (const v of free) {
+      if(v.id===null)continue
+      v.bus.gain.setTargetAtTime(0, t, 0.06); v.age += dt
+      if(v.age>.32)this.release(v)
+    }
     for (const c of want) {
       const b = this.bank(c.pu); if (!b || !b.on.length) continue
       let v = this.voices.find(x => x.id === c.id)
       if (!v) { v = free.sort((a, b2) => b2.age - a.age).find(x => x.age > 0.15 || x.id === null); if (!v) continue; free.splice(free.indexOf(v), 1); this.bind(v, c, b) }
       else if (v.pu !== c.pu) this.bind(v, c, b)
+      if(v.age>0){v.dist=-1;v.age=0}
       const dx = c.x - lis[0], dy = c.y - lis[1], dz = c.z - lis[2], d = Math.hypot(dx, dy, dz)
       // Doppler : vitesse radiale (m/s, > 0 = s'approche), lissée ; facteur borné
       const vr = v.dist < 0 ? 0 : (v.dist - d) / Math.max(1e-3, dt)
@@ -90,7 +108,7 @@ export class AiEngines {
       else if ('setPosition' in P) (P as unknown as { setPosition(a: number, b: number, c: number): void }).setPosition(c.x, c.y, c.z)
       else (v.pan as StereoPannerNode).pan.setTargetAtTime(clamp(dx / Math.max(6, d), -0.9, 0.9), t, 0.05)
       v.lp.frequency.setTargetAtTime(clamp(15000 / (1 + d / 55), 1500, 15000), t, 0.08)
-      v.bus.gain.setTargetAtTime(0.55, t, 0.06)
+      v.bus.gain.setTargetAtTime(.55/Math.sqrt(1+.26*(want.length-1)), t, 0.06)
       // charge : accélérateur lissé (le passage charge → décharge n'est pas instantané)
       v.load += (clamp(c.throttle, 0, 1) - v.load) * Math.min(1, dt * 10)
       const rpm = clamp(c.rpm, 4000, 13500)

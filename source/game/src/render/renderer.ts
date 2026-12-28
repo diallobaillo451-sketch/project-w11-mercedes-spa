@@ -8,6 +8,7 @@ import { filmic58, hdrResolve } from './hdrResolve.ts'
 import { filterBloom } from './bloomFilter.ts'
 import { finishArchitecture } from './architecture.ts'
 import { facadeBase, windowFrames } from './facades.ts'
+import { TrackBoards } from './trackBoards.ts'
 import { gridPaint } from './gridPaint.ts'
 import { finishStructure } from './finish.ts'
 import { attachSteering, layouts } from './steering.ts'
@@ -28,6 +29,8 @@ const WALLK: Record<string, [RegExp, number][]> = { redbull: [[/_44$/, 1.35]] }
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { diag, dlog, leger, lite } from '../diag.ts'
+import { GpuSampler } from '../quality/monitor.ts'
+import { recorder } from '../quality/recorder.ts'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { Sky } from 'three/addons/objects/Sky.js'
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
@@ -316,6 +319,8 @@ const P0trees = () => urlQ().get('trees') === 'new'
 const ORIGtrees = () => { const v = urlQ().get('trees'); return v !== '0' && v !== 'new' }
 const tmpGlow = new THREE.Vector3(), tmpGlow2 = new THREE.Vector3()
 export class Renderer {
+  private boards = new TrackBoards()
+  readonly gpuSample:GpuSampler
   canvas: HTMLCanvasElement; r: THREE.WebGLRenderer; scene = new THREE.Scene()
   readonly circuit: Circuit
   private cacheNamespace: string
@@ -415,6 +420,15 @@ export class Renderer {
     const post = this.q.bloom || this.q.gtao
     this.r = new THREE.WebGLRenderer({ canvas, antialias: this.q.msaa && !post, depth: true, powerPreference: 'high-performance', alpha: false, stencil: false })
     const gl = this.r.getContext() as WebGL2RenderingContext
+    this.gpuSample=new GpuSampler(gl)
+    this.r.debug.onShaderError=(ctx,program,vertex,fragment)=>{
+      const vs=ctx.getShaderInfoLog(vertex)||'',fs=ctx.getShaderInfoLog(fragment)||''
+      const link=ctx.getProgramInfoLog(program)||''
+      const lines=(s:string)=>s.match(/ERROR: \d+:\d+/g)?.slice(0,4).join(',')??''
+      recorder.event('shader',{vertex:lines(vs),fragment:lines(fs),link:!!link,
+        duplicate:/redefinition|redeclared/i.test(vs+fs)},true)
+      console.error('WebGL shader error',link,vs,fs)
+    }
     const apple=urlQ().get('appleGpu')
     const debug=gl.getExtension('WEBGL_debug_renderer_info')
     this.appleGPU=apple==='1'||(apple!=='0' && appleDevice(navigator.userAgent,navigator.platform,navigator.maxTouchPoints,
@@ -1095,6 +1109,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       }
     })
     if(!lod && !diag.safe)windowFrames(root,cid,tsh && (q.name==='high'||q.name==='ultra'))
+    if(!lod && !diag.safe && P.get('boards')!=='0')this.boards.attach(root,cid,t.id,an,!!this.circuit.night)
     this.directWeather?.bind(root)
     root.name = 'tile_' + t.id + (lod ? '_lod' : '')
     root.updateMatrixWorld(true)
@@ -1193,7 +1208,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     const clear=this.circuit.night?0:1-co
     this.sun.intensity = B.sun * (1 - .9*co) * (1 + .11*clear)
     this.scene.environmentIntensity = B.env * (1 - (this.circuit.night ? .50 : .34)*co) * (1 - .075*clear)
-    this.hemi.intensity = B.hemi * (1 + (this.circuit.night ? 1.1 : 1.55)*co) * (1 - .2*dl) * (1 - .10*clear)
+    this.hemi.intensity = B.hemi * (1 + (this.circuit.night ? 1.1 : 2.15)*co) * (1 - .2*dl) * (1 - .10*clear)
+    wetU.uCloudFilm.value = this.circuit.night ? 0 : co*co*(1-.28*dl)
     { const q = urlQ(), f = q.get('treefill'), sp = q.get('treespec')
       TreesOrig.treeUniforms.uFill.value = 0.1 * this.scene.environmentIntensity
       treeUniforms.uFill.value = (f !== null ? +f : 0.1) * this.scene.environmentIntensity; if (sp !== null) treeUniforms.uSpec.value = +sp; const tr = q.get('treetrans'), db = q.get('treedbg'); if (tr !== null) treeUniforms.uTrans.value = +tr; if (db !== null) treeUniforms.uDbg.value = +db }
@@ -1908,6 +1924,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     if (this.disposed) return
     await this.stopStreaming()
     this.disposed = true
+    this.gpuSample.dispose()
     this.carSeq++
     this.pendingCar?.request.abort()
     this.lightingRequest.abort()
@@ -1933,6 +1950,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     this.night?.dispose(); this.night = null
     if (this.nlmP) { void this.nlmP.then(lm => lm?.tex.dispose()); this.nlmP = null }
     this.flora?.dispose();this.flora=null
+    this.boards.dispose()
     this.treeShadows.depth.dispose(); this.treeShadows.distance.dispose()
     this.grain47?.dispose(); this.grain47 = null
     this.paving?.dispose(); this.paving=null

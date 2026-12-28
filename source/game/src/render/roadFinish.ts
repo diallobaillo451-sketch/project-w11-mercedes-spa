@@ -17,6 +17,19 @@ export function roadFinish(id?: string): [number, number] {
 // transfer function drives the compact and full shading paths. Keep large
 // changes tied to the rubber grid, not a repeating stripe in world XZ.
 export const waterRoughness = /* glsl */ `
+uniform float uCloudFilm;
+// Recover the broad reflection of the overcast sky when a local probe or
+// the planar camera sees mostly dark walls. Only fill the missing energy.
+// The resolved buildings, lamps and rear lights retain their contrast.
+vec3 cloudFilm(vec3 rgb,float wet,float pool,float rough,float NoV,float grain){
+  float facing=1.-clamp(NoV,0.,1.);
+  float fresnel=.02+.98*facing*facing*facing*facing*facing;
+  float luma=dot(rgb,vec3(.2126,.7152,.0722));
+  float missing=1.-smoothstep(.018,.19,luma);
+  float exposure=uCloudFilm*wet*missing*(.57+.43*pool)*(1.-.52*rough);
+  float response=(.025+.115*fresnel)*(1.+grain*(.69-.46*pool));
+  return rgb+vec3(.89,.945,1.)*response*exposure;
+}
 float roadWaterRoughness(float mm, float pool, float distanceM) {
   float filmRoughness = mix(.53, .125, smoothstep(.16, 1.15, mm));
   float poolRoughness = mix(.058, .12, smoothstep(10., 90., distanceM));
@@ -40,13 +53,26 @@ float roadPass77(sampler2D source,vec2 sd,float line,float brake,float strength,
   float strip=(1.-smoothstep(.06,.27+aa,trace))*(1.-smoothstep(.08,.46,aa));
   float groove=1.-smoothstep(.54,2.38,lateral);
   float shoulder=smoothstep(2.2,5.75,lateral);
-  return valid*(strength*(groove*(.58+.39*patch77)+strip*(.18+.41*brake))-
+  // Overlapping runs, with heavier pickup where drivers brake. Fade out
+  // subpixel tyre shoulders rather than sharpening the whole image.
+  float sweep=abs(abs(line+.64*(pass77.b-.5)+.52)-.84);
+  float braking=brake*(1.-smoothstep(.04,.21+aa,sweep))*(1.-smoothstep(.09,.38,aa));
+  return valid*(strength*(groove*(.58+.39*patch77)+strip*(.22+.48*brake)+braking*(.16+.42*patch77))-
                 shoulder*(.39+.61*patch77));
+}
+// Exposed grain in wheel tracks breaks up the reflected sky. The simulated
+// water depth still controls flooding: heavy water fills both tracks.
+float brokenFilm(float pool,float mm,float line,float rubber,float grain){
+  float px=fwidth(line);
+  float footprint=abs(abs(line+.14*grain)-.82);
+  float tread=(1.-smoothstep(.06,.36+px,footprint))*(1.-smoothstep(.16,.68,px));
+  float clear=clamp(rubber,0.,1.)*(1.-smoothstep(1.25,2.8,mm));
+  return pool*(1.-clear*(.13+.56*tread));
 }
 vec3 rubber77(vec3 asphalt,float deposit,float aggregate,float distanceM,float wetness){
   float rubber=max(0.,deposit),dust=max(0.,-deposit);
   float stone=aggregate*(1.-smoothstep(6.,48.,distanceM));
-  float lift=1.+(.41*stone+.12*dust)*(1.-wetness)-.21*rubber;
+  float lift=1.+(.54*stone+.12*dust)*(1.-wetness)-mix(.295,.14,wetness)*rubber;
   return asphalt*max(.35,lift)*mix(vec3(1.),vec3(1.09,1.035,.96),dust);
 }
 // Bring out the warm aggregate through cool skylight. Keep the wet film,

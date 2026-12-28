@@ -63,6 +63,7 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
     }
     if (track) {
       sh.uniforms.uWet = wetU.uWet
+      sh.uniforms.uCloudFilm = wetU.uCloudFilm
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vRoadUp;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvRoadUp = inverseTransformDirection(normalize(normalMatrix * normal), viewMatrix).y;')
       sh.uniforms.uATrk = asphaltU.uATrk
@@ -113,6 +114,7 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
         diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.975,.994,1.02)*(.034+.55*grey52),binder52*.68);
         `}
         float deposit77=roadPass77(uGrain47,st52,lateral52,stop52.r,stop52.b,valid52);
+        pool=brokenFilm(pool,waterMm,lateral52,deposit77,micro47.b);
         diffuseColor.rgb = rubber77(diffuseColor.rgb,deposit77,micro47.b,length(vViewPosition),wetM);
         diffuseColor.rgb *= (1.+.18*age52)*(1.-wear52*(.34+.20*aggregate52));
         wear52 = clamp(wear52+.18*max(0.,deposit77),0.,1.);
@@ -152,7 +154,7 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
         ${kerb ? 'roughnessFactor = mix(.51,.91,clamp(wear52+.28*scuff52,0.,1.));' : ''}
         ${track ? 'roughnessFactor = mix(roughnessFactor,roadWaterRoughness(waterMm,pool,length(vViewPosition)),wetM);' : ''}`)
       .replace('#include <opaque_fragment>',track ?
-        'outgoingLight=dryRoad77(outgoingLight,wetM,up);\n#include <opaque_fragment>' : '#include <opaque_fragment>')
+        'outgoingLight=dryRoad77(outgoingLight,wetM,up);\noutgoingLight=cloudFilm(outgoingLight,wetM*up,pool,roughnessFactor,dot(normal,geometryViewDir),micro47.b);\n#include <opaque_fragment>' : '#include <opaque_fragment>')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         ${kerb ? `
         vec3 dx52 = dFdx(-vViewPosition), dy52 = dFdy(-vViewPosition);

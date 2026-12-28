@@ -245,6 +245,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
   mt.onBeforeCompile = (sh, r) => {
     prev.call(mt, sh, r)
     sh.uniforms.uAMic = base && maps ? {value:maps.road} : asphaltU.uAMic
+    sh.uniforms.uCloudFilm = wetU.uCloudFilm
     sh.uniforms.uATrk = asphaltU.uATrk; sh.uniforms.uABrk = asphaltU.uABrk; sh.uniforms.uATP = asphaltU.uATP
     sh.uniforms.uAF = asphaltU.uAF; sh.uniforms.uAR = asphaltU.uAR; sh.uniforms.uWet = wetU.uWet; sh.uniforms.uPlR = asphaltU.uPlR; sh.uniforms.uPlM = asphaltU.uPlM; sh.uniforms.uPlW = asphaltU.uPlW; sh.uniforms.uRoadPlane = asphaltU.uRoadPlane
     sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
@@ -291,6 +292,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       float coverage = (1.0 - smoothstep(0.12, 0.55, footprint)) * inC * braking.b;
       aPolish = contact * coverage * (0.28 + 0.72 * braking.r);
       float deposit77=roadPass77(uAMic,sd.xy,offset,braking.r,braking.b,inC);
+      aPud=brokenFilm(aPud,aWmm,offset,deposit77,aMic.a-.5);
       col = rubber77(col,deposit77,aMic.a-.5,aDist,aWetM);
       aPolish=clamp(aPolish+.32*max(0.,deposit77),0.,1.);
       col *= 1.0 - contact*coverage*(.12+.24*streak)*(.32+.68*braking.r);
@@ -398,7 +400,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         roughnessFactor = clamp(mix(rb, wr, aWetM), 0.04, 1.0);
       }`)
       .replace('#include <opaque_fragment>',kind==='track' ?
-        'outgoingLight=dryRoad77(outgoingLight,aWetM,smoothstep(.70,.95,vAUp));\n#include <opaque_fragment>' : '#include <opaque_fragment>')
+        'outgoingLight=dryRoad77(outgoingLight,aWetM,smoothstep(.70,.95,vAUp));\noutgoingLight=cloudFilm(outgoingLight,aWetM*smoothstep(.70,.95,vAUp),aPud,roughnessFactor,dot(normal,geometryViewDir),aMic.a-.5);\n#include <opaque_fragment>' : '#include <opaque_fragment>')
       .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
       #if defined( RE_IndirectSpecular )
       if (uPlW > 0.001 && aPud > 0.01 && aDist < 160.0) {

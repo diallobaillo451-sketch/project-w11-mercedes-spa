@@ -1,4 +1,7 @@
 /** Journal de démarrage, écran d'erreur lisible, mode sans échec automatique (plantage / démarrage trop long). */
+import { recorder } from './quality/recorder.ts'
+import { fault } from './quality/monitor.ts'
+import { downloadTrace } from './ui/shareTrace.ts'
 const T0 = performance.now()
 export const diag = {
   request: 'auto' as number | string, limit: 'profil',
@@ -12,6 +15,7 @@ export function dlog(msg: string) {
   console.info('[w11]', line)
 }
 export function derr(e: unknown, where = '') {
+  fault(e,where)
   const m = (where ? where + ' : ' : '') + (e instanceof Error ? e.message : String(e))
   diag.lastError = m; dlog('ERREUR ' + m)
 }
@@ -94,6 +98,8 @@ let lostOnce = false
 export function gpuLost() {
   if (lostOnce) return   // v38 : l'événement arrive parfois 2× (journal iPhone v37) → une seule réaction, sinon 2 crans perdus d'un coup
   lostOnce = true
+  recorder.flush()
+  recorder.event('gpu-lost',{},true)
   // Reduce the next peak on phones from the first confirmed context loss.
   const prev = Number(ls.get('w11.lost') || 0), now = Date.now(); ls.set('w11.lost', String(now))
   if (isMobile() || now - prev < 600000) { dlog('contexte WebGL perdu → protection mémoire'); bumpDrop('contexte WebGL perdu · ' + diag.log.slice(-3).join(' | ')) }
@@ -113,6 +119,8 @@ export function reloadSafe(on: boolean) {
 const esc = (s: string) => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!))
 /** écran d'erreur plein écran, lisible, avec journal et boutons de relance */
 export function fatal(title: string, detail = '') {
+  recorder.flush()
+  recorder.event('fatal',{},true)
   derr(detail || title, 'fatal')
   let el = document.getElementById('fatal')
   if (!el) { el = document.createElement('div'); el.id = 'fatal'; document.body.appendChild(el) }
@@ -120,6 +128,12 @@ export function fatal(title: string, detail = '') {
 <div class="frow"><button class="btn primary" id="fSafe">Relancer en mode sans échec</button><button class="btn" id="fRe">Réessayer</button></div>
 <pre>${esc(diag.log.slice(-25).join('\n'))}</pre></div>`
   document.getElementById('fSafe')!.onclick = () => reloadSafe(true)
+  if(recorder.enabled){
+    const exportButton=document.createElement('button')
+    exportButton.className='btn';exportButton.textContent='Exporter le diagnostic'
+    exportButton.onclick=()=>downloadTrace(recorder.current)
+    el.querySelector('.frow')!.append(exportButton)
+  }
   document.getElementById('fRe')!.onclick = () => { ls.del(ALIVE); location.reload() }
 }
 /** chien de garde : aucun progrès pendant stallS secondes (ou plus de maxS au total) → relance automatique allégée,
@@ -131,6 +145,7 @@ export function watchdog(stallS = 30, maxS = 120) {
     if (now - diag.lastProgress > stallS * 1000 || now - T0 > maxS * 1000) {
       clearInterval(id)
       dlog('chien de garde : démarrage bloqué')
+      recorder.event('timeout',{progressAge:Math.round(now-diag.lastProgress)},true)
       // réseau lent ≠ plantage : on réessaie UNE fois à la même qualité (le cache garde ce qui est arrivé), puis écran d'erreur
       if (!sessionStorage.getItem('w11.wd')) { sessionStorage.setItem('w11.wd', '1'); ls.del(ALIVE); location.reload() }
       else fatal('Le démarrage est bloqué', 'Aucun progrès depuis ' + stallS + ' s. Vérifie la connexion puis réessaie.')
