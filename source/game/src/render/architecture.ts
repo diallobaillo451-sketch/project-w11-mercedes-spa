@@ -19,6 +19,7 @@ export function finishOf(id: string, name: string, cls: string): Finish | null {
     const src = /^11001Mtl_(\d+)$/.exec(name)
     if (src) {
       const index = Number(src[1])
+      if(index===7)return 'suite'
       if ([20,31,32,44,66,67].includes(index)) return 'stone'
       if ([48,81,82,83,86,90].includes(index)) return 'garage'
       if ([3,4,5,9,79].includes(index)) return 'steel'
@@ -130,7 +131,7 @@ export function nightFinish(finish: Finish | undefined, yas: boolean) {
       float detail52 = 1.-smoothstep(.18,.75,max(fwidth(uv52.x),fwidth(uv52.y)));
       float room52 = fract(sin(dot(floor(uv52),vec2(13.71,85.14)))*4391.);
       float interior52 = mix(.38, smoothstep(.32,.67,room52), detail52);
-      totalEmissiveRadiance += vec3(.94,.63,.36)*interior52*pane52*vertical52*.52*uWin;
+      totalEmissiveRadiance += vec3(.94,.63,.36)*interior52*pane52*vertical52*.52*uWin*shade75 + light75*uWin;
       totalEmissiveRadiance += fill52*(.027+.16*f52)*(.5+lux52);`
     : finish === 'tower' ? `
       // Use the dark/cool panes of the existing atlas as an occupancy mask.
@@ -140,7 +141,7 @@ export function nightFinish(finish: Finish | undefined, yas: boolean) {
       float seed52 = fract(sin(dot(floor(unit52),vec2(12.177,41.125)))*5273.);
       float offices52 = mix(.29,smoothstep(.45,.86,seed52),1.-smoothstep(.2,.82,max(delta52.x,delta52.y)));
       vec3 lamp52 = mix(vec3(1.,.61,.32),vec3(.62,.85,1.),smoothstep(.63,.91,seed52));
-      totalEmissiveRadiance += lamp52*offices52*pane52*smoothstep(3.,11.,h52)*vertical52*.83*uWin;
+      totalEmissiveRadiance += lamp52*offices52*pane52*smoothstep(3.,11.,h52)*vertical52*.83*uWin*shade75 + light75*uWin*smoothstep(3.,11.,h52);
       roughnessFactor = mix(roughnessFactor,.05,pane52*vertical52);`
     : finish === 'stone' ? `
       float uplight52 = (1.-smoothstep(2.,24.,h52))*vertical52;

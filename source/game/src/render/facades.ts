@@ -7,14 +7,19 @@ import profiles from './facadeProfiles.json' with { type: 'json' }
 export function interior(m:T.MeshStandardMaterial, kind:string){
   const pane = kind==='glass'
   const solid = kind==='concrete' || kind==='stone'
-  const hotel = /^Hotel\.glasses/i.test(m.name)
+  const pit = (m.userData.w11_src || m.name)==='11001Mtl_7' && kind==='suite'
   const prior=m.onBeforeCompile,key=m.customProgramCacheKey()
+  const vary=pane?'varying vec4 vCell75;':'varying float vBase74;'
   m.onBeforeCompile=(sh,r)=>{
     prior.call(m,sh,r)
-    sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nattribute float aBase74; varying float vBase74;')
-      .replace('#include <begin_vertex>','#include <begin_vertex>\nvBase74=aBase74;')
-    sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nvarying float vBase74;')
+    sh.vertexShader=sh.vertexShader.replace('#include <common>',`#include <common>
+      attribute ${pane?'vec4':'float'} aBase74; ${vary}`)
+      .replace('#include <begin_vertex>',`#include <begin_vertex>
+      ${pane?'vCell75':'vBase74'}=aBase74/256.;`)
+    sh.fragmentShader=sh.fragmentShader.replace('#include <common>',`#include <common>
+      ${vary}`)
       .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+      ${solid?'':'vec3 light75=vec3(0.); float shade75=1.;'}
       {
         vec3 n74=inverseTransformDirection(nonPerturbedNormal,viewMatrix);
         vec3 ray74=-(vViewPosition*mat3(viewMatrix));
@@ -22,22 +27,37 @@ export function interior(m:T.MeshStandardMaterial, kind:string){
         float dist74=length(ray74);
         float vertical74=1.-smoothstep(.10,.43,abs(n74.y));
         float close74=1.-smoothstep(68.,185.,dist74);
+        ${pane?'':`
         float noise74=sin(dot(world74.xz,vec2(.157,.24))+.48*sin(world74.z));
-        float base74=vertical74*close74*(1.-smoothstep(.04,1.,vBase74));
+        float base74=vertical74*close74*(1.-smoothstep(.04,1.5,vBase74));
         vec3 under74=vec3(.70,.685,.64)+.08*noise74;
         diffuseColor.rgb*=mix(vec3(1.),under74,base74);
-        diffuseColor.rgb*=1.+vertical74*noise74*vec3(.036,.024,.016);
+        diffuseColor.rgb*=1.+vertical74*noise74*vec3(.036,.024,.016);`}
         ${solid?'':`
-        vec3 tangent74=normalize(vec3(-n74.z,0.,n74.x)+vec3(1.e-6,0.,0.));
-        vec2 cell74=vec2(dot(tangent74,world74),world74.y)/${hotel?'vec2(3.105,3.78)':'vec2(3.8,3.25)'};
+        vec3 tangent74=normalize(vec3(n74.z,0.,-n74.x)+vec3(1.e-6,0.,0.));
+        vec2 size75=${pit?'vec2(3.35,3.54)':'vec2(3.8,3.25)'};
+        vec2 cell74=vec2(dot(tangent74,world74),world74.y${pit?'-10.75':''})/size75;
+        ${pane?`
+        if(vCell75.z>.1){
+          cell74=vCell75.xy;
+          size75=vCell75.zw;
+          if(!gl_FrontFacing)tangent74=-tangent74;
+        }`:''}
         vec2 fp74=fwidth(cell74);
         float fade74=vertical74*close74*(1.-smoothstep(.065,.34,max(fp74.x,fp74.y)));
         float grey74=dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
-        float window74=fade74*${pane?'1.':`smoothstep(.005,.026,grey74)*(1.-smoothstep(.10,.22,grey74))
-          *smoothstep(-.009,.014,diffuseColor.b-diffuseColor.r)`};
+        ${pit?`
+        float window74=0.;
+        roughnessFactor=.64;
+        #ifdef USE_MAP
+          // The promenade, grille and planting share this Singapore atlas.
+          float band75=fract(vMapUv.y);
+          window74=fade74*smoothstep(.130,.143,band75)*(1.-smoothstep(.552,.57,band75));
+        #endif`:`float window74=fade74*${pane?'1.':`smoothstep(.005,.026,grey74)*(1.-smoothstep(.10,.22,grey74))
+          *smoothstep(-.009,.014,diffuseColor.b-diffuseColor.r)`};`}
         if(window74>.005){
           vec3 dir74=ray74/max(.001,dist74);
-          vec3 rd74=vec3(dot(dir74,tangent74)/3.8,dir74.y/3.25,max(.01,-dot(dir74,n74))/5.);
+          vec3 rd74=vec3(vec2(dot(dir74,tangent74),dir74.y)/size75,max(.01,-dot(dir74,n74))/5.);
           vec3 origin74=vec3(fract(cell74),0.);
           vec3 side74=step(vec3(0.),rd74);
           vec3 hitT74=abs(side74-origin74)/max(abs(rd74),vec3(.00001));
@@ -47,24 +67,42 @@ export function interior(m:T.MeshStandardMaterial, kind:string){
           vec3 room74=mix(vec3(.021,.032,.042),vec3(.096,.085,.064),seed74);
           float ceiling74=step(.997,hit74.y);
           room74*=mix(.45,1.3,hit74.y)*(.74+.26*hit74.z);
-          room74+=ceiling74*vec3(.12,.115,.10)*smoothstep(.12,.21,hit74.z)*(1.-smoothstep(.70,.79,hit74.z));
-          // Interior mullions and blind shadows are filtered in room space.
           vec2 edge74=min(origin74.xy,1.-origin74.xy);
           vec2 mask74=smoothstep(vec2(.006),vec2(.019)+fp74*.55,edge74);
-          room74*=mix(.24,1.,mask74.x*mask74.y);
+          float frame75=mask74.x*mask74.y;
           float face74=smoothstep(.03,.46,-dot(dir74,n74));
-          diffuseColor.rgb=mix(diffuseColor.rgb,room74,face74*window74*.72);
+          ${pane||kind==='suite'||kind==='tower'?`
+          // A shallow roller shade moves with the frame. Vertical partitions
+          // and ceiling strips are sampled at the ray hit, behind the glass.
+          float fw75=.008+max(fp74.x,fp74.y)*.65;
+          float roll75=.96-.57*pow(seed74,3.);
+          float blind75=smoothstep(roll75-fw75,roll75+fw75,origin74.y);
+          float stripe75=1.-smoothstep(.055,.075+fw75,abs(fract(hit74.z*2.)-.5));
+          float trim75=smoothstep(.04,.04+fw75,abs(hit74.x-.5));
+          float lamp75=ceiling74*stripe75*trim75;
+          float divider75=1.-smoothstep(.014,.02+fw75,abs(hit74.z-.62));
+          room74*=1.-.54*divider75;
+          room74+=lamp75*vec3(.44,.40,.31);
+          room74=mix(room74,vec3(.155,.144,.123),blind75);
+          vec3 lampTint75=mix(vec3(1.,.65,.36),vec3(.64,.83,1.),smoothstep(.34,.83,seed74));
+          float occ75=mix(.09,.92,smoothstep(.14,.37,seed74));
+          float illuminate75=window74*frame75*occ75;
+          light75=lampTint75*illuminate75*mix((.12+.19*hit74.y+1.15*lamp75)*(1.-.7*divider75),.11,blind75);
+          shade75=1.-.76*window74;
+          `:`room74+=ceiling74*vec3(.12,.115,.10)*smoothstep(.12,.21,hit74.z)*(1.-smoothstep(.70,.79,hit74.z));`}
+          room74*=mix(.24,1.,frame75);
+          diffuseColor.rgb=mix(diffuseColor.rgb,room74,face74*window74*.82);
           roughnessFactor=mix(roughnessFactor,.05,window74);
           metalnessFactor*=1.-window74;
         }`}
       }`)
   }
-  m.customProgramCacheKey=()=>key+'|rooms:'+kind+':'+Number(hotel)
+  m.customProgramCacheKey=()=>key+'|rooms75:'+kind+':'+Number(pit)
   m.userData.foot74=true
 }
 
 /** Source meshes are frequently batched in absolute world coordinates.
- * Work relative to the actual base, never to sea level. One byte per vertex. */
+ * Interpolate in metres before clamping. Stores 1/256 m, up to 256 m. */
 export function facadeBase(mesh:T.Mesh) {
   const geo=mesh.geometry,p=geo.attributes.position
   if(!p || geo.hasAttribute('aBase74'))return
@@ -72,9 +110,9 @@ export function facadeBase(mesh:T.Mesh) {
   const height=(i:number)=>p.getX(i)*axis.x+p.getY(i)*axis.y+p.getZ(i)*axis.z
   let base=Infinity
   for(let i=0;i<p.count;i++)base=Math.min(base,height(i))
-  const levels=new Uint8Array(p.count)
-  for(let i=0;i<p.count;i++)levels[i]=Math.round(255*Math.min(1,(height(i)-base)/1.5))
-  geo.setAttribute('aBase74',new T.BufferAttribute(levels,1,true))
+  const levels=new Uint16Array(p.count)
+  for(let i=0;i<p.count;i++)levels[i]=Math.min(65535,Math.round((height(i)-base)*256))
+  geo.setAttribute('aBase74',new T.BufferAttribute(levels,1))
 }
 
 // Pairs of triangles on surveyed window meshes only. Skip tilted panels,
@@ -90,6 +128,14 @@ export function windowFrames(root:T.Object3D,id:string,cast:boolean){
     if(!mesh.isMesh || Array.isArray(mesh.material) || mesh.material.name!==name)return
     const {index,attributes}=mesh.geometry
     if(!index || !attributes.position)return
+    // Give each exclusive quad its own local room coordinates. Never change
+    // vertex topology or assign conflicting UVs on welded atlas boundaries.
+    const owner=new Int32Array(attributes.position.count)
+    for(let i=0;i<index.count;i++){
+      const vertex=index.getX(i),quad=1+Math.floor(i/6)
+      owner[vertex]=owner[vertex] && owner[vertex]!==quad ? -1 : quad
+    }
+    let coords:Uint16Array|undefined
     for(let i=0;i+5<index.count && poses.length<256;i+=6){
       for(let j=0;j<6;j++)v[j].fromBufferAttribute(attributes.position,index.getX(i+j)).applyMatrix4(mesh.matrixWorld)
       n.crossVectors(c.subVectors(v[1],v[0]),d.subVectors(v[2],v[0]))
@@ -112,9 +158,23 @@ export function windowFrames(root:T.Object3D,id:string,cast:boolean){
         mask|=1<<((u>left+w*.5?1:0)+(p.y>bottom+h*.5?2:0))
       }
       if(mask!==15)continue
+      let independent=true
+      for(let j=0;j<6;j++)if(owner[index.getX(i+j)]<0)independent=false
+      if(independent){
+        coords??=new Uint16Array(attributes.position.count*4)
+        const slot=poses.length
+        for(let j=0;j<6;j++){
+          const k=index.getX(i+j)*4
+          coords[k]=(slot%16)*256+(v[j].dot(x)>left+w*.5?255:1)
+          coords[k+1]=Math.floor(slot/16)*256+(v[j].y>bottom+h*.5?255:1)
+          coords[k+2]=Math.round(w*256)
+          coords[k+3]=Math.round(h*256)
+        }
+      }
       c.copy(n).multiplyScalar(plane).addScaledVector(x,left+w*.5).addScaledVector(y,bottom+h*.5)
       poses.push(new T.Matrix4().makeBasis(x,y,n).scale(d.set(w,h,1)).setPosition(c).premultiply(inverse))
     }
+    if(coords)mesh.geometry.setAttribute('aBase74',new T.BufferAttribute(coords,4))
   })
   if(!poses.length)return
   const data=id==='silverstone'?profiles.hotel:profiles.window
