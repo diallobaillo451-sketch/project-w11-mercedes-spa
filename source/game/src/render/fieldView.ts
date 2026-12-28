@@ -123,105 +123,7 @@ function mergeStatic(root: THREE.Object3D, aggressive = false) {
   return { before, after }
 }
 function collectDrs(root: THREE.Object3D): THREE.Object3D[] { const out: THREE.Object3D[] = []; root.traverse(n => { if (n.name.startsWith('DRS_pivot')) out.push(n) }); return out }
-/** Les LOD n'ont pas de TEXCOORD (ou des UV quantifiées à 65535). On recopie l'UV du sommet HD le plus proche, même matériau. */
-/** DOK-10 · pneus gauches des IA : dans les GLB d'équipe, les pneus droits sont ceux qui sont bien rendus (maillage, normales et UV
- *  du flanc justes) alors que les gauches sont construits autrement (normales et UV inverses → flanc noir sans lisibilité).
- *  On remplace donc la géométrie de chaque pneu gauche (FL/RL) par le MIROIR EN X du pneu droit (FR/RR) du même modèle :
- *  sommets, normales et tangentes (x → −x), UV conservés, ordre des triangles inversé pour garder les faces tournées vers l'extérieur.
- *  Même aspect des deux côtés, sur toutes les équipes et tous les LOD qui ont des pneus séparés (LOD0 / LOD1). */
-function mirrorLeftTyres(root: THREE.Object3D) {
-  const right = new Map<string, THREE.Mesh>(), left: THREE.Mesh[] = []
-  const key = (o: THREE.Object3D) => { const un = (o.userData as { name?: unknown })?.name; const n = typeof un === 'string' ? un : o.name; const m = /^(F|R)([LR])_spin_Tyre/.exec(n); return m ? { axle: m[1], side: m[2] } : null }
-  root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; const k = key(m); if (!k) return; if (k.side === 'R') right.set(k.axle, m); else left.push(m) })
-  for (const m of left) {
-    const k = key(m)!, r = right.get(k.axle)
-    if (!r || !r.geometry.index || !r.geometry.attributes.position) continue
-    const g = r.geometry, c = new THREE.BufferGeometry()
-    for (const name of Object.keys(g.attributes)) {
-      const a = g.attributes[name] as THREE.BufferAttribute | THREE.InterleavedBufferAttribute
-      if (name === 'position' || name === 'normal' || name === 'tangent') {
-        const n = a.count, sz = a.itemSize, f = new Float32Array(n * sz)
-        for (let i = 0; i < n; i++) for (let j = 0; j < sz; j++) f[i * sz + j] = (j === 0 ? -1 : 1) * a.getComponent(i, j)
-        c.setAttribute(name, new THREE.BufferAttribute(f, sz))
-      } else c.setAttribute(name, (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).clone() as unknown as THREE.BufferAttribute : (a as THREE.BufferAttribute).clone())
-    }
-    const ix = g.index!.clone(), A = ix.array
-    for (let i = 0; i + 2 < A.length; i += 3) { const t = A[i + 1]; A[i + 1] = A[i + 2]; A[i + 2] = t }
-    c.setIndex(ix); c.computeBoundingBox(); c.computeBoundingSphere()
-    m.geometry = c
-    // même matériau que le pneu droit (gomme et lettrage identiques)
-    m.material = r.material
-  }
-}
-function transferUVs(hi: THREE.Object3D, lods: THREE.Object3D[]) {
-  hi.updateWorldMatrix(true, true)
-  const v = new THREE.Vector3()
-  const CELL = 0.15
-  // One HD lookup per team, shared by both LODs. Direct typed storage avoids
-  // expanding a second copy of every coordinate in temporary JS arrays.
-  const key = (x: number, y: number, z: number) => (x * 1024 + y) * 1024 + z
-  const buckets = new Map<string, { cell: Map<number, number[]>; pos: Float32Array; uv: Float32Array; n: number }>()
-  const counts = new Map<string, number>()
-  hi.traverse(o => {
-    const m = o as THREE.Mesh
-    if (!m.isMesh || !m.geometry.attributes.uv || !m.geometry.attributes.position) return
-    const name = (m.material as THREE.Material).name
-    if (name) counts.set(name, (counts.get(name) ?? 0) + m.geometry.attributes.position.count)
-  })
-  for (const [name,n] of counts) buckets.set(name, { cell:new Map(), pos:new Float32Array(n*3), uv:new Float32Array(n*2), n:0 })
-  hi.traverse(o => {
-    const m = o as THREE.Mesh
-    if (!m.isMesh) return
-    const pos = m.geometry.getAttribute('position'), uv = m.geometry.getAttribute('uv')
-    const b = buckets.get((m.material as THREE.Material).name)
-    if (!pos || !uv || !b) return
-    for (let i = 0; i < pos.count; i++) {
-      v.fromBufferAttribute(pos as THREE.BufferAttribute, i).applyMatrix4(m.matrixWorld)
-      const j = b.n++
-      v.toArray(b.pos, j * 3)
-      b.uv[2*j] = uv.getX(i); b.uv[2*j+1] = uv.getY(i)
-      const k = key(Math.floor(b.pos[3*j]/CELL), Math.floor(b.pos[3*j+1]/CELL), Math.floor(b.pos[3*j+2]/CELL))
-      const indices = b.cell.get(k)
-      if (indices) indices.push(j)
-      else b.cell.set(k, [j])
-    }
-  })
-  for (const lod of lods) lod.updateWorldMatrix(true, true)
-  for (const lod of lods) lod.traverse(o => {
-    const m = o as THREE.Mesh
-    if (!m.isMesh || !m.visible) return
-    const pos = m.geometry.getAttribute('position')
-    if (!pos) return
-    const name = ((m.material as THREE.Material).name) || ''
-    const b = buckets.get(name)
-    if (!b) return
-    const cur = m.geometry.getAttribute('uv')
-    let bad = !cur
-    if (cur) for (let i = 0; i < cur.count; i += Math.max(1, (cur.count / 24) | 0)) {
-      if (Math.abs(cur.getX(i)) > 2 || Math.abs(cur.getY(i)) > 2) { bad = true; break }
-    }
-    if (!bad) return
-    const uv = new Float32Array(pos.count * 2)
-    let miss = 0
-    for (let i = 0; i < pos.count; i++) {
-      v.fromBufferAttribute(pos as THREE.BufferAttribute, i).applyMatrix4(m.matrixWorld)
-      const cx = Math.floor(v.x / CELL), cy = Math.floor(v.y / CELL), cz = Math.floor(v.z / CELL)
-      let best = 0.4 * 0.4, bu = 0.02, bv = 0.02
-      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
-        const arr = b.cell.get(key(cx + dx, cy + dy, cz + dz)); if (!arr) continue
-        for (const idx of arr) {
-          const px = b.pos[idx * 3] - v.x, py = b.pos[idx * 3 + 1] - v.y, pz = b.pos[idx * 3 + 2] - v.z
-          const d = px * px + py * py + pz * pz
-          if (d < best) { best = d; bu = b.uv[idx * 2]; bv = b.uv[idx * 2 + 1] }
-        }
-      }
-      if (best >= 0.4 * 0.4) miss++
-      uv[i * 2] = bu; uv[i * 2 + 1] = bv
-    }
-    if (miss > pos.count * 0.65) return
-    m.geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
-  })
-}
+import { mirrorLeftTyres, transferUVs } from './fieldUV.ts'
 
 export class FieldView {
   root = new THREE.Group()
@@ -349,7 +251,11 @@ export class FieldView {
     m = new THREE.MeshStandardMaterial({ color: teamAccent(team), roughness: Math.max(0.3, H.ref.roughness ?? 0.35), metalness: Math.min(0.2, H.ref.metalness ?? 0.1) })
     m.name = 'ai_helmet_' + id; this.helmetMats.set(id, m)
     const load = (this.ren as unknown as { loadDriverTex?: (u: string) => Promise<THREE.Texture> }).loadDriverTex
-    if (load && id !== 'ham') load(`./drivers/${id}/helmet.ktx2`).then(t => { { const cap = this.ren.mobile || this.ren.q.name === 'low' ? 512 : this.ren.q.name === 'medium' ? 1024 : 4096; for (let k = 0; k < 4; k++) dropTopMip(t, cap) }   // v37 : casques 2048 → 512 px sur téléphone (19 × 2,8 Mo → 19 × 0,2 Mo de mémoire GPU)
+    const token=this.circuitToken
+    const original=()=>load!('./drivers/'+id+'/helmet.ktx2')
+    if (load && id !== 'ham') (this.ren.mobile
+      ? load('./cars/grid78/'+id+'.ktx2').catch(original) : original()).then(t => {
+      if(token!==this.circuitToken){ t.dispose(); this.helmetMats.delete(id);return } { const cap = this.ren.mobile || this.ren.q.name === 'low' ? 512 : this.ren.q.name === 'medium' ? 1024 : 4096; for (let k = 0; k < 4; k++) dropTopMip(t, cap) }   // v37 : casques 2048 → 512 px sur téléphone (19 × 2,8 Mo → 19 × 0,2 Mo de mémoire GPU)
       t.flipY = H.ref.map?.flipY ?? false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; m!.map = t; m!.color.set(0xffffff); m!.needsUpdate = true })
       .catch(e => dlog(`casque ${id} : ${(e as Error).message}`))
     return m
@@ -417,11 +323,7 @@ export class FieldView {
     return g
   }
   private paintDetail:Promise<ArrayBuffer|null>|null=null
-  private async proto(team: string) {
-    if(team!=='mercedes' && urlQ().get('paintLOD')!=='0')this.paintDetail??=loadPaintDetail()
-    const source = await this.teamHi(team), hi=source.scene
-    repairWheelNormals(hi)
-    mirrorLeftTyres(hi)
+  private async prepareMaterials(root:THREE.Object3D, team:string) {
     // résolution des textures d'équipe : Basse = comme avant (−1 mip), Moyenne = 512 px conservés, Haute/Ultra = pleine résolution.
     // Mercedes (modèle W11 à 59 textures) garde −1 mip partout : la mémoire GPU reste sous contrôle.
     const tier = this.ren.q.name, mob = this.ren.mobile
@@ -435,7 +337,7 @@ export class FieldView {
     const mats: Mat[] = [], shrinks: Promise<void>[] = []
     const prepared = new Set<THREE.Texture>()
     const an = Math.min(this.ren.r.capabilities.getMaxAnisotropy(), this.ren.q.anisotropy, mob ? 4 : 8)
-    hi.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
+    root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       for (const mt of [m.material].flat() as Mat[]) {
         if (mats.includes(mt)) continue
         for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const) {
@@ -467,7 +369,39 @@ export class FieldView {
         readableLivery(mt); mats.push(mt)
       } })
     await Promise.all(shrinks)
-    const id = team === 'mercedes' ? 'mercedes' : carOfTeam(team)
+    return mats
+  }
+  private async bakedModels(id:string,team:string) {
+    const {scene}=await loadGLB('./cars/grid78/'+id+'.glb',null,this.ren.ktxAny())
+    const near=scene.getObjectByName('GridNear'),far=scene.getObjectByName('GridFar')
+    if(!near || !far || scene.userData.id!==team || scene.userData.seat?.length!==3){
+      disposeTree(scene)
+      throw new Error('données du plateau incompatibles')
+    }
+    const mats=await this.prepareMaterials(scene,team)
+    // GLTFLoader lowercases custom semantics.
+    scene.traverse(o=>{
+      const g=(o as THREE.Mesh).geometry
+      if(g?.attributes._cavity59){
+        g.setAttribute('cavity59',g.attributes._cavity59)
+        g.deleteAttribute('_cavity59')
+      }
+    })
+    shadeShell(near)
+    for(const m of mats)this.lightTeam(m)
+    near.removeFromParent();far.removeFromParent()
+    return {l0:null,g1:{scene:near},g2:{scene:far},seat:scene.userData.seat as number[]}
+  }
+  private async teamModels(id:string,team:string) {
+    if(this.ren.mobile && lite() && urlQ().get('aihi')!=='1' && urlQ().get('gridPack')!=='0'){
+      try{return await this.bakedModels(id,team)}
+      catch(e){dlog('Grille classique · '+team+' · '+String(e))}
+    }
+    if(team!=='mercedes' && urlQ().get('paintLOD')!=='0')this.paintDetail??=loadPaintDetail()
+    const source = await this.teamHi(team), hi=source.scene
+    repairWheelNormals(hi)
+    mirrorLeftTyres(hi)
+    const mats=await this.prepareMaterials(hi,team)
     const [g1, g2] = await Promise.all([loadGLB(`./cars/${id}_lod1.glb`, () => {}), loadGLB(`./cars/${id}_lod2.glb`, () => {})])
     for (const g of [g1, g2]) {
       repairWheelNormals(g.scene)
@@ -502,6 +436,11 @@ export class FieldView {
     for(const mat of mats)this.lightTeam(mat)
     let seat = [0, 0, 0]
     if (id !== 'mercedes') { try { const meta = await (await fetch(`./cars/${id}.json`)).json() as { seat_gltf?: number[] }; seat = meta.seat_gltf ?? seat } catch { /* casque au défaut */ } }
+    return {l0,g1,g2,seat}
+  }
+  private async proto(team: string) {
+    const id = team === 'mercedes' ? 'mercedes' : carOfTeam(team)
+    const {l0,g1,g2,seat}=await this.teamModels(id,team)
     const hm = new THREE.MeshStandardMaterial({ color: teamAccent(team), roughness: 0.35, metalness: 0.1 })
     for (const root of [l0, g1.scene]) if (root) splitWings(root)   // LOD2 (au-delà de 120 m) : pas de découpe
     for (const [root, seg] of [[l0, 16], [g1.scene, 10], [g2.scene, 6]] as [THREE.Object3D | null, number][]) {
@@ -534,7 +473,9 @@ export class FieldView {
       await Promise.all(batch.map(t => this.proto(t).catch(e => dlog('IA ' + t + ' : ' + (e as Error).message))))
       on?.(Math.min(todo.length, i + batch.length), todo.length, batch[batch.length - 1])
     }
-    await this.warmShaders()
+    // On mobile compile the actual instances only once (in load). Cloning
+    // both levels for the warm-up doubles work at the peak of grid creation.
+    if(!this.ren.mobile && todo.length)await this.warmShaders()
   }
   /** v37 : programmes du plateau compilés PENDANT le chargement (écran de démarrage) et non plus au clic « course » :
    *  les clones partagent les paramètres de shader des prototypes → cache de programmes three.js. Mesuré : ≈ 10 s de
@@ -569,7 +510,10 @@ export class FieldView {
     const tB = performance.now()
     // v37 : la safety car (≈ 23 s sous charge sur téléphone, mesuré) ne bloque plus le départ : chargée en arrière-plan, elle
     // n'est utile qu'au premier déploiement (setSC attend this.sc)
-    void this.ensureSC(token)
+    if(!this.ren.mobile)void this.ensureSC(token)
+    else window.setTimeout(()=>{
+      if(token===this.circuitToken && this.ready)void this.ensureSC(token)
+    },4000)
     const tS = performance.now()
     if (token !== this.circuitToken) return
     // v31 : shaders du plateau compilés hors image (sinon pic de compilation de toutes les variantes au premier rendu de la course)
@@ -589,6 +533,7 @@ export class FieldView {
     const geos = new Set<THREE.BufferGeometry>(), mats = new Set<THREE.Material>(), tx = new Set<THREE.Texture>()
     const instances = new Set<THREE.Object3D>()
     for (const v of this.views) {
+      mats.add(v.rl.glow);mats.add(v.rl.lensC);mats.add(v.rl.lensE)
       instances.add(v.obj); instances.add(v.blob)
       v.obj.removeFromParent(); v.blob.removeFromParent(); geos.add(v.blob.geometry)
       for (const m of v.tyreMaterials) mats.add(m)
@@ -610,7 +555,12 @@ export class FieldView {
       mat.map?.dispose()
       mat.dispose()
     }
-    for (const v of this.views) { v.obj.removeFromParent(); v.blob.removeFromParent(); for(const wheel of v.tw)for(const m of wheel.rims??[])m.dispose(); for (const m of v.tyreMaterials) m.dispose() }
+    for (const v of this.views) {
+      v.obj.removeFromParent(); v.blob.removeFromParent()
+      v.rl.glow.dispose(); v.rl.lensC.dispose(); v.rl.lensE.dispose()
+      for(const wheel of v.tw)for(const m of wheel.rims??[])m.dispose()
+      for (const m of v.tyreMaterials) m.dispose()
+    }
     this.rank.length = 0; this.hidden.clear(); this.denseGrid = false
     this.views = []
     const shadows=new Map<string,THREE.MeshBasicMaterial>()
@@ -822,6 +772,7 @@ export class FieldView {
       const drsT = r.drs && sim.inZone(r.s) ? 1 : 0
       if (v.drsPos !== drsT && v.drsPivots.length) { v.drsPos += Math.sign(drsT - v.drsPos) * Math.min(Math.abs(drsT - v.drsPos), dt * 8); const a = v.drsPos * DRS_RAD; for (const pv of v.drsPivots) pv.rotation.x = a }
     }
+    if (!this.sc && sim.ctrl.sc.active && !this.scBusy && this.ren.mobile)void this.ensureSC()
     if (this.sc) {
       const S = sim.ctrl.sc, on = S.active && S.mode !== 'park'; this.sc.visible = on
       if (on) {
@@ -883,7 +834,11 @@ export class FieldView {
     return { tex, geo }
   }
   dispose() {
-    this.root.removeFromParent(); disposeTree(this.root)
+    this.root.removeFromParent()
+    this.resetCircuit()
+    this.helmetGeo?.shell.dispose();this.helmetGeo?.visor.dispose()
+    for(const m of this.helmetMats.values()){m.map?.dispose();m.dispose()}
+    this.helmetMats.clear();this.helmetGeo=undefined
     for (const p of this.protos.values()) { if (p.l0) disposeTree(p.l0); disposeTree(p.l1); disposeTree(p.l2) }
     this.unbindLights.clear(); this.protos.clear(); this.shared.clear(); this.rank.length = 0; this.hidden.clear()
     this.views = []; this.ready = false

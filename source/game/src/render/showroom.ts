@@ -15,7 +15,7 @@ const SHOTS: Record<ShowShot, { yaw: number; pitch: number; dist: number; tgt: [
 export class Showroom {
   workshop:SetupView|null=null
   scene = new THREE.Scene(); cam = new THREE.PerspectiveCamera(28, 1, 0.05, 200); active = false
-  private key = new THREE.DirectionalLight(0xfff8ef, 2.45); private rim = new THREE.DirectionalLight(0xa2e9ff, 3.3); private fill = new THREE.DirectionalLight(0xf2f9ff, 1.1)
+  private key = new THREE.DirectionalLight(0xfff8ef, 2.45); private rim = new THREE.DirectionalLight(0xe0e7ff, 3.3); private fill = new THREE.DirectionalLight(0xf2f9ff, 1.1)
   private hemi = new THREE.HemisphereLight(0xdfe8ff, 0x1a1a1f, 0.35)
   floor: THREE.Mesh; private bg: THREE.Mesh
   private floorM: THREE.MeshPhysicalMaterial
@@ -47,7 +47,7 @@ export class Showroom {
       touch.position.set(x,.004,z)
       this.floor.add(touch)
     }
-    const seam=new THREE.Mesh(new THREE.RingGeometry(3.54,3.555,192).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0xb9edff,transparent:true,opacity:.22,depthWrite:false}))
+    const seam=new THREE.Mesh(new THREE.RingGeometry(3.54,3.555,192).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0xfff9f8,transparent:true,opacity:.22,depthWrite:false}))
     seam.position.y=.002
     this.floor.add(seam)
     const sg = new THREE.SphereGeometry(60, 48, 24)
@@ -69,14 +69,14 @@ export class Showroom {
     const cv = document.createElement('canvas'); cv.width = 2048; cv.height = 1024
     const x = cv.getContext('2d')!
     const gr = x.createLinearGradient(0,0,0,1024)
-    for(const [v,color] of [[0,'#03060a'],[.33,'#0a111b'],[.405,'#111f31'],[.456,'#354f66'],[.49,'#7c9fae'],[.511,'#aac3c7'],[.538,'#455565'],[.57,'#1c2834'],[.69,'#080e18'],[1,'#030508']] as const)gr.addColorStop(v,color)
+    for(const [v,color] of [[0,'#03060a'],[.33,'#0a111b'],[.405,'#1c1c24'],[.456,'#484856'],[.49,'#989aa2'],[.511,'#bababe'],[.538,'#50505a'],[.57,'#292831'],[.69,'#080e18'],[1,'#030508']] as const)gr.addColorStop(v,color)
     x.fillStyle=gr;x.fillRect(0,0,2048,1024)
     // Long light banks around a continuous cyclorama. The texture is built
     // once, including bloom and diffusion, instead of filtering every frame.
     for(let i=0;i<8;i++){
       const left=i*256
       const glow=x.createRadialGradient(left+128,491,0,left+128,491,127)
-      glow.addColorStop(0,i%2?'#7cead944':'#a9c5ff50');glow.addColorStop(1,'#30507800')
+      glow.addColorStop(0,i%2?'#ffb29c33':'#dee3ff46');glow.addColorStop(1,'#30507800')
       x.fillStyle=glow;x.fillRect(left,360,256,256)
       x.fillStyle='#edffffad';x.fillRect(left+9,494,238,1.5)
       x.fillStyle='#e3faff3b';x.fillRect(left+9,498,238,.8)
@@ -86,7 +86,7 @@ export class Showroom {
     ;(this.bg.material as THREE.MeshBasicMaterial).map = tex; (this.bg.material as THREE.MeshBasicMaterial).needsUpdate = true
     prev?.dispose()
     this.scene.background = tex
-    this.floorM.color.set(light ? 0x8e949c : 0x283947)
+    this.floorM.color.set(light ? 0x98969a : 0x38363a)
     this.floorM.roughness = light ? 0.55 : 0.64
   }
   enter(car: THREE.Object3D, env: THREE.Texture | null) {

@@ -1,0 +1,43 @@
+/* Season presentation. Team colours remain local to the driver and car cards. */
+#boot.boot-screen::before{background:linear-gradient(90deg,#09090dee, #09090d9c 34%,transparent 73%)}
+#boot.boot-screen::after{background:linear-gradient(0deg,#07070aec,transparent 39%,transparent 75%,#06060973)}
+#boot .boot-shot.on{opacity:1;transform:none;transition:opacity .28s}
+#boot .logo{color:white;background:none;letter-spacing:-.06em;transform:skew(-12deg);width:fit-content}
+#boot .logo b,#boot .boot-kicker,#boot .boot-stats dt{color:var(--accent61)}
+#boot .boot-brandline,#boot .boot-maptype,#boot .boot-map-caption{color:#f1eef0}
+#boot .boot-brandline{letter-spacing:.18em}
+#boot .boot-maptype i,#boot .boot-map-caption i,.gridLight{background:#ff382d;box-shadow:0 0 12px #fb302570}
+#boot .boot-maptype,#boot .boot-map-caption{border-color:#ffffff30;background:#101014aa}
+#boot #bootPercent{color:white}
+#boot #bootGo{box-shadow:inset 0 1px #ffffff57,0 6px 25px #12000055}
+#boot .boot-footer::after{display:none}
+#boot progress.boot-progress,#gridBar{display:block;width:100%;height:5px;border:0;border-radius:4px;overflow:hidden;background:#ffffff2e;accent-color:#ff382d;appearance:none}
+#boot progress.boot-progress::-webkit-progress-bar,#gridBar::-webkit-progress-bar{background:transparent}
+#boot progress.boot-progress::-webkit-progress-value,#gridBar::-webkit-progress-value{background:linear-gradient(90deg,#d51611,#ff453a);box-shadow:none}
+#boot progress.boot-progress::-moz-progress-bar,#gridBar::-moz-progress-bar{background:#ff382d;box-shadow:none}
+#boot .gp-title{display:none}
+#boot[data-intro=true] :is(.boot-map,.boot-map-caption,.boot-tip,.boot-stats,.boot-kicker,.logo,.boot-maptype){display:none}
+#boot[data-intro=true] .boot-brandline,#gridSession{display:flex;align-items:center;gap:12px;font:750 clamp(10px,1vw,16px)/1.2 var(--font-text);letter-spacing:.16em;text-transform:uppercase}
+#boot[data-intro=true] .boot-brandline::before,#gridSession::before{content:"";width:2.6em;height:.9em;transform:skew(-22deg);background:repeating-linear-gradient(90deg,#ff392e 0 26%,transparent 26% 36%)}
+#boot[data-intro=true] .gp-title{display:block;width:max-content;transform:skew(-12deg);padding-left:.08em;font:1000 min(10vw,16vh,160px)/.8 Arial,sans-serif;letter-spacing:-.063em;color:white}
+.gp-title i{display:inline-block;margin-left:.16em;width:.8em;height:.23em;background:#ff392e}
+#boot[data-intro=true] h1#bootCircuitName{font:600 clamp(14px,1.55vw,24px)/1.2 var(--font-text);letter-spacing:-.015em;margin-top:3vh;color:#f2eff0}
+#boot[data-intro=true].boot-screen::before{background:linear-gradient(90deg,#08080b99,transparent 59%)}
+#boot[data-intro=true] .boot-shot{object-position:65% center}
+#menu .preview61 .layout-map{flex:none;width:29%;height:33%;align-self:flex-end;margin-top:auto;filter:drop-shadow(0 1px 5px #000b)}
+#menu .preview61 small,.race-cover p:first-of-type{color:#fff;text-shadow:0 2px 6px #0008}
+#panel a[href*="credits"]{color:var(--accent61)}
+#gridWait:not([hidden]){position:fixed;inset:0;display:grid;align-items:end;justify-items:stretch;z-index:96;background:#111115;isolation:isolate;overflow:hidden}
+#gridPhoto,#gridWait::after{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+#gridWait::after{content:"";z-index:-1;background:linear-gradient(0deg,#09090efc,transparent 70%),linear-gradient(90deg,#0b0b118c,transparent 67%)}
+#gridWait section{margin:0 calc(5vw + var(--safe-r)) calc(8vh + var(--safe-b)) calc(5vw + var(--safe-l))}
+#gridVenue{margin:.25em 0 .58em;letter-spacing:-.065em;font-size:min(7vw,12vh,102px);line-height:1;overflow-wrap:anywhere}
+.gridTrack{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;font-size:clamp(13px,1.4vw,20px)}
+.gridLight{width:9px;height:9px;border-radius:50%}
+@media (max-height:380px){#boot .boot-tip{display:none}#boot .boot-stats{margin-top:7px}#boot .boot-stats dd{font-size:15px}}
+@media (orientation:portrait){
+  #boot[data-intro=true] .boot-main{grid-template-columns:1fr;align-items:start;padding-top:7vh}
+  #boot[data-intro=true] .gp-title{font-size:18vw}
+  #boot .boot-footer-row{justify-content:center}#boot .boot-hint{display:none}
+  #gridVenue{font-size:10vw}
+}

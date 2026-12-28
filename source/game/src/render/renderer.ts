@@ -17,7 +17,7 @@ import { followSun } from './shadowGrid.ts'
  *  sonde de réflexion cube dynamique pour la voiture (src/render/probe.ts), AO précalculée Cycles sur la piste
  *  (src/render/bakedAO.ts), tone mapping ACES, GTAO (occlusion ambiante écran), bloom léger, niveaux de qualité. */
 import { urlQ } from '../urlq.ts'
-import { releaseMipData, capMips, capModelTextures, dropTopMip } from './texCap.ts'
+import { releaseMipData, capMips, capModelTextures } from './texCap.ts'
 import { applyLedShow } from './ledshow.ts'
 import * as THREE from 'three'
 import { hookTimeTower } from './timeTower.ts'
@@ -106,16 +106,23 @@ export function disposeTree(root: THREE.Object3D) {
     for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) { for (const v of Object.values(mt)) if ((v as THREE.Texture)?.isTexture) tx.add(v as THREE.Texture); (mt as unknown as THREE.Material).dispose() } })
   for (const t of tx) t.dispose()
 }
-export async function loadGLB(url: string, onp: (f: number) => void, ktx: KTX2Loader | null = null): Promise<GLTF> {
-  const r = await fetch(url); if (!r.ok) throw new Error(url + ' : HTTP ' + r.status)
+export async function loadGLB(url: string, onp: ((f: number) => void) | null, ktx: KTX2Loader | null = null, signal?:AbortSignal): Promise<GLTF> {
+  const r = await fetch(url,{signal}); if (!r.ok) throw new Error(url + ' : HTTP ' + r.status)
   const total = Number(r.headers.get('content-length')) || 0
   let buf: ArrayBuffer
-  if (r.body && total) {
-    const rd = r.body.getReader(), parts: Uint8Array[] = []; let got = 0
-    for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; onp(Math.min(1, got / total)) }
-    const all = new Uint8Array(got); let o = 0; for (const p of parts) { all.set(p, o); o += p.length }
-    buf = all.buffer
-  } else { buf = await r.arrayBuffer(); onp(1) }
+  if (onp && r.body && total && total < 64*1024*1024 && !r.headers.get('content-encoding')) {
+    // Stream progress without retaining every chunk and a second joined GLB.
+    const dest=new Uint8Array(total),reader=r.body.getReader()
+    let got=0
+    for (;;) {
+      const {done,value}=await reader.read()
+      if(done)break
+      dest.set(value,got);got+=value.length
+      onp(got/total)
+    }
+    if(got!==total)throw new Error('GLB incomplet · '+url)
+    buf=dest.buffer
+  } else { buf=await r.arrayBuffer(); onp?.(1) }
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder); if (ktx) loader.setKTX2Loader(ktx)
   return await new Promise((res, rej) => loader.parse(buf, url.replace(/[^/]*$/, ''), res, rej))
 }
@@ -560,6 +567,15 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     // ciel photographique HDRI (CC0) ; repli : ciel physique Preetham (?sky=0 pour comparer)
     const P0 = urlQ(), n0 = (k: string, d: number) => P0.has(k) ? Number(P0.get(k)) : d
     const signal = this.lightingRequest.signal
+    const sceneDir=this.circuit.sceneDir
+    // Overlap small metadata requests with the sky probe and irradiance.
+    const metadata=Promise.all(['tiles.json','tex/means.json','tex/ktx2.json'].map(async path=>{
+      if(!TKTX && path.endsWith('ktx2.json'))return null
+      try{
+        const r=await fetch(sceneDir+path,{signal})
+        return r.ok?await r.json():null
+      }catch{return null}
+    }))
     const reliefOn=!diag.safe && P0.get('relief')!=='0'
     const relief=reliefOn ? readRelief(this.circuit.id,signal).then(parseRelief) : null
     const formation=reliefOn ? readRelief('formation',signal) : null
@@ -606,16 +622,18 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     // chargés avant le départ, le reste en arrière-plan, du plus proche au plus loin. Textures partagées (une seule copie GPU).
     // voiture : version KTX2 (59 textures en ASTC, ~60 Mo GPU au lieu de ~235 Mo de WebP décodé) dès que KTX2 est actif
     const cu = `./assets/w11_lh2020_${q.car}.glb`, cuK = `./assets/w11_lh2020_${q.car}_ktx2.glb`
-    const sceneDir = this.circuit.sceneDir
     prog('Géométrie du circuit',.115)
-    const man = await (await fetch(sceneDir + 'tiles.json')).json() as TileManifest
+    const [manifest,means,compressed]=await metadata
+    const man=manifest as TileManifest
+    if(!man?.tiles?.length)throw new Error('Données de circuit indisponibles · '+this.circuit.name)
     this.tiles = { man, loaded: new Set(), total: man.tiles.length, bytes: 0 }
     // couleurs moyennes précalculées des textures (tools/tex_means.py) : teinte du sol sans lire les pixels (KTX2 / copie CPU libérée)
     resetGround(this.circuit.id)
-    try { const r = await fetch(sceneDir + 'tex/means.json'); if (r.ok) setTexMeans(await r.json()) } catch { /* absent : lecture directe */ }
+    if(means)setTexMeans(means)
     if (TKTX) {
       try {
-        KTX_LIST = await (await fetch(sceneDir + 'tex/ktx2.json')).json()
+        if(!compressed)throw new Error('manifest')
+        KTX_LIST = compressed
         diag.ktx = true; dlog('KTX2 actif (' + Object.keys(KTX_LIST).length + ' textures)')
       } catch {
         // Manifeste absent = textures de piste en WebP, pas absence de support KTX2.
@@ -637,6 +655,18 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     const W = first.reduce((a, t) => a + w(t), 0) * 1.15
     let ft = 0, fc = 0
     const upd = () => prog('Voiture et piste',.17+.72*(Math.min(1,ft/W)*.84+fc*.16))
+    const carProgress=(f:number)=>{fc=f;upd()}
+    const compact=this.mobile && (q.name==='low'||leger()||this.memTier>0) && P0.get('carcap')!=='0'
+    const player=(KTX && compact ? loadGLB('./cars/grid78/player.glb',carProgress,KTX)
+      .catch(()=>loadGLB(cuK,carProgress,KTX)) : KTX ? loadGLB(cuK,carProgress,KTX) : loadGLB(cu,carProgress))
+      .catch(e=>{
+        if(!KTX)throw e
+        dlog('Voiture · repli WebP '+String(e))
+        return loadGLB(cu,carProgress)
+      })
+    // Optional scenery can take longer than the download. Observe failures
+    // immediately and propagate them through the awaited Promise.all below.
+    void player.catch(()=>{})
     this.track = new THREE.Group(); this.track.name = 'track'
     const an = Math.min(this.r.capabilities.getMaxAnisotropy(), q.anisotropy); this.an = an
     this.roadAn = Math.max(1,Math.min(16,this.r.capabilities.getMaxAnisotropy()))
@@ -699,13 +729,13 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       }
     }
     this.memLog('avant chargement')
-    const [cg] = await Promise.all([(KTX ? loadGLB(cuK, f => { fc = f; upd() }, KTX).catch(e => { dlog('voiture KTX2 → repli WebP : ' + (e as Error).message); return loadGLB(cu, f => { fc = f; upd() }) }) : loadGLB(cu, f => { fc = f; upd() })),
+    const [cg] = await Promise.all([player,
       // tuiles du départ : 2 à la fois sur mobile (pic de mémoire = décodage + envoi GPU simultanés ; c'était une cause des plantages
       // qui affichent « Qualité réduite »), toutes en parallèle sur ordinateur
-      (async () => { const lim = diag.mobile ? 2 : first.length, queue = first.slice()
+      (async () => { const lim = this.mobile ? (this.memTier || leger() ? 1 : 2) : Math.min(5,first.length), queue = first.slice()
         await Promise.all(Array.from({ length: Math.min(lim, queue.length) }, async () => { for (let t = queue.shift(); t; t = queue.shift()) { await this.loadTile(t); ft += w(t); upd() } })) })()])
     // v41 : téléphone → textures de la voiture du joueur plafonnées à 1024 px (4 × 2048² compressées = 21 Mo → 5 Mo ; casque idem)
-    if (this.mobile && leger() && urlQ().get('carcap') !== '0') await capModelTextures(cg.scene, 1024)
+    if (compact) await capModelTextures(cg.scene, 1024)
     prog('Préparation des décors', .91)
     this.memLog('piste + voiture analysées')
     this.tilesAtStart = this.tiles.loaded.size
@@ -904,7 +934,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     // v43 : téléphone → toujours un plafond de SURFACE (2048² px : 4096² → 2048², bandes 8192×1024 → 4096×512, pas de flou sur les bandes) ;
     // mode allégé → plafond sur la plus grande dimension (2048)
     if (this.mobile && lite() && urlQ().get('trackcap') !== '0') root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || !m.material) return
-      for (const mt of [m.material].flat() as unknown as Record<string, unknown>[]) for (const v of Object.values(mt)) { const t = v as THREE.Texture; if (t && t.isTexture) { if (leger()) dropTopMip(t, 2048, true); else capMips(t, 2048, true) } } })
+      for (const mt of [m.material].flat() as unknown as Record<string, unknown>[]) for (const v of Object.values(mt)) { const t = v as THREE.Texture; if (t && t.isTexture) { capMips(t, leger() || this.memTier ? 1024 : this.q.name==='low' ? 1536 : 2048, true) } } })
     const tsh = urlQ().get('tsh') !== '0'
     root.traverse(o => {
       const m = o as THREE.Mesh
@@ -1090,9 +1120,12 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   /** libère la copie CPU des textures de piste/voiture déjà envoyées au GPU (version à jour), voir KEEP_CPU */
   freeUploaded(root: THREE.Object3D = this.scene) {
     if (KEEP_CPU) return
-    const seen = new Set<THREE.Texture>()
+    const seen = new Set<THREE.Texture>(), materials=new Set<THREE.Material>()
     root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || !m.material) return
-      for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) for (const v of Object.values(mt)) {
+      for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) {
+        if(materials.has(mt))continue
+        materials.add(mt)
+        for (const v of Object.values(mt)) {
         const t = v as THREE.Texture; if (!t || !t.isTexture || seen.has(t)) continue; seen.add(t)
         if (t.userData.cpuFreed || t.userData.keepCpu || (t as THREE.CanvasTexture).isCanvasTexture || (t as THREE.DataTexture).isDataTexture || t.userData.ph) continue
         const pr = this.r.properties.get(t) as { __webglTexture?: unknown; __version?: number }
@@ -1101,7 +1134,9 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         if (c.isCompressedTexture) { if (!c.mipmaps?.length) continue; const b = texBytes(t), n = releaseMipData(c)
           t.userData.gpuBytes = b; t.userData.cpuFreed = true; cpuFreed.bytes += n; cpuFreed.n++ }
         else if (typeof ImageBitmap !== 'undefined' && t.image instanceof ImageBitmap && t.image.width > 0) { const b = texBytes(t); t.userData.gpuBytes = b; t.image.close(); t.userData.cpuFreed = true; cpuFreed.bytes += b; cpuFreed.n++ }
-      } })
+        }
+      }
+    })
   }
   private freeT = 0
   /** v43 : après le lancement d'une séance, les copies CPU des textures envoyées au GPU sont libérées toutes les 1,2 s (au lieu de 8 s) pendant 25 s : le pic CPU+GPU du départ est plus court */
@@ -1264,7 +1299,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   /** casques des IA (fieldView) : maillages du casque de la W11 (géométrie partagée) */
   helmetSource(): THREE.Object3D | null { return this.w11G?.scene ?? null }
   carId = 'w11'; private w11G: { scene: THREE.Object3D; animations: THREE.AnimationClip[] } | null = null; private w11Rig: CarRig | null = null
-  private carSeq = 0; private inflight: string | null = null
+  private carSeq = 0
+  private pendingCar?: {id:string; request:AbortController; task:Promise<void>}
   /** rigs déjà décodés (2 max) : le retour sur une voiture déjà vue est instantané, et un chargement périmé ne s'affiche pas */
   private park = new Map<string, { rig: CarRig; seat: number[] }>()
   private drvHome: { o: THREE.Object3D; parent: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }[] = []
@@ -1293,10 +1329,20 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     }
   }
   async setCar(id: string) {
-    if (!this.rig || !this.w11Rig || !this.w11G) return
-    if (id === this.carId && this.inflight === null) return
+    if(this.disposed)return
+    if(this.pendingCar?.id===id)return this.pendingCar.task
+    this.pendingCar?.request.abort()
     const seq = ++this.carSeq
-    this.inflight = id
+    this.pendingCar=undefined
+    if(id===this.carId)return
+    const request=new AbortController()
+    const task=this.switchCar(id,seq,request.signal)
+    this.pendingCar={id,request,task}
+    try { await task }
+    finally { if(this.pendingCar?.request===request)this.pendingCar=undefined }
+  }
+  private async switchCar(id:string,seq:number,signal:AbortSignal){
+    if (!this.rig || !this.w11Rig || !this.w11G) return
     const prevId = this.carId
     const prevSeat = [ ...(((this.carMeta as { seat_gltf?: number[] } | null)?.seat_gltf) ?? [0, 0, 0]) ]
     let rig: CarRig
@@ -1306,8 +1352,10 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       const hit = this.park.get(id)!; this.park.delete(id)
       seat = hit.seat; this.carMeta={seat_gltf:seat}; this.moveDriver(hit.rig.noDriver ? null : hit.rig.root, seat); rig = hit.rig
     } else {
-      const meta = await (await fetch(`./cars/${id}.json`)).json() as { seat_gltf: number[]; tcam_gltf: number[]; driver?: boolean; eye_gltf?: number[] }
-      const g = await loadGLB(`./cars/${id}_hi.glb`, () => {}, this.ktxAny())
+      const meta = await (await fetch(`./cars/${id}.json`,{signal})).json() as { seat_gltf: number[]; tcam_gltf: number[]; driver?: boolean; eye_gltf?: number[] }
+      const g = await loadGLB(`./cars/${id}_hi.glb`, null, this.ktxAny(),signal)
+      // Parsing may finish even after fetch has been cancelled.
+      if(signal.aborted){disposeTree(g.scene);return}
       if(fieldTeams.includes(id)){
         repairWheelNormals(g.scene)
         const bake=await this.fieldBake
@@ -1319,11 +1367,10 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         if(embedded)embedded.userData.team=id
         else {
           try{
-            const part=await loadGLB(`./cars/steering77/${id}.glb`,()=>{})
+            const part=await loadGLB(`./cars/steering77/${id}.glb`,null,null,signal)
             attachSteering(g.scene,id,part.scene,seat)
           }catch(error){
             disposeTree(g.scene)
-            if(seq===this.carSeq)this.inflight=null
             throw error
           }
         }
@@ -1357,13 +1404,13 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       this.show.refit(this.car)
       this.show.workshop?.switchCar(rig!)
     }
-    this.carId = id; this.inflight = this.inflight === id ? null : this.inflight
+    this.carId = id
     dlog('voiture : ' + id); this.onCarChanged?.()
   }
   private stash(id: string, rig: CarRig, seat: number[]) {
     if (this.park.has(id)) return
     this.park.set(id, { rig, seat })
-    while (this.park.size > 2) { const k = this.park.keys().next().value!; const old = this.park.get(k)!; this.park.delete(k); disposeTree(old.rig.root) }
+    while (this.park.size > (this.mobile?1:2)) { const k = this.park.keys().next().value!; const old = this.park.get(k)!; this.park.delete(k); disposeTree(old.rig.root) }
   }
   /** libère les voitures en cache au départ en course (mémoire iPhone) */
   releaseCarCache() { for (const [, v] of this.park) disposeTree(v.rig.root); this.park.clear() }
@@ -1451,14 +1498,17 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     const mobile = this.mobile, hasLods = this.circuit.hasLods
     // cran mémoire (plantage précédent) : fenêtre réduite (moins de tuiles résidentes), la qualité de ce qui est affiché ne change pas
     const mk = [1, 0.85, 0.75, 0.65][this.memTier]
-    const FULL = (mobile ? 600 : 850) * mk, AHEAD = (mobile ? 1500 : 2000) * mk, BEHIND = (mobile ? 800 : 1100) * mk, HYST = 200
+    const lean=mobile && (this.q.name==='low'||this.memTier>0)
+    const FULL = (lean && hasLods ? 460 : mobile ? 600 : 850) * mk
+    const AHEAD = (lean ? 1220 : mobile ? 1500 : 2000) * mk
+    const BEHIND = (lean ? 630 : mobile ? 800 : 1100) * mk, HYST = 200
     const T = this.tiles!, wait = (ms: number) => delay(ms, this.streamAbort.signal)
     let prev: number[] | null = null, fx = 0, fz = 1
     const drop = (root: THREE.Object3D) => { this.track!.remove(root); this.lmRelease(root); root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose() }) }
     for (;;) {
       await wait(250)
       if (!this.streaming || token !== this.streamToken || this.disposed) return
-      if (!this.track) continue
+      if (!this.track || document.hidden || (mobile && this.show.active)) continue
       const sf = this.streamFocus, p = sf ? [sf.x, sf.y, sf.z] : game.pose(this.pose).pos // replay : tuiles autour de la voiture suivie, pas de la voiture garée à l'arrivée
       if (prev) { const dx = p[0] - prev[0], dz = p[2] - prev[2], l = Math.hypot(dx, dz); if (l > 2) { fx = dx / l; fz = dz / l; prev = [p[0], p[1], p[2]] } } else prev = [p[0], p[1], p[2]]
       const d = (t: TileInfo) => Math.max(0, Math.hypot(t.cx - p[0], t.cz - p[2]) - t.r)
@@ -1858,6 +1908,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     if (this.disposed) return
     await this.stopStreaming()
     this.disposed = true
+    this.carSeq++
+    this.pendingCar?.request.abort()
     this.lightingRequest.abort()
     this.reflections.dispose()
     if (this.contextLostHandler) this.canvas.removeEventListener('webglcontextlost', this.contextLostHandler)

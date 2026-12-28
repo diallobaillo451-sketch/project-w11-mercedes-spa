@@ -74,11 +74,12 @@ export function decideSafe(params: URLSearchParams) {
   { const pv = prevCrumbs(); if (pv.length && (diag.drop || crashedFlag)) dlog('étapes avant le plantage : ' + pv.slice(-8).join(' ▸ ')) }
   // plus de bascule automatique en mode sans échec (basse qualité, DPR 1) : les plantages répétés réduisent la mémoire, pas l'image
   if (diag.drop) dlog('économie mémoire ' + diag.drop + ' cran(s) après plantage (image inchangée) · ' + (ls.get(DROP + '.why') || ''))
+  let stableSince=Date.now()
   const boot = Date.now(); ls.set(ALIVE, String(boot)); ls.set(HB, String(boot)); ls.set(STAGE, 'load')
-  const off = () => ls.del(ALIVE), on = () => { ls.set(ALIVE, String(boot)); ls.set(HB, String(Date.now())) }
+  const off = () => ls.del(ALIVE), on = () => { stableSince=Date.now(); ls.set(ALIVE, String(boot)); ls.set(HB, String(Date.now())) }
   // battement de cœur + récupération : 2 min stables → la baisse mémorisée diminue d'un cran (retour à la qualité max)
   setInterval(() => { if (document.hidden) return; ls.set(HB, String(Date.now()))
-    if (Date.now() - boot > 120000 && Number(ls.get(DROP) || 0) > 0 && !diag.safe) { const n = Number(ls.get(DROP)) - 1; if (n > 0) ls.set(DROP, String(n)); else ls.del(DROP); dlog('session stable : baisse mémorisée → ' + n) } }, 5000)
+    if (Date.now() - stableSince > 120000 && Number(ls.get(DROP) || 0) > 0 && !diag.safe && ls.get(STAGE)==='run') { stableSince=Date.now(); const n = Number(ls.get(DROP)) - 1; if (n > 0) ls.set(DROP, String(n)); else ls.del(DROP); dlog('session stable : baisse mémorisée → ' + n) } }, 5000)
   addEventListener('pagehide', off)
   document.addEventListener('visibilitychange', () => document.hidden ? off() : on())
   addEventListener('error', e => derr(e.error ?? e.message, 'erreur'))
@@ -93,11 +94,16 @@ let lostOnce = false
 export function gpuLost() {
   if (lostOnce) return   // v38 : l'événement arrive parfois 2× (journal iPhone v37) → une seule réaction, sinon 2 crans perdus d'un coup
   lostOnce = true
-  // 1re perte : rechargement à la MÊME qualité (souvent un pic passager) ; 2e perte en moins de 10 min : −1 cran
+  // Reduce the next peak on phones from the first confirmed context loss.
   const prev = Number(ls.get('w11.lost') || 0), now = Date.now(); ls.set('w11.lost', String(now))
-  if (now - prev < 600000) { dlog('contexte WebGL perdu (2e fois) → un cran de qualité en moins'); bumpDrop('contexte WebGL perdu · ' + diag.log.slice(-3).join(' | ')) }
+  if (isMobile() || now - prev < 600000) { dlog('contexte WebGL perdu → protection mémoire'); bumpDrop('contexte WebGL perdu · ' + diag.log.slice(-3).join(' | ')) }
   else dlog('contexte WebGL perdu → rechargement à la même qualité')
-  ls.del(ALIVE); setTimeout(() => location.reload(), 600)
+  ls.del(ALIVE)
+  if (now-prev<600000 && (diag.drop>=2 || diag.safe)) {
+    fatal('Rendu interrompu', 'Le contexte graphique a été perdu plusieurs fois. Relance le jeu en mode sans échec.')
+    return
+  }
+  setTimeout(() => location.reload(), 600)
 }
 export function reloadSafe(on: boolean) {
   setSafe(on); ls.del(ALIVE)
@@ -136,4 +142,4 @@ export function markRunning() { ls.set(STAGE, 'run') }
 /** v43 : début d'une séance (course, essais…) = nouvelle phase de chargement lourde ; 30 s sans mort → « run » */
 let sessTimer = 0
 export function markSession() { ls.set(SESS, String(Date.now())); ls.set(STAGE, 'sess'); clearTimeout(sessTimer); sessTimer = window.setTimeout(markRunning, 30000) }
-export function bootDone() { diag.ready = true; setTimeout(markRunning, 20000); try { sessionStorage.removeItem('w11.wd') } catch { /* */ } diag.bootMs = Math.round(performance.now() - T0); dlog('prêt en ' + (diag.bootMs / 1000).toFixed(1) + ' s') }
+export function bootDone() { diag.ready = true; sessTimer=window.setTimeout(markRunning, 20000); try { sessionStorage.removeItem('w11.wd') } catch { /* */ } diag.bootMs = Math.round(performance.now() - T0); dlog('prêt en ' + (diag.bootMs / 1000).toFixed(1) + ' s') }

@@ -7,6 +7,7 @@ import './ui/visor.css'
 import './ui/noblur.css'
 import './ui/studio.css'
 import './ui/setupStudio.css'
+import './ui/race.css'
 import { setupStudio } from './ui/setupStudio.ts'
 import { SetupView } from './render/setupView.ts'
 import { applyCockpitSettings } from './physics/setupBook.ts'
@@ -83,8 +84,8 @@ const preserveProfileCircuit = params.has('careerAuto') || params.has('careerRet
 const settings = loadSettings()
 let activeCircuit: Circuit = CIRCUIT
 if (!preserveProfileCircuit && trackForGrandPrix(settings.profile.circuit) !== CIRCUIT.id) settings.profile.circuit = CIRCUIT_GP_CODE[CIRCUIT.id]
-document.title = 'PROJECT W11 — ' + CIRCUIT.name
-const brandSub = document.getElementById('brandSub'); if (brandSub) brandSub.textContent = 'Mercedes-AMG F1 W11 EQ Performance · ' + CIRCUIT.name
+document.title = 'Grand Prix 2020 · ' + CIRCUIT.name
+const brandSub = document.getElementById('brandSub'); if (brandSub) brandSub.textContent = 'Formule 1 · ' + CIRCUIT.name
 let game: Game, ren: Renderer
 const input = new Input(settings.input)
 const audio = new AudioEngine()
@@ -150,10 +151,10 @@ function setBootMessage(text: string) {
   if (msg) msg.textContent = text
 }
 function setBootMap(track: TrackSurface | null,circuit=activeCircuit) {
-  bootMapTrack = track
+  bootMapTrack = transitioning ? track : null
   const canvas = document.getElementById('bootMap') as HTMLCanvasElement | null
   if (!canvas) return
-  if (track) drawTrackLoadingMap(canvas, track)
+  if (bootMapTrack) drawTrackLoadingMap(canvas, bootMapTrack)
   if (track) bootStats(circuit, track)
   else clearTrackLoadingMap(canvas)
 }
@@ -177,8 +178,14 @@ function resetBootScreen(circuit: Circuit) {
   bootProgressValue = 0; lastLabel = ''
   $('bootCircuitName').textContent = circuit.name
   $('bootCircuitCode').textContent = circuit.id.replace(/-/g, ' ').toUpperCase()
-  $('bootCircuitSub').textContent = 'Le circuit arrive'
-  { const im = $('bootShot') as HTMLImageElement; im.classList.remove('on'); im.onload = () => im.classList.add('on'); im.onerror = () => im.classList.remove('on'); im.src = './shots/' + circuit.id + '.webp' }
+  $('boot').dataset.intro=String(!transitioning)
+  const im=$('bootShot') as HTMLImageElement
+  if(transitioning){
+    im.classList.remove('on')
+    im.onload=()=>im.classList.add('on')
+    im.onerror=()=>{ im.onerror=null; im.src='./race78/start.webp' }
+    im.src='./race78/'+circuit.id+'.webp'
+  }
   $('bootLoadingZone').setAttribute('aria-busy', 'true')
   const progress = $('bootBar') as HTMLProgressElement
   progress.value = 0; progress.setAttribute('aria-valuenow', '0')
@@ -186,6 +193,7 @@ function resetBootScreen(circuit: Circuit) {
   setBootMessage('Chargement du circuit…')
   setBootMap(null)
   bootStats(circuit, null)
+  if (!transitioning) return
   if (!bootTipT) bootTipT = window.setInterval(() => { if ($('boot').hidden) { clearInterval(bootTipT); bootTipT = 0 } else bootTipCycle() }, 500)
   bootTipCycle()
 }
@@ -205,13 +213,56 @@ function bootProgress(label: string, f: number) {
 let pitData: PitlaneData | null = null
 // Decode once per renderer, in the background. A full grid must be present
 // before the formation clock or the start lights are allowed to advance.
+let gridStream:(()=>void)|null=null
+function releaseGrid(){
+  // Textures can drop their CPU copy after upload. Never bind a previous
+  // WebGLRenderer's empty mip buffers to the new renderer on a track switch.
+  gridStream=null
+  fview?.dispose(); fview=null
+  gridReady=null;gridDone=0;gridTotal=10
+}
 let gridReady:Promise<void>|null=null, waitingField=false, gridDone=0, gridTotal=10
+// Keep the cover until a frame has actually drawn, even in solo practice.
+let sessionCover=false
+function gridProgress(withField:boolean){
+  const bar=$('gridBar') as HTMLProgressElement
+  if(withField && gridDone<gridTotal){
+    $('gridCount').textContent=`${gridDone} / ${gridTotal} écuries`
+    bar.max=gridTotal; bar.value=gridDone
+  }else{
+    $('gridCount').textContent=withField?'Mise en place des voitures…':'Préparation de la piste…'
+    bar.removeAttribute('value')
+  }
+}
+function prepareSessionPhoto(){
+  const photo=$('gridPhoto') as HTMLImageElement
+  const path='./race78/'+activeCircuit.id+'.webp'
+  if(photo.getAttribute('src')!==path){
+    photo.onerror=()=>{ photo.onerror=null; photo.src='./race78/start.webp' }
+    photo.src=path
+  }
+}
+// On a phone, start decoding opponents only after the circuit choice.
+// Solo practice and time trials never need the ten team prototypes.
+function prepareFieldMenu(){
+  if(transitioning || screen!=='menu')return
+  prepareSessionPhoto()
+  if(!diag.safe)void prepareGrid()
+}
+function showSessionCover(kind: SessionKind) {
+  prepareSessionPhoto()
+  $('gridSession').textContent=kind==='race'?'Grand Prix':kind==='practice'?'Essais libres':kind==='qualifying'?'Qualifications':'Contre-la-montre'
+  $('gridVenue').textContent=activeCircuit.name
+  gridProgress(waitingField)
+  sessionCover=true; $('gridWait').hidden=false
+}
 function prepareGrid() {
   const view=fview
   if(!view)return Promise.resolve()
   return gridReady??=view.preload((n,total)=>{
+    if(view!==fview)return
     gridDone=n;gridTotal=total
-    $('gridCount').textContent=`${n} / ${total} écuries`
+    if(sessionCover && waitingField)gridProgress(true)
   }).catch(err=>dlog('Préparation du plateau · '+String(err)))
 }
 async function loadTrack(circuit: Circuit = activeCircuit): Promise<TrackSurface> {
@@ -293,6 +344,7 @@ function setCam(m: CamMode) { ren.cams.setMode(m); backLatched = false; backDown
 function memBrief() { try { const m = ren.r.info.memory, g = diag.gpu; return `géo ${m.geometries} tex ${m.textures}` + (g ? ` · GPU≈${Math.round(g.total / 1048576)} Mo` : '') } catch { return '' } }
 let sessFrames = 0
 function setupField(k: SessionKind | 'demo') {
+  waitingField=false; gridStream=null
   game.field = null; tower?.bind(null); show('bSkipF', false)
   if (!run || k === 'demo' || k === 'timetrial') { if (fview) fview.root.visible = false; return }
   const kind = k as SessionKind, player = settings.profile.driver
@@ -321,15 +373,18 @@ function setupField(k: SessionKind | 'demo') {
   const pu = CARS2020[settings.profile.car]?.pu ?? 'mercedes'
   crumb('plateau : audio + chargement des voitures IA', memBrief())
   void audio.usePU(pu).catch(e => dlog('audio PU : ' + (e as Error).message))
-  ren.releaseCarCache()
   waitingField=true
-  $('gridWait').hidden=false
-  $('gridCount').textContent=gridDone<gridTotal?`${gridDone} / ${gridTotal} écuries`:'Préparation des voitures'
-  void prepareGrid().then(()=>fv.load(F)).finally(()=>{
+  void prepareGrid().then(()=>{
+    if(fview===fv && game.field===F)return fv.load(F)
+  }).finally(()=>{
+    if(fview!==fv || game.field!==F)return
     waitingField=false
-    $('gridWait').hidden=true
     last=performance.now();pacer.reset()
+    markSession()
+    const begin=gridStream;gridStream=null
+    if(begin)window.setTimeout(begin,350)
   }).then(async () => {
+    if(fview!==fv || game.field!==F)return
     if (game.circuit.spaPits && !fv.lamps.size) await fv.loadLamps('./assets/spa_pits/marshal_lamps.glb', F)
     screens?.bind(fv.anchors)
     ren.memLog('plateau IA chargé'); crumb('plateau IA chargé', memBrief())
@@ -373,13 +428,24 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   const T0 = performance.now()
   game.start(k === 'demo' ? 'timetrial' : k)
   const T1 = performance.now()
+  ren.releaseCarCache()
   setupField(k)
+  if(k!=='demo')showSessionCover(k)
   const T2 = performance.now()
   crumb('séance : plateau lancé, météo')
   setupWeather(k)
   appliedTyres = ''
-  // v42b : tuiles restantes chargées à la séance ; v43 : 1,5 s plus tard, après les premiers envois GPU du plateau (pas de pic cumulé)
-  if (diag.mobile && ren && game) setTimeout(() => { crumb('tuiles : streaming démarré', memBrief()); void ren.streamTiles(game) }, 1500)
+  // A slow grid download must never overlap the next wave of track
+  // decodes. Keep the start sector available while the grid is built.
+  if(diag.mobile){
+    const owner=ren,session=game,field=game.field
+    const start=()=>{
+      if(owner===ren && session===game && game.field===field && !transitioning)
+        void owner.streamTiles(session).catch(e=>derr(e,'piste'))
+    }
+    if(!waitingField)void owner.streamTiles(session).catch(e=>derr(e,'piste'))
+    else gridStream=start
+  }
   game.paused = false
   ws.ot = ws.pitLim = false
   ws.otT = 0
@@ -403,7 +469,10 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
 }
 function setScreen(s: Screen) {
   screen = s
-  if (s !== 'drive') haptics.stop()
+  if (s !== 'drive') {
+    haptics.stop()
+    sessionCover=false; $('gridWait').hidden=true
+  }
   // écran Garage : le vrai garage 3D du joueur (voiture à sa place, caméra à l'intérieur) ; sans garage 3D, la vitrine studio
   const g3d = s === 'garage' && !!game?.garage
   const studio = s === 'menu' || s === 'results' || (s === 'garage' && !g3d)
@@ -420,7 +489,13 @@ function setScreen(s: Screen) {
   show('hud', s === 'drive' || s === 'pause')
   show('controls', s === 'drive' && !game?.autopilot)
   show('panel', false)
-  if (s === 'menu') menu?.refresh()
+  if (s === 'menu') {
+    menu?.refresh()
+    prepareSessionPhoto()
+    if(!diag.mobile && !gridReady && !diag.safe)window.setTimeout(()=>{
+      if(screen==='menu' && !transitioning && !gridReady)void prepareGrid()
+    },600)
+  }
   if (game) game.paused = s !== 'drive'
 }
 let gyroRequest = 0
@@ -652,7 +727,7 @@ const pacer = new FramePacer()
 let skipAcc = 0
 function frame(now: number) {
   requestAnimationFrame(frame)
-  if (transitioning || waitingField || screen==='boot' || document.getElementById('championship')) { last = now; return }
+  if (document.hidden || transitioning || waitingField || screen==='boot' || document.getElementById('championship')) { last = now; return }
   // tests : pas d'image imposé (rendu logiciel lent → simulation en temps « image par image »)
   const fixed = (window as unknown as { __w11?: { fixedDt?: number } }).__w11?.fixedDt
   const menuScr = screen === 'menu' || screen === 'garage' || screen === 'results'
@@ -719,6 +794,10 @@ function frame(now: number) {
   ops?.bind((fview?.anchors.get('anchor_pit_exit_light')??fview?.anchors.get('pit_exit_light'))?.node)
   ops?.update(dt,ren.cams.cam.position)
   ren.frame(game, dt, shake)
+  if(sessionCover){
+    sessionCover=false; $('gridWait').hidden=true
+    last=performance.now(); pacer.reset()
+  }
   tvChrome()
   { const ce = ren.cams.cineEnded; if (ce) { ren.cams.cineEnded = null; setCam(ce) } } // fin de cinématique : le bouton caméra retrouve son libellé
   if (crew) crew.update(game.field?.ctrl.posts ?? idlePosts, dt, ren.cams.cam.position, ren.surf?.length ?? 6998.256)
@@ -866,8 +945,8 @@ function updateRuntimeCircuitRoute(circuit: Circuit, inCareer: boolean) {
   for (const k of ['auto', 'careerAuto', 'careerReturn', 'careerCircuit']) u.searchParams.delete(k)
   if (inCareer) u.searchParams.set('careerCircuit', '1')
   history.replaceState(history.state, '', u.toString())
-  document.title = 'PROJECT W11 — ' + circuit.name
-  const sub = document.getElementById('brandSub'); if (sub) sub.textContent = 'Mercedes-AMG F1 W11 EQ Performance · ' + circuit.name
+  document.title = 'Grand Prix 2020 · ' + circuit.name
+  const sub = document.getElementById('brandSub'); if (sub) sub.textContent = 'Formule 1 · ' + circuit.name
 }
 /** À Spa, garder uniquement les stands du circuit pendant la refonte du garage 3D.
  * La voie des stands et la signalisation sont installées indépendamment. */
@@ -915,10 +994,10 @@ async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: G
   fieldSafety.reset(); fieldSafety.setNoPost(!ren.q.gtao && !ren.q.bloom); pacer.reset()
   ren.onTile = bindPit
   ren.onCarChanged = makeWheel
-  fview?.rebindRenderer(ren)
+  fview=new FieldView(ren)
   await ren.load(game, track, (label, f) => bootProgress(label, 0.05 + 0.80 * f))
   bootProgress('Tuiles de départ prêtes', 0.86)
-  void ren.streamTiles(game)
+  if(!diag.mobile || game.field)void ren.streamTiles(game)
   if (ren.track) { bindPit(ren.track); fview?.adoptScene(ren.track) }
   tower?.bind(game.field)
   applyCarPhysics(settings.profile.car)
@@ -953,7 +1032,7 @@ async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promi
     await Promise.all([oldRenderer.stopStreaming(),gridReady])
     const track = await loadTrack(target), targetPitData = pitData
     pitData = oldPitData
-    fview?.root.removeFromParent(); fview?.resetCircuit()
+    releaseGrid()
     ops?.dispose(); ops=null; crew?.dispose(); crew = null; resetPitDress(); resetTimeTowers(); tower?.bind(null); screens?.bind(new Map()); garage = null; marshals = null
     oldDisposed = true
     wheel?.dispose();wheel=null
@@ -971,7 +1050,7 @@ async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promi
     try {
       if (oldDisposed) {
         resetBootScreen(oldCircuit); setBootMap(oldGame.track,oldCircuit)
-        fview?.root.removeFromParent(); fview?.resetCircuit()
+        releaseGrid()
         ops?.dispose(); ops=null; crew?.dispose(); crew = null; resetPitDress()
         if (ren !== oldRenderer) await ren.dispose().catch(() => {})
         activeCircuit = oldCircuit; pitData = oldPitData; game = oldGame
@@ -1630,6 +1709,7 @@ async function main() {
         })
         return true
       },
+      prepareField: prepareFieldMenu,
       startQuick: () => startQuick(), startWeekend: fresh => startWeekend(fresh),
       weekendInProgress: () => wk && !wk.done ? `${WK_SHORT[wk.cur]} · ${WK_LABEL[wk.cur]}` : null,
       startLegacy: k => startSession(k), openPanel: w => openPanel(w), bestLap: () => game.storedBest,
@@ -1668,7 +1748,7 @@ async function main() {
     bootDone()
     $('bootGo').hidden = false
     setBootMessage('Prêt')
-    window.setTimeout(()=>{if(!transitioning && screen!=='drive')void prepareGrid()},450)
+    if(!diag.mobile)window.setTimeout(()=>{if(!transitioning && screen!=='drive' && !diag.safe)void prepareGrid()},450)
     const go = async (automatic = false) => {
       $('bootGo').removeEventListener('click', bootClick)
       // dans le geste, SANS attendre : déverrouillage audio iOS puis autorisation gyroscope (les deux appels partent

@@ -44,7 +44,7 @@ export function championshipBoard(state:CareerState,onStart?:()=>void,cta='Accé
   const modal=h('dialog','ap standings61')
   modal.id='championship'; modal.setAttribute('aria-label','Classement du championnat')
   const cover=h('section','race-cover')
-  if(round)cover.style.backgroundImage=`linear-gradient(180deg,#040b1460,#090f19bd 48%,#070d17f2),url("./shots/${round.trackId}.webp")`
+  if(round)cover.style.backgroundImage=`linear-gradient(180deg,#040b1460,#090f19bd 48%,#070d17f2),url("./race78/${round.trackId}.webp")`
   cover.innerHTML=`<div>${wordmark}<p>Saison 2020 · ${round?'Manche '+(state.round+1)+' / '+cal.length:'Classement final'}</p><h1>${round?'GP · '+round.gp:'Fin de saison'}</h1>
     <p>${round?round.name+' · '+round.laps+' tours officiels':'Championnat du monde'}</p></div>${round?outline(round.trackId):glyph('trophy')}
     <div class="my61">${emblem(driver.team)}<div><b>${driver.first} ${driver.last}</b><small>${TEAMS[driver.team].short} · N° ${driver.num}</small></div></div>`

@@ -44,18 +44,18 @@ export function drawTrackLoadingMap(canvas: HTMLCanvasElement, track: TrackSurfa
   path.closePath()
 
   ctx.save()
-  ctx.shadowColor = 'rgba(0, 222, 202, .72)'
+  ctx.shadowColor = 'rgba(255, 54, 42, .72)'
   ctx.shadowBlur = Math.min(34, Math.max(16, w * 0.022))
-  ctx.fillStyle = 'rgba(0, 210, 190, .14)'
+  ctx.fillStyle = 'rgba(255, 49, 41, .14)'
   ctx.fill(path)
   ctx.restore()
 
   ctx.save()
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
-  ctx.strokeStyle = 'rgba(78, 241, 222, .8)'
+  ctx.strokeStyle = 'rgba(255, 129, 112, .8)'
   ctx.lineWidth = Math.max(1.3, Math.min(2.2, w * 0.0015))
-  ctx.shadowColor = 'rgba(0, 210, 190, .5)'
+  ctx.shadowColor = 'rgba(255, 49, 41, .5)'
   ctx.shadowBlur = 9
   ctx.stroke(path)
   ctx.restore()
@@ -70,7 +70,7 @@ export function drawTrackLoadingMap(canvas: HTMLCanvasElement, track: TrackSurfa
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
   ctx.setLineDash([2.2, 7])
-  ctx.strokeStyle = 'rgba(238, 255, 251, .66)'
+  ctx.strokeStyle = 'rgba(255, 247, 244, .66)'
   ctx.lineWidth = Math.max(1, Math.min(1.6, w * 0.0011))
   ctx.stroke(center)
   ctx.restore()
@@ -80,8 +80,8 @@ export function drawTrackLoadingMap(canvas: HTMLCanvasElement, track: TrackSurfa
   ctx.save()
   ctx.beginPath()
   ctx.arc(p0[0], p0[1], Math.max(3, Math.min(5, w * 0.003)), 0, Math.PI * 2)
-  ctx.fillStyle = '#eafffb'
-  ctx.shadowColor = '#00d2be'
+  ctx.fillStyle = '#ffffff'
+  ctx.shadowColor = '#ff392f'
   ctx.shadowBlur = 15
   ctx.fill()
   ctx.restore()

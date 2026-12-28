@@ -154,7 +154,8 @@ export function optionsPanel(body: HTMLElement, s: Settings, onChange: () => voi
 }
 export function aboutPanel(body: HTMLElement) {
   render(body, [{ kind: 'html', html: `
-<b>PROJECT W11</b> — jeu de fan non officiel, sans affiliation avec Mercedes-AMG Petronas F1, la FIA, la F1 ou le circuit de Spa-Francorchamps.<br>
+<b>Grand Prix 2020</b> · Jeu de fan indépendant, sans affiliation avec la FIA, la Formule 1, les écuries ou les circuits.<br>
+<a href="./race78/credits.html" target="_blank" rel="noopener">Photographies des circuits et licences</a><br>
 <b>Commandes</b> : pédale droite = gaz, pédale gauche = frein (plus le doigt est haut, plus l’appui est fort). Direction : glisser à gauche de l’écran, ou gyroscope (Options). DRS dans les zones (voyant vert), DAS = maintenir. Ordinateur : flèches/WASD, Espace frein, E/Q rapports, F DRS, C caméra, R remise en piste, Échap pause.<br>
 <b>Physique</b> : maison, calculée 240 fois par seconde (pneus, suspension, aéro, hybride). Les chiffres exacts de la W11 ne sont pas publics : certains sont estimés.<br>
 <b>Éclairage</b> : lumière en temps réel et lumière précalculée.<br>

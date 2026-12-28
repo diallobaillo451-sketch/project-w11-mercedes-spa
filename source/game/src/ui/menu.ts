@@ -23,6 +23,7 @@ export interface MenuHost {
   /** voiture affichée/pilotée (id de CARS) */
   setCar(id: string): void
   shot(s: ShowShot): void
+  prepareField(): void
   startQuick(): void
   startWeekend(fresh: boolean): void
   weekendInProgress(): string | null
@@ -109,7 +110,7 @@ export class Menu {
     const track=trackForGrandPrix(c.id)
     if(!track)return
     const card=h('div','preview61')
-    card.style.backgroundImage=`linear-gradient(180deg,#071222b0,#09132773 35%,#050a12eb),url("./shots/${track}.webp")`
+    card.style.backgroundImage=`linear-gradient(180deg,#070709c9,transparent 48%,#070709db),url("./race78/${track}.webp")`
     card.innerHTML=`<div><small>Grand Prix · ${c.gp}</small><h2>${c.name}</h2></div>${outline(track)}
        <div class="km61"><b>${c.km.toFixed(3).replace('.',',')} km</b><span>${c.laps} tours</span><span>${c.night?'Nuit':'Jour'}</span></div>`
     this.hero.querySelector('.preview61')?.remove()
@@ -251,7 +252,7 @@ export class Menu {
         const list=group()
         for(const c of circuits) {
           const track=trackForGrandPrix(c.id)!
-          const b=h('button','mapRow61',`<img loading="lazy" decoding="async" alt="" src="./shots/${track}.webp">
+          const b=h('button','mapRow61',`<img loading="lazy" decoding="async" alt="" src="./race78/small/${track}.webp">
             <span><b>${c.name}</b><small>${c.gp} · ${c.km.toFixed(3).replace('.',',')} km</small></span>${outline(track)}`)
           b.setAttribute('aria-pressed',String(c.id===P.circuit))
           b.onpointerenter=e=>{if(e.pointerType==='mouse')this.previewTrack(c)}
@@ -271,6 +272,7 @@ export class Menu {
         return { id, el, title: 'Circuit', shot: 'side' }
       }
       case 'car': {
+        if(this.flow)H.prepareField()
         title(this.flow ? 'Étape 3 sur 4' : 'Garage', 'Voiture', 'Monoplaces 2020')
         el.append(group(...CARS.map(c => row({ team:c.team, title: c.name, sub: TEAMS[c.team].name, check: c.id === P.car, disabled: !c.available, badge: c.available ? undefined : 'Bientôt', onTap: () => { P.car = c.id; if (driverById(P.driver).team !== c.team) { P.driver = DRIVERS.find(d => d.team === c.team)!.id; H.setDriver(P.driver) } save(); H.setCar(c.id); this.refresh() } }))))
         if (!this.flow) el.append(header('GT3'), group(...Object.values(GT_CARS).map(g => row({ title: g.name, sub: g.chassis, check: g.id === P.car, onTap: () => { P.car = g.id; save(); H.setCar(g.id); this.refresh() } }))),
@@ -279,6 +281,7 @@ export class Menu {
         return { id, el, title: 'Voiture', shot: 'rear' }
       }
       case 'quick': {
+        H.prepareField()
         title('Étape 4 sur 4', 'Course rapide', 'Tu pars en tête, aux feux')
         el.append(group(row({title:'Préparer la voiture', sub:'Réglages 3D · pneus · carburant',onTap:()=>H.openPanel('setup')})))
         el.append(header('Course'), this.distanceControls('quick'))
@@ -291,6 +294,7 @@ export class Menu {
         return { id, el, title: 'Course rapide', shot: 'rear' }
       }
       case 'weekend': {
+        H.prepareField()
         title('Étape 4 sur 4', 'Week-end de GP', 'Programme du vendredi au dimanche')
         const fp = (i: 0 | 1 | 2) => ctl(WK_LABEL[(['FP1', 'FP2', 'FP3'] as const)[i]], stepper(P.fpMin[i], MIN_STEPS, v => v + ' min', v => { P.fpMin[i] = v; save() }), `réel ${REAL_MIN[(['FP1', 'FP2', 'FP3'] as const)[i]]}`)
         const fpg = group(...(P.shortWeekend ? [fp(2)] : [fp(0), fp(1), fp(2)]))
