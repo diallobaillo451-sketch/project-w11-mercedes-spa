@@ -6,36 +6,36 @@
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-<meta name="apple-mobile-web-app-title" content="W11" />
-<meta name="theme-color" content="#0b1626" />
-<title>PROJECT W11 — Mercedes-AMG F1 W11 · Spa</title>
-<link rel="manifest" href="manifest.webmanifest" />
-<link rel="apple-touch-icon" href="./icons/studio-180.png" />
-<link rel="icon" type="image/svg+xml" href="./icons/w11.svg" />
-<script src="./w11-look.js?v=13"></script>
-  <script type="module" crossorigin src="./assets/index-p91CRUk4.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-20OrufkZ.css">
+<meta name="apple-mobile-web-app-title" content="Grand Prix" />
+<meta name="theme-color" content="#111115" />
+<title>Grand Prix 2020 · Formule 1</title>
+<link rel="manifest" href="./manifest.webmanifest?v=78" />
+<link rel="apple-touch-icon" href="./race78/gp-180.png" />
+<link rel="icon" type="image/svg+xml" href="./race78/gp.svg" />
+<script defer src="./w11-look.js?v=13"></script>
+  <script type="module" crossorigin src="./assets/index-DlHV8nyU.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-Ds1C3wdi.css">
 </head>
 <body>
 <div id="app">
 <canvas id="c"></canvas>
 
-<div id="boot" class="screen boot-screen">
-  <img id="bootShot" class="boot-shot" alt="" aria-hidden="true" decoding="async">
+<div id="boot" data-intro="true" class="screen boot-screen">
+  <img id="bootShot" class="boot-shot on" src="./race78/start.webp" fetchpriority="high" alt="" aria-hidden="true" decoding="async">
   <canvas id="bootMap" class="boot-map" aria-hidden="true"></canvas>
   <div class="boot-shell">
     <header class="boot-head">
       <div class="boot-brand">
-        <div class="logo">PROJECT W11</div>
-        <div class="boot-brandline">JEU DE COURSE · SAISON 2020</div>
+        <div class="logo">GP <b>2020</b></div>
+        <div class="boot-brandline">FORMULE 1 · SAISON 2020</div>
       </div>
       <div class="boot-maptype"><i></i><span id="bootCircuitCode">SPA</span><span>CIRCUIT</span></div>
     </header>
     <main id="bootLoadingZone" class="boot-main" aria-label="Chargement du circuit" aria-busy="true">
       <section class="boot-copy" aria-labelledby="bootCircuitName">
-        <p class="boot-kicker">CHARGEMENT</p>
+        <div class="gp-title" aria-label="Grand Prix">GRAND<br>PRIX<i></i></div>
+        <p class="boot-kicker">PROCHAIN CIRCUIT</p>
         <h1 id="bootCircuitName">Spa-Francorchamps</h1>
-        <p id="bootCircuitSub" class="boot-subtitle">Le circuit arrive</p>
         <dl id="bootStats" class="boot-stats" hidden><div><dt>Longueur</dt><dd id="bsLen">—</dd></div><div><dt>Tours</dt><dd id="bsLaps">—</dd></div><div><dt>Grand Prix</dt><dd id="bsGp">—</dd></div></dl>
         <p id="bootTip" class="boot-tip"></p>
       </section>
@@ -48,14 +48,22 @@
       </div>
       <progress id="bootBar" class="boot-progress" value="0" max="100" aria-label="Progression du chargement" aria-describedby="bootCircuitName bootMsg">0%</progress>
       <div class="boot-footer-row">
-        <span class="boot-hint">Chargement… le reste de la piste arrive pendant que tu roules</span>
+        <span class="boot-hint">Préparation du premier secteur</span>
         <button id="bootGo" class="btn primary" hidden>Toucher pour démarrer</button>
       </div>
     </footer>
   </div>
 </div>
 
-<div id="gridWait" role="status" hidden><div><i></i><b>Préparation de la grille</b><span id="gridCount"></span></div></div>
+<div id="gridWait" role="status" hidden>
+  <img id="gridPhoto" alt="" decoding="async">
+  <section>
+    <p id="gridSession"></p>
+    <h2 id="gridVenue"></h2>
+    <div class="gridTrack"><span id="gridCount"></span><span class="gridLight"></span></div>
+    <progress id="gridBar" aria-label="Préparation de la séance"></progress>
+  </section>
+</div>
 <div id="menu" class="screen" hidden></div>
 
 <div id="panel" class="screen" hidden>
