@@ -1954,6 +1954,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     this.mirrors?.dispose()
     disposeTree(this.scene); this.scene.clear()
     clearSharedAssets(this.cacheNamespace); this.ctex.clear()
+    // The next circuit reuses this canvas and its WebGL context.
+    this.r.resetState()
     this.r.dispose()
     this.track = null; this.tiles = null; this.kerbs = null
   }

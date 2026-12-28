@@ -135,19 +135,32 @@ class DisplayGrade {
   }
 }
 export class DirectWeatherGrade extends DisplayGrade {
-  private installed = new WeakSet<THREE.Material>()
+  // Materials such as shared track furniture can survive a WebGLRenderer.
+  // Keep one hook per material and rebind its inputs when the circuit changes.
+  private static bindings = new WeakMap<THREE.Material, {levels:THREE.Vector2,tones:THREE.Vector4}>()
   patch(m:THREE.Material) {
-    if (!m.toneMapped || this.installed.has(m) || (m as THREE.RawShaderMaterial).isRawShaderMaterial) return
+    if (!m.toneMapped || (m as THREE.RawShaderMaterial).isRawShaderMaterial) return
+    const saved=DirectWeatherGrade.bindings.get(m)
+    if(saved){
+      if(saved.levels!==this.levels){
+        saved.levels=this.levels; saved.tones=this.tones
+        m.needsUpdate=true
+      }
+      return
+    }
+    const binding={levels:this.levels,tones:this.tones}
+    DirectWeatherGrade.bindings.set(m,binding)
     const prev=m.onBeforeCompile,key=m.customProgramCacheKey()
     m.onBeforeCompile=(sh,r)=>{
       prev.call(m,sh,r)
       if(!sh.fragmentShader.includes('#include <colorspace_fragment>'))return
-      sh.uniforms.uLevels56={value:this.levels}
-      sh.uniforms.uTones56={value:this.tones}
+      sh.uniforms.uLevels56={value:binding.levels}
+      sh.uniforms.uTones56={value:binding.tones}
+      // A clone may carry a copy of the donor's onBeforeCompile chain.
+      if(sh.fragmentShader.includes('#define W11_WEATHER58'))return
       sh.fragmentShader='#define W11_WEATHER58\nuniform vec2 uLevels56; uniform vec4 uTones56;\n'+sh.fragmentShader
     }
     m.customProgramCacheKey=()=>key+'|grade58'
-    this.installed.add(m)
     m.needsUpdate=true
   }
   bind(root:THREE.Object3D) {
