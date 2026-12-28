@@ -28,6 +28,8 @@ export function tyreTempColour(T: number, lo = 90, hi = 120) { return T < lo - 1
 export function tyreWearColour(w: number) { return w < 0.35 ? '#19e04f' : w < 0.55 ? '#ffd23f' : w < CLIFF ? '#ff9f0a' : '#ff3b30' }
 /** fenêtre de température du composé (source unique : params.ts ; GT ≈ 22 °C plus bas) */
 export function tyreWin(cmp: string): [number, number] { const w = (W11.tyre.window as Record<string, [number, number]>)[cmp] ?? [90, 112], o = W11.isGT ? 22 : 0; return [w[0] - o, w[1] - o] }
+import { layouts } from '../render/steering.ts'
+
 export class WheelDisplay {
   page = 0; pages = 4
   private cv = document.createElement('canvas'); private g: CanvasRenderingContext2D; tex: THREE.CanvasTexture
@@ -36,6 +38,20 @@ export class WheelDisplay {
   /** suivi du train de pneus (tours, usure par tour, falaise) fourni par main.ts */
   life: TyreLife | null = null
   private mirrorOn = false
+  private panels: THREE.Mesh<THREE.PlaneGeometry,THREE.MeshBasicMaterial>[]=[]
+  dispose(){
+    this.cv.onpointerdown=null
+    this.cv.remove()
+    for(const p of this.panels){
+      p.removeFromParent()
+      p.geometry.dispose()
+      p.material.dispose()
+    }
+    this.panels.length=0
+    this.tex.dispose()
+    this.ltex.dispose()
+    this.ok=false
+  }
   constructor(root: THREE.Object3D) {
     this.cv.width = W; this.cv.height = H; this.g = this.cv.getContext('2d', { alpha: false })!
     this.lcv.width = 512; this.lcv.height = 48; this.lg = this.lcv.getContext('2d')!
@@ -44,11 +60,17 @@ export class WheelDisplay {
     this.ltex = new THREE.CanvasTexture(this.lcv); this.ltex.colorSpace = THREE.SRGBColorSpace
     this.cv.className = 'swmirror'
     const sw = root.getObjectByName('STEERING_WHEEL'); if (!sw || W11.isGT) return // GT : volant du modèle sans l'écran LCD de la W11
+    const layout=layouts[sw.userData.team]
+    if(layout&&!layout.lcd){this.ok=true;return}
+    const [x,y,z,width,height,lights]=layout?.lcd??[0,0,47.8,100,58.6,36.7]
     // écran : quad 0,10 × 0,0586 m face au pilote (z +0,0478 dans le repère du volant), proportions 1024 × 600
-    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.0586), new THREE.MeshBasicMaterial({ map: this.tex, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2 }))
-    scr.position.set(0, 0, 0.0478); scr.name = 'SW_LIVE_LCD'; sw.add(scr)
-    const led = new THREE.Mesh(new THREE.PlaneGeometry(0.118, 0.011), new THREE.MeshBasicMaterial({ map: this.ltex, toneMapped: false, transparent: true, polygonOffset: true, polygonOffsetFactor: -2 }))
-    led.position.set(0, 0.0367, 0.0482); led.name = 'SW_LIVE_LED'; sw.add(led)
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(width*.001,height*.001), new THREE.MeshBasicMaterial({ map: this.tex, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2 }))
+    scr.position.set(x*.001,y*.001,z*.001); scr.name = 'SW_LIVE_LCD'; sw.add(scr)
+    const led = new THREE.Mesh(new THREE.PlaneGeometry(width*.00118,layout?.007:.011), new THREE.MeshBasicMaterial({ map: this.ltex, toneMapped: false, transparent: true, polygonOffset: true, polygonOffsetFactor: -2 }))
+    led.position.set(x*.001,lights*.001,z*.001+.0004); led.name = 'SW_LIVE_LED'; sw.add(led)
+    this.panels.push(scr,led)
+    // Never draw an uninitialised black CanvasTexture in the cockpit.
+    scr.visible=led.visible=false
     sw.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || o === scr || o === led) return
       const mn = (Array.isArray(m.material) ? m.material[0] : m.material)?.name ?? ''
       if (/gp21_LCD|W11_DISPLAY|kers_/i.test(mn)) o.visible = false })
@@ -79,6 +101,7 @@ export class WheelDisplay {
     this.acc += dt; this.msgT = Math.max(0, this.msgT - dt)
     if ((!visible && !this.mirrorOn) || this.acc < 1 / 20) return
     this.acc = 0
+    for(const panel of this.panels)panel.visible=true
     const c = gm.car, se = gm.session, tm = se.timing, g = this.g
     const flag = se.flag
     // ---- LEDs

@@ -10,7 +10,7 @@ type Recipe = {
   rubber?: number
 }
 const recipes: Record<string,Recipe> = {
-  spa: {tile:'worn',base:0.078,samples:{'asph-grv.001':0.219,'asph_new.001':0.067},rubber:0.64},
+  spa: {tile:'worn',base:0.078,samples:{'asph-grv.001':0.219,'asph_new.001':0.067},rubber:0.47},
   silverstone: {tile:'worn',base:0.091,samples:{'asph.001':0.15}},
   marina: {tile:'fine',base:0.108,samples:{'11001Mtl_14':0.259}},
   bahrain: {tile:'fine',base:0.115,samples:{'Material_41.001_71':0.262,'Material_41.001_93':0.427}},
@@ -24,7 +24,7 @@ const recipes: Record<string,Recipe> = {
   montreal: {tile:'worn',base:0.094,samples:{'AsphaltMat':0.186,'Asphalt02Mat':0.211,'Asphalt03Mat':0.186}},
   sepang: {tile:'fine',base:0.094,samples:{'Sepang691Mtl_22':0.222}},
   barcelona: {tile:'fine',base:.106,samples:{'asph.001':.235,'asph.002':.235},rubber:.48},
-  monza: {tile:'worn',base:.073,samples:{'asph.001':.235,'asph.002':.235},rubber:.88},
+  monza: {tile:'worn',base:.073,samples:{'asph.001':.235,'asph.002':.235},rubber:.54},
   redbull: {tile:'fine',base:.089,samples:{
     'Acuredbullring1051Mtl.003_29':.262,'Acuredbullring1051Mtl.003_37':.147,
   }},
@@ -88,8 +88,8 @@ export function binder67(base:number,col:string) {
     const float ref67=${base.toFixed(4)};
     float l67=dot(${col},vec3(.2126,.7152,.0722));
     float d67=l67-ref67;
-    float tone67=ref67+.76*d67/(1.+abs(d67)*6.5);
-    vec3 neutral67=vec3(1.02,1.,.959)*tone67+(${col}-l67)*.31;
+    float tone67=ref67+.53*d67/(1.+abs(d67)*7.5);
+    vec3 neutral67=vec3(1.043,1.,.927)*tone67+(${col}-l67)*.24;
     ${col}=mix(${col},max(neutral67,vec3(.006)),up);
   }`
 }

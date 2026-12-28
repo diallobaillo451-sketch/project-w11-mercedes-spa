@@ -27,11 +27,43 @@ float roadPool(float mm, float relief) {
   float basin = clamp(relief,0.,1.);
   return smoothstep(.65, 1.6, mm + .67*(basin-.5));
 }
+// The racing line follows the measured lateral offset. The third footprint
+// is a long sample of the same aggregate, stretched with the paving direction.
+// Positive return value = rubber, negative = aggregate exposed at the shoulders.
+float roadPass77(sampler2D source,vec2 sd,float line,float brake,float strength,float valid){
+  vec2 uv=vec2(sd.x*.043,sd.y*.36);
+  vec4 pass77=texture2D(source,uv+vec2(.17,.61));
+  float lateral=abs(line+.42*(pass77.a-.5));
+  float patch77=clamp(.5+(pass77.a-.5)*2.1+(pass77.b-.5)*.8,0.,1.);
+  float trace=abs(lateral-.82);
+  float aa=min(fwidth(line),2.);
+  float strip=(1.-smoothstep(.06,.27+aa,trace))*(1.-smoothstep(.08,.46,aa));
+  float groove=1.-smoothstep(.54,2.38,lateral);
+  float shoulder=smoothstep(2.2,5.75,lateral);
+  return valid*(strength*(groove*(.58+.39*patch77)+strip*(.18+.41*brake))-
+                shoulder*(.39+.61*patch77));
+}
+vec3 rubber77(vec3 asphalt,float deposit,float aggregate,float distanceM,float wetness){
+  float rubber=max(0.,deposit),dust=max(0.,-deposit);
+  float stone=aggregate*(1.-smoothstep(6.,48.,distanceM));
+  float lift=1.+(.41*stone+.12*dust)*(1.-wetness)-.21*rubber;
+  return asphalt*max(.35,lift)*mix(vec3(1.),vec3(1.09,1.035,.96),dust);
+}
+// Bring out the warm aggregate through cool skylight. Keep the wet film,
+// paint, lamps and HDR peaks independent of this dry diffuse correction.
+vec3 dryRoad77(vec3 rgb,float wetness,float facing){
+  float l=dot(rgb,vec3(.2126,.7152,.0722));
+  float mask=(1.-wetness)*facing*(1.-smoothstep(.24,.56,l));
+  vec3 aggregate=mix(rgb,vec3(l),.46)*vec3(1.077,1.012,.913);
+  return mix(rgb,aggregate,mask);
+}
 float roadDry(float substrate, float stone, float polish, float debris) {
   float dust = clamp(debris,0.,1.);
   float grain = smoothstep(.25,.75,stone);
   float polished = mix(.30,.45,grain);
   float openBed = mix(clamp(substrate,.65,.86),.92,grain*grain);
   float worn = max(smoothstep(.12,.79,polish),.81*(1.-smoothstep(.19,.42,stone)));
-  return mix(mix(openBed,polished,worn),.94,dust);
+  // Broad specular lobes when the aggregate footprint is unresolved.
+  float variance=clamp(fwidth(stone)*.24+fwidth(polish)*.18,0.,.16);
+  return min(.96,mix(mix(openBed,polished,worn),.94,dust)+variance);
 }`

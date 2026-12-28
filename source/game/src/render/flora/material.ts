@@ -59,8 +59,8 @@ export function groveMaterials(atlas:T.Texture,surface:T.Texture|undefined,site:
         float patch66=sin(dot(aSite66.xz,vec2(.073,.046))+.8*sin(aSite66.z*.088));
         // Avoid compounding the warm venue tint with a full summer shift.
         // Blue-green spruce needles and sunny pine crowns retain separate hues.
-        float hue66=(seed66-.5)*.17+.052*patch66+summer66*uSeason66*.64;
-        hue66-=species66==0.?.106:(species66==2.?.045:.018);
+        float hue66=(seed66-.5)*.24+.078*patch66+summer66*uSeason66*.53;
+        hue66+=species66==0.?-.065:species66==2.?.018:species66==6.?-.052:.033;
         vStem66=vec4(canopy.x,hue66,aTrait66.w,anchor66);`)
       sh.fragmentShader=sh.fragmentShader.replace('#include <common>',`#include <common>
         varying vec4 vStem66; uniform vec4 uSky66,uGust66;
@@ -86,13 +86,21 @@ export function groveMaterials(atlas:T.Texture,surface:T.Texture|undefined,site:
         // The texture sampler has already decoded sRGB. Limit temperature
         // changes to green tissues, keeping bark and dead twigs neutral.
         float leaf66=smoothstep(.002,.026,diffuseColor.g-diffuseColor.r);
-        float wet66=uGust66.z;
+        float wet66=clamp(uGust66.z,0.,1.);
         float warmth66=vStem66.y*leaf66;
         float top66=smoothstep(.35,1.,vStem66.w);
         float shade66=leaf66*(1.-top66);
         vec3 pigment66=mix(vec3(1.),uTone66,leaf66*.78)*vec3(1.+warmth66,1.-.13*warmth66,1.-.6*warmth66);
         pigment66*=vec3(1.-.105*shade66,1.-.035*shade66,1.+.14*shade66);
-        diffuseColor.rgb*=pigment66*(.93+.18*warmth66+.045*leaf66*top66)*(1.-.13*wet66);
+        // Compress only the green peak in leaf texels. The bark and sky
+        // holes share the same atlas. World height keeps both LODs in sync.
+        vec3 raw77=diffuseColor.rgb;
+        float lum77=dot(raw77,vec3(.2126,.7152,.0722));
+        float peak77=smoothstep(.058,.29,lum77);
+        vec3 tissue77=mix(raw77,vec3(lum77),.14+.24*peak77);
+        tissue77*=vec3(1.09,.94,.88)*(.91-.16*peak77+.105*top66);
+        diffuseColor.rgb=mix(raw77,tissue77,leaf66);
+        diffuseColor.rgb*=pigment66*(.96+.16*warmth66+.04*leaf66*top66)*(1.-.13*wet66);
         diffuseColor.rgb*=vStem66.x*mix(.68,1.,smoothstep(.0,.38,vStem66.w));
         ${night?'diffuseColor.rgb*=.87;':''}`)
       .replace('#include <normal_fragment_begin>',T.ShaderChunk.normal_fragment_begin.replace(/normal \*= faceDirection;/g,''))

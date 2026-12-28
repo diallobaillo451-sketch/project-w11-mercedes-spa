@@ -14,6 +14,8 @@ import { treadPattern, installTyreWear, newWearUniforms, applyWearState, tyreDim
 import { bindRimExposure } from './wheelExposure.ts'
 
 const WN = ['FL', 'FR', 'RL', 'RR'] as const
+import { DriverGrip, steeringArm, type Arm } from './driverGrip.ts'
+
 export class CarRig {
   root: THREE.Object3D
   private tyreMaterials: THREE.MeshStandardMaterial[] = []
@@ -43,27 +45,11 @@ export class CarRig {
   dmgFront: THREE.Object3D | null = null; dmgRear: THREE.Object3D | null = null
   private dmgFrontP = new THREE.Vector3(); private dmgRearP = new THREE.Vector3(); private wingLost = [false, false]
   onPartLost: ((which: 'front' | 'rear', worldPos: THREE.Vector3) => void) | null = null
-  /** gants : main tournée de 18° vers l'extérieur autour de l'axe du volant, doigts enroulés derrière la poignée
-   *  (direction mesurée, repère voiture Blender) au lieu de traverser la face du volant */
-  grip: { h: THREE.Object3D; f: THREE.Object3D; sg: number }[] = []
+  readonly grip: Arm[]=[]
+  private hands=new DriverGrip()
   gripOn = typeof location === 'undefined' || urlQ().get('grip') !== '0'
-  swRel0 = new THREE.Quaternion(); gripHA = 18 * Math.PI / 180; gripFD = new THREE.Vector3(-0.6, 0.75, -0.1)
-  private gq = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()]
-  private gv = [new THREE.Vector3(), new THREE.Vector3()]
-  private fixGrip() {
-    if (!this.sw || !this.grip.length) return
-    const [rq, rc, a, b, c] = this.gq, [v1, v2] = this.gv
-    this.root.updateMatrixWorld(true)
-    this.root.getWorldQuaternion(rq)
-    this.sw.getWorldQuaternion(rc).multiply(a.copy(rq).multiply(this.swRel0).invert()) // rotation actuelle du volant (monde)
-    for (const { h, f, sg } of this.grip) {
-      v1.set(0, 1, 0).applyQuaternion(rq).applyQuaternion(rc)
-      a.setFromAxisAngle(v1, -this.gripHA * sg)
-      h.getWorldQuaternion(b).premultiply(a); h.parent!.getWorldQuaternion(c).invert(); h.quaternion.copy(c.multiply(b)); h.updateMatrixWorld(true)
-      f.getWorldQuaternion(b); v1.set(0, 1, 0).applyQuaternion(b)
-      v2.set(this.gripFD.x * sg, this.gripFD.z, -this.gripFD.y).normalize().applyQuaternion(rq).applyQuaternion(rc)
-      a.setFromUnitVectors(v1, v2); b.premultiply(a); f.parent!.getWorldQuaternion(c).invert(); f.quaternion.copy(c.multiply(b)); f.updateMatrixWorld(true)
-    }
+  private fixGrip(){
+    if(this.sw)for(const arm of this.grip)this.hands.solve(arm,this.sw)
   }
   /** usure visible : un matériau « Tyre » par roue (même programme, uniformes propres), maillage de référence pour l'espace objet */
   wearU: TyreWearUniforms[] = []; private tyreMesh: (THREE.Mesh | null)[] = []; private flatSeen = [0, 0, 0, 0]
@@ -129,9 +115,13 @@ export class CarRig {
       this.action = this.mixer.clipAction(clip); this.action.play(); this.action.paused = true; this.clipDur = clip.duration
       this.setSteer(0)
     }
-    // prise du volant corrigée (point 9) : réglage mesuré dans Blender (blender/scripts/d7_grip_check.py, captures out/blender/mains_*)
-    for (const k of ['R', 'L']) { const h = byName('hand.' + k), f = byName('fingers.' + k); if (h && f) this.grip.push({ h, f, sg: k === 'R' ? 1 : -1 }) }
-    if (this.sw) { this.root.updateMatrixWorld(true); const rq = this.root.getWorldQuaternion(new THREE.Quaternion()); this.swRel0.copy(rq.invert().multiply(this.sw.getWorldQuaternion(new THREE.Quaternion()))) }
+    if(this.sw && !this.noDriver){
+      this.root.updateMatrixWorld(true)
+      for(const side of ['L','R'] as const){
+        const arm=steeringArm(this.root,this.sw,side)
+        if(arm)this.grip.push(arm)
+      }
+    }
     if (this.head) { this.root.updateMatrixWorld(true); this.head.getWorldPosition(this.headRestP); this.root.worldToLocal(this.headRestP)
       this.head.getWorldQuaternion(this.headRestQ); this.headRestQ.premultiply(this.root.getWorldQuaternion(new THREE.Quaternion()).invert()); this.headOk = true }
     this.splitWings(byName('Car_wing') as THREE.Mesh | null, byName('W_FL'), byName('W_RL'))
@@ -140,7 +130,14 @@ export class CarRig {
     const vis = byName('Helmet_Visor_Helmet_Visor_0')
     if (vis) { this.root.updateMatrixWorld(true); const v = new THREE.Vector3(); vis.getWorldPosition(v); this.root.worldToLocal(v); this.eye.set(0, v.y - 0.005, v.z + 0.02) }
     // en cockpit on masque seulement la tête (casque, visière, yeux) : bras, gants et volant restent visibles
-    this.root.traverse(o => { if ((o as THREE.Mesh).isMesh && /Helmet|VISOR|Visor|Head|Eyes|HANS/i.test(o.name)) this.headMeshes.push(o) })
+    // The exported head also carries the balaclava and restraint straps.
+    // They enter the eye frustum under braking, even with the visor hidden.
+    const facial=new Set<THREE.Object3D>()
+    this.head?.traverse(o=>{if((o as THREE.Mesh).isMesh)facial.add(o)})
+    this.root.traverse(o=>{
+      if((o as THREE.Mesh).isMesh && (facial.has(o) || /Helmet|Visor|Head|Eyes|Balaclava|HANS|Comms_Kit/i.test(o.name)))
+        this.headMeshes.push(o)
+    })
     if (opt.eye) this.eye.fromArray(opt.eye)
     // vraie vue pilote (caméras « yeux du pilote » F1 depuis 2021) : l'œil est SOUS la barre supérieure du halo — on voit
     // son dessous en haut de l'image et le montant central au milieu, jamais le dessus. La pupille du modèle était 3,6 cm trop haute

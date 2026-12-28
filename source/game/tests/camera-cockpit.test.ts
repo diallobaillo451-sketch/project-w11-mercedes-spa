@@ -21,4 +21,19 @@ const localForward = new THREE.Vector3(0, 0, -1).applyQuaternion(car.quaternion.
 const pitch = Math.atan2(localForward.y, Math.hypot(localForward.x, localForward.z))
 assert.ok(pitch < 0 && pitch > -0.03, `la visée reste quasi horizontale, légère pente vers la piste (${pitch})`)
 assert.equal(rig.cam.fov, 52, 'FOV vertical de référence cockpit')
+// Vers l'avant (−Z dans la voiture) au freinage, puis retour au point œil.
+// Une translation en sens inverse faisait traverser la cagoule à la caméra.
+for (const hz of [30, 60, 120]) {
+  const mount = new THREE.Vector3(0, 1.2, 0.15)
+  let delta = 0
+  for (const g of [-5.4, 0]) {
+    for (let i = 0; i < hz; i++) {
+      rig.update(car, eye, mount, 36, 1 / hz, 0, g)
+      delta = car.worldToLocal(rig.cam.position.clone()).z - eye.z
+      assert.ok(Math.abs(delta) < .027, 'déplacement limité dans le casque')
+    }
+    if (g < 0) assert.ok(delta < -.015 && delta > -.023, 'le regard avance au freinage')
+    else assert.ok(Math.abs(delta) < .002, 'retour au point œil')
+  }
+}
 console.log('OK cockpit : point œil, horizon quasi au centre et FOV 52°')

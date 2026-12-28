@@ -128,6 +128,7 @@ let wheel: WheelDisplay | null = null
 const tyreLife = new TyreLife()
 let lifeLapSeen = -1
 function makeWheel() {
+  wheel?.dispose()
   wheel = ren.rig ? new WheelDisplay(ren.rig.root) : null
   if (!wheel) return
   wheel.life = tyreLife
@@ -913,7 +914,7 @@ async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: G
     memTier: diag.drop, res: (params.get('res') as Settings['res'] | null) ?? settings.res }, circuit)
   fieldSafety.reset(); fieldSafety.setNoPost(!ren.q.gtao && !ren.q.bloom); pacer.reset()
   ren.onTile = bindPit
-  ren.onCarChanged = () => { wheel = ren.rig ? new WheelDisplay(ren.rig.root) : null }
+  ren.onCarChanged = makeWheel
   fview?.rebindRenderer(ren)
   await ren.load(game, track, (label, f) => bootProgress(label, 0.05 + 0.80 * f))
   bootProgress('Tuiles de départ prêtes', 0.86)
@@ -927,7 +928,7 @@ async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: G
   bootProgress('Préparation du pilote…', 0.91)
   if (driver !== 'ham') await ren.setDriver(driver, d.team !== 'mercedes').catch(e => dlog('pilote ' + driver + ' : ' + (e as Error).message))
   radio.driver = driver
-  wheel = ren.rig ? new WheelDisplay(ren.rig.root) : null
+  if(!wheel)makeWheel()
   bootProgress('Éléments du week-end…', 0.94)
   if (game.field && fview) await fview.load(game.field)
   await loadCircuitAccessories()
@@ -955,6 +956,7 @@ async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promi
     fview?.root.removeFromParent(); fview?.resetCircuit()
     ops?.dispose(); ops=null; crew?.dispose(); crew = null; resetPitDress(); resetTimeTowers(); tower?.bind(null); screens?.bind(new Map()); garage = null; marshals = null
     oldDisposed = true
+    wheel?.dispose();wheel=null
     await oldRenderer.dispose()
     activeCircuit = target; pitData = targetPitData
     applyCarPhysics(settings.profile.car)

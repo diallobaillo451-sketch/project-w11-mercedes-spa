@@ -93,14 +93,19 @@ export class CameraRig {
         // tête du pilote = masse-ressort amortie (cou + HANS) : se décale sous les G avec un léger retard, sans à-coups
         if (ck) {
           const kH = 90, cH = 2 * Math.sqrt(kH) * 0.75, h = Math.min(dt, 0.05)
-          const tx = THREE.MathUtils.clamp(-gLat * 0.006, -0.03, 0.03), tz = THREE.MathUtils.clamp(-gLong * 0.005, -0.025, 0.025)
+          const tx = THREE.MathUtils.clamp(-gLat * 0.006, -0.03, 0.03), tz = THREE.MathUtils.clamp(gLong * 0.0035, -0.025, 0.025)
           this.hv[0] += ((tx - this.hp[0]) * kH - this.hv[0] * cH) * h; this.hp[0] += this.hv[0] * h
           this.hv[1] += ((tz - this.hp[1]) * kH - this.hv[1] * cH) * h; this.hp[1] += this.hv[1] * h
           if (this.first) { this.hp[0] = tx; this.hp[1] = tz; this.hv[0] = this.hv[1] = 0 }
         }
         this.tmp2.copy(ck ? eye : tcam); if (ck) { this.tmp2.x += this.hp[0]; this.tmp2.z += this.hp[1] }
         // Dégager le bord du carénage au bas de la vue embarquée.
-        if (!ck) { this.tmp2.z -= .085; this.tmp2.y += .035 }
+        if (!ck) {
+          // Keep the lens above the airbox. Use the same TV framing relative
+          // to the axle on all single seaters despite different camera pods.
+          this.tmp2.z = THREE.MathUtils.clamp(tcam.z+.045,.135,.245)
+          this.tmp2.y += .105
+        }
         if (e > 0) this.tmp2.lerp(tcam, e)
         this.pos.copy(this.tmp2).applyMatrix4(car.matrixWorld)
         // vibrations : moteur (haute fréquence, très faible), revêtement (vitesse), vibreurs/herbe/chocs (this.shake)
@@ -128,10 +133,10 @@ export class CameraRig {
         c.quaternion.copy(q)
         // regard conducteur : ~1,1° sous l'horizon, afin de le garder au niveau des yeux tout en laissant le cockpit bas visible
         if (ck) { c.rotateY(THREE.MathUtils.clamp(gLat * 0.008, -0.05, 0.05)); c.rotateZ(THREE.MathUtils.clamp(-gLat * 0.01, -0.05, 0.05)); c.rotateX(THREE.MathUtils.clamp(gLong * 0.004, -0.03, 0.03) - 0.02) }
-        else c.rotateX(-0.05 + this.tg[1] * fx)   // plongée au freinage, léger cabré à l'accélération (horizon toujours lisible : ±0,7°)
+        else c.rotateX(-.164 + this.tg[1]*fx)
         if (e > 0) c.rotateY(Math.PI * e)
-        // FOV vertical de 52° (≈ 92° horizontal en paysage 19,5:9) : moins grand-angle, sans copier les curseurs propres à un autre jeu
-        fov = ck ? this.cockpitFov + 3.85 * sp ** 1.4 : 56 + 8.25 * fx * this.flow * (1-e) // l’élargissement de la vitesse reste propre au cockpit
+        // Keep the halo and both front wheels in frame with a modest speed ramp.
+        fov = ck ? this.cockpitFov + 3.85 * sp ** 1.4 : 56 + 4.5 * fx * this.flow * (1-e)
         break
       }
       case 'cine': {

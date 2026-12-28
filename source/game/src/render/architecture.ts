@@ -85,7 +85,17 @@ export function finishArchitecture(m: MeshStandardMaterial, id: string) {
         float pane = smoothstep(.005,.025,value)*(1.-smoothstep(.075,.19,value))
           *smoothstep(-.009,.014,facade.b-facade.r)*upright;
         float clouding = sin(dot(vFacade.xz,vec2(.71,.55))+vFacade.y*.33);
-        roughnessFactor = mix(roughnessFactor+.038*clouding,.24+.025*clouding,pane);
+        // Resolve recessed glazing and narrow frame lips from the existing
+        // atlas. The derivatives fade the bevel when it falls below a pixel.
+        float px77=length(fwidth(vFacade.xyz));
+        float resolve77=(1.-smoothstep(.078,.39,px77))*upright;
+        float border77=clamp(fwidth(pane)*1.3,0.,1.)*resolve77;
+        float lip77=clamp(dFdy(pane)*1.8,-1.,1.)*resolve77;
+        float panel77=sin(dot(vFacade.xz,vec2(.082,-.071))+.26*clouding);
+        diffuseColor.rgb*=1.+.037*panel77*upright-.15*border77+.11*lip77;
+        diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.84,.95,1.08),.67*pane);
+        roughnessFactor = mix(roughnessFactor+.038*clouding,.15+.034*clouding,pane);
+        roughnessFactor=mix(roughnessFactor,.64,border77);
         metalnessFactor *= 1.-pane;
         ${door ? `
         float panel = vFacade.y*5.2;

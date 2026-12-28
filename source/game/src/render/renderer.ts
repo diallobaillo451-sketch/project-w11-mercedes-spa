@@ -10,6 +10,7 @@ import { finishArchitecture } from './architecture.ts'
 import { facadeBase, windowFrames } from './facades.ts'
 import { gridPaint } from './gridPaint.ts'
 import { finishStructure } from './finish.ts'
+import { attachSteering, layouts } from './steering.ts'
 import { followSun } from './shadowGrid.ts'
 /** Rendu three.js : éclairage hybride (raster temps réel + éclairage précalculé), PAS de ray tracing temps réel.
  *  IBL ciel physique (Sky → PMREM), soleil directionnel à ombres douces qui suivent la voiture (texels stabilisés),
@@ -540,11 +541,20 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   nlmP: Promise<NightLM | null> | null = null
   /** Marina Bay : rubans de vibreurs générés depuis la géométrie de surface. */
   kerbs: THREE.Mesh | null = null
+  private shadowFocus=new THREE.Vector3()
+  private shadowAhead=new THREE.Vector3()
   setupSun() {
     this.sun.castShadow = true
     const s = this.sun.shadow; s.mapSize.set(this.q.shadowMap, this.q.shadowMap)
     const R = this.q.shadowRange; Object.assign(s.camera, { left: -R, right: R, top: R, bottom: -R, near: 1, far: 400 }); s.camera.updateProjectionMatrix()
-    { const P = urlQ(); s.bias = P.has('sb') ? Number(P.get('sb')) : -0.00025; s.normalBias = P.has('snb') ? Number(P.get('snb')) : 0.035; s.radius = 3; if (P.get('sh') === '0') this.sun.castShadow = false }
+    const P=urlQ()
+    // Bias measured in shadow texels. The original 10 cm world offset
+    // detached the feet of walls and cast the same penumbra at every scale.
+    const texel=2*R/s.mapSize.x
+    s.bias=P.has('sb')?Number(P.get('sb')):-texel*.78/(s.camera.far-s.camera.near)
+    s.normalBias=P.has('snb')?Number(P.get('snb')):texel*.86
+    s.radius=this.q.name==='ultra'?2.15:1.55
+    if(P.get('sh')==='0')this.sun.castShadow=false
   }
   async load(game: Game, track: TrackSurface, prog: Progress) {
     // ciel photographique HDRI (CC0) ; repli : ciel physique Preetham (?sky=0 pour comparer)
@@ -636,7 +646,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       ? loadPavement(this.circuit.id,low,this.roadAn) : null
     const use66=!urlQ().has('trees')&&!urlQ().has('trees3d')&&!diag.safe &&
       (mode66==='on'||mode66==='sector'&&this.circuit.id==='spa'||
-       mode66===null&&(this.circuit.id==='spa'||this.circuit.id==='redbull'))
+       mode66===null && Object.hasOwn(venues,this.circuit.id))
     const forest=use66?Grove.load(this.circuit.id,q.name,q.msaa,!!this.circuit.night,mode66==='sector'?'t00':undefined)
       .catch(e=>{dlog('Végétation d’origine · '+String(e));return null}):null
     // détail gravier / herbe de près (CC0) : chargé avant les tuiles pour être appliqué dès la première ; ?det=0 pour comparer
@@ -926,10 +936,13 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       // ombres portées : tout sur Ultra ; sur Haute, bâtiments / murs / tribunes compacts seulement (trackFixes.ts, ?tsh=0 pour comparer)
       m.receiveShadow = !lod
       const compact = (m.geometry.index?.count ?? m.geometry.attributes.position.count) < 12000
-      const smallBuilding = q.name==='low' && compact && !Array.isArray(m.material)
-        && /building|house|hotel/i.test(m.material.userData.w11_class || m.material.name)
+      const smallBuilding = q.name==='low' && (m.geometry.index?.count??m.geometry.attributes.position.count)<24000 && !Array.isArray(m.material)
+        && /building|house|hotel|grandstand|garage|gstand|tribune|^box\d/i.test(m.material.userData.w11_class || m.material.name)
       const caster = q.name==='high' || (q.name==='medium' && compact) || smallBuilding
-      m.castShadow = !lod && tsh && (q.name==='ultra' || (caster && wantsCastShadow(m)))
+      const source=Array.isArray(m.material)?m.material[0]:m.material
+      const clipped=source?.userData
+      m.castShadow = !lod && tsh && !clipped?.catchFence && !clipped?.luma && !clipped?.clipTall &&
+        (q.name==='ultra' || (caster && wantsCastShadow(m)))
     })
     // arbres : normales sphériques, alpha-to-coverage affûté, vent, translucidité (src/render/trees.ts) ; ?trees=0 pour comparer
     const treesToPlant: THREE.Mesh[] = [], strictT = new Set<THREE.Mesh>()
@@ -1173,7 +1186,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     }
     const fixedRain=this.cams.mode==='tv'||this.cams.mode==='trackside'
     this.rain.update(this.cams.cam.position, game.time, e.rainRate, e.wind, fixedRain?STILL76:c.vel, this.canvas.width, this.canvas.height, this.fxLevel)
-    const onBoard=this.cams.mode==='cockpit'||this.cams.mode==='tcam'||this.cams.mode==='nose'
+    const onBoard=this.cams.mode==='cockpit'||this.cams.mode==='tcam'||this.cams.mode==='nose'||this.cams.mode==='helmet'
     const lens=this.composer?this.resolvePass?.uniforms.uLens76.value:this.directResolve?.lens
     const refract=lens && this.fxLevel<2 && (this.composer || this.canvas.width*this.canvas.height<=2200000)
     const supply=Math.min(1,.035*e.rainRate+.36*(this.carSpray?.wake??0))
@@ -1247,9 +1260,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     return L.loadAsync(url) as Promise<THREE.Texture>
   }
   setDriver(id: string, hasSuit = true) { return this.rig?.setDriver(id, this.loadDriverTex, hasSuit) ?? Promise.resolve() }
-  /** Lot 8 — voiture d'équipe : GLB public/cars/<id>_hi.glb (tools/team_cars_opt.mjs) + pilote W11 greffé (armature DRV_rig,
-   *  volant, clip « steer ») à l'offset du siège mesuré dans Blender (t1_team_car.py → <id>.json). Le pilote n'existe qu'une fois :
-   *  il est déplacé d'une voiture à l'autre (textures pilote conservées). La voiture précédente (hors W11) est libérée du GPU. */
+  // Cars keep their own steering assembly. Only the driver skeleton is shared.
   /** casques des IA (fieldView) : maillages du casque de la W11 (géométrie partagée) */
   helmetSource(): THREE.Object3D | null { return this.w11G?.scene ?? null }
   carId = 'w11'; private w11G: { scene: THREE.Object3D; animations: THREE.AnimationClip[] } | null = null; private w11Rig: CarRig | null = null
@@ -1264,13 +1275,22 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   ktxAny() { return KTX ?? TKTX ?? (this.drvKtx ??= new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(2).detectSupport(this.r)) }
   private moveDriver(dst: THREE.Object3D | null, seat: number[]) {
     const src = this.w11Rig!.root
-    if (!this.drvHome.length) for (const n of ['DRV_rig', 'STEERING_WHEEL']) { const o = src.getObjectByName(n); if (o) this.drvHome.push({ o, parent: o.parent!, p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() }) }
+    if(!this.drvHome.length){
+      const o=src.getObjectByName('DRV_rig')
+      if(o)this.drvHome.push({o,parent:o.parent!,p:o.position.clone(),q:o.quaternion.clone(),s:o.scale.clone()})
+    }
     if (!dst) { for (const h of this.drvHome) { h.parent.add(h.o); h.o.position.copy(h.p); h.o.quaternion.copy(h.q); h.o.scale.copy(h.s) } return }
     // pose de référence : la pièce remise chez la W11, matrice relative à la racine W11 → même matrice relative au siège
     for (const h of this.drvHome) { h.parent.add(h.o); h.o.position.copy(h.p); h.o.quaternion.copy(h.q); h.o.scale.copy(h.s) }
     src.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(src.matrixWorld).invert()
-    const seatG = new THREE.Group(); seatG.name = 'driver_seat'; seatG.position.fromArray(seat); dst.add(seatG)
-    for (const h of this.drvHome) { const m = new THREE.Matrix4().multiplyMatrices(inv, h.o.matrixWorld); seatG.add(h.o); m.decompose(h.o.position, h.o.quaternion, h.o.scale) }
+    const seatG=dst.getObjectByName('driver_seat')??new THREE.Group()
+    seatG.name='driver_seat';seatG.position.fromArray(seat)
+    if(!seatG.parent)dst.add(seatG)
+    for(const h of this.drvHome){
+      const m=new THREE.Matrix4().multiplyMatrices(inv,h.o.matrixWorld)
+      seatG.add(h.o)
+      m.decompose(h.o.position,h.o.quaternion,h.o.scale)
+    }
   }
   async setCar(id: string) {
     if (!this.rig || !this.w11Rig || !this.w11G) return
@@ -1284,7 +1304,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     if (id === 'w11') { this.moveDriver(null, [0, 0, 0]); rig = this.w11Rig; this.carMeta = null }
     else if (this.park.has(id)) {
       const hit = this.park.get(id)!; this.park.delete(id)
-      seat = hit.seat; this.moveDriver(hit.rig.noDriver ? null : hit.rig.root, seat); rig = hit.rig
+      seat = hit.seat; this.carMeta={seat_gltf:seat}; this.moveDriver(hit.rig.noDriver ? null : hit.rig.root, seat); rig = hit.rig
     } else {
       const meta = await (await fetch(`./cars/${id}.json`)).json() as { seat_gltf: number[]; tcam_gltf: number[]; driver?: boolean; eye_gltf?: number[] }
       const g = await loadGLB(`./cars/${id}_hi.glb`, () => {}, this.ktxAny())
@@ -1294,9 +1314,23 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         if(bake && bindFieldOcclusion(g,id,0,bake))shadeShell(g.scene)
       }
       seat = meta.seat_gltf
+      if(meta.driver!==false && Object.hasOwn(layouts,id)){
+        const embedded=g.scene.getObjectByName('STEERING_WHEEL')
+        if(embedded)embedded.userData.team=id
+        else {
+          try{
+            const part=await loadGLB(`./cars/steering77/${id}.glb`,()=>{})
+            attachSteering(g.scene,id,part.scene,seat)
+          }catch(error){
+            disposeTree(g.scene)
+            if(seq===this.carSeq)this.inflight=null
+            throw error
+          }
+        }
+      }
       // GT : le modèle a son propre casque / volant (meta.driver === false) → pas de pilote F1 greffé, œil de la caméra cockpit sur le casque
       const mk = () => new CarRig({ scene: g.scene, animations: this.w11G!.animations }, this.an, { tcam: meta.tcam_gltf, eye: meta.eye_gltf, noDriver: meta.driver === false })
-      if (seq !== this.carSeq) { this.stash(id, mk(), seat); return }
+      if (seq !== this.carSeq) { disposeTree(g.scene); return }
       this.moveDriver(meta.driver === false ? null : g.scene, meta.seat_gltf)
       rig = mk()
       this.carMeta = meta
@@ -1306,6 +1340,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     if (old !== this.w11Rig && old !== rig!) { if (prevId !== 'w11' && prevId !== id) this.stash(prevId, old, prevSeat) }
     rig!.adoptDriver(old); rig!.onPartLost = old.onPartLost
     this.car.remove(old.root); this.car.add(rig!.root); this.rig = rig!
+    this.ckPrev=(this.cams.mode==='cockpit'||this.cams.mode==='helmet') && !this.show.active
+    this.rig.setCockpit(this.ckPrev)
     const contact=this.contactPatch
     if(contact){
       this.resetContact()
@@ -1772,9 +1808,16 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     }
     this.grass?.update(this.cams.cam.position, Math.max(0, this.grass.lastI), performance.now() / 1000)
     // pilote masqué en cockpit (la caméra est dans sa tête)
-    const ck = this.cams.mode === 'cockpit'; if (ck !== this.ckPrev) { this.ckPrev = ck; this.rig.setCockpit(ck) }
+    const ck = this.cams.mode === 'cockpit' || this.cams.mode === 'helmet'; if (ck !== this.ckPrev) { this.ckPrev = ck; this.rig.setCockpit(ck) }
     // ombres : la caméra d'ombre suit la voiture, recalée sur la grille de texels (pas de scintillement)
-    followSun(this.sun, this.sunDir, follow.position)
+    // Spend more texels ahead, with the same snapped light-space grid.
+    const onboard77=this.cams.mode==='tcam'||this.cams.mode==='cockpit'||this.cams.mode==='nose'
+    const focus77=this.shadowFocus.copy(follow.position)
+    if(onboard77){
+      const fw=follow.matrixWorld.elements
+      focus77.addScaledVector(this.shadowAhead.set(-fw[8],-fw[9],-fw[10]).normalize(),.39*this.q.shadowRange)
+    }
+    followSun(this.sun,this.sunDir,focus77)
     treeUniforms.uSunV.value.copy(this.sunDir).transformDirection(this.cams.cam.matrixWorldInverse); TreesOrig.treeUniforms.uSunV.value.copy(treeUniforms.uSunV.value)
     const ph = this.probeHide ??= [this.car, this.fx.group, this.mirrors.group, this.rain.mesh, ...(this.carSpray ? [this.carSpray.group] : []), ...(this.flare ? [this.flare.flare] : [])]
     this.probe?.update(this.r, this.scene, this.car.position, ph)

@@ -290,7 +290,10 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       float streak = aN(vec2(sd.x * 0.14, sd.y * 9.0));
       float coverage = (1.0 - smoothstep(0.12, 0.55, footprint)) * inC * braking.b;
       aPolish = contact * coverage * (0.28 + 0.72 * braking.r);
-      col *= 1.0 - aPolish * (0.16 + 0.32 * streak);
+      float deposit77=roadPass77(uAMic,sd.xy,offset,braking.r,braking.b,inC);
+      col = rubber77(col,deposit77,aMic.a-.5,aDist,aWetM);
+      aPolish=clamp(aPolish+.32*max(0.,deposit77),0.,1.);
+      col *= 1.0 - contact*coverage*(.12+.24*streak)*(.32+.68*braking.r);
       ` : ''}
       // terre / herbe ramenées en piste
       col = mix(col, vec3(0.21, 0.16, 0.10), aDirt * (0.35 + 0.5 * aN(p * 1.7)));` : ''
@@ -394,6 +397,8 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         ${kind === 'kerb' ? 'wr = max(wr, 0.31 + 0.16 * aWear);' : ''}
         roughnessFactor = clamp(mix(rb, wr, aWetM), 0.04, 1.0);
       }`)
+      .replace('#include <opaque_fragment>',kind==='track' ?
+        'outgoingLight=dryRoad77(outgoingLight,aWetM,smoothstep(.70,.95,vAUp));\n#include <opaque_fragment>' : '#include <opaque_fragment>')
       .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
       #if defined( RE_IndirectSpecular )
       if (uPlW > 0.001 && aPud > 0.01 && aDist < 160.0) {

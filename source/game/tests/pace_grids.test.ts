@@ -35,7 +35,7 @@ rig.setMode('tcam')
 rig.update(car,eye,eye,0,1/60,0,0)
 assert.equal(rig.cam.fov,56)
 for(let j=0;j<120;j++)rig.update(car,eye,eye,92,1/60,0,0)
-assert.ok(Math.abs(rig.cam.fov-60.95)<.06)
+assert.ok(Math.abs(rig.cam.fov-58.7)<.06)
 rig.tcamFx=0
 for(let j=0;j<120;j++)rig.update(car,eye,eye,92,1/60,0,0)
 assert.ok(Math.abs(rig.cam.fov-56)<.06)
