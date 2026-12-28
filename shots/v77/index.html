@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d10">
+<title>W11 · Avant et après la V77</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b0d10;color:#f9fafc;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(100% - 32px,960px);margin:clamp(16px,5vh,64px) auto}
+header,footer,.title{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{padding-bottom:18px;border-bottom:1px solid #282d32}
+strong{font-size:20px;letter-spacing:-.6px;font-style:italic}
+small,b{font-size:11px;font-weight:650;letter-spacing:.11em;text-transform:uppercase}
+small{color:#74e9d8;margin-left:12px}
+a{color:#74e9d8;font-size:14px;text-decoration:none}
+h1{font-size:clamp(24px,4.7vw,46px);margin:28px 0 16px;letter-spacing:-.046em}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
+button{color:#d2d7de;background:#191e23;border:1px solid #34393e;border-radius:20px;padding:9px 14px;cursor:pointer;font:550 14px/1.2 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+button[aria-pressed=true]{color:#09221e;background:#74e9d8;border-color:#74e9d8}
+button:focus-visible,figure:focus-within{outline:2px solid white;outline-offset:3px}
+figure{margin:0;position:relative;overflow:hidden;border-radius:14px;aspect-ratio:896/432;background:#202733;--at:42%}
+img,input{width:100%;height:100%;position:absolute;inset:0;display:block;margin:0}
+.layer{display:block;position:absolute;inset:0}
+figure.zoom img{transform-origin:var(--focus);transform:scale(2.2)}
+#zoom{white-space:nowrap;font-size:13px;border-radius:10px}
+nav button{line-height:1.35}
+#old{clip-path:inset(0 calc(100% - var(--at)) 0 0)}
+input{cursor:ew-resize;opacity:0;touch-action:pan-y;z-index:3}
+i{position:absolute;height:100%;width:2px;background:#fff;left:var(--at);transform:translateX(-1px);box-shadow:0 0 4px #0006}
+i:after{content:"‹  ›";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);white-space:pre;text-align:center;line-height:38px;font-size:20px;font-style:normal;color:#101619;background:#fff;border-radius:50%;width:38px;box-shadow:0 2px 10px #0004}
+b{position:absolute;top:12px;padding:6px 10px;background:#090e14cb;border-radius:6px}
+b:first-of-type{left:12px}b:last-of-type{right:12px;color:#74e9d8}
+h2{font-size:20px;font-weight:600;letter-spacing:-.025em;margin:19px 0 6px}
+p{margin:0 0 18px;font-size:15px;line-height:1.55;color:#bbc1c9}
+footer{padding-top:16px;border-top:1px solid #282d32;color:#9da5ae;font-size:13px;line-height:1.45;flex-wrap:wrap}
+@media (max-width:560px){button{padding:7px 11px}b{top:7px;font-size:10px}small{font-size:10px}h1{margin-top:20px}p{font-size:14px}}
+.wet{margin-top:34px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
+.wet img{position:static;height:auto;border-radius:12px;margin:0 0 8px}
+.wet a{font-size:15px;color:#dfe3e9}
+.steering{display:block;position:static;width:100%;height:auto;border-radius:14px;margin:15px 0 12px}.sources{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));row-gap:14px;text-align:center}.sources a{font-size:clamp(11px,3vw,15px)}.note{font-size:13px;margin:20px auto;color:#a6adb7}#open{white-space:nowrap}body{padding-bottom:30px}
+</style>
+<main>
+<header><div><strong>W11</strong><small>V76 / V77</small></div><a id="open" href="../../?circuit=spa&amp;v=77">Ouvrir le jeu ↗</a></header>
+<h1>Du cockpit à la piste</h1>
+<nav aria-label="Choisir le point de vue"></nav>
+<figure>
+<img id="current" src="brake-after.png" alt="Après la mise à jour">
+<span class="layer" id="old"><img id="before" src="brake-before.png" alt="Avant la mise à jour"></span>
+<b>V76</b><b>V77</b><i aria-hidden="true"></i>
+<input type="range" min="0" max="100" value="42" aria-label="Part de l’image avant la mise à jour">
+</figure>
+<section aria-live="polite"><div class="title"><h2></h2><button id="zoom" type="button" aria-pressed="false">Agrandir ×2,2</button></div><p></p></section>
+<footer><span>Fais glisser le curseur pour comparer les versions.</span><span>W11 · Profil Performance</span></footer>
+<h2>Les neuf volants retrouvés</h2>
+<p>Vue de face des pièces d’origine dans WebGL, sous le même éclairage de contrôle. En course, la télémétrie s’affiche sur les écrans intégrés. La Williams FW42 a un volant ouvert.</p>
+<a href="volants.png"><img class="steering" src="volants.png" alt="Volants d’origine des neuf monoplaces, dans l’ordre des écuries ci-dessous"></a>
+<div class="sources"><a rel="noopener" href="https://sketchfab.com/3d-models/2020-f1-ferrari-sf1000-b41d5f1096664601ad1f511ca4cd138f">Ferrari ↗</a> <a rel="noopener" href="https://sketchfab.com/3d-models/2020-f1-red-bull-rb16-9f6e6e5830df430d9d940dacc7e12d15">Red Bull ↗</a> <a rel="noopener" href="https://sketchfab.com/3d-models/2020-f1-mclaren-mcl35-9b962b233892491285cb6f467d43ab46">McLaren ↗</a> <a rel="noopener" href="https://sketchfab.com/3d-models/2020-f1-renault-rs20-9a908497f1674f8797264edd3c10077c">Renault ↗</a> <a rel="noopener" href="https://sketchfab.com/3d-models/2020-f1-haas-vf20-6d5a786a32414edd9a7753181684e78f">Haas ↗</a> <a rel="noopener" href="https://sketchfab.com/3d-models/2020-f1-racing-point-rp20-1e395a1dbeb645febeeffe5e14adf071">Racing Point ↗</a> <a rel="noopener" href="https://sketchfab.com/3d-models/2019-f1-williams-fw42-7e91db14c20e410caae45cf943f2e41b">Williams ↗</a> <a rel="noopener" href="https://sketchfab.com/3d-models/2020-f1-alfa-romeo-c39-3854ade7db224b3ebfd1455f5c1abcab">Alfa Romeo ↗</a> <a rel="noopener" href="https://sketchfab.com/3d-models/alphatauri-2020-2-8d67d88756f0405d802a61190a5f9c3c">AlphaTauri ↗</a></div>
+<p class="note">Modèles de OUTPISTON et AlphaTauri de MattDoesBlender, sous licence <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>. Extraction des volants, recentrage, adaptation des matériaux et compression pour W11. Les liens indiquent les sources.</p>
+<p class="note">Captures du jeu sous Chromium en rendu logiciel, à position et vitesse imposées. Les vues de freinage reproduisent une décélération de 5,4 g. Le cadrage, les ombres et le chargement du décor peuvent évoluer entre les versions. Les images ne mesurent pas la fluidité sur téléphone.</p>
+</main>
+<script>
+const views=[["brake","Freinage","Spa · Ferrari SF1000","Au même freinage simulé à 5,4 g, la cagoule ne masque plus les instruments. Le volant Ferrari provient du modèle source.","50% 77%","spa"],["lock","Braquage","Spa · Les mains au volant","Regarde les poignets et les avant-bras. Les mains suivent la rotation des poignées et les coudes se replient vers le bas.","50% 79%","spa"],["redbull","Red Bull","Interlagos · Red Bull RB16","Compare le dessin du volant, les boutons et la position de l’écran dans le cockpit.","50% 76%","interlagos"],["spa","Ardennes","Spa · T-cam à 180 km/h","Compare la place du halo, la teinte des arbres et les traces de gomme sur l’asphalte.","25% 52%","spa"],["stands","Interlagos","Interlagos · T-cam à 241 km/h","Les ombres suivent la route devant la voiture. Les reflets des vitres sont séparés du revêtement des façades.","26% 52%","interlagos"],["parc","Monza","Monza · Le parc à 194 km/h","Les chênes, platanes et peupliers de la nouvelle végétation suivent les emplacements du circuit.","24% 38%","monza"],["tropics","Sepang","Sepang · T-cam à 198 km/h","Le profil tropical de Sepang privilégie les palmiers et les arbres à pluie. Compare le grain de la chaussée et les repères au loin.","56% 48%","sepang"]]
+const $=s=>document.querySelector(s)
+function reveal(){
+ const v=$('input').value
+ $('figure').style.setProperty('--at',v+'%')
+ $('b:first-of-type').hidden=v<20
+ $('b:last-of-type').hidden=v>80
+}
+$('input').oninput=reveal
+function select(idx){
+ const [id,label,title,text,focus]=views[idx]
+ $('figure').style.setProperty('--focus',focus)
+ $('#open').href='../../?circuit='+views[idx][5]+'&v=77'
+ $('#before').src=id+'-before.png'
+ $('#current').src=id+'-after.png'
+ $('h2').textContent=title
+ $('p').textContent=text
+ $('figure').style.aspectRatio='896/432'
+ document.querySelectorAll('nav button').forEach((el,i)=>el.setAttribute('aria-pressed',String(i===idx)))
+ $('input').value=42
+ reveal()
+}
+views.forEach((v,i)=>{
+ const b=document.createElement('button')
+ b.textContent=v[1]
+ b.onclick=()=>select(i)
+ $('nav').append(b)
+})
+$('#zoom').onclick=()=>{
+ const active=$('figure').classList.toggle('zoom')
+ $('#zoom').textContent=active?'Vue complète':'Agrandir ×2,2'
+ $('#zoom').setAttribute('aria-pressed',String(active))
+}
+select(0)
+</script></html>
