@@ -195,8 +195,11 @@ export class CarSpray {
       const dir = Math.min(1, Math.max(0, ((-fx * cx - fz * cz) / cl + 0.1) / 0.65))
       if (lightsOn) {
         this.lightsOn++
-        this.lightI[id] = dir * (dist < 250 ? 1 : dist < 400 ? 1 - (dist - 250) / 150 : 0)
-        this.poolI[id] = wetPool * (0.25 + 0.75 * dir) * 0.32 * (dist < 120 ? 1 : dist < 200 ? 1 - (dist - 120) / 80 : 0)
+        // At chase distance the actual LED and the model's halo are resolved.
+        // Fade in the billboard only once they occupy a few pixels.
+        const proxy = THREE.MathUtils.smoothstep(dist, 8.5, 12)
+        this.lightI[id] = dir * proxy * (dist < 250 ? 1 : dist < 400 ? 1 - (dist - 250) / 150 : 0)
+        this.poolI[id] = wetPool * (0.32 + 0.68 * proxy) * (0.25 + 0.75 * dir) * 0.32 * (dist < 120 ? 1 : dist < 200 ? 1 - (dist - 120) / 80 : 0)
         this.litK[id] = dist < 160 ? 0.35 + 0.65 * dir : 0
         // reflet sur la chaussée : de l'arrière du diffuseur à ~7 m derrière
         const d = REAR + 3.5

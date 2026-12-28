@@ -768,7 +768,8 @@ export class FieldView {
         const pv2 = (r as Racer & { _hv?: number })._hv, dec = pv2 != null ? (pv2 - r.v) / Math.max(0.016, dt) : 0; (r as Racer & { _hv?: number })._hv = r.v
         v.harv = dec > 2.5 && r.v > 25 ? 0.4 : Math.max(0, v.harv - dt)
         const lim = r.mode === 'pit'
-        setRearLights(v.rl, rainLightState(this.wet > 0.15, v.harv > 0, lim && r.v > 1, t, (r.i % 7) * 0.13), this.nightK) }
+        v.obj.userData.rain75 = rainLightState(this.wet > 0.15, v.harv > 0, lim && r.v > 1, t, (r.i % 7) * 0.13)
+        setRearLights(v.rl,v.obj.userData.rain75,this.nightK) }
       v.obj.visible = !absent(r, sim.t) && !this.hidden.has(v)
       v.blob.visible = v.obj.visible
       if (!v.obj.visible) continue

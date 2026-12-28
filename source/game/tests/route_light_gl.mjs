@@ -19,6 +19,12 @@ try {
   assert.deepEqual(errors,[])
   const data=await page.evaluate(()=>window.probeResult)
   assert.equal(data.error,0)
+  for(const sample of data.receivers) {
+    const {surface,red,blue,dry,off}=sample
+    assert.ok(red[0]>red[2] && blue[2]>blue[0],JSON.stringify(sample))
+    if(surface!=='window')assert.deepEqual(dry,off)
+    else assert.deepEqual(dry,blue)
+  }
   const [red,blue,off]=data.reflected
   assert.ok(red[0]>red[2] && blue[2]>blue[0] && off[0]===off[2], JSON.stringify(data.reflected))
   const {changed,flat,line,bytes}=data.direct

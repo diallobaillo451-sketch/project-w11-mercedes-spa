@@ -339,6 +339,7 @@ export class CarRig {
       this.root.add(buildRearLights(measureRear(this.root), this.rl)) }
     { const wet = (car.env?.rainRate ?? 0) > 0.4 || (car.env?.wetness ?? 0) > 0.15
       const harvest = car.speed > 15 && (car.brakeApplied > 0.02 || car.throttleApplied < 0.02)
-      setRearLights(this.rl, rainLightState(wet, harvest, !!(car as unknown as { pitLimiter?: boolean }).pitLimiter, performance.now() / 1000), this.nightK) }
+      this.root.userData.rain75 = rainLightState(wet, harvest, !!(car as unknown as { pitLimiter?: boolean }).pitLimiter, performance.now() / 1000)
+      setRearLights(this.rl,this.root.userData.rain75,this.nightK) }
   }
 }

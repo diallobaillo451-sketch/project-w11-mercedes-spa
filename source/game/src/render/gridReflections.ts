@@ -5,6 +5,7 @@ import { matRole } from './livery.ts'
 
 import { fieldTeams } from './fieldOcclusion.ts'
 import { lightingMap } from './routeLighting.ts'
+import { vehicleImage } from './vehicleImage.ts'
 
 /** Face the ray in the neighbour's local frame, including banking and
  * suspension pitch. Atlas layout is shared with tools/lighting/reflectionAtlas.
@@ -95,7 +96,7 @@ export function appleDevice(ua:string,platform:string,touch:number,gpu:string) {
 }
 
 export class GridReflections {
-  readonly uniforms={uPose60:{value:vectors()},uTint60:{value:vectors()},uCount60:{value:0},
+  readonly uniforms={uReceivers75:{value:0},uPose60:{value:vectors()},uTint60:{value:vectors()},uCount60:{value:0},
     uRight63:{value:vectors()},uBack63:{value:vectors()},
     uGrid63:{value:null as Texture|null},uAtlasReady63:{value:false}}
   private readonly chosen:Object3D[]=[]
@@ -126,6 +127,28 @@ export class GridReflections {
     this.uniforms.uGrid63.value=null
     this.uniforms.uAtlasReady63.value=false
   }
+  private receivers=false
+  patchReceiver(m:MeshStandardMaterial, kind:'compact'|'road'|'window') {
+    if(!this.limit || this.patched.has(m) || !m.isMeshStandardMaterial)return
+    this.receivers=true
+    const limit=this.limit,prior=m.onBeforeCompile,key=m.customProgramCacheKey()
+    m.onBeforeCompile=(sh,r)=>{
+      prior.call(m,sh,r)
+      Object.assign(sh.uniforms,this.uniforms)
+      // Route panorama and, if enabled, the local planar pass are already
+      // resolved here. Do not write to the PMREM or mix a second Fresnel.
+      sh.fragmentShader=sh.fragmentShader.replace('#include <common>',`#include <common>
+        #define GRID60 ${limit}
+        uniform int uReceivers75;
+        uniform vec4 uPose60[GRID60],uRight63[GRID60],uBack63[GRID60];
+        uniform sampler2D uGrid63;
+        uniform bool uAtlasReady63;`)
+        .replace('#include <lights_fragment_end>',vehicleImage(kind)+'\n#include <lights_fragment_end>')
+    }
+    m.customProgramCacheKey=()=>key+'|vehicle-image:'+kind+':'+limit
+    m.needsUpdate=true
+    this.patched.add(m)
+  }
   patch(m:MeshStandardMaterial) {
     if(!this.limit || this.patched.has(m) || m.transparent || !['paint','glass'].includes(matRole(m.name)))return
     const prev=m.onBeforeCompile,key=m.customProgramCacheKey(),limit=this.limit
@@ -149,18 +172,18 @@ export class GridReflections {
   }
   update(scene:Scene,player:Object3D,model:string,camera:Camera,fx:number) {
     const u=this.uniforms
-    u.uCount60.value=0
+    u.uCount60.value=u.uReceivers75.value=0
     if(!this.limit || fx>=2)return
     if(this.field?.parent!==scene)this.field=scene.children.find(o=>o.name==='field')
-    if(!this.field?.visible)return
+    if(!this.field?.visible && !this.receivers)return
     const cap=fx===1 ? 2 : this.limit
     const list=this.chosen,dists=this.distances,eye=camera.position
     list.length=0
     player.updateWorldMatrix(true,false)
-    this.field.updateWorldMatrix(true,false)
-    const field=this.field.children
-    for(let i=-1;i<field.length;i++) {
-      const o=i<0?player:field[i]
+    this.field?.updateWorldMatrix(true,false)
+    const field=this.field?.visible ? this.field.children : undefined
+    for(let i=-1;i<(field?.length??0);i++) {
+      const o=i<0?player:field![i]
       if(!o.visible || (i>=0 && !o.userData.team60))continue
       // AI transforms are assigned manually and may not yet have been drawn.
       if(i>=0)o.updateWorldMatrix(false,false)
@@ -172,18 +195,19 @@ export class GridReflections {
       list[j]=o
       dists[j]=d
     }
-    if(list.length<2)return
+    if(!list.length || (list.length<2 && !this.receivers))return
     for(let i=0;i<list.length;i++) {
       const o=list[i],e=o.matrixWorld.elements,team=o===player?model:o.userData.team60
       const c=tint(team)
       const side=fieldTeams.indexOf(team==='w11'?'mercedes':team)
       const sx=Math.hypot(e[0],e[1],e[2])||1, sz=Math.hypot(e[8],e[9],e[10])||1
       u.uRight63.value[i].set(e[0]/sx,e[1]/sx,e[2]/sx,side)
-      u.uBack63.value[i].set(e[8]/sz,e[9]/sz,e[10]/sz,0)
+      u.uBack63.value[i].set(e[8]/sz,e[9]/sz,e[10]/sz,o.userData.rain75??0)
       const n=Math.hypot(e[8],e[10])||1
       u.uPose60.value[i].set(e[12],e[13],e[14],e[8]/n)
       u.uTint60.value[i].set(c.r,c.g,c.b,e[10]/n)
     }
-    u.uCount60.value=list.length
+    u.uCount60.value=list.length>=2?list.length:0
+    u.uReceivers75.value=this.receivers?list.length:0
   }
 }

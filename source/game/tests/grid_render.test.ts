@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { Group, PerspectiveCamera, Scene } from 'three'
+import { Group, PerspectiveCamera, Scene, MeshPhysicalMaterial, ShaderLib } from 'three'
 import { GridReflections, appleDevice } from '../src/render/gridReflections.ts'
 import { adaptExposure } from '../src/render/grade.ts'
 
@@ -53,3 +53,28 @@ assert.equal(u.uPose60.value[1].x,1.96)
 rival.visible=false
 grid.update(s,player,'w11',cam,0)
 assert.equal(u.uPose60.value[1].x,3)
+
+// A single car is visible in the road and glass, never in its own paint.
+field.visible=false
+player.userData.rain75=1
+for(const kind of ['compact','road','window'] as const){
+  const receiver=new MeshPhysicalMaterial()
+  grid.patchReceiver(receiver,kind)
+  grid.patchReceiver(receiver,kind)
+  const sh={...ShaderLib.physical,uniforms:{} as Record<string,unknown>}
+  receiver.onBeforeCompile(sh as never,null as never)
+  assert.equal(sh.uniforms.uReceivers75,u.uReceivers75)
+  assert.equal(sh.fragmentShader.split('float film75=').length,2)
+  assert.match(sh.fragmentShader,/uAtlasReady63 && film75/)
+  assert.match(sh.fragmentShader,kind==='compact'?/waterMm/:kind==='road'?/aWmm/:/\.24,material.roughness/)
+  assert.ok(sh.fragmentShader.indexOf('float film75=')<sh.fragmentShader.indexOf('#include <lights_fragment_end>'))
+}
+grid.update(s,player,'ferrari',cam,0)
+assert.equal(u.uReceivers75.value,1)
+assert.equal(u.uCount60.value,0)
+assert.equal(u.uBack63.value[0].w,1)
+assert.equal(u.uRight63.value[0].w,1)
+grid.update(s,player,'ferrari',cam,2)
+assert.equal(u.uReceivers75.value,0)
+grid.dispose()
+assert.equal(u.uAtlasReady63.value,false)

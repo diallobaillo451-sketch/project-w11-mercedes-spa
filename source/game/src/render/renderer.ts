@@ -1027,6 +1027,12 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         // path on phones, and respect authored maps and layered sign paint.
         const p=mat as THREE.MeshPhysicalMaterial
         const road=p.userData.mobileGround || p.userData.asph
+        if(this.routeAllowed && P.get('carImages')!=='0'){
+          if(road==='track' && (q.name==='low'||q.name==='medium'||(this.mobile && q.name==='high')))
+            this.reflections.patchReceiver(p,p.userData.mobileGround?'compact':'road')
+          else if(p.userData.finish52==='glass'||p.userData.finish52==='suite')
+            this.reflections.patchReceiver(p,'window')
+        }
         if(road==='track'||road==='pit'||road==='kerb')
           roadLight(p,this.look.envH*this.q.envIntensity,!!this.circuit.night)
         if(this.flora&&p.isMeshStandardMaterial&&modeTerrain(p,cid)){
@@ -1203,6 +1209,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     const S = this.show
     S.update(dt, innerWidth / innerHeight, this.showPanel)
     this.reflections.uniforms.uCount60.value=0
+    this.reflections.uniforms.uReceivers75.value=0
     this.irradiance?.update(0,0,true)
     this.r.info.reset()
     if (this.composer) {
@@ -1723,6 +1730,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     }
     this.routeLight?.update(this.car.position,game.env.cloud,this.fxLevel,game.env.wetness)
     this.irradiance?.update(game.env.cloud,this.fxLevel,this.show.active)
+    this.car.userData.rain75=this.rig.root.userData.rain75
     this.reflections.update(this.scene,this.car,this.carId,this.cams.cam,this.show.active?3:this.fxLevel)
     this.night?.update(this.car.position, this.cams.cam, this.canvas.height, dt, this.irradiance?.uniforms.uBanks58.value)
     if (this.flare) this.flare.update(this.cams.cam.position, this.sunDir, 1 - Math.min(1, Math.max(0, (game.env.cloud - 0.5) / 0.4)))

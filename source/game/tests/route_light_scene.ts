@@ -69,6 +69,7 @@ for(const tier of ['low','medium','high','ultra']) for(const name of ['asph_new'
   if(road && (tier==='high'||tier==='ultra'))m.diffuseRoughness=.46
   const mirror=new GridReflections()
   mirror.limit=tier==='low'?2:5
+  if(name==='asph_new' && (tier==='low'||tier==='medium'))mirror.patchReceiver(m,tier==='low'?'compact':'road')
   mirror.patch(m)
   field.patch(m,road)
   field.setStudio(false)
@@ -98,7 +99,7 @@ for(const name of ['walls','grails','glass','box-door','grandstand','tentrail_48
 }
 // Reflection of a rival on a smooth vertical panel. Changing its colour
 // must change the lobe, and an adaptive quality cut must clear the effect.
-const reflected=[]
+const reflected=[],receivers=[]
 {
   const sheet=new T.PlaneGeometry(3,3)
   sheet.rotateY(Math.PI/2)
@@ -126,6 +127,46 @@ const reflected=[]
   reflected.push([...read()])
   scene.remove(panel,field)
   mirror.dispose();sheet.dispose();paint.dispose()
+}
+// Trace a red/blue vehicle in a pane and in a water film. Fixed specular
+// inputs isolate vehicle radiance from the look and from the actual weather.
+for(const surface of ['window','compact','road'] as const){
+  const mirror=new GridReflections()
+  const plane=new T.PlaneGeometry(5,5)
+  const glass=surface==='window'
+  plane.rotateX(glass?0:-Math.PI/2)
+  const m=new T.MeshPhysicalMaterial({roughness:.07,color:0x101010})
+  const wet={value:2}
+  m.onBeforeCompile=sh=>{
+    sh.uniforms.testFilm=wet
+    sh.fragmentShader='uniform float testFilm;\n'+sh.fragmentShader.replace('#include <common>',`#include <common>
+      #define waterMm testFilm
+      #define aWmm testFilm
+      #define aPud 0.
+      #define uPlW 0.`)
+  }
+  mirror.patchReceiver(m,surface)
+  const receiver=new T.Mesh(plane,m),car=new T.Group()
+  scene.add(receiver)
+  camera.position.set(0,glass?.5:1.0,4)
+  camera.lookAt(0,glass?.5:0,0)
+  car.position.z=glass?3.7:-4.3
+  const rgb=new Uint8Array([255,0,0,255])
+  const tex=new T.DataTexture(rgb,1,1)
+  tex.needsUpdate=true
+  mirror.uniforms.uGrid63.value=tex
+  mirror.uniforms.uAtlasReady63.value=true
+  mirror.update(scene,car,'ferrari',camera,0)
+  const red=[...read()]
+  rgb.set([0,0,255,255]);tex.needsUpdate=true
+  const blue=[...read()]
+  wet.value=0
+  const dry=[...read()]
+  mirror.update(scene,car,'ferrari',camera,2)
+  const off=[...read()]
+  receivers.push({surface,red,blue,dry,off})
+  scene.remove(receiver)
+  plane.dispose();m.dispose();mirror.dispose()
 }
 // At quarter resolution a 2x2 glint in a 4x4 box must bloom less
 // than a broad light of equal radiance. Check both HDR extraction shaders.
@@ -157,5 +198,5 @@ for(const night of [true,false]){
 }
 single.dispose()
 src.dispose()
-Object.assign(window,{probeResult:{reflected,direct:testDirect(renderer),colors:testOutput(renderer),temporal:testTemporal(renderer),motion:testCarMotion(renderer),materials,structures,seam,bloom,error:renderer.getContext().getError()}})
+Object.assign(window,{probeResult:{receivers,reflected,direct:testDirect(renderer),colors:testOutput(renderer),temporal:testTemporal(renderer),motion:testCarMotion(renderer),materials,structures,seam,bloom,error:renderer.getContext().getError()}})
 for(const item of [g,field,grain,state,target,env,pm,renderer])item.dispose()
