@@ -40,7 +40,14 @@ function blendedGrade(mood: Mood,out = new Float32Array(6)) {
 export function adaptExposure(ev:number,target:number,dt:number,open:number,close:number) {
   return ev+(target-ev)*-Math.expm1(-Math.max(0,dt)/(target>ev?open:close))
 }
-function gradeRGB(r: number, g: number, b: number, grade: Float32Array, out: number[]) {
+// A cloud deck removes the key light. Meter the lower display range separately
+// so the sky and rain lights keep their headroom. Regularise the square root
+// to avoid a singular gain on dark dithering. Black and white stay anchored.
+export function stormToe(l:number,rain:number){
+  return l+.81*rain*(Math.sqrt(Math.max(0,l)+.0025)-.05-.95124922*l)*(1-l)*(1-l)
+}
+const daylightRain=(m:Mood)=>m.rain*(1-m.night)
+function gradeRGB(r: number, g: number, b: number, grade: Float32Array, out: number[],rain:number) {
   const y = .2126*r + .7152*g + .0722*b
   const shoulder = sm(.38, .94, y), toe = 1 - sm(.03,.46,y)
   const shape = 4*y*(1-y)
@@ -48,7 +55,7 @@ function gradeRGB(r: number, g: number, b: number, grade: Float32Array, out: num
   const contrast = (grade[1]+.065)*shape*(y-.5)+.013*toe*shape
   const warmR = shape*(toe*grade[2]+shoulder*grade[4])
   const warmB = shape*(toe*grade[3]+shoulder*grade[5])
-  const l=y+contrast+.036*shape*toe-.043*shape*shoulder
+  const l=stormToe(y+contrast+.036*shape*toe-.043*shape*shoulder,rain)
   const dr=(r-y)*chroma+warmR, db=(b-y)*chroma+warmB
   const dg=(g-y)*chroma-(.2126*warmR+.0722*warmB)/.7152
   const gamut=Math.min(1,(1-l)/Math.max(.0001,dr,dg,db),-l/Math.min(-.0001,dr,dg,db))
@@ -76,10 +83,10 @@ export class WeatherGrade {
     const L = this.last
     if (Math.abs(M.sun - L.sun) + Math.abs(M.cloud - L.cloud) + Math.abs(M.rain - L.rain) + Math.abs(M.night - L.night) < 0.04) return
     this.last = { ...M }
-    const grade = blendedGrade(M)
+    const grade = blendedGrade(M),rain=daylightRain(M)
     const d = this.tex.image.data as Uint8Array, o = [0, 0, 0]
     for (let bz = 0; bz < N; bz++) for (let gy = 0; gy < N; gy++) for (let rx = 0; rx < N; rx++) {
-      gradeRGB(rx / (N - 1), gy / (N - 1), bz / (N - 1), grade, o); const i = ((bz * N + gy) * N + rx) * 4
+      gradeRGB(rx / (N - 1), gy / (N - 1), bz / (N - 1), grade, o,rain); const i = ((bz * N + gy) * N + rx) * 4
       d[i] = Math.round(Math.min(1, Math.max(0, o[0])) * 255); d[i + 1] = Math.round(Math.min(1, Math.max(0, o[1])) * 255); d[i + 2] = Math.round(Math.min(1, Math.max(0, o[2])) * 255) }
     this.tex.needsUpdate = true
   }
@@ -87,7 +94,7 @@ export class WeatherGrade {
 
 // Same display-domain curve for direct rendering and the final HDR resolve.
 // Both paths consume the same six coefficients, without copying the frame.
-function displayCurve(levels: string, tones: string) {
+function displayCurve(levels: string, tones: string, rain='0.') {
   return `{
     vec2 levels56 = ${levels};
     vec4 tones56 = ${tones};
@@ -103,6 +110,7 @@ function displayCurve(levels: string, tones: string) {
     // Reduce chroma along a single ray when a saturated livery would
     // exceed the display gamut. Keep the hue even in shoulder highlights.
     float l61=y56+shape56*((levels56.y+.065)*(y56-.5)+.049*toe61-.043*shoulder61);
+    l61+=.81*${rain}*(sqrt(max(0.,l61)+.0025)-.05-.95124922*l61)*(1.-l61)*(1.-l61);
     vec3 diff61=(input56-y56)*sat60+delta56;
     float hi61=max(.0001,max(max(diff61.x,diff61.y),diff61.z));
     float lo61=min(-.0001,min(min(diff61.x,diff61.y),diff61.z));
@@ -115,7 +123,7 @@ export function directGrade(night: boolean) {
   return `
     #ifdef TONE_MAPPING
       #ifdef W11_WEATHER58
-        ${displayCurve('uLevels56','uTones56')}
+        ${displayCurve('uLevels56','uTones56','uRainToe79')}
       #else
         ${displayCurve('vec2('+v.slice(0,2)+')','vec4('+v.slice(2)+')')}
       #endif
@@ -124,11 +132,13 @@ export function directGrade(night: boolean) {
 }
 
 class DisplayGrade {
+  protected rain={value:0}
   protected levels = new THREE.Vector2()
   protected tones = new THREE.Vector4()
   private values = new Float32Array(6)
   constructor(night:boolean) { this.update(WeatherGrade.mood({rainRate:0,cloud:0},night)) }
   update(mood: Mood) {
+    this.rain.value=daylightRain(mood)
     const v = blendedGrade(mood,this.values)
     this.levels.fromArray(v)
     this.tones.fromArray(v,2)
@@ -137,18 +147,18 @@ class DisplayGrade {
 export class DirectWeatherGrade extends DisplayGrade {
   // Materials such as shared track furniture can survive a WebGLRenderer.
   // Keep one hook per material and rebind its inputs when the circuit changes.
-  private static bindings = new WeakMap<THREE.Material, {levels:THREE.Vector2,tones:THREE.Vector4}>()
+  private static bindings = new WeakMap<THREE.Material, {levels:THREE.Vector2,tones:THREE.Vector4,rain:{value:number}}>()
   patch(m:THREE.Material) {
     if (!m.toneMapped || (m as THREE.RawShaderMaterial).isRawShaderMaterial) return
     const saved=DirectWeatherGrade.bindings.get(m)
     if(saved){
       if(saved.levels!==this.levels){
-        saved.levels=this.levels; saved.tones=this.tones
+        saved.levels=this.levels; saved.tones=this.tones; saved.rain=this.rain
         m.needsUpdate=true
       }
       return
     }
-    const binding={levels:this.levels,tones:this.tones}
+    const binding={levels:this.levels,tones:this.tones,rain:this.rain}
     DirectWeatherGrade.bindings.set(m,binding)
     const prev=m.onBeforeCompile,key=m.customProgramCacheKey()
     m.onBeforeCompile=(sh,r)=>{
@@ -156,9 +166,10 @@ export class DirectWeatherGrade extends DisplayGrade {
       if(!sh.fragmentShader.includes('#include <colorspace_fragment>'))return
       sh.uniforms.uLevels56={value:binding.levels}
       sh.uniforms.uTones56={value:binding.tones}
+      sh.uniforms.uRainToe79=binding.rain
       // A clone may carry a copy of the donor's onBeforeCompile chain.
       if(sh.fragmentShader.includes('#define W11_WEATHER58'))return
-      sh.fragmentShader='#define W11_WEATHER58\nuniform vec2 uLevels56; uniform vec4 uTones56;\n'+sh.fragmentShader
+      sh.fragmentShader='#define W11_WEATHER58\nuniform vec2 uLevels56; uniform vec4 uTones56; uniform float uRainToe79;\n'+sh.fragmentShader
     }
     m.customProgramCacheKey=()=>key+'|grade58'
     m.needsUpdate=true
@@ -178,7 +189,8 @@ export class OutputGrade extends DisplayGrade {
     if (mat.fragmentShader.split(anchor).length !== 2) throw new Error('OutputPass sRGB incompatible')
     mat.uniforms.uLevels56 = {value:this.levels}
     mat.uniforms.uTones56 = {value:this.tones}
-    mat.fragmentShader = mat.fragmentShader.replace('void main()', 'uniform vec2 uLevels56; uniform vec4 uTones56;\nvoid main()')
-      .replace(anchor,anchor + displayCurve('uLevels56','uTones56'))
+    mat.uniforms.uRainToe79=this.rain
+    mat.fragmentShader = mat.fragmentShader.replace('void main()', 'uniform vec2 uLevels56; uniform vec4 uTones56; uniform float uRainToe79;\nvoid main()')
+      .replace(anchor,anchor + displayCurve('uLevels56','uTones56','uRainToe79'))
   }
 }
