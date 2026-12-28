@@ -87,6 +87,9 @@ void main() {
     // The PMREM clone has no sun disk, so this is a camera-only adjustment.
     float forward74=smoothstep(.57,1.,dot(d,uSunDir));
     L*=1.-vec3(.39,.30,.15)*forward74*(1.-uCov)*clamp(uSunI,0.,1.);
+    // Preserve cloud structure and prevent a white solar opening in a storm.
+    float storm76=smoothstep(.76,1.,uDark)*uCov;
+    L=mix(L,L*vec3(.66,.735,.81)/(1.+.27*L),storm76);
   #endif
   // soleil : disque (0,27°) + halo serré (le bloom fait l'éblouissement) ; masqué par les nuages
   float c = dot(d, uSunDir);

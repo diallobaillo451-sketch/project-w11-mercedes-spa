@@ -84,7 +84,7 @@ export class CameraRig {
     const onboard = this.mode === 'tcam'
     const flow = onboard ? THREE.MathUtils.smoothstep(speed, 23, 91) : 0
     this.flow += (flow-this.flow) * (this.first ? 1 : 1-Math.exp(-dt*(flow<this.flow ? 8 : 4)))
-    const sfx = onboard ? this.flow * .78 * this.tcamFx * (1-e) : THREE.MathUtils.clamp((speed - 35) / 70, 0, 1) * (SPEED_FX[this.mode] ?? 0)
+    const sfx = onboard ? this.flow * 1.08 * this.tcamFx * (1-e) : THREE.MathUtils.clamp((speed - 25) / 62, 0, 1) * (SPEED_FX[this.mode] ?? 0)
     this.speedFx += (sfx - this.speedFx) * (this.first ? 1 : 1-Math.exp(-dt*5))
     const t = performance.now() * 0.001
     switch (this.mode) {
@@ -131,7 +131,7 @@ export class CameraRig {
         else c.rotateX(-0.05 + this.tg[1] * fx)   // plongée au freinage, léger cabré à l'accélération (horizon toujours lisible : ±0,7°)
         if (e > 0) c.rotateY(Math.PI * e)
         // FOV vertical de 52° (≈ 92° horizontal en paysage 19,5:9) : moins grand-angle, sans copier les curseurs propres à un autre jeu
-        fov = ck ? this.cockpitFov + 3 * sp ** 1.4 : 56 + 6 * fx * this.flow * (1-e) // l’élargissement de la vitesse reste propre au cockpit ; T-cam revient à 62°
+        fov = ck ? this.cockpitFov + 3.85 * sp ** 1.4 : 56 + 8.25 * fx * this.flow * (1-e) // l’élargissement de la vitesse reste propre au cockpit
         break
       }
       case 'cine': {

@@ -144,32 +144,7 @@ export class SkidMarks {
   clear() { this.mesh.count = 0; this.next = 0; this.last = [null, null, null, null] }
 }
 
-/** pluie : traits autour de la caméra (boîte de 40 m qui suit), vent compris */
-export class RainStreaks {
-  mesh: THREE.LineSegments; private n = 4200; private p: Float32Array; private base: Float32Array
-  constructor() {
-    this.p = new Float32Array(this.n * 6); this.base = new Float32Array(this.n * 3)
-    for (let i = 0; i < this.n; i++) { this.base[i * 3] = Math.random() * 40 - 20; this.base[i * 3 + 1] = Math.random() * 24; this.base[i * 3 + 2] = Math.random() * 40 - 20 }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(this.p, 3).setUsage(THREE.DynamicDrawUsage))
-    this.mesh = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xb8c4cc, transparent: true, opacity: 0.2, depthWrite: false, fog: false }))
-    this.mesh.frustumCulled = false; this.mesh.visible = false; this.mesh.renderOrder = 6
-  }
-  update(cam: THREE.Vector3, t: number, rate: number, wind: number[], carV: number[]) {
-    this.mesh.visible = rate > 0.2; if (!this.mesh.visible) return
-    const n = Math.min(this.n, Math.round(this.n * Math.min(1, rate / 14))), fall = 9, P = this.p   // forte pluie (9 mm/h) ≈ 2/3, déluge = tout
-    ;(this.mesh.material as THREE.LineBasicMaterial).opacity = 0.1 + 0.14 * Math.min(1, rate / 14) // à la télé la pluie se voit peu en traits : surtout en brume et en gerbes
-    // traits étirés par la vitesse relative (pluie + vent − voiture), longueur = 1/30 s
-    const vx = wind[0] - carV[0], vy = -fall, vz = wind[2] - carV[2], k = Math.min(1 / 30, 0.7 / Math.max(1, Math.hypot(vx, vy, vz))) // longueur ≤ 0,7 m (pose 1/30 s)
-    for (let i = 0; i < this.n; i++) {
-      const o = i * 6
-      if (i >= n) { P[o] = P[o + 3] = 0; P[o + 1] = P[o + 4] = -9999; P[o + 2] = P[o + 5] = 0; continue }
-      const y = ((this.base[i * 3 + 1] - t * fall) % 24 + 24) % 24
-      const x = cam.x + (((this.base[i * 3] + wind[0] * t - cam.x) % 40) + 60) % 40 - 20, z = cam.z + (((this.base[i * 3 + 2] + wind[2] * t - cam.z) % 40) + 60) % 40 - 20
-      P[o] = x; P[o + 1] = cam.y - 6 + y; P[o + 2] = z; P[o + 3] = x - vx * k; P[o + 4] = cam.y - 6 + y - vy * k; P[o + 5] = z - vz * k
-    }
-    ;(this.mesh.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true
-  }
-}
+export { RainStreaks } from './rainVolume.ts'
 
 /** gouttes sur l'objectif des caméras embarquées (cockpit, T-cam, nez) : calque 2D au-dessus du rendu, 15 Hz.
  *  Comme à la télé : perles qui se posent avec la pluie, assombries sur le bord et éclairées en haut (effet de lentille),

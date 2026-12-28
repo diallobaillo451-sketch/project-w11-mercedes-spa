@@ -298,7 +298,8 @@ function tileLoader(sceneDir: string, namespace: string): GLTFLoader {
     C.clearcoat_normal_fragment_maps += '\n#ifdef USE_CLEARCOAT\nif (any(isnan(clearcoatNormal)) || dot(clearcoatNormal, clearcoatNormal) < 1e-8) clearcoatNormal = nonPerturbedNormal;\n#endif'
   } }
 /** netteté adaptative AMD CAS (0 = aucune, 0,125…0,2 = douce) ; ?cas=0 pour comparer */
-const CAS = (() => { const v = urlQ().get('cas'); return v !== null ? THREE.MathUtils.clamp(Number(v) || 0, 0, .20) : .10 })()
+const STILL76=[0,0,0]
+const CAS = (() => { const v = urlQ().get('cas'); return v !== null ? THREE.MathUtils.clamp(Number(v) || 0, 0, .20) : .152 })()
 const DBG_OVR = urlQ().get('ovr')
 // arbres D'ORIGINE par défaut (demande de Baillo : « remets les arbres comme avant ») : cartes du GLB à leur place, avec le shader
 // d'arbres de la version publiée d'origine (treesOrig.ts = trees.ts de fbaad5e, déploiement 6d7936d), sans retrait ni arbres 3D.
@@ -755,7 +756,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     this.carSpray = new CarSpray(q.particles * 6); this.scene.add(this.carSpray.group) // embruns de pluie et feux arrière des IA / joueur
     this.mirrors = new Mirrors(this.r); this.scene.add(this.mirrors.group)
     this.mirrorPass = { begin: (h, fov) => { const k = h / (2 * Math.tan(fov * Math.PI / 360)) / 0.9; this.fx.setScale(k); this.carSpray?.setScale(k) }, end: () => { this.fx.setScale(this.fxH); this.carSpray?.setScale(this.fxH) } }
-    this.skid = new SkidMarks(); this.rain = new RainStreaks(); this.drops = new LensDrops(); this.debrisV = new DebrisView()
+    this.skid = new SkidMarks(); this.rain = new RainStreaks(q.name==='ultra'?7400:q.name==='high'?5400:q.name==='medium'?3800:2850,!!this.circuit.night); this.drops = new LensDrops(); this.debrisV = new DebrisView()
     this.scene.add(this.skid.mesh, this.rain.mesh, this.debrisV.group)
     this.rig.onPartLost = (_w, p) => { for (let i = 0; i < 4; i++) this.fx.spark([p.x, p.y, p.z], game.car.vel, 2) }
     // herbe 3D en bord de piste (pas en qualité basse ; ?grass=0 pour comparer)
@@ -906,6 +907,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         for(const tex of [s.map,s.normalMap,s.roughnessMap,s.metalnessMap,s.aoMap,s.alphaMap]){
           if(!tex || tex.userData.cpuFreed)continue
           if(surface) roadSampler(tex,this.roadAn)
+          else if(s.userData.w11_class==='barrier'||s.userData.w11_class==='building'||/^(buildings?|concrete-barrie|grail|guardrail|grandstand|hotel)/i.test(s.name))
+            tex.anisotropy=Math.max(tex.anisotropy,Math.min(this.roadAn,q.name==='low'?8:16))
           else if(tex.anisotropy<an) tex.anisotropy=an
         }
         for (const k of ['map', 'specularIntensityMap', 'specularColorMap', 'emissiveMap'] as const) { const t = s[k] as THREE.CompressedTexture | null; if (t?.isCompressedTexture) this.ctex.add(t) }
@@ -1120,12 +1123,12 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       const U = this.dome.mat.uniforms
       U.uI.value = B.skyI * (1 - 0.55 * co) * (1 - 0.3 * dl); U.uHaze.value = B.haze + 0.5 * co
       // ciel 2.0 : nuages procéduraux animés (seulement quand le temps se couvre), plus sombres sous la pluie ; le disque solaire disparaît derrière
-      U.uCov.value = co; U.uDark.value = Math.min(1, 0.2 * co + 0.6 * Math.min(1, e.rainRate / 6)); U.uCT.value = (performance.now() / 1000) % 3600
+      U.uCov.value = co; U.uDark.value = Math.min(1, 0.2 * co + 0.6 * Math.min(1, e.rainRate / 6) + .2 * dl); U.uCT.value = (performance.now() / 1000) % 3600
       U.uSunI.value = B.sunI * (1 - 0.97 * co)
       this.refreshSkyEnv(co)
     }
     const fog = this.scene.fog as THREE.FogExp2 | null
-    if (fog) { fog.density = B.fog * (1 + 2 * co * co + 2.5 * Math.min(1, e.rainRate / 9) + 8 * dl); fog.color.copy(B.fogC).lerp(new THREE.Color(0.36, 0.38, 0.41), co).multiplyScalar(1 - 0.18 * dl) }   // déluge : rideau de pluie, on voit à peine le virage suivant
+    if (fog) { fog.density = B.fog * (1 + 2 * co * co + 2.5 * Math.min(1, e.rainRate / 9) + 10 * dl); fog.color.copy(B.fogC).lerp(new THREE.Color(0.36, 0.38, 0.41), co).multiplyScalar(1 - 0.32 * dl) }   // déluge : rideau de pluie, on voit à peine le virage suivant
     // perspective aérienne (nouveau rendu) : diffusion de Mie vers l'avant — face au soleil, le voile du lointain se réchauffe et
     // s'éclaircit (lobe Henyey-Greenstein g ≈ 0,75), dos au soleil il reste bleuté ; plus fort quand le soleil est bas. Coût : CPU seulement.
     if (fog && !this.circuit.night && urlQ().get('aerial') !== '0') {
@@ -1140,9 +1143,9 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     // Let clear weather separate the sunlit faces from the cool sky fill.
     // Keep the existing overcast and lamp balance as the sun disappears.
     const clear=this.circuit.night?0:1-co
-    this.sun.intensity = B.sun * (1 - .9*co) * (1 + .21*clear)
+    this.sun.intensity = B.sun * (1 - .9*co) * (1 + .11*clear)
     this.scene.environmentIntensity = B.env * (1 - (this.circuit.night ? .50 : .34)*co) * (1 - .075*clear)
-    this.hemi.intensity = B.hemi * (1 + (this.circuit.night ? 1.1 : 1.55)*co) * (1 - .2*dl) * (1 - .18*clear)
+    this.hemi.intensity = B.hemi * (1 + (this.circuit.night ? 1.1 : 1.55)*co) * (1 - .2*dl) * (1 - .10*clear)
     { const q = urlQ(), f = q.get('treefill'), sp = q.get('treespec')
       TreesOrig.treeUniforms.uFill.value = 0.1 * this.scene.environmentIntensity
       treeUniforms.uFill.value = (f !== null ? +f : 0.1) * this.scene.environmentIntensity; if (sp !== null) treeUniforms.uSpec.value = +sp; const tr = q.get('treetrans'), db = q.get('treedbg'); if (tr !== null) treeUniforms.uTrans.value = +tr; if (db !== null) treeUniforms.uDbg.value = +db }
@@ -1168,8 +1171,15 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       const k = this.skK[i] = c.speed < 1 ? 0 : Math.max(k0, this.skK[i] - dt * 5) // maintien ~0,15 s : la roue qui bloque/débloque laisse une trace continue
       this.skid.add(i, [w.px, w.py, w.pz], w.front ? W11.tyreWidthF : W11.tyreWidthR, k, off ? (w.type === 5 ? 1 : 2) : 0)
     }
-    this.rain.update(this.cams.cam.position, performance.now() / 1000, e.rainRate, e.wind, c.vel)
-    this.drops.update(dt, (this.cams.mode === 'cockpit' || this.cams.mode === 'tcam' || this.cams.mode === 'nose') && !game.paused, e.rainRate, c.speed, this.cams.mode === 'cockpit' ? 1 : 0.7)   // caméras embarquées : gouttes sur l'objectif
+    const fixedRain=this.cams.mode==='tv'||this.cams.mode==='trackside'
+    this.rain.update(this.cams.cam.position, game.time, e.rainRate, e.wind, fixedRain?STILL76:c.vel, this.canvas.width, this.canvas.height, this.fxLevel)
+    const onBoard=this.cams.mode==='cockpit'||this.cams.mode==='tcam'||this.cams.mode==='nose'
+    const lens=this.composer?this.resolvePass?.uniforms.uLens76.value:this.directResolve?.lens
+    const refract=lens && this.fxLevel<2 && (this.composer || this.canvas.width*this.canvas.height<=2200000)
+    const supply=Math.min(1,.035*e.rainRate+.36*(this.carSpray?.wake??0))
+    if(lens)lens.set(game.time,refract && onBoard && !this.show.active?supply:0,
+      THREE.MathUtils.smoothstep(c.speed,14,74),this.cams.mode==='cockpit' ? 1 : .81)
+    this.drops.update(dt,!refract && onBoard && !game.paused,e.rainRate,c.speed,this.cams.mode==='cockpit'?1:.7)
     // débris : apparition → étincelles + fumée ; roue arrachée → la coque racle
     if (game.debris.length > X.nDeb) { for (const d of game.debris.slice(X.nDeb)) { this.fx.spark(d.pos, c.vel, 2.5); this.fx.burst(d.pos, c.vel, 6) } }
     X.nDeb = game.debris.length
@@ -1179,6 +1189,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   sprayFrame(game: Game, dt: number, pushAi: ((s: CarSpray) => void) | null) {
     const S = this.carSpray; if (!S) return
     const e = game.env, c = game.car
+    S.fxLevel=this.fxLevel
     S.begin()
     // pose RENDUE (interpolée) de la voiture, origine au sol : le feu de pluie est posé exactement sur la LED du modèle, sans retard
     const M = this.car.matrixWorld.elements, hl = Math.hypot(M[8], M[10]) || 1
@@ -1210,6 +1221,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     S.update(dt, innerWidth / innerHeight, this.showPanel)
     this.reflections.uniforms.uCount60.value=0
     this.reflections.uniforms.uReceivers75.value=0
+    if(this.resolvePass)this.resolvePass.uniforms.uLens76.value.y=0
+    if(this.directResolve)this.directResolve.lens.y=0
     this.irradiance?.update(0,0,true)
     this.r.info.reset()
     if (this.composer) {
@@ -1480,11 +1493,22 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     this.composer.addPass(new RenderPass(this.scene, this.cams.cam))
     if (q.gtao) {
       this.gtao = new GTAOPass(this.scene, this.cams.cam, 1, 1)
+      // The depth override would rasterize the untransformed instanced
+      // quads at world origin. Water never writes opaque normals.
+      const drawAO=this.gtao.render.bind(this.gtao)
+      this.gtao.render=(...args)=>{
+        const rain=this.rain.mesh, spray=this.carSpray?.group
+        const visible=rain.visible, active=spray?.visible
+        rain.visible=false
+        if(spray)spray.visible=false
+        try{drawAO(...args)}
+        finally{rain.visible=visible;if(spray)spray.visible=!!active}
+      }
       const sizeAO = this.gtao.setSize.bind(this.gtao)
       this.gtao.setSize = (w, h) => sizeAO(Math.max(1,Math.round(w*q.gtaoScale)), Math.max(1,Math.round(h*q.gtaoScale)))
       this.gtao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.4, thickness: 1.2, scale: 1, samples: q.name === 'ultra' ? 16 : 8 })
       this.gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 })
-      this.gtao.blendIntensity = 0.85
+      this.gtao.blendIntensity = q.name==='ultra' ? .55 : .64
       this.composer.addPass(this.gtao)
     }
     // ultra #3/#10 : brume d'échappement, miroitement d'asphalte, profondeur de champ et étalonnage TV (Haute / Haute qualité)
@@ -1550,7 +1574,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     const diffuse=1-.17*E.cloud
     const metered=diffuse*(.94+.28*sky)+sunK*sun*sun*(.42+.2*Math.min(1,E.wetness))
     const target=THREE.MathUtils.clamp(-.88*Math.log2(Math.max(.5,metered)),-.62,.19)*tv
-    this.tvEV=adaptExposure(this.tvEV,target,dt,1.3,.38)
+    const trim76=-.105*(1.-E.cloud)-.12*THREE.MathUtils.smoothstep(E.rainRate,9,25)
+    this.tvEV=adaptExposure(this.tvEV,target+trim76,dt,1.3,.38)
     this.r.toneMappingExposure = this.look.exp * Math.pow(2, this.tvEV + this.adaptEV)
   }
   private lookP: URLSearchParams | null = null
@@ -1726,7 +1751,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       const U=this.resolvePass.uniforms
       U.uK.value=this.fxLevel<2?this.cams.speedFx:0
       U.uAsp.value=this.cams.cam.aspect
-      U.cas.value=this.fxLevel<2?CAS:0
+      U.cas.value=this.fxLevel<2?CAS*(this.q.name==='ultra' ? 1.16 : 1):0
     }
     this.routeLight?.update(this.car.position,game.env.cloud,this.fxLevel,game.env.wetness)
     this.irradiance?.update(game.env.cloud,this.fxLevel,this.show.active)
@@ -1772,7 +1797,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       if (this.composer) this.renderComposer(dt)
       else {
         this.r.render(this.scene, this.cams.cam)
-        this.directResolve?.render(this.r,this.fxLevel,CAS)
+        this.directResolve?.render(this.r,this.fxLevel,CAS,this.cams.speedFx)
       }
     } finally { visibility?.end() }
   }
@@ -1828,6 +1853,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       this.composer.dispose(); this.composer = null
     }
     this.carSpray?.dispose(); this.carSpray = null
+    this.rain?.dispose()
+    this.drops?.cv.remove()
     this.directResolve?.dispose(); this.directResolve=null
     this.mirrors?.dispose()
     disposeTree(this.scene); this.scene.clear()

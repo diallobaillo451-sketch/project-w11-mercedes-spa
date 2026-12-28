@@ -18,6 +18,7 @@ const BARRIER_RE = /concrete-barrie|barrier|guard_?rail|armco|tecpro|wall_?(con|
 /** factor : facteur d'albédo propre au circuit (trackFixes.ts BRIGHT_ALBEDO) quand le nom n'est pas dans BUILD */
 export function applyWeathering(mt: THREE.MeshStandardMaterial, factor = 0) {
   const barrier = BARRIER_RE.test(mt.name)
+  const cast=/^concrete-barrie-raw(\.|$)/i.test(mt.name) && !mt.roughnessMap && !mt.metalnessMap
   const f = weatherKind(mt.name) || factor || (barrier ? 1 : 0); if (!f || mt.userData.weather) return false
   if (WSKIP && WSKIP.test(mt.name)) return false   // diagnostic : ?wskip=<regex> exclut des matériaux de la salissure
   mt.userData.weather = true
@@ -48,14 +49,30 @@ export function applyWeathering(mt: THREE.MeshStandardMaterial, factor = 0) {
         if (wB > 0.5) {
           // traces de gomme : plaques de 2–6 m le long du mur, stries horizontales, faces verticales seulement
           float side = 1.0 - smoothstep(0.25, 0.5, abs(vWN.y));
-          float along = vWW.x * vWN.z - vWW.z * vWN.x;                              // coordonnée le long du mur
-          float wPatch = smoothstep(0.62, 0.8, wN(vec2(along * 0.25, 3.7)));   // « patch » est un mot réservé GLSL ES 3 : le shader ne compilait pas → bâtiments et murs INVISIBLES (9 déc.)
-          float str = smoothstep(0.45, 0.75, wN(vec2(along * 0.6, vWW.y * 9.0)));
-          diffuseColor.rgb *= 1.0 - 0.55 * side * wPatch * str;
+          // Avoid discontinuities at panel normals and on curved runs.
+          vec2 dir76=vec2(vWN.z,-vWN.x);
+          vec2 pos76=abs(dir76.x)>abs(dir76.y)?vWW.xz:vWW.zx;
+          float along=pos76.x+.28*pos76.y;
+          float wPatch=smoothstep(.70,.89,wN(hp*.29));
+          vec2 scale76=vec2(along*.71,vWW.y*8.6);
+          float detail76=1.-smoothstep(.20,.74,max(fwidth(scale76.x),fwidth(scale76.y)));
+          float str=smoothstep(.49,.77,wN(scale76)) * detail76;
+          diffuseColor.rgb*=1.-.19*side*wPatch*str;
+          ${cast?`
+          // The source walls have 32 to 128 texels of vertical resolution.
+          // Ground the pores and aggregate in metres, not stretched atlas UV.
+          vec2 cast76=vec2(along,vWW.y)+.07*hp;
+          float px76=max(fwidth(cast76.x),fwidth(cast76.y));
+          float grain76=1.-smoothstep(.027,.105,px76);
+          if(grain76>0.){
+            float fleck76=wN(cast76*15.);
+            float void76=smoothstep(.74,.92,fleck76);
+            diffuseColor.rgb*=1.+grain76*(.145*(fleck76-.5)-.27*void76);
+          }`:''}
         }
       }`)
   }
-  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|wth'
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + (cast?'|cast76':'|wth76')
   mt.needsUpdate = true
   return true
 }

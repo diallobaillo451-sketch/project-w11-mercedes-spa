@@ -1,4 +1,5 @@
 import { edgeResolve } from './edgeResolve.ts'
+import { lensFilm } from './lensFilm.ts'
 import { Vector4 } from 'three'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
 
@@ -37,7 +38,7 @@ export function hdrResolve(saturation:number,contrast:number,sharpness:number,ha
   const pass=new ShaderPass({
     uniforms:{
       tDiffuse:{value:null},sat:{value:saturation},con:{value:contrast},cas:{value:sharpness},
-      uK:{value:0},uAsp:{value:1},uHz:{value:haze},
+      uLens76:{value:new Vector4()},uK:{value:0},uAsp:{value:1},uHz:{value:haze},
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -55,6 +56,7 @@ export function hdrResolve(saturation:number,contrast:number,sharpness:number,ha
         return bad58(s)?fallback:clamp(s,0.,48.);
       }
       ${edgeResolve}
+      ${lensFilm}
       #ifdef SHUTTER74
       uniform bool uReuse59;
       uniform mat4 uReproject;
@@ -81,8 +83,13 @@ export function hdrResolve(saturation:number,contrast:number,sharpness:number,ha
         float pixels=length(trail/px);
         if(pixels<.65)return c;
         // Limit the footprint at low frame rates and during abrupt pans.
-        trail*=min(1.,18./pixels);
-        amount=smoothstep(.65,3.,pixels)*smoothstep(.0,.17,uK);
+        // Keep the 180° exposure near the asphalt. Avoid smearing signs
+        // and facade lettering at the same rate as the foreground.
+        float roadside76=(1.-smoothstep(.46,.79,uv.y))*smoothstep(.23,.52,abs(uv.x-.5));
+        float near76=1.-smoothstep(8.,40.,z);
+        float speed76=clamp(roadside76+.44*near76,0.,1.);
+        trail*=min(1.,mix(3.2,15.,speed76)/pixels);
+        amount=smoothstep(.65,3.,pixels)*smoothstep(.0,.24,uK)*mix(.28,.92,speed76);
         vec3 total=c;
         float weight=1.;
         for(int i=-2;i<=2;i++){
@@ -117,7 +124,7 @@ export function hdrResolve(saturation:number,contrast:number,sharpness:number,ha
         }
         c=clamp(c,0.,48.);
         vec2 d=vUv-vec2(.5,.52);
-        float speed58=uK*smoothstep(.35,1.04,length(d*vec2(uAsp,1.)))*smoothstep(.06,.38,vUv.y);
+        float speed58=uK*smoothstep(.34,.99,length(d*vec2(uAsp,1.)))*smoothstep(.06,.38,vUv.y)*(1.-.73*smoothstep(.53,.87,vUv.y));
         #ifdef SHUTTER74
           speed58=0.;
           c=expose74(c,uv,px,speed58);
@@ -140,13 +147,17 @@ export function hdrResolve(saturation:number,contrast:number,sharpness:number,ha
           float edge=smoothstep(.42,.91,range);
           // Sharpen luminance only, bounded by the local HDR range. Protect
           // white paint and glints, where sharpening would amplify shimmer.
-          float gain=cas*(1.-edge)*(1.-smoothstep(.10,.50,speed58));
+          float gain=cas*(1.-edge)*(1.-smoothstep(.15,.55,speed58));
           float sharp=clamp(yc+gain*(4.*yc-dot(y,vec4(1.))),lo,hi);
           c*=clamp(sharp/max(yc,1e-5),.84,1.17);
           // Keep HDR light sources compact. Tone mapping happens later.
           if(hi<3.)c=mix(c,resolveEdge64(uv,px,c,yc,y,(l+r+t+b)*.25,hi,lo),1.-smoothstep(1.2,3.,hi));
         }
         c=max(mix(vec3(luma58(c)),c,sat),0.);
+        if(uLens76.y>.001){
+          c=glass76(c,vUv,px,12.7);
+          if(uLens76.y>.36)c=glass76(c,vUv,px,23.5);
+        }
         gl_FragColor=vec4(min(.22*pow(c/.22,vec3(con)),48.),1.);
       }
     `,

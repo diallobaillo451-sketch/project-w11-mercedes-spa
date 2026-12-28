@@ -48,7 +48,7 @@ function gradeRGB(r: number, g: number, b: number, grade: Float32Array, out: num
   const contrast = (grade[1]+.065)*shape*(y-.5)+.013*toe*shape
   const warmR = shape*(toe*grade[2]+shoulder*grade[4])
   const warmB = shape*(toe*grade[3]+shoulder*grade[5])
-  const l=y+contrast+.018*shape*toe-.033*shape*shoulder
+  const l=y+contrast+.036*shape*toe-.043*shape*shoulder
   const dr=(r-y)*chroma+warmR, db=(b-y)*chroma+warmB
   const dg=(g-y)*chroma-(.2126*warmR+.0722*warmB)/.7152
   const gamut=Math.min(1,(1-l)/Math.max(.0001,dr,dg,db),-l/Math.min(-.0001,dr,dg,db))
@@ -102,7 +102,7 @@ function displayCurve(levels: string, tones: string) {
     float sat60=levels56.x*(1.-.15*smoothstep(.68,.99,y56));
     // Reduce chroma along a single ray when a saturated livery would
     // exceed the display gamut. Keep the hue even in shoulder highlights.
-    float l61=y56+shape56*((levels56.y+.065)*(y56-.5)+.031*toe61-.033*shoulder61);
+    float l61=y56+shape56*((levels56.y+.065)*(y56-.5)+.049*toe61-.043*shoulder61);
     vec3 diff61=(input56-y56)*sat60+delta56;
     float hi61=max(.0001,max(max(diff61.x,diff61.y),diff61.z));
     float lo61=min(-.0001,min(min(diff61.x,diff61.y),diff61.z));

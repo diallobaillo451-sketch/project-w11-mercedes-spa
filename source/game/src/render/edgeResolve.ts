@@ -1,4 +1,5 @@
-import { FramebufferTexture, LinearFilter, NoBlending, ShaderMaterial } from 'three'
+import { lensFilm } from './lensFilm.ts'
+import { FramebufferTexture, LinearFilter, Vector4, NoBlending, ShaderMaterial } from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import type { WebGLRenderer } from 'three'
 
@@ -38,20 +39,22 @@ vec3 resolveEdge64(vec2 uv,vec2 px,vec3 c,float yc,vec4 y,vec3 mean4,float hi,fl
  * composer. Copy on GPU only. HUD, mirrors and reflection probes never go
  * through this pass independently. */
 export class DirectResolve {
+  readonly lens=new Vector4()
   private frame: FramebufferTexture | null = null
   private readonly mat = new ShaderMaterial({
     name:'Direct edge and texture resolve',
-    uniforms:{tDiffuse:{value:null},uSharp:{value:.1}},
+    uniforms:{tDiffuse:{value:null},uLens76:{value:this.lens},uSpeed76:{value:0},uSharp:{value:.1}},
     depthTest:false, depthWrite:false, toneMapped:false, blending:NoBlending,
     vertexShader:`varying vec2 vUv;
     void main(){vUv=uv; gl_Position=vec4(position.xy,0.,1.);}`,
     fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform float uSharp;
+    uniform float uSharp,uSpeed76;
     varying vec2 vUv;
     float luma64(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
     vec3 read58(vec2 uv,vec3 fallback){return texture2D(tDiffuse,uv).rgb;}
     ${edgeResolve}
+    ${lensFilm}
     void main(){
       vec2 px=1./vec2(textureSize(tDiffuse,0));
       vec3 c=texture2D(tDiffuse,vUv).rgb;
@@ -63,12 +66,25 @@ export class DirectResolve {
       float yc=luma64(c);
       float hi=max(yc,max(max(y.x,y.y),max(y.z,y.w)));
       float lo=min(yc,min(min(y.x,y.y),min(y.z,y.w)));
-      float detail=1.-smoothstep(.08,.34,(hi-lo)/(hi+.06));
+      float detail=1.-smoothstep(.15,.48,(hi-lo)/(hi+.06));
       vec3 mean4=(l+r+t+b)*.25;
       c=resolveEdge64(vUv,px,c,yc,y,mean4,hi,lo);
       // Mild microcontrast only in smooth, already sampled textures.
       float sharp=clamp(yc+detail*uSharp*(4.*yc-dot(y,vec4(1.))),lo,hi);
-      c*=clamp(sharp/max(yc,.001),.96,1.04);
+      c*=clamp(sharp/max(yc,.001),.92,1.08);
+      // The direct renderer has no depth texture. Reuse this pass and only
+      // integrate short trails at the edges of the track. Preserve the nose,
+      // centre, distant signs and sky. Suppress taps across strong edges.
+      vec2 d=vUv-vec2(.5,.53);
+      float flow76=uSpeed76*smoothstep(.245,.49,abs(d.x))*smoothstep(.04,.31,vUv.y)
+                   *(1.-smoothstep(.51,.87,vUv.y));
+      if(flow76>.045){
+        vec2 shift=normalize(d)*px*min(3.4,flow76*4.8);
+        vec3 a=read58(vUv-shift,c),b=read58(vUv+shift,c);
+        float mask=1.-smoothstep(.12,.59,max(abs(luma64(a)-yc),abs(luma64(b)-yc)));
+        c=mix(c,(a+b)*.5,mask*min(.57,flow76*.83));
+      }
+      if(uLens76.y>.001)c=glass76(c,vUv,px,13.3);
       gl_FragColor=vec4(c,1.);
     }`,
   })
@@ -79,7 +95,7 @@ export class DirectResolve {
     this.mat.uniforms.tDiffuse.value=null
     this.frame=null
   }
-  render(renderer:WebGLRenderer,fx:number,sharpness:number){
+  render(renderer:WebGLRenderer,fx:number,sharpness:number,speed=0){
     const {width,height}=renderer.domElement
     if(fx>=3 || width*height>2200000 || !width || !height){ this.clear(); return }
     if(renderer.getRenderTarget())return
@@ -91,6 +107,7 @@ export class DirectResolve {
     }
     renderer.copyFramebufferToTexture(this.frame)
     this.mat.uniforms.uSharp.value=sharpness
+    this.mat.uniforms.uSpeed76.value=fx<2?speed:0
     this.quad.render(renderer)
   }
   dispose(){this.clear();this.mat.dispose();this.quad.dispose()}

@@ -64,6 +64,7 @@ uniform float uExposure74;
 varying float vGround59; varying vec3 vTyP; varying vec3 vTyN; varying vec3 vTyR;
 varying vec3 vAxle71;
 float crown71; float polish71;
+float water76; float bead76;
 float tyRubber60; float tyGroove; float tyTread; vec4 tyS; float tyH; float tyPaint;
 vec3 tyBump(vec3 sp, vec3 sn, float h, float fd) {
   vec3 sx = dFdx(sp), sy = dFdy(sp), r1 = cross(sy, sn), r2 = cross(sn, sx);
@@ -178,14 +179,23 @@ const FRAG_SIDE = /* glsl */`
   tyH+=.22*tyRubber60;
   c*=1.+.21*lip+fade*mould*.19+.22*tyRubber60;
   c*=1.-tyGroove*.76;
-  c*=1.-.26*uTyreWater*tyTread;
+  // Shear the film along the direction of rotation. The raised centre
+  // sheds water first, the shoulders and drainage grooves stay wet.
+  float shoulder76=smoothstep(.46,.93,abs(vTyP.x*uRad/uHalfW));
+  float local76=clamp(.12+.66*tyS.b+.23*tyS.r+.33*shoulder76,0.,1.);
+  float spin76=smoothstep(8.,52.,uSpin);
+  water76=uTyreWater*mix(.52+.33*local76,.73+.22*shoulder76,spin76);
+  bead76=smoothstep(.64,.83,tyS.r+.13*tyS.b)*fade*(1.-spin76)*uTyreWater;
+  tyH+=bead76*.115-tyGroove*.16;
+  c*=1.-water76*(.115+.225*tyTread)*(1.-tyPaint);
+  c+=vec3(.011,.013,.014)*bead76;
   diffuseColor.rgb = c; }`
 const FRAG_ROUGH = /* glsl */`
 roughnessFactor = mix(roughnessFactor, mix(.675,.89,smoothstep(0.,.68,uWear))-.19*polish71, tyTread);
 roughnessFactor = mix(roughnessFactor, mix(0.7, 0.64, tyPaint), 1.0 - tyTread);   // flanc : caoutchouc moulé satiné, peinture un peu plus lisse
 roughnessFactor = mix(roughnessFactor, 0.42, uFlat * tyTread * smoothstep(0.98, 1.0, dot(normalize(vTyP.yz), uFlatDir)));
 roughnessFactor=clamp(roughnessFactor+.14*tyRubber60+.1*(tyS.a-.5)+.17*tyGroove
-  -uTyreWater*mix(.17,.28,tyTread)*(1.-tyGroove),.28,.97);`
+  -water76*mix(.16,.315,tyTread)*(1.-tyGroove)-.11*bead76,.24,.97);`
 const FRAG_NORMAL = /* glsl */`
 // Smooth split normals on the low-poly slicks. Preserve authored player normals.
 #ifndef USE_NORMALMAP
