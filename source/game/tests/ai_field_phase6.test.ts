@@ -4,7 +4,17 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+// CORRIDOR=590,710 measures an interval in metres at 10 Hz. Use the same
+// seed for the field and stochastic damage when comparing two builds.
+const random=Math.random
 async function run() {
+  const corridor=process.env.CORRIDOR?.split(',').map(Number)
+  if(corridor){
+    if(corridor.length!==2 || !corridor.every(Number.isFinite) || corridor[0]<0 || corridor[0]>=corridor[1])
+      throw new Error('CORRIDOR doit contenir deux abscisses croissantes en mètres')
+    let fixed=Number(process.env.SEED??7)
+    Math.random=()=>((fixed=(Math.imul(fixed,1664525)+1013904223)>>>0)/4294967296)
+  }
   const selectedId = process.env.CIRCUIT_ID ?? 'spa'
   Object.defineProperty(globalThis, 'location', {
     configurable: true,
@@ -22,7 +32,7 @@ async function run() {
   const trackRoot = join(publicRoot, stripPrefix(CIRCUIT.trackDir))
   const rd = (name: string) => readFileSync(join(trackRoot, name))
   const meta = JSON.parse(rd('surface.json').toString()), bin = rd('surface.bin')
-  const t = new TrackSurface(meta, new Uint16Array(bin.buffer, bin.byteOffset, bin.byteLength / 2))
+  const t = new TrackSurface(meta, new Uint16Array(bin.buffer, bin.byteOffset, bin.byteLength / 2),true,CIRCUIT.id)
   const barriersPath = join(trackRoot, 'barriers.bin')
   if (CIRCUIT.optionalAssets.barriers && existsSync(barriersPath)) {
     const bb = readFileSync(barriersPath)
@@ -56,6 +66,8 @@ async function run() {
   const p = F.player; let offSum = 0, offN = 0, t0 = -1, passes = 0, prev = new Map<string, number>(), rained = false, physMs = 0, physN = 0
   const prevPit = new Set<number>()
   let samples=0, edgeExcursions=0
+  let observed=0, outside=0, nearEdge=0, speedSum=0
+  const seen=new Set<number>()
   const PROF = !!process.env.PROF, prof = new Map<string, number>()
   if (PROF) console.log('PHYSK', (F as any).physK)
   for (let k = 0; k < 240 * (SEC + 20); k++) {
@@ -65,6 +77,19 @@ async function run() {
     if (F.ctrl.phase === 'racing' && t0 < 0) t0 = F.t
     if (t0 < 0) continue
     const el = F.t - t0
+    if(corridor && k%24===0){
+      for(const r of F.cars){
+        if(r.player || r.mode!=='race' || r.inPit || (r.err && r.err.kind!=='launch'))continue
+        if(r.s<corridor[0] || r.s>=corridor[1])continue
+        const i=F.idxOf(r.s)
+        const room=Math.min(t.wr[i]-r.d,t.wl[i]+r.d)
+        if(room<0)outside++
+        if(room<1)nearEdge++
+        speedSum+=3.6*r.v
+        observed++
+        seen.add(r.i)
+      }
+    }
     if (RAIN_AT >= 0 && !rained && el > RAIN_AT) { rained = true; g.weatherTarget = (process.env.RAIN_W ?? 'wet') as any; console.log(`pluie à t+${el.toFixed(0)} s`) }
     if (k % 60 === 0) {   // dépassements entre IA (changement d'ordre en piste, hors arrêts)
       const ord = F.ordered().filter(r => !r.player && F.onTrack(r) && r.mode === 'race')
@@ -94,6 +119,10 @@ async function run() {
   if (process.env.LAPT) for (const r of ai) console.log('  tours', r.code, F.drives(r) ? 'phys' : '1D', (r.lapTimes ?? []).map((x: number) => x.toFixed(1)).join(' '))
   if (PROF) { const lines: string[] = []; for (const [k2, v2] of prof) lines.push(k2 + ' ' + v2.toFixed(3)); console.log('PROF ' + lines.join(';')) }
   console.log('RESULT ' + JSON.stringify(res))
+  if(corridor){
+    if(!observed)throw new Error('Aucun passage observé')
+    console.log('CORRIDOR '+JSON.stringify({circuit:CIRCUIT.id,corridor,drivers:seen.size,observed,outside,nearEdge,kmh:+(speedSum/observed).toFixed(1)}))
+  }
   let ok = true
   if (!(bests.length >= 15)) { console.error('ÉCHEC : trop peu de tours chronométrés', bests.length); ok = false }
   if (RAIN_AT >= 0 && wetTyres < 10) { console.error('ÉCHEC : sous la pluie, seulement', wetTyres, 'IA en pneus pluie/inter'); ok = false }
@@ -108,4 +137,4 @@ async function run() {
   if (!ok) process.exitCode = 1
 }
 
-void run().catch(error => { console.error(error); process.exitCode = 1 })
+void run().catch(error => { console.error(error); process.exitCode = 1 }).finally(()=>{ Math.random=random })

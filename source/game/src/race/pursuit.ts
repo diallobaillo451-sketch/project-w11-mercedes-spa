@@ -1,6 +1,13 @@
 import { ramp } from '../physics/powertrain.ts'
 
 export const LAUNCH_SECONDS=5.5, GRID_MERGE=14, GRID_END=GRID_MERGE+5
+const BOX_HOLD=2.2
+
+// Keep both columns through the standing start. When the physics budget
+// splits the grid, introduce tracking feedback over the whole merge.
+export function mixedGridTracking(age:number){
+  return Math.max(0,Math.min(1,(age-BOX_HOLD)/(GRID_END-BOX_HOLD)))
+}
 
 // Ramener le couloir de l'adversaire à notre abscisse. Sans cette
 // correction, une IA suit la corde du virage suivant 20 m trop tôt.
@@ -35,7 +42,7 @@ export function trafficLimit(speed:number,lead:number,gap:number,skill:number,we
 /** Each row follows the same pair of corridors. Fade from the actual
  * start boxes to parallel paths through T1, then back to the optimum line. */
 export function launchLine(line:number,left:number,right:number,box:number,side:number,elapsed:number,mergeAt=GRID_MERGE) {
-  const blend=Math.max(0,Math.min(1,(elapsed-2.2)/3.2))
+  const blend=Math.max(0,Math.min(1,(elapsed-BOX_HOLD)/3.2))
   const join=Math.max(0,Math.min(1,(elapsed-mergeAt)/(mergeAt<GRID_MERGE?4:5)))
   const width=Math.min(1.58,.44*Math.max(0,Math.min(left,right)))
   const middle=Math.max(-left+width,Math.min(right-width,line*.82))

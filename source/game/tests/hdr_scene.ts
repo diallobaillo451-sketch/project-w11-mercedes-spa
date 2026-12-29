@@ -84,6 +84,54 @@ export function testOutput(renderer:T.WebGLRenderer){
   return {identity,lutPixel,results,fog}
 }
 
+// A sign with a five-pixel line pair moving 1.5 pixels per frame.
+// Compare the settled output to its known signal in linear space.
+export function testMovingDetail(renderer:T.WebGLRenderer){
+  const N=40,cam=new T.PerspectiveCamera(60,1,.1,100)
+  const depth=252/255,z=cam.near*cam.far/(cam.far*(1-depth)+cam.near*depth)
+  const proj=cam.projectionMatrix.elements[0]
+  const input=new T.WebGLRenderTarget(N,N),output=input.clone()
+  const strip=new Uint8Array(N*4)
+  const pattern=new T.DataTexture(strip,N,1)
+  const plane=new T.Mesh(new T.PlaneGeometry(2,2),new T.MeshBasicMaterial({map:pattern}))
+  const orth=new T.OrthographicCamera(-1,1,1,-1,.1,5)
+  orth.position.z=1
+  const map=new T.DataTexture(new Uint8Array([252,0,0,255]),1,1)
+  map.needsUpdate=true
+  const pass=hdrResolve(1,1,0,new T.Vector4())
+  const history=attachHistory(pass,cam,{depthTexture:map,enabled:true} as unknown as GTAOPass)
+  const row=new Uint8Array(20*4),signal=(x:number)=>.35+.068*Math.cos(2*Math.PI*x/5)
+  let energy=0,ideal=0,error=0,samples=0
+  for(let i=0;i<16;i++){
+    const pan=i*1.5
+    cam.position.x=pan*2*z/(N*proj)
+    cam.updateMatrixWorld()
+    history.begin(N,N,1/60)
+    const offset=-cam.projectionMatrix.elements[8]*N/2
+    for(let x=0;x<N;x++){
+      strip.fill(Math.round(signal(x+pan-offset)*255),4*x,4*x+3)
+      strip[4*x+3]=255
+    }
+    pattern.needsUpdate=true
+    renderer.setRenderTarget(input)
+    renderer.render(plane,orth)
+    pass.render(renderer,output,input,1/60,false)
+    history.restore()
+    if(i<8)continue
+    renderer.readRenderTargetPixels(output,10,20,20,1,row)
+    for(let x=0;x<20;x++){
+      const target=signal(x+10+pan),sample=row[4*x]/255
+      energy+=(sample-.35)*(target-.35)
+      ideal+=(target-.35)**2
+      error+=(sample-target)**2
+      samples++
+    }
+  }
+  renderer.setRenderTarget(null)
+  for(const item of [map,pass,pattern,input,output,plane.geometry,plane.material])item.dispose()
+  return {contrast:energy/ideal,rmse:Math.sqrt(error/samples)}
+}
+
 /** Change the centre pixel inside a fixed neighbourhood. A stale depth,
  * camera cut, resize, or an adaptive quality drop must reject history. */
 export function testTemporal(renderer:T.WebGLRenderer){

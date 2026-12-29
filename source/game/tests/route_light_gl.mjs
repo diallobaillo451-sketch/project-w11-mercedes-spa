@@ -18,10 +18,14 @@ try {
   await page.addScriptTag({content:output.find(x=>x.type==='chunk').code})
   assert.deepEqual(errors,[])
   const data=await page.evaluate(()=>window.probeResult)
-  const [darkGreen,pitRed,housing,pitGreen,darkRed,unchanged]=await page.evaluate(()=>window.pitPixels)
-  assert.ok(pitRed[0]>200 && pitRed[1]<40 && darkRed[0]<10)
-  assert.ok(pitGreen[1]>200 && pitGreen[0]<40 && darkGreen[1]<10)
-  assert.deepEqual(housing,unchanged)
+  for(const id of ['marina','yas']){
+    const [darkGreen,pitRed,housing,pitGreen,darkRed,unchanged]=data.fixtures[id]
+    assert.ok(pitRed[0]>200 && pitRed[1]<40 && darkRed[0]<10,id)
+    assert.ok(pitGreen[1]>200 && pitGreen[0]<40 && darkGreen[1]<10,id)
+    assert.deepEqual(housing,unchanged)
+  }
+  assert.ok(data.detail.contrast>.86 && data.detail.contrast<1.07,JSON.stringify(data.detail))
+  assert.ok(data.detail.rmse<.009,JSON.stringify(data.detail))
   assert.equal(data.error,0)
   for(const sample of data.receivers) {
     const {surface,red,blue,dry,off}=sample

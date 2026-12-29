@@ -52,10 +52,12 @@ vec3 resolve64(vec3 c,float depth,float eye,vec2 px){
   if(raw.a<=0.||diff>=tol||invalid(raw.rgb))return c;
 
   vec3 mid=encode64(c);
-  vec3 w=encode64(readTap(vUv-vec2(px.x,0.),c));
-  vec3 e=encode64(readTap(vUv+vec2(px.x,0.),c));
-  vec3 n=encode64(readTap(vUv+vec2(0.,px.y),c));
-  vec3 s=encode64(readTap(vUv-vec2(0.,px.y),c));
+  // Measure detail on the same subpixel grid as the current sample.
+  vec2 centre=vUv+uOffset*px;
+  vec3 w=encode64(readTap(centre-vec2(px.x,0.),c));
+  vec3 e=encode64(readTap(centre+vec2(px.x,0.),c));
+  vec3 n=encode64(readTap(centre+vec2(0.,px.y),c));
+  vec3 s=encode64(readTap(centre-vec2(0.,px.y),c));
   vec3 lo=min(mid,min(min(w,e),min(n,s)));
   vec3 hi=max(mid,max(max(w,e),max(n,s)));
   vec3 avg=(mid+w+e+n+s)*.2;
@@ -71,7 +73,19 @@ vec3 resolve64(vec3 c,float depth,float eye,vec2 px){
   float reactive=length(prev-clipped)+.43*length(clipped-mid);
   float confidence=(1.-smoothstep(.032,.19,reactive))*(1.-smoothstep(.004,tol,diff));
   confidence*=1.-smoothstep(1.,limit,motion);
-  return decode64(mix(mid,clipped,uFeedback*confidence));
+  float weight=uFeedback*confidence;
+  vec3 resolved=mix(mid,clipped,weight);
+  // Reprojection and the jitter resolve each apply a bilinear footprint.
+  // Its variance per axis is f*(1-f). Compensate only for that footprint,
+  // using current-frame curvature to avoid sharpening a ghost in history.
+  vec2 f=fract(uv/px-.5),j=abs(uOffset);
+  vec2 variance=mix(j*(1.-j),f*(1.-f),weight);
+  vec2 curvature=2.*mid.xx-vec2(w.x+e.x,n.x+s.x);
+  float detail=.50*dot(variance,curvature);
+  float strength=confidence*(1.-smoothstep(.105,.27,hi.x-lo.x));
+  float cap=min(.014,.075*min(mid.x,1.-mid.x));
+  resolved.x+=clamp(detail*strength,-cap,cap);
+  return decode64(resolved);
 }
 void main(){
   vec2 px=1./vec2(textureSize(tDiffuse,0));

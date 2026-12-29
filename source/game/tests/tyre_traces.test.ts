@@ -12,6 +12,7 @@ import { finishArchitecture } from '../src/render/architecture.ts'
 import { CarSpray } from '../src/render/carSpray.ts'
 import { TRACK_GRID,TrackEnv } from '../src/physics/env.ts'
 import type { Wheel } from '../src/physics/vehicle.ts'
+import type { RaceSim } from '../src/race/sim.ts'
 import { newSample,TrackSurface,type Surface,type SurfaceSample } from '../src/track/surface.ts'
 
 const bank=new T.Vector3(-.12,1,-.05).normalize()
@@ -33,6 +34,46 @@ assert.ok(rubberTransfer(w,50,1)<.05)
 assert.ok(rubberTransfer({...w,kappa:0,alpha:.4},50,0)>.55)
 assert.ok(rubberTransfer({...w,kappa:.7,omega:150},1,0)>.5)
 assert.equal(rubberTransfer({...w,contact:false},50,0),0)
+
+// Two independently locking cars must not draw a line between them. The
+// physics pool can assign the same vehicle to a different driver mid-frame.
+{
+  const marks=new SkidMarks(64),geo=marks.mesh.geometry
+  const cars=[0,1,2,3].map(i=>({i,wx:4*i,wz:0}))
+  const slots=cars.map(r=>({wheels:wheels.map(a=>({...a,px:r.wx,sample:newSample()})),speed:50}))
+  const field={cars,hybridOn:true,drives:()=>true,vehicleOf:(r:{i:number})=>slots[r.i]} as unknown as RaceSim
+  const idle=wheels.map(a=>({...a,contact:false}))
+  const frame=(z:number,dt=.02,eyeX=0)=>{
+    for(const slot of slots)for(const w of slot.wheels){
+      w.pz=z;road.sample(w.px,z,0,w.sample)
+    }
+    marks.update(idle,50,weather,road,dt,field,new T.Vector3(eyeX,0,0),true)
+  }
+  frame(0);frame(1)
+  assert.equal(geo.instanceCount,3)
+  assert.equal(marks.mesh.material.uniforms.uAge.value,.04)
+  for(let i=0;i<3;i++){
+    assert.equal(geo.attributes.start80.getX(i),4*i)
+    assert.equal(geo.attributes.end80.getX(i),4*i)
+  }
+  frame(2,0)
+  assert.equal(geo.instanceCount,3)
+  frame(2,.02,150)
+  frame(3)
+  assert.equal(geo.instanceCount,3)
+  slots[0]={...slots[0]}
+  frame(4)
+  assert.equal(geo.instanceCount,5)
+  assert.equal(marks.rivalSegments,5)
+  assert.equal(marks.playerSegments,0)
+  field.hybridOn=false
+  frame(5)
+  assert.equal(geo.instanceCount,5)
+  marks.clear()
+  assert.equal(marks.rivalSegments,0)
+  assert.equal(geo.instanceCount,0)
+  marks.dispose()
+}
 
 const marks=new SkidMarks(8),geo=marks.mesh.geometry
 const start=geo.getAttribute('start80') as T.InterleavedBufferAttribute

@@ -159,6 +159,7 @@ startMonitor(activeCircuit.id,()=>{
     quality:ren.q.name,hdr:!!ren.composer,adaptive:settings.adaptive,scale:Math.round(ren.scale*100)/100,
     effects:adapt.fx,width:ren.canvas.width,height:ren.canvas.height,shadow:ren.sun.shadow.mapSize.x,
     calls:info.render.calls,triangles:info.render.triangles,textures:info.memory.textures,
+    playerTraceSegments:ren.skid?.playerSegments??0,rivalTraceSegments:ren.skid?.rivalSegments??0,
     reflection:ren.compactReflections?'compact':ren.tprobes?'track':ren.probe?'cube':ren.routeLight?'route':'sky',
     culledTriangles:ren.trackVisibility.triangles,
     geometries:info.memory.geometries,programs:info.programs?.length??null,

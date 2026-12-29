@@ -1,4 +1,4 @@
-import { launchLine, passingLane, trafficLimit } from '../src/race/pursuit.ts'
+import { GRID_END, launchLine, mixedGridTracking, passingLane, trafficLimit } from '../src/race/pursuit.ts'
 import assert from 'node:assert/strict'
 import { aiDifficultyTuning } from '../src/race/ai-difficulty.ts'
 
@@ -41,6 +41,12 @@ for(const edge of [4,6,9])for(const line of [-3,0,3]) {
   }
 }
 assert.ok(trafficLimit(24,25,12,1,0,true)>25)
+assert.equal(mixedGridTracking(2.2),0)
+assert.equal(mixedGridTracking(GRID_END),1)
+for(let age=0;age<GRID_END+1;age+=.1){
+  const step=mixedGridTracking(age+.1)-mixedGridTracking(age)
+  assert.ok(step>=0 && step<.006)
+}
 // Chicane à deux cordes opposées. Le rival est un mètre à droite de sa ligne.
 assert.equal(passingLane(-3,4,-4,25,5.6),5)
 assert.equal(passingLane(-3,4,-4,5,5.6),-3)

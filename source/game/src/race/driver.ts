@@ -1,5 +1,5 @@
 import { aiDifficultyTuning } from './ai-difficulty.ts'
-import { GRID_END, LAUNCH_SECONDS, trafficLimit } from './pursuit.ts'
+import { GRID_END, LAUNCH_SECONDS, mixedGridTracking, trafficLimit } from './pursuit.ts'
 /** Pilote des voitures physiques (IA « hybrides » : modèle Vehicle complet, physique de LEUR équipe).
  *  Base : l'autopilote de calibrage (physics/autopilot.ts, tour de référence validé à Spa) : mêmes lois de direction
  *  (poursuite de trajectoire à regard adaptatif, amortissement du lacet, contre-braquage, pas de braquage au-delà du pic de
@@ -100,11 +100,29 @@ export class AiDriver {
     const station=j*ds
     const margin=L.venue==='spa' && station>845 && station<1240 ? 1.68 :
       L.venue==='monza' && station<475 ? 1.9 : 1.35
+    // Inside a hairpin the chord to the steering target cuts across the
+    // apex. Reserve part of the chord sagitta on the inside only.
+    const tight=L.venue==='monza' && ((station>560 && station<710) || (station>1730 && station<1880))
+    const deflection=tight?clamp(L.k[j]*look*look*.11,-.94,.94):0
     const edge = XP.EDGE ? +XP.EDGE : margin + .85 * reserve
     const target=L.e[j]+this.dev
     // At low speed a moving racing line can steer a stationary car across its box.
     const straight=grid ? clamp((5-age)/2.8,0,1) : 0
-    const dAbs = clamp(target+(cmd.dT-target)*straight + this.side, -(Math.min(T.wlR[j], T.wl[j] + .15) - edge), Math.min(T.wrR[j], T.wr[j] + .15) - edge)
+    const left=Math.min(T.wlR[j], T.wl[j]+.15)-edge+Math.min(0,deflection)
+    const right=Math.min(T.wrR[j], T.wr[j]+.15)-edge-Math.max(0,deflection)
+    let dAbs = clamp(target+(cmd.dT-target)*straight + this.side, -left, right)
+    if(L.venue==='silverstone' && v>30){
+      // Project lateral motion into the next part of the bend. Bound the
+      // correction and keep the tactical offset for side-by-side cars.
+      const trend=(car.vel[2]*T.tx[i]-car.vel[0]*T.tz[i])/v
+      const predicted=car.d+trend*look
+      const pressure=clamp(predicted-clamp(predicted,-left,right),-3,3)
+      const drift=clamp((car.d-L.e[i]-this.dev)*.24,-1.2,1.2)
+      const mixed=sim.hybridMax<sim.cars.length-1
+      const corrected=mixed ? dAbs-(pressure*.5+drift)*(grid?mixedGridTracking(age):1)
+                            : dAbs-pressure*.5-drift
+      dAbs=clamp(corrected,-left,right)
+    }
     const tx = L.x[j] - T.tz[j] * (dAbs - L.e[j]) - car.pos[0]
     const tz = L.z[j] + T.tx[j] * (dAbs - L.e[j]) - car.pos[2]
     const lx = tx * R[0] + tz * R[2], lz = tx * R[6] + tz * R[8]

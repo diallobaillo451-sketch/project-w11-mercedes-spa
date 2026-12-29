@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { W11 } from '../physics/params.ts'
-import type { Wheel } from '../physics/vehicle.ts'
+import type { RaceSim, Racer } from '../race/sim.ts'
+import type { Vehicle, Wheel } from '../physics/vehicle.ts'
 import { newSample, type Surface } from '../track/surface.ts'
 import type { TrackEnv } from '../physics/env.ts'
 
@@ -115,9 +116,13 @@ function material(){
 export class SkidMarks {
   readonly mesh:T.Mesh<T.InstancedBufferGeometry,T.ShaderMaterial>
   private tracks=Array.from({length:4},lane)
+  private frame=0
+  private rivals=new Map<Racer,{car:Vehicle,stamp:number,tracks:ReturnType<typeof lane>[]}>()
   private buffer:T.InstancedInterleavedBuffer
   private next=0
   private written=0
+  playerSegments=0
+  rivalSegments=0
   private capacity:number
   private sample=newSample()
   private point=new T.Vector3()
@@ -145,17 +150,21 @@ export class SkidMarks {
     this.mesh.geometry.instanceCount=this.next=0
     this.mesh.visible=false
     this.lastDeposit=-Infinity;this.age=0
+    this.playerSegments=this.rivalSegments=0
     this.buffer.clearUpdateRanges()
+    this.rivals.clear()
     for(const t of this.tracks)t.active=false
   }
   dispose(){
+    this.rivals.clear()
     this.mesh.removeFromParent()
     this.mesh.geometry.dispose()
     this.mesh.material.uniforms.uTransfer.value.dispose()
     this.mesh.material.dispose()
   }
 
-  update(wheels:Wheel[],speed:number,env:TrackEnv,surface:Surface|null,dt:number){
+  update(wheels:Wheel[],speed:number,env:TrackEnv,surface:Surface|null,dt:number,
+      field?:RaceSim|null,eye?:T.Vector3,compact=false){
     const uniforms=this.mesh.material.uniforms
     uniforms.uWet.value=smooth(env.wetness,.04,.75)
     if(dt<=0)return
@@ -164,8 +173,62 @@ export class SkidMarks {
     uniforms.uAge.value=this.age
     const first=this.next
     this.written=0
+    this.frame++
+    this.deposit(this.tracks,wheels,speed,env,surface,dt)
+    const solo=this.written
+    this.playerSegments+=solo
+    // Only physical rivals have measured tyre slip. Share the ring, the age
+    // clock and a single GPU upload. Never join two cars when a slot moves.
+    if(field?.hybridOn && eye){
+      let budget=compact?3:7
+      const range2=compact?65*65:110*110
+      for(const r of field.cars){
+        if(!budget)break
+        if(r.player || r.out || r.inPit || !field.drives(r))continue
+        const dx=r.wx-eye.x,dz=r.wz-eye.z
+        if(dx*dx+dz*dz>range2)continue
+        const car=field.vehicleOf(r)
+        if(!car)continue
+        let stream=this.rivals.get(r)
+        const contiguous=stream && stream.car===car && stream.stamp===this.frame-1
+        let active=false
+        for(let i=0;i<4;i++){
+          const w=car.wheels[i]
+          if((contiguous && stream!.tracks[i].active) || (w.contact && w.fz>=100 &&
+             (w.type===4 || w.type===5 || (w.slipVel>1.8 &&
+             (Math.abs(w.kappa)>W11.tyre.kPeak*1.35 || Math.abs(w.alpha)>W11.tyre.aPeak*1.32))))){
+            active=true;break
+          }
+        }
+        if(!active)continue
+        if(!stream){
+          stream={car,stamp:0,tracks:Array.from({length:4},lane)}
+          this.rivals.set(r,stream)
+        }
+        if(!contiguous)for(const t of stream.tracks)t.active=false
+        stream.car=car;stream.stamp=this.frame
+        this.deposit(stream.tracks,car.wheels,car.speed,env,surface,dt)
+        budget--
+      }
+    }
+    this.rivalSegments+=this.written-solo
+    const last=this.next
+    if(this.written){
+      if(this.written>=this.capacity || this.buffer.updateRanges.length>=16){
+        this.buffer.clearUpdateRanges()
+        this.buffer.addUpdateRange(0,this.mesh.geometry.instanceCount*STRIDE)
+      }else{
+        if(last<first)this.buffer.addUpdateRange(first*STRIDE,(this.capacity-first)*STRIDE)
+        const offset=last<first?0:first
+        if(last>offset)this.buffer.addUpdateRange(offset*STRIDE,(last-offset)*STRIDE)
+      }
+      this.buffer.needsUpdate=true
+      this.lastDeposit=this.age;this.mesh.visible=true
+    }
+  }
+  private deposit(tracks:ReturnType<typeof lane>[],wheels:Wheel[],speed:number,env:TrackEnv,surface:Surface|null,dt:number){
     for(let i=0;i<4;i++){
-      const w=wheels[i],t=this.tracks[i]
+      const w=wheels[i],t=tracks[i]
       if(!w.contact || w.type<1 || w.type>5 || w.fz<100 || !Number.isFinite(w.sample.h)){
         t.active=false;continue
       }
@@ -225,19 +288,6 @@ export class SkidMarks {
         t.metres+=span;t.opacity=amount
         if(!amount){t.active=false;break}
       }
-    }
-    const last=this.next
-    if(this.written){
-      if(this.written>=this.capacity || this.buffer.updateRanges.length>=16){
-        this.buffer.clearUpdateRanges()
-        this.buffer.addUpdateRange(0,this.mesh.geometry.instanceCount*STRIDE)
-      }else{
-        if(last<first)this.buffer.addUpdateRange(first*STRIDE,(this.capacity-first)*STRIDE)
-        const offset=last<first?0:first
-        if(last>offset)this.buffer.addUpdateRange(offset*STRIDE,(last-offset)*STRIDE)
-      }
-      this.buffer.needsUpdate=true
-      this.lastDeposit=this.age;this.mesh.visible=true
     }
   }
   private append(t:ReturnType<typeof lane>,b:T.Vector3,edge:T.Vector3,span:number,alpha:number){

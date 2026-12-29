@@ -1246,7 +1246,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     wetU.uWet.value = snap ? wetT : wetU.uWet.value + (wetT - wetU.uWet.value) * Math.min(1, dt * 0.3)
 
     { const AU = asphaltU.uAR.value; AU.x = Math.min(1, e.rainRate / 9); AU.y = (performance.now() / 1000) % 1000; this.trkState?.update(e, dt) } // asphalte 2.0 : pluie, rides, état de piste (4 Hz)
-    this.skid.update(c.wheels,c.speed,e,this.surf,game.paused?0:dt)
+    this.skid.update(c.wheels,c.speed,e,this.surf,game.paused?0:dt,
+      game.field,this.cams.cam.position,this.mobile || this.q.name==='low' || this.fxLevel>1)
     const fixedRain=this.cams.mode==='tv'||this.cams.mode==='trackside'
     this.rain.update(this.cams.cam.position, game.time, e.rainRate, e.wind, fixedRain?STILL76:c.vel, this.canvas.width, this.canvas.height, this.fxLevel)
     const onBoard=this.cams.mode==='cockpit'||this.cams.mode==='tcam'||this.cams.mode==='nose'||this.cams.mode==='helmet'

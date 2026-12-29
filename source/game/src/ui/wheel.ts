@@ -104,6 +104,11 @@ export class WheelDisplay {
     for(const panel of this.panels)panel.visible=true
     const c = gm.car, se = gm.session, tm = se.timing, g = this.g
     const flag = se.flag
+    // Two venue exports have no separate exit lenses. Mirror race control
+    // in the existing wheel displays only during a committed pit visit.
+    const pitLight=gm.pitCommit && gm.field && (gm.circuit.id==='monza' || gm.circuit.id==='silverstone')
+      ? gm.field.ctrl.pitExitGreen() : null
+    const pitColor=pitLight===null?'#141414':pitLight?'#19e04f':'#ff2a1f'
     // ---- LEDs
     const L = this.lg; L.clearRect(0, 0, 512, 48)
     const r = c.rpmVis, n = Math.max(0, Math.min(15, Math.round((r - 10500) / 1500 * 15))), flash = c.limiter && (performance.now() % 160 < 80)
@@ -112,7 +117,10 @@ export class WheelDisplay {
       L.beginPath(); L.arc(96 + i * 22.5, 24, 8.5, 0, Math.PI * 2); L.fill()
     }
     const fc = FLAG_COL[flag], blink = flag !== 'none' && (performance.now() % 500 < 330)
-    for (let k = 0; k < 3; k++) for (const x of [16 + k * 22, 496 - k * 22]) { L.fillStyle = blink ? fc : '#141414'; L.beginPath(); L.arc(x, 24, 8.5, 0, Math.PI * 2); L.fill() }
+    for (let k = 0; k < 3; k++) for (const x of [16 + k * 22, 496 - k * 22]) {
+      L.fillStyle = flag==='none' ? pitColor : blink ? fc : '#141414'
+      L.beginPath(); L.arc(x, 24, 8.5, 0, Math.PI * 2); L.fill()
+    }
     this.ltex.needsUpdate = true
     // ---- écran
     g.fillStyle = '#000'; g.fillRect(0, 0, W, H)
@@ -155,7 +163,12 @@ export class WheelDisplay {
       g.fillStyle = '#12202a'; g.fillRect(8, by, W - 16, 68); g.fillStyle = c.ers.mode === 'overtake' ? '#ff9f0a' : '#ffd23f'; g.fillRect(8, by, (W - 16) * soc, 68)
       g.fillStyle = soc > 0.18 ? '#000' : '#fff'; this.font(800, 34); g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText('ERS ' + (ERS_L[c.ers.mode] ?? '') + '  ' + Math.round(soc * 100) + '%', 22, by + 35)
       const tag = c.drsOpen ? 'DRS OUVERT' : c.drsAvailable ? 'DRS DISPO' : c.pitLim ? 'PIT LIM' : ''
-      if (tag) { g.textAlign = 'right'; g.fillStyle = c.drsOpen ? '#19e04f' : '#fff'; g.fillText(tag, W - 22, by + 35) }
+      if(pitLight!==null){
+        const status=(c.pitLim?'LIM 80 · ':'')+(pitLight?'SORTIE VERTE':'SORTIE ROUGE')
+        g.fillStyle='#0c1217';g.fillRect(W-452,by+5,438,58)
+        this.fit(status,800,34,410)
+        g.textAlign='right';g.fillStyle=pitColor;g.fillText(status,W-28,by+35)
+      }else if (tag) { g.textAlign = 'right'; g.fillStyle = c.drsOpen ? '#19e04f' : '#fff'; g.fillText(tag, W - 22, by + 35) }
     } else if (this.page === 1) {
       // PNEUS : 4 cases ; usure en très grand, température 3 zones (int / mil / ext), carcasse, pression, état
       const hh = Math.floor((H - top - 70) / 2) - 6, ww = W / 2 - 12
