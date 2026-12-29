@@ -159,6 +159,8 @@ startMonitor(activeCircuit.id,()=>{
     quality:ren.q.name,hdr:!!ren.composer,adaptive:settings.adaptive,scale:Math.round(ren.scale*100)/100,
     effects:adapt.fx,width:ren.canvas.width,height:ren.canvas.height,shadow:ren.sun.shadow.mapSize.x,
     calls:info.render.calls,triangles:info.render.triangles,textures:info.memory.textures,
+    reflection:ren.compactReflections?'compact':ren.tprobes?'track':ren.probe?'cube':ren.routeLight?'route':'sky',
+    culledTriangles:ren.trackVisibility.triangles,
     geometries:info.memory.geometries,programs:info.programs?.length??null,
     tiles:ren.tilesInScene,tile:ren.lastTile,limit:diag.limit,refresh:Math.round(diag.hz),
     gpuEstimateMiB:m?mib(m.total):null,texturesMiB:m?mib(m.tex):null,heapMiB:heap?mib(heap.usedJSHeapSize):null
@@ -756,6 +758,13 @@ function immersion(F: RaceSim, dt: number) {
 const pacer = new FramePacer()
 let skipAcc = 0
 function frame(now: number) {
+  // Leave the recovery screen and diagnostic export responsive. Never submit
+  // a half-restored set of lightmaps to Three or keep simulating unseen.
+  if (ren?.contextLost) {
+    haptics.stop()
+    audio.suspend()
+    return
+  }
   requestAnimationFrame(frame)
   if (document.hidden || transitioning || waitingField || screen==='boot' || document.getElementById('championship')) { last = now; return }
   // tests : pas d'image imposé (rendu logiciel lent → simulation en temps « image par image »)
@@ -832,7 +841,8 @@ function frame(now: number) {
   finally { if(measuring)ren.gpuSample.end() }
   const renderMs=measuring?performance.now()-renderStart:0
   if(sessionCover){
-    recorder.event('first-frame',{ms:Math.round(performance.now()-sessionStart),teams:game.field?gridDone:0},true)
+    recorder.event('first-frame',{ms:Math.round(performance.now()-sessionStart),teams:game.field?gridDone:0,
+      triangles:ren.r.info.render.triangles,probeTriangles:ren.probeTriangles,calls:ren.r.info.render.calls},true)
     sessionCover=false; $('gridWait').hidden=true
     last=performance.now(); pacer.reset()
   }
@@ -958,7 +968,8 @@ function frame(now: number) {
     fpsAcc = 0; fpsN = 0; cpuSum = 0
   }
   const ka = $('steerKnob'); ka.style.setProperty('--s', String(st.steer))
-  if(measuring && screen==='drive')recorder.frame(now,pacer.target,performance.now()-workStart,simMs,renderMs,gpuMs)
+  if(measuring && screen==='drive')recorder.frame(now,pacer.target,performance.now()-workStart,simMs,renderMs,gpuMs,
+    ren.r.info.render.triangles,ren.probeTriangles)
 }
 
 

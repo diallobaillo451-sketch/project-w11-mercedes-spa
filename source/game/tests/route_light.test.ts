@@ -5,7 +5,7 @@ import sharp from 'sharp'
 import * as T from 'three'
 import { CIRCUITS } from '../src/core/circuit.ts'
 import type { TrackSurface } from '../src/track/surface.ts'
-import { routeLayout, RouteLighting } from '../src/render/routeLighting.ts'
+import { CompactReflections, routeLayout, RouteLighting } from '../src/render/routeLighting.ts'
 
 const assets = process.env.W11_ASSETS
 const file = (id:string) => join('public/lighting',id+'.webp')
@@ -94,6 +94,40 @@ try {
   await new Promise(resolve=>setTimeout(resolve,0))
   assert.equal(switched.uniforms.uSides58.value,null)
   assert.equal(closed,7)
+
+  // On recovery, one half-resolution panorama. No extra occlusion or
+  // pavement textures, even after reusing a material on another mesh.
+  requests.length=0
+  const {width,height}=routeLayout(fake.length)
+  const signal=new AbortController().signal
+  globalThis.createImageBitmap=async (_blob,options:ImageBitmapOptions)=>{
+    assert.equal(options.resizeWidth,width/2)
+    assert.equal(options.resizeHeight,height/2)
+    assert.equal(options.colorSpaceConversion,'none')
+    return {width:width/2,height:height/2,close(){closed++}} as ImageBitmap
+  }
+  const compact=await CompactReflections.load('spa',fake,false,signal)
+  assert.ok(compact)
+  assert.equal(compact.bytes,width*height)
+  assert.deepEqual(requests,['./lighting/spa.webp'])
+  const paint=new T.MeshPhysicalMaterial({name:'merc1'})
+  compact.patch(paint)
+  const key=paint.customProgramCacheKey()
+  compact.patch(paint)
+  assert.equal(paint.customProgramCacheKey(),key)
+  const shader={...T.ShaderLib.physical,uniforms:{}}
+  paint.onBeforeCompile(shader as never,null as never)
+  assert.equal(shader.fragmentShader.match(/#define COMPACT_RIVAL60/g)?.length,1)
+  compact.setStudio(true)
+  assert.equal(compact.uniforms.uRoute57.value.w,0)
+  compact.setStudio(false)
+  assert.equal(compact.uniforms.uRoute57.value.w,1)
+  compact.dispose()
+  assert.equal(closed,8)
+  // Safari versions ignoring bitmap resize must fall back to sky only.
+  globalThis.createImageBitmap=async ()=>({width,height,close(){closed++}}) as ImageBitmap
+  assert.equal(await CompactReflections.load('spa',fake,false,signal),null)
+  assert.equal(closed,9)
 }finally{
   globalThis.fetch=fetch
   globalThis.createImageBitmap=createImageBitmap

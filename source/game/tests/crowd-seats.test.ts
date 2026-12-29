@@ -22,6 +22,18 @@ for (const c of Object.values(CIRCUITS)) {
   const path=new URL('../public/'+c.trackDir+'stands65.json',import.meta.url)
   const rows=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):[]
   const crowd = new Crowd(buf,c.id,true,rows)
+  const lean = new Crowd(buf,c.id,true,rows,true)
+  assert.equal(lean.chunks.length,crowd.chunks.length)
+  assert.equal(lean.flags?.count,crowd.flags?.count)
+  assert.ok((lean.flags?.geometry.attributes.position.count??0)<=(crowd.flags?.geometry.attributes.position.count??0))
+  for(let i=0;i<lean.chunks.length;i+=2){
+    const near=lean.chunks[i].im,far=lean.chunks[i+1].im
+    assert.equal(near.count,crowd.chunks[i].im.count)
+    assert.equal(near.instanceMatrix,far.instanceMatrix)
+    assert.deepEqual(near.instanceMatrix.array,crowd.chunks[i].im.instanceMatrix.array)
+    assert.ok(near.geometry.attributes.position.count/3<=36)
+    assert.ok(near.geometry.attributes.normal.array.every(Number.isFinite))
+  }
   const total = (lod:boolean) => crowd.chunks.reduce((sum,k)=>sum+(k.far===lod?k.im.count:0),0)
   assert.equal(total(true), total(false))
   assert.ok(total(true)>0)

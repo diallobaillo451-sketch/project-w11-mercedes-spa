@@ -42,15 +42,20 @@ float roadPool(float mm, float relief) {
 }
 // One worn swath, not mirrored rails. The same field drives both material
 // paths. Strong braking leaves intermittent offset deposits on the loaded side.
-float roadPass77(sampler2D source,vec2 sd,float line,vec4 lane,float valid){
-  vec2 uv=vec2(sd.x*.043,sd.y*.36);
+// Density of the rubber film and the more persistent polishing underneath
+// it are related but distinct. Return both from a single texture footprint.
+vec2 roadPass81(sampler2D source,vec2 sd,float line,vec4 lane,float valid,float water){
+  float repeat81=floor(.043/max(uATP.z,.000001)+.5);
+  vec2 uv=vec2(sd.x*(uATP.z*repeat81),sd.y*.36);
   vec4 pass77=texture2D(source,uv+vec2(.17,.61));
   float bend=lane.a-.5;
   float path=line-.68*bend;
   float patch77=clamp(.5+(pass77.a-.5)*2.1+(pass77.b-.5)*.8,0.,1.);
   float lateral=abs(path+.44*(pass77.a-.5));
   float aa=min(fwidth(path),2.);
-  float groove=1.-smoothstep(.26,2.52,lateral);
+  // Wide polished arcs through turns, narrower swaths on the straight.
+  // Smooth the curvature input with the same trilinear footprint as the bed.
+  float groove=1.-smoothstep(.32,2.05+.77*patch77+.29*lane.r,lateral);
   float shoulder=smoothstep(2.2,5.75,lateral);
   float side=smoothstep(-.14,.14,bend);
   float left=abs(path+.84-.28*bend);
@@ -58,8 +63,15 @@ float roadPass77(sampler2D source,vec2 sd,float line,vec4 lane,float valid){
   vec2 print80=1.-smoothstep(vec2(.025),vec2(.32+aa),vec2(left,right));
   float streak=dot(print80,vec2(.92-.84*side,.08+.84*side));
   float braking=smoothstep(.15,.83,lane.r)*streak*(1.-smoothstep(.09,.42,aa));
-  float shade=groove*(.49+.42*patch77)+braking*(.13+.61*patch77);
-  return valid*(lane.b*shade-shoulder*(.39+.61*patch77));
+  float shade=groove*(.48+.38*patch77)+braking*(.11+.53*patch77);
+  float laid=lane.b*shade-shoulder*(.23+.46*patch77);
+  // Let individual aggregate peaks catch the sky along a broad, staggered
+  // pair of wheel paths. No painted black stripes or additive highlight.
+  vec2 ramp=1.-smoothstep(vec2(.10),vec2(.73+aa),vec2(left,right));
+  float wheel=max(ramp.x,ramp.y)*(1.-smoothstep(.21,.78,aa));
+  float traffic=smoothstep(.03,.48,lane.b);
+  float polish=traffic*(.29*groove+.42*wheel+.17*braking)*(.65+.45*patch77);
+  return valid*vec2(laid,polish*(1.-water));
 }
 // Exposed grain in wheel tracks breaks up the reflected sky. The simulated
 // water depth still controls flooding: heavy water fills both tracks.
@@ -73,7 +85,7 @@ float brokenFilm(float pool,float mm,float line,float rubber,float grain){
 vec3 rubber77(vec3 asphalt,float deposit,float aggregate,float distanceM,float wetness){
   float rubber=max(0.,deposit),dust=max(0.,-deposit);
   float stone=aggregate*(1.-smoothstep(6.,48.,distanceM));
-  float lift=1.+(.54*stone+.12*dust)*(1.-wetness)-mix(.295,.14,wetness)*rubber;
+  float lift=1.+(.35*stone+.09*dust)*(1.-wetness)-mix(.34,.14,wetness)*rubber;
   return asphalt*max(.35,lift)*mix(vec3(1.),vec3(1.09,1.035,.96),dust);
 }
 // Bring out the warm aggregate through cool skylight. Keep the wet film,
@@ -89,7 +101,7 @@ float roadDry(float substrate, float stone, float polish, float debris) {
   float grain = smoothstep(.25,.75,stone);
   float polished = mix(.30,.45,grain);
   float openBed = mix(clamp(substrate,.65,.86),.92,grain*grain);
-  float worn = max(smoothstep(.12,.79,polish),.81*(1.-smoothstep(.19,.42,stone)));
+  float worn = max(smoothstep(.08,.82,polish),.81*(1.-smoothstep(.19,.42,stone)));
   // Broad specular lobes when the aggregate footprint is unresolved.
   float variance=clamp(fwidth(stone)*.24+fwidth(polish)*.18,0.,.16);
   return min(.96,mix(mix(openBed,polished,worn),.94,dust)+variance);

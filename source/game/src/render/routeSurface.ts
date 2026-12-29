@@ -42,7 +42,7 @@ export function pavement57(mobile:boolean,scanned=false) {
       *(.006/(.006+pixel61))*smoothstep(.14,.66,grit.g);
     float stripe61=fract(paver61);
     float pass61=smoothstep(.04,.44,stripe61)*(1.-smoothstep(.51,.96,stripe61));
-    // Keep only aggregate and polish here. The tyre layers are in roadPass77.
+    // Keep only aggregate and polish here. The tyre layers are in roadPass81.
     float ridge61=rock;
     if (uQuality57<1.5) {
       vec2 flake61=texture2D(uFinish57,uv*vec2(4.7,uFinishScale57.x*2.)).rg-.5;

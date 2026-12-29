@@ -43,3 +43,38 @@ for (const indexed of [true,false]) for (const bridge of [true,false]) {
   assert.equal(tile.visible,false)
 }
 console.log('OK: separated stands, crossing faces, camera changes and shadow casters')
+
+// Each run is a contiguous set of untouched triangles. The partially
+// visible end faces must not be dropped when a strip crosses the view.
+for(const indexed of [false,true]){
+  const track=new T.Group(),tile=new T.Group()
+  const geometry=new T.BufferGeometry(),verts:number[]=[]
+  const face=512*3
+  for(let run=0;run<8;run++){
+    const x=(run-4)*50
+    for(let i=0;i<512;i++)verts.push(x,0,-12,x+1,0,-12,run===1&&i===0?0:x,1,-12)
+  }
+  geometry.setAttribute('position',new T.Float32BufferAttribute(verts,3))
+  if(indexed)geometry.setIndex(Array.from({length:verts.length/3},(_,i)=>i))
+  const mesh=new T.Mesh(geometry)
+  mesh.matrixAutoUpdate=false
+  tile.add(mesh);track.add(tile)
+  const camera=new T.PerspectiveCamera(54,1,.1,500)
+  const vis=new TrackVisibility()
+  vis.register(tile);vis.prepare(track,Infinity)
+  vis.begin(track,camera)
+  assert.deepEqual(geometry.drawRange,{start:face,count:4*face})
+  assert.equal(vis.triangles,4*512)
+  vis.end()
+  assert.deepEqual(geometry.drawRange,{start:0,count:Infinity})
+  camera.position.x=100
+  vis.begin(track,camera)
+  assert.deepEqual(geometry.drawRange,{start:6*face,count:face})
+  vis.end()
+  const clone=mesh.clone()
+  tile.add(clone)
+  vis.register(tile);vis.prepare(track,Infinity)
+  vis.begin(track,camera)
+  assert.deepEqual(geometry.drawRange,{start:0,count:Infinity})
+  vis.end()
+}

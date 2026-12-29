@@ -288,10 +288,11 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       ${kind === 'track' ? `
       vec4 braking = texture2D(uABrk, vec2(0.5, sd.x * uATP.z));
       float offset = sd.y - (braking.g - 0.5) * 20.0;
-      float deposit77=roadPass77(uAMic,sd.xy,offset,braking,inC);
+      vec2 film81=roadPass81(uAMic,sd.xy,offset,braking,inC,aWetM);
+      float deposit77=film81.x;
       aPud=brokenFilm(aPud,aWmm,offset,deposit77,aMic.a-.5);
       col = rubber77(col,deposit77,aMic.a-.5,aDist,aWetM);
-      aPolish=clamp(.76*max(0.,deposit77),0.,1.);
+      aPolish=clamp(.41*max(0.,deposit77)+.81*film81.y,0.,1.);
       ` : ''}
       // terre / herbe ramenées en piste
       col = mix(col, vec3(0.21, 0.16, 0.10), aDirt * (0.35 + 0.5 * aN(p * 1.7)));` : ''

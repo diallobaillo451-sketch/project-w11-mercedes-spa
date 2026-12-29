@@ -26,7 +26,7 @@ function decode(value:string|null):Trace|null{
   return null
 }
 function fresh(device:Fields):Trace{
-  return {schema:1,build:'V80',device,stage:'boot',bootMs:null,samples:[],events:[],marks:[],
+  return {schema:1,build:'V81',device,stage:'boot',bootMs:null,samples:[],events:[],marks:[],
     transfer:{resources:0,bytes:0,slow:0,longestMs:0}}
 }
 function noteworthy(r:Trace){
@@ -62,6 +62,8 @@ export class Recorder {
   private stalls=0
   private target=0
   private gpuMs:number|null=null
+  private peakTriangles=0
+  private peakProbe=0
   private details?:()=>Fields
   constructor(clock=()=>performance.now()){this.clock=clock}
   start(store:Store|undefined,track:string,device:Fields,details:()=>Fields){
@@ -94,6 +96,7 @@ export class Recorder {
   }
   private resetFrames(){
     this.n=this.elapsed=this.work=this.advance=this.submit=this.stalls=this.lastFrame=0
+    this.peakTriangles=this.peakProbe=0
     this.gpuMs=null
   }
   private entry(kind:string,data:Fields):Entry{
@@ -154,12 +157,14 @@ export class Recorder {
   }
   // RAF timestamps include deliberate skipped frames. A menu, load, or
   // background interval is never counted against the driving frame budget.
-  frame(now:number,target:number,work:number,advance:number,submit:number,gpu:number|null){
+  frame(now:number,target:number,work:number,advance:number,submit:number,gpu:number|null,triangles=0,probeTriangles=0){
     if(!this.enabled)return
     const delta=now-this.lastFrame
     if(!this.lastFrame || delta<=0){this.lastFrame=now;return}
     this.lastFrame=now
     this.values[this.n++]=delta
+    this.peakTriangles=Math.max(this.peakTriangles,triangles)
+    this.peakProbe=Math.max(this.peakProbe,probeTriangles)
     this.target=target
     this.elapsed+=delta;this.work+=work;this.advance+=advance;this.submit+=submit
     if(delta>=Math.max(50,2000/target))this.stalls++
@@ -177,6 +182,7 @@ export class Recorder {
     let context:Fields={}
     try{context=this.details?.()??{}}catch{ /* renderer may have been disposed */ }
     const p:Point={...context,t:Math.round(this.clock()),track:this.track,mode:this.mode,
+      peakTriangles:this.peakTriangles,peakProbeTriangles:this.peakProbe,
       frames:this.n,ms:round(this.elapsed),target:this.target,fps:round(1000*this.n/this.elapsed),
       p95:round(times[Math.ceil(this.n*.95)-1]),worst:round(times[this.n-1]),stalls:this.stalls,
       js:round(this.work/this.n),sim:round(this.advance/this.n),render:round(this.submit/this.n),gpuMs:this.gpuMs}

@@ -117,11 +117,11 @@ const facade = /* glsl */ `
 #endif
 `
 
-export async function lightingMap(url:string, signal:AbortSignal, vis:boolean, finish=false) {
+export async function lightingMap(url:string, signal:AbortSignal, vis:boolean, finish=false, resize?:ImageBitmapOptions) {
   const response = await fetch(url,{signal})
   if (!response.ok) throw Error(url+' '+response.status)
   const blob = await response.blob()
-  const image = await createImageBitmap(blob,{premultiplyAlpha:'none',colorSpaceConversion:'none'})
+  const image = await createImageBitmap(blob,{premultiplyAlpha:'none',colorSpaceConversion:'none',...resize})
   if (signal.aborted) { image.close(); throw Error('aborted') }
   const t = new THREE.Texture(image)
   t.name = url
@@ -137,6 +137,74 @@ export async function lightingMap(url:string, signal:AbortSignal, vis:boolean, f
   t.onUpdate = () => { image.close(); t.onUpdate=null }
   t.needsUpdate = true
   return t
+}
+
+/** Recovery on phones. One downsampled panorama atlas instead of re-rendering
+ * the whole circuit in six directions every 150 m. Retain the HDR environment
+ * in uncovered directions. The original atlas coordinates are normalised. */
+export class CompactReflections {
+  private readonly sample = newSample()
+  readonly uniforms
+  readonly bytes:number
+  private readonly surface:TrackSurface
+  private readonly night:boolean
+  private readonly atlas:THREE.Texture
+  constructor(surface:TrackSurface, night:boolean, atlas:THREE.Texture) {
+    this.surface=surface;this.night=night;this.atlas=atlas
+    const {count,width,height}=routeLayout(surface.length)
+    const image=atlas.image as ImageBitmap
+    this.bytes=image.width*image.height*4
+    this.uniforms={
+      uPanorama57:{value:atlas},
+      uRoute57:{value:new THREE.Vector4(1/surface.length,count,1,1)},
+      uCarSD57:{value:new THREE.Vector2()},
+      uAtlasStep57:{value:new THREE.Vector2(1/width,1/height)},
+    }
+  }
+  static async load(id:string,surface:TrackSurface,night:boolean,signal:AbortSignal){
+    const {width,height}=routeLayout(surface.length)
+    const tex=await lightingMap('./lighting/'+id+'.webp',signal,false,false,{
+      resizeWidth:width/2,resizeHeight:height/2,resizeQuality:'low'
+    })
+    if(tex.image.width!==width/2 || tex.image.height!==height/2) {
+      tex.image.close();tex.dispose()
+      return null
+    }
+    return new CompactReflections(surface,night,tex)
+  }
+  setStudio(active:boolean){this.uniforms.uRoute57.value.w=active?0:1}
+  update(position:THREE.Vector3,cloud:number){
+    const s=this.surface.sample(position.x,position.z,this.sample.i,this.sample)
+    this.uniforms.uCarSD57.value.set(s.s,s.d)
+    this.uniforms.uRoute57.value.z=this.night ? .82 : 1-.56*THREE.MathUtils.clamp(cloud,0,1)
+  }
+  patch(m:THREE.MeshStandardMaterial) {
+    const role=matRole(m.name)
+    if (m.transparent || m.userData.route57 || !['paint','carbon','glass','hub'].includes(role))return
+    const prev=m.onBeforeCompile,key=m.customProgramCacheKey(),gain=(probeGain(m.name)*.83).toFixed(3)
+    m.onBeforeCompile=(sh,r)=>{
+      prev.call(m,sh,r)
+      Object.assign(sh.uniforms,this.uniforms)
+      sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\n#define COMPACT_RIVAL60\n'+common)
+        .replace('#include <lights_fragment_maps>',`#include <lights_fragment_maps>
+          #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+          if(uRoute57.w>.5) {
+            #ifdef USE_CLEARCOAT
+              clearcoatRadiance=local57(clearcoatRadiance,geometryClearcoatNormal,geometryViewDir,material.clearcoatRoughness,uCarSD57.x,${gain},.91);
+            #else
+              radiance=local57(radiance,geometryNormal,geometryViewDir,material.roughness,uCarSD57.x,${gain},.84);
+            #endif
+          }
+          #endif`)
+    }
+    m.customProgramCacheKey=()=>key+'|local81:'+gain
+    m.userData.route57=role
+    m.needsUpdate=true
+  }
+  dispose(){
+    if(this.atlas.onUpdate)(this.atlas.image as ImageBitmap).close()
+    this.atlas.dispose()
+  }
 }
 
 export class RouteLighting {

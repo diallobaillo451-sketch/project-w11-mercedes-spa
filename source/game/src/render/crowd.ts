@@ -59,6 +59,20 @@ function nearGeo() {
     part(form(4,[[1.163,.09,.124,.159],[1.234,.053,.085,.085]],true),0xffffff,3),
   ])!
 }
+// A spectator at 40 m is about 13 pixels tall at 844×390. Retain the
+// shoulder, seated legs, head, cap and independently animated arms. Unlike
+// a flat card the profile stays visible when driving along a stand.
+function compactGeo() {
+  const arm=(side:number)=>part(new THREE.PlaneGeometry(.112,.48)
+    .rotateX(-.56).translate(side*.205,.706,.157),0xffffff,0,1)
+  return mergeGeometries([
+    part(form(3,[[.05,.35,.175,.1],[.435,.185,.238,.32]],true),0x293345,1),
+    part(form(4,[[.384,.037,.202,.162],[.981,.04,.249,.181]],true),0xffffff,0),
+    arm(-1),arm(1),
+    part(form(4,[[.962,.062,.105,.106],[1.161,.062,.119,.122]]),0xffffff,2),
+    part(form(3,[[1.151,.075,.144,.172],[1.239,.057,.066,.085]],true),0xffffff,3),
+  ])!
+}
 function farGeo() {
   return mergeGeometries([
     part(new THREE.PlaneGeometry(0.42, 0.95).translate(0, 0.5, 0.05), 0xffffff, 0),
@@ -94,7 +108,7 @@ export class Crowd {
   private near: number
   private far: number
   private cheerT = 0; private cheerK = 0
-  constructor(buf: ArrayBuffer, circuit = 'spa', mobile = false, rows: number[][] = []) {
+  constructor(buf: ArrayBuffer, circuit = 'spa', mobile = false, rows: number[][] = [], compact=false) {
     const raw = new Uint32Array(buf, 0, 1)[0], source = new Float32Array(buf, 4, raw * 4)
     const row = (seatMasks as Record<string, (string | number)[]>)[circuit]
     const mask = row && row[0] === raw ? atob(String(row[1])) : ''
@@ -129,7 +143,7 @@ export class Crowd {
         put(x/100+dx*f,y/100,z/100+dz*f,yaw,true)
       }
     }
-    this.near = mobile ? 68 : 110
+    this.near = compact ? 39 : mobile ? 68 : 110
     this.far = mobile ? 430 : 700
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 })
     mat.onBeforeCompile = sh => {
@@ -147,17 +161,30 @@ export class Crowd {
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vLift;')
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * vLift * 0.22;')
     }
+    if(compact)mat.side=THREE.DoubleSide
     mat.customProgramCacheKey = () => 'w11crowd4' + this.near
     // circuits-fix (perf) : bascule proche / lointain PAR SPECTATEUR dans le shader (seuil commun CPU et GPU) →
     // les blocs lointains peuvent être 4× plus grands (≈ 16 fois moins d'appels de rendu) sans trou ni double affichage
     const base = mat.onBeforeCompile
     const sw = (far: boolean) => (sh: THREE.WebGLProgramParametersWithUniforms, r: THREE.WebGLRenderer) => { base.call(mat, sh, r)
-      sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      // Turn distant quads towards the camera around Y. At oblique angles
+      // the original flat cards became subpixel slivers and flickered.
+      const projection=far ? `
+          vec3 seat81=(modelMatrix*instanceMatrix[3]).xyz;
+          vec2 toEye81=cameraPosition.xz-seat81.xz;
+          vec2 right81=vec2(toEye81.y,-toEye81.x)*inversesqrt(max(.01,dot(toEye81,toEye81)));
+          vec3 stand81=seat81;
+          stand81.xz+=right81*transformed.x*length(instanceMatrix[0].xyz);
+          stand81.y+=transformed.y*length(instanceMatrix[1].xyz);
+          vec4 mvPosition=viewMatrix*vec4(stand81,1.);
+          gl_Position=projectionMatrix*mvPosition;
+          ` : '#include <project_vertex>'
+      sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', `${projection}
         { vec3 wc = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz; vec3 delta = wc - cameraPosition; float dc = dot(delta, delta);
           if (${far ? 'dc < ' + this.near ** 2 + '.0 || dc >= '+this.far**2+'.0' : 'dc >= ' + this.near ** 2 + '.0'}) gl_Position = vec4(0.0, 0.0, 2.0, 1.0); }`) }
     mat.onBeforeCompile = sw(false)
     const matFar = mat.clone(); matFar.side = THREE.DoubleSide; matFar.onBeforeCompile = sw(true); matFar.customProgramCacheKey = () => 'w11crowd4F' + this.near
-    const gN = nearGeo(), gF = farGeo()
+    const gN = compact ? compactGeo() : nearGeo(), gF = farGeo()
     const cellsOf = (sz: number) => { const cells = new Map<string, number[]>()
       for (let i = 0; i < n; i++) {
         const k = Math.floor(A[i * 4] / sz) + ',' + Math.floor(A[i * 4 + 2] / sz); let l = cells.get(k); if (!l) cells.set(k, l = []); l.push(i) }
@@ -202,13 +229,13 @@ export class Crowd {
       this.group.add(far)
       this.chunks.push({ c, im:far, far:true, r:bs?.radius??sz })
     }
-    if (flagIds.length) this.flags = this.buildFlags(A, flagIds, hash)
+    if (flagIds.length) this.flags = this.buildFlags(A, flagIds, hash, compact)
     this.group.name = 'crowd'
   }
   /** drapeaux tenus à bout de bras : hampe + tissu bicolore qui ondule (vertex shader), visibles jusqu'à 500 m */
-  private buildFlags(A: Float32Array, ids: number[], hash: (i: number, k: number) => number) {
-    const cloth = new THREE.PlaneGeometry(0.9, 0.6, 6, 1).translate(0.47, 1.95, 0)
-    const pole = new THREE.BoxGeometry(0.025, 1.3, 0.025).translate(0, 1.6, 0)
+  private buildFlags(A: Float32Array, ids: number[], hash: (i: number, k: number) => number, compact:boolean) {
+    const cloth = new THREE.PlaneGeometry(0.9, 0.6, compact ? 3 : 6, 1).translate(0.47, 1.95, 0)
+    const pole = (compact ? new THREE.PlaneGeometry(.025,1.3) : new THREE.BoxGeometry(0.025, 1.3, 0.025)).translate(0, 1.6, 0)
     const cw = cloth.getAttribute('position').count, pw = pole.getAttribute('position').count
     cloth.setAttribute('aPole', new THREE.BufferAttribute(new Float32Array(cw).fill(0), 1)); pole.setAttribute('aPole', new THREE.BufferAttribute(new Float32Array(pw).fill(1), 1))
     cloth.deleteAttribute('normal'); pole.deleteAttribute('normal'); pole.deleteAttribute('uv')

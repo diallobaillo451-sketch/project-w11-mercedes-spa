@@ -85,7 +85,7 @@ import { applyBakedAO, stripBakedAO, BAKED_AO_DEFAULT } from './bakedAO.ts'
 import { ReflectionProbe } from './probe.ts'
 import { loadBodyVisibility, bindBodyVisibility, shadeBodyVisibility } from './bodyVisibility.ts'
 import { Irradiance } from './irradiance.ts'
-import { RouteLighting } from './routeLighting.ts'
+import { CompactReflections, RouteLighting } from './routeLighting.ts'
 import { TrackProbes } from './trackProbes.ts'
 import { applyLightmap, lmUniforms, LM_TILES, LM_NEUTRAL, type LMUniforms } from './lightmap.ts'
 /** luminance moyenne d'environnement « plein jour, terrain dégagé » (sondes de piste, linéaire) : au-dessous, l'œil s'ouvre */
@@ -324,6 +324,7 @@ export class Renderer {
   private cacheNamespace: string
   private disposed = false
   readonly trackVisibility = new TrackVisibility()
+  probeTriangles = 0
   private tightCull = urlQ().get('tightCull') !== '0'
   private streamToken = 0
   private streamTask: Promise<void> | null = null
@@ -331,6 +332,9 @@ export class Renderer {
   private prefetchTask: Promise<void> | null = null
   private prefetchAbort = new AbortController()
   private contextLostHandler: ((e: Event) => void) | null = null
+  // Uploaded assets may no longer have a CPU copy. Recovery rebuilds the
+  // renderer on reload, never by resuming this scene after webglcontextrestored.
+  contextLost = false
   q: QualityPreset; sun = new THREE.DirectionalLight(0xfff1e0, 3.1); hemi = new THREE.HemisphereLight(0xbfd6ff, 0x4a4632, 0.25)
   sunDir = new THREE.Vector3()
   composer: EffectComposer | null = null; gtao: GTAOPass | null = null; bloom: UnrealBloomPass | null = null
@@ -356,6 +360,9 @@ export class Renderer {
   private parked = new Map<string, THREE.Object3D>()
   irradiance: Irradiance | null = null
   routeLight: RouteLighting | null = null
+  compactReflections: CompactReflections | null = null
+  private gridShadowTick = 0
+  private lastGridShadow = new THREE.Vector3()
   private useRouteCar = false
   private readonly lightingRequest = new AbortController()
   private readonly routeAllowed: boolean
@@ -379,7 +386,7 @@ export class Renderer {
   probe: ReflectionProbe | null = null
   tprobes: TrackProbes | null = null
   patchProbes(root: THREE.Object3D) {
-    const tp = this.useRouteCar ? this.routeLight : this.tprobes
+    const tp = this.useRouteCar ? this.routeLight : this.compactReflections ?? this.tprobes
     if (!tp && !this.irradiance && !this.reflections.limit) return
     root.traverse(o => {
       const m = o as THREE.Mesh
@@ -450,7 +457,16 @@ export class Renderer {
     this.memTier = Math.max(0, Math.min(3, opt.memTier ?? 0))
     LAZY = false // plus de textures grises provisoires : une tuile n'entre dans la scène qu'avec ses vraies textures
     onLazyReady = () => { if (this.track) this.swapPlaceholders(this.track) }
-    this.contextLostHandler = e => { e.preventDefault(); dlog('contexte WebGL perdu'); opt.onLost?.() }
+    this.contextLostHandler = e => {
+      e.preventDefault()
+      if (this.contextLost || this.disposed) return
+      this.contextLost = true
+      void this.stopStreaming()
+      this.pendingCar?.request.abort()
+      this.lightingRequest.abort()
+      dlog('contexte WebGL perdu')
+      opt.onLost?.()
+    }
     canvas.addEventListener('webglcontextlost', this.contextLostHandler)
     // Un pool de transcodage par page, y compris après un changement de circuit.
     try {
@@ -597,6 +613,11 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     if(this.routeAllowed && P0.get('fieldAO')!=='0') this.fieldBake=loadFieldOcclusion(signal)
     const baked = this.routeAllowed ? RouteLighting.load(this.circuit.id,track,!!this.circuit.night,signal)
       .catch(e=>{dlog('Éclairage de piste indisponible · '+String(e));return null}) : null
+    const recovery=this.mobile && (diag.safe || this.memTier>=2 || this.q.name==='low')
+    const local=!this.routeAllowed && recovery && !P0.has('probe') && !P0.has('tprobe') &&
+      P0.get('transfer')!=='0' && typeof createImageBitmap==='function' && this.r.capabilities.maxTextures>=16
+      ? CompactReflections.load(this.circuit.id,track,!!this.circuit.night,signal)
+        .catch(()=>{dlog('Reflets du ciel en mode de secours');return null}) : null
     const shell = this.routeAllowed && P0.get('shell')!=='0' ? loadBodyVisibility(signal) : null
     const bounce = this.routeAllowed && P0.get('volume')!=='0'
       ? Irradiance.load(this.circuit.id,!!this.circuit.night,signal,this.circuit.night?.lampColor)
@@ -704,9 +725,10 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     // Fetch during sky preparation, but charge only time actually waiting
     // for the maps. A long first PMREM compilation can block bitmap callbacks.
     const deadline = setTimeout(()=>this.lightingRequest.abort(),6000)
-    const [volume,route,bodyData,maps,reliefData,contactData] = await Promise.all([bounce,baked,shell,paving,relief,formation,this.fieldBake])
+    const [volume,route,bodyData,maps,reliefData,contactData,,compactLight] = await Promise.all([bounce,baked,shell,paving,relief,formation,this.fieldBake,local])
       .finally(()=>clearTimeout(deadline))
-    if (this.disposed) {
+    if (this.disposed || this.contextLost) {
+      compactLight?.dispose()
       maps?.dispose()
       volume?.dispose()
       route?.dispose()
@@ -715,6 +737,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     this.irradiance = volume
     this.paving=maps
     this.routeLight = route
+    this.compactReflections=compactLight
     if (route) roadSampler(route.uniforms.uFinish57.value,this.roadAn)
     this.relief=reliefData
     this.footprintData=contactData
@@ -793,12 +816,12 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     const hdr = this.r.extensions.has('EXT_color_buffer_float') || this.r.extensions.has('EXT_color_buffer_half_float')
     this.useRouteCar = !!this.routeLight && (q.name !== 'ultra' || webkit || !hdr || P.get('transfer')==='full')
       && !P.has('probe') && !P.has('tprobe')
-    const requested = this.useRouteCar ? 0 : P.has('probe') ? Number(P.get('probe')) : webkit ? 0 : q.probe
+    const requested = this.useRouteCar ? 0 : P.has('probe') ? Number(P.get('probe')) : webkit || recovery ? 0 : q.probe
     const ps = hdr && requested >= 16 && P.get('tprobe') !== '1' ? Math.min(256, requested) : 0
     this.probeSize = ps
     // Safari / iPhone (sonde dynamique coupée) : sondes fixes le long de la piste (trackProbes.ts)
     const tp = P.get('tprobe')
-    if (!this.useRouteCar && this.surf && (tp === '1' || (ps === 0 && tp !== '0'))) { this.tprobes = new TrackProbes(this.surf, 1.05 / Math.max(0.05, this.scene.environmentIntensity || 1)) }
+    if (!this.useRouteCar && this.surf && (tp === '1' || (!recovery && ps === 0 && tp !== '0'))) { this.tprobes = new TrackProbes(this.surf, 1.05 / Math.max(0.05, this.scene.environmentIntensity || 1)) }
     this.patchProbes(this.rig.root)
 
     this.cgOff.set(game.car.cg[0], game.car.cg[1], game.car.cg[2])
@@ -830,7 +853,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         fetch(this.circuit.trackDir + 'crowd.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null),
         more ? fetch(this.circuit.trackDir + 'stands65.json').then(r=>r.ok?r.json():[]).catch(()=>[]) : []
       ])
-      if (cb) { this.crowd = new Crowd(cb, this.circuit.id, this.mobile, rows); this.scene.add(this.crowd.group); dlog(`public : ${this.crowd.chunks.length} blocs`) }
+      if (cb) { this.crowd = new Crowd(cb, this.circuit.id, this.mobile, rows, recovery); this.scene.add(this.crowd.group); dlog(`public : ${this.crowd.chunks.length} blocs`) }
     }
     // mobile : démarrage SANS composeur (cibles HalfFloat MSAA), sans sonde cube, ombre 1024 → upgrade() après stabilité
     // qualité complète dès le départ, mobile compris (composeur MSAA, ombre pleine, sonde) : le « démarrage léger »
@@ -862,6 +885,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   private bindCarEnvironment() {
     if (!this.rig) return
     this.routeLight?.setStudio(this.show.active)
+    this.compactReflections?.setStudio(this.show.active)
     this.tprobes?.setStudio(this.show.active)
     const env = this.show.active ? null : this.probe?.texture ?? null
     const intensity = this.look.env * this.q.envIntensity
@@ -897,6 +921,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) for (const v of Object.values(mt)) {
         const t = v as THREE.Texture; if (!t || !(t as THREE.Texture).isTexture || t.isRenderTargetTexture || src.has(t.source)) continue; src.add(t.source); tex += texBytes(t) } })
     tex += this.routeLight?.bytes ?? 0
+    tex += this.compactReflections?.bytes ?? 0
     tex += this.irradiance?.bytes ?? 0
     tex += this.reflections.bytes
     tex += this.flora?.auxiliaryBytes ?? 0
@@ -1084,6 +1109,10 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         // path on phones, and respect authored maps and layered sign paint.
         const p=mat as THREE.MeshPhysicalMaterial
         const road=p.userData.mobileGround || p.userData.asph
+        // The sky alone has no local occlusion from buildings and trees.
+        // Compensate for that extra sky energy on the fallback material.
+        if(!light && road==='track' && p.isMeshPhysicalMaterial && !p.specularIntensityMap)
+          p.specularIntensity=Math.max(p.specularIntensity,.55)
         if(this.routeAllowed && P.get('carImages')!=='0'){
           if(road==='track' && (q.name==='low'||q.name==='medium'||(this.mobile && q.name==='high')))
             this.reflections.patchReceiver(p,p.userData.mobileGround?'compact':'road')
@@ -1465,7 +1494,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   }
   /** tuiles restantes en arrière-plan, la plus proche de la voiture d'abord (recalculé à chaque tuile). */
   async streamTiles(game: Game) {
-    if (this.streaming || !this.tiles || this.disposed) return
+    if (this.streaming || !this.tiles || this.disposed || this.contextLost) return
     this.streaming = true
     const token = ++this.streamToken
     this.streamAbort = new AbortController(); this.prefetchAbort = new AbortController()
@@ -1691,10 +1720,14 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     const E = e, gen = ++E.gen, url = this.circuit.sceneDir + 'lm/' + id + '_lm'
     ;(TKTX ? loadKtx(url + '.ktx2', { wrapS: 33071, wrapT: 33071 }).catch(() => null) : Promise.resolve(null))
       .then(tx => tx ?? new THREE.TextureLoader().loadAsync(url + '.webp').then(p => { p.flipY = false; p.wrapS = p.wrapT = THREE.ClampToEdgeWrapping; return p as THREE.Texture }).catch(() => null))
-      .then(tx => { if (!tx) return; if (gen !== E.gen || this.disposed) { tx.dispose(); return }
+      .then(tx => { if (!tx) return; if (gen !== E.gen || this.disposed || this.contextLost) { tx.dispose(); return }
         tx.colorSpace = THREE.NoColorSpace; const w = (tx.image as { width?: number })?.width ?? 1024
         const cmp = !!(tx as THREE.CompressedTexture).isCompressedTexture; E.bytes = w * w * (cmp ? 1 : 4) * 1.33
-        tx.onUpdate = () => { if (cmp) (tx as THREE.CompressedTexture).mipmaps = []; else (tx as { image: unknown }).image = null }   // copie CPU libérée après l'envoi au GPU
+        tx.onUpdate = () => {
+          tx.onUpdate = null
+          if (cmp) releaseMipData(tx as THREE.CompressedTexture)
+          else (tx as { image: unknown }).image = null
+        }
         E.tex = tx; E.U.uLM.value = tx; E.ref = w * w * 1.33
         // plafond : ≤ LM_BUDGET d’équivalent iPhone (ASTC 1 o/texel) ; au-delà on rend la lightmap de la tuile la plus éloignée.
         // 18 Mo (et non 13) : à Monza les trois tuiles 2048² (t01, t10, t13) bordent toutes la ligne droite des stands — avec 13 Mo l'une
@@ -1755,7 +1788,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   private planarHide() { const h = this.plHide; h.length = 0; h.push(...this.mirrorHide(), this.fx.group, this.mirrors.group); if (this.flare) h.push(this.flare.flare); return h }
   private mirrorHide() { const h = this.mHide; h.length = 0; h.push(this.rain.mesh); if (this.crowd) h.push(this.crowd.group); if (this.flare) h.push(this.flare.flare); if (this.grass) h.push(this.grass.mesh); return h }
   frame(game: Game, dt: number, shake: number) {
-    if (!this.rig) return
+    if (!this.rig || this.contextLost || this.disposed) return
     this.r.info.reset()
     this.syncCar(game, dt)
     const a = game.alpha, c = game.car
@@ -1834,6 +1867,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       U.cas.value=this.fxLevel<2?CAS*(this.q.name==='ultra' ? 1.16 : 1):0
     }
     this.routeLight?.update(this.car.position,game.env.cloud,this.fxLevel,game.env.wetness)
+    this.compactReflections?.update(this.car.position,game.env.cloud)
     this.irradiance?.update(game.env.cloud,this.fxLevel,this.show.active)
     this.car.userData.rain75=this.rig.root.userData.rain75
     this.reflections.update(this.scene,this.car,this.carId,this.cams.cam,this.show.active?3:this.fxLevel)
@@ -1862,10 +1896,24 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       focus77.addScaledVector(this.shadowAhead.set(-fw[8],-fw[9],-fw[10]).normalize(),.39*this.q.shadowRange)
     }
     followSun(this.sun,this.sunDir,focus77)
+    // On the stationary grid the same depth map was drawn every frame.
+    // Invalidate on any change of focus, map allocation or launch. Keep
+    // refreshing steering and foliage at a lower rate while stopped.
+    const fixedShadow=this.mobile && !this.show.active && game.field?.ctrl.phase==='lights' &&
+      c.speed<.1 && !this.camFollow && !this.contextLost
+    const shadow=this.sun.shadow
+    shadow.autoUpdate=!fixedShadow
+    if(fixedShadow) {
+      shadow.needsUpdate=!shadow.map || this.gridShadowTick++%8===0 ||
+        this.lastGridShadow.distanceToSquared(this.sun.target.position)>.0001
+      if(shadow.needsUpdate)this.lastGridShadow.copy(this.sun.target.position)
+    }else this.gridShadowTick=0
     treeUniforms.uSunV.value.copy(this.sunDir).transformDirection(this.cams.cam.matrixWorldInverse); TreesOrig.treeUniforms.uSunV.value.copy(treeUniforms.uSunV.value)
     const ph = this.probeHide ??= [this.car, this.fx.group, this.mirrors.group, this.rain.mesh, ...(this.carSpray ? [this.carSpray.group] : []), ...(this.flare ? [this.flare.flare] : [])]
+    const beforeProbes=this.r.info.render.triangles
     this.probe?.update(this.r, this.scene, this.car.position, ph)
     this.tprobes?.update(this.r, this.scene, this.car.position, ph)
+    this.probeTriangles=Math.max(0,this.r.info.render.triangles-beforeProbes)
     if (this.lmU) this.lmU.uLMSun.value.copy(this.sun.color).multiplyScalar(this.sun.intensity)
     // The local mirror is only visible inside pools (>1.9 mm). A thin
     // film gets the cross sections alone, including after a drying lap.
@@ -1916,6 +1964,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     this.parked.clear(); this.lodIn.clear()
     this.irradiance?.dispose(); this.irradiance = null
     this.routeLight?.dispose(); this.routeLight = null
+    this.compactReflections?.dispose(); this.compactReflections = null
     this.relief=null;this.footprintData=null;this.contactPatch=undefined
     this.probe?.dispose(); this.probe = null
     this.tprobes?.dispose(); this.tprobes = null

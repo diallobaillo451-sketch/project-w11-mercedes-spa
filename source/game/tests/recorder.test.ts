@@ -16,6 +16,20 @@ function boot(){
   return r
 }
 let r=boot()
+{
+  const check=boot()
+  check.frame(1000,30,4,1,3,null)
+  check.frame(1050,30,4,1,3,null,2000000,870000)
+  check.frame(1100,30,4,1,3,null,710000,0)
+  check.flush()
+  assert.equal(check.current.samples[0].peakProbeTriangles,870000)
+  assert.equal(check.current.samples[0].peakTriangles,2000000)
+  check.frame(1200,30,4,1,3,null)
+  check.frame(1300,30,4,1,3,null,340000,0)
+  check.flush()
+  assert.equal(check.current.samples[1].peakProbeTriangles,0)
+  assert.equal(check.current.samples[1].peakTriangles,340000)
+}
 const frame=(delta=20)=>r.frame(t+=delta,50,5,1,3,null)
 r.stage('session','spa','race')
 r.stage('drive')

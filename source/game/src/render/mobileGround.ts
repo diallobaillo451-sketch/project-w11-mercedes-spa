@@ -108,11 +108,12 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
         float binder52 = up*(1.-smoothstep(.02,.085,chroma52))*smoothstep(.008,.04,grey52)*(1.-smoothstep(.26,.46,grey52));
         diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.975,.994,1.02)*(.034+.55*grey52),binder52*.68);
         `}
-        float deposit77=roadPass77(uGrain47,st52,lateral52,stop52,valid52);
+        vec2 film81=roadPass81(uGrain47,st52,lateral52,stop52,valid52,wetM);
+        float deposit77=film81.x;
         pool=brokenFilm(pool,waterMm,lateral52,deposit77,micro47.b);
         diffuseColor.rgb = rubber77(diffuseColor.rgb,deposit77,micro47.b,length(vViewPosition),wetM);
         diffuseColor.rgb *= (1.+.18*age52)*(1.-wear52*.09);
-        wear52 = clamp(wear52*.74+.39*max(0.,deposit77),0.,1.);
+        wear52 = clamp(wear52*.62+.24*max(0.,deposit77)+.71*film81.y,0.,1.);
         diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.17,.125,.076),surface52.a*valid52*.42);
         diffuseColor.rgb *= 1.-fragments52*close47*(.18+.42*smoothstep(.22,.485,micro47.b));
         ` : kerb ? `
@@ -145,7 +146,11 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         ${track ? `roughnessFactor = mix(clamp(roughnessFactor,.62,.94),${dryRoughness.toFixed(2)},.55);` : ''}
         roughnessFactor = clamp(roughnessFactor - ${packed ? 'micro47.a * .27' : 'micro47.b * .14'} * close47 + age52*.09 + wear52*${track ? "-.25" : ".17"}, .08, 1.);
-        ${track ? 'roughnessFactor = roadDry(roughnessFactor,.5-micro47.a*close47,wear52,fragments52+surface52.a*valid52);' : ''}
+        ${track ? `
+        // Only packed maps store roughness. The procedural alpha channel
+        // describes broad colour variation, not individual polished stones.
+        float grit81 = ${packed ? '-micro47.a' : 'micro47.b*.59-.08*micro47.a'};
+        roughnessFactor = roadDry(roughnessFactor,.5+grit81*close47,wear52,fragments52+surface52.a*valid52);` : ''}
         ${kerb ? 'roughnessFactor = mix(.51,.91,clamp(wear52+.28*scuff52,0.,1.));' : ''}
         ${track ? 'roughnessFactor = mix(roughnessFactor,roadWaterRoughness(waterMm,pool,length(vViewPosition)),wetM);' : ''}`)
       .replace('#include <opaque_fragment>',track ?
