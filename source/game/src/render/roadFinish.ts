@@ -40,25 +40,26 @@ float roadPool(float mm, float relief) {
   float basin = clamp(relief,0.,1.);
   return smoothstep(.65, 1.6, mm + .67*(basin-.5));
 }
-// The racing line follows the measured lateral offset. The third footprint
-// is a long sample of the same aggregate, stretched with the paving direction.
-// Positive return value = rubber, negative = aggregate exposed at the shoulders.
-float roadPass77(sampler2D source,vec2 sd,float line,float brake,float strength,float valid){
+// One worn swath, not mirrored rails. The same field drives both material
+// paths. Strong braking leaves intermittent offset deposits on the loaded side.
+float roadPass77(sampler2D source,vec2 sd,float line,vec4 lane,float valid){
   vec2 uv=vec2(sd.x*.043,sd.y*.36);
   vec4 pass77=texture2D(source,uv+vec2(.17,.61));
-  float lateral=abs(line+.42*(pass77.a-.5));
+  float bend=lane.a-.5;
+  float path=line-.68*bend;
   float patch77=clamp(.5+(pass77.a-.5)*2.1+(pass77.b-.5)*.8,0.,1.);
-  float trace=abs(lateral-.82);
-  float aa=min(fwidth(line),2.);
-  float strip=(1.-smoothstep(.06,.27+aa,trace))*(1.-smoothstep(.08,.46,aa));
-  float groove=1.-smoothstep(.54,2.38,lateral);
+  float lateral=abs(path+.44*(pass77.a-.5));
+  float aa=min(fwidth(path),2.);
+  float groove=1.-smoothstep(.26,2.52,lateral);
   float shoulder=smoothstep(2.2,5.75,lateral);
-  // Overlapping runs, with heavier pickup where drivers brake. Fade out
-  // subpixel tyre shoulders rather than sharpening the whole image.
-  float sweep=abs(abs(line+.64*(pass77.b-.5)+.52)-.84);
-  float braking=brake*(1.-smoothstep(.04,.21+aa,sweep))*(1.-smoothstep(.09,.38,aa));
-  return valid*(strength*(groove*(.58+.39*patch77)+strip*(.22+.48*brake)+braking*(.16+.42*patch77))-
-                shoulder*(.39+.61*patch77));
+  float side=smoothstep(-.14,.14,bend);
+  float left=abs(path+.84-.28*bend);
+  float right=abs(path-.79-.21*bend);
+  vec2 print80=1.-smoothstep(vec2(.025),vec2(.32+aa),vec2(left,right));
+  float streak=dot(print80,vec2(.92-.84*side,.08+.84*side));
+  float braking=smoothstep(.15,.83,lane.r)*streak*(1.-smoothstep(.09,.42,aa));
+  float shade=groove*(.49+.42*patch77)+braking*(.13+.61*patch77);
+  return valid*(lane.b*shade-shoulder*(.39+.61*patch77));
 }
 // Exposed grain in wheel tracks breaks up the reflected sky. The simulated
 // water depth still controls flooding: heavy water fills both tracks.

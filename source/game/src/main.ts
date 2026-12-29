@@ -843,7 +843,7 @@ function frame(now: number) {
   setCarWetness(Math.min(1, Math.max(0, (wetU.uWet.value - 0.1) / 0.6)))
   if (fview) { fview.wet = wetU.uWet.value; fview.nightK = ren.circuit.night ? 1 : 0 }
   if (ren.rig) ren.rig.nightK = ren.circuit.night ? 1 : 0
-  if (fview && game.field) { fview.update(game.field, dt, ren.cams.cam); if (ren.rearGlow && ren.rearGlow.group.visible) fview.glows(ren.rearGlow, ren.cams.cam.position, THREE.MathUtils.smoothstep(wetU.uWet.value, 0.25, 0.7)) }
+  if (fview && game.field) fview.update(game.field, dt, ren.cams.cam)
   ren.sprayFrame(game, dt, fview && game.field ? pushAiSpray : null)
   if (game.field && game.field.kind === 'race' && screen === 'drive' && run && !run.ended) rec.record(game.field, ren.car, dt, game.car.wheels[0]?.steer ?? 0)
   tower?.update(dt); updateTimeTowers(tower?.sim ?? game.field ?? null, dt)

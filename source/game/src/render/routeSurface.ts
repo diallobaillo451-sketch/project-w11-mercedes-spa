@@ -26,15 +26,11 @@ export function pavement57(mobile:boolean,scanned=false) {
     float seal = grit.b*smoothstep(.22,.63,bed.r)*(1.-smoothstep(12.,38.,metres));
     // The line comes from the current rubber grid. The shoulders of the
     // racing line hold fine residue well beyond a single tyre footprint.
-    vec3 lane58 = ${mobile ? 'stop52' : 'texture2D(uABrk,vec2(.5,loc.x*uATP.z)).rgb'};
+    vec3 lane58 = ${mobile ? 'stop52.rgb' : 'texture2D(uABrk,vec2(.5,loc.x*uATP.z)).rgb'};
     float offset58 = loc.y-(lane58.g-.5)*20.;
-    float width58 = max(.01,fwidth(offset58));
     float swath58 = abs(offset58+.19*(bed.r-.5));
-    float edge58 = abs(swath58-.86);
-    float pass58 = lane58.b*(1.-smoothstep(.07,.57+width58,edge58))
-      *(.48+.52*lane58.r)*(1.-smoothstep(.25,1.10,width58));
     float dust58 = smoothstep(2.1,4.6,swath58+.45*rock)*(1.-water)*amount;
-    float polished = clamp(wear*(1.17-.84*binder)+pass58*.53,0.,1.);
+    float polished = clamp(wear*(1.17-.84*binder),0.,1.);
     float dry = amount*(1.-water)*(1.-loose);
     // Longitudinal joints between asphalt passes. Retain the track's
     // own patches, bend both edges with the existing coarse noise and fade
@@ -46,23 +42,17 @@ export function pavement57(mobile:boolean,scanned=false) {
       *(.006/(.006+pixel61))*smoothstep(.14,.66,grit.g);
     float stripe61=fract(paver61);
     float pass61=smoothstep(.04,.44,stripe61)*(1.-smoothstep(.51,.96,stripe61));
-    // Pressure and braking produce two broken narrow streaks inside the worn
-    // swath. Use the existing periodic texture in lap coordinates. The only
-    // extra lookup is near the camera on the first two effect tiers.
+    // Keep only aggregate and polish here. The tyre layers are in roadPass77.
     float ridge61=rock;
     if (uQuality57<1.5) {
       vec2 flake61=texture2D(uFinish57,uv*vec2(4.7,uFinishScale57.x*2.)).rg-.5;
       ridge61+=dot(flake61,vec2(.96,-.41))*(1.-smoothstep(8.,34.,metres));
     }
-    float print61=(1.-smoothstep(.075,.19+width58,abs(edge58+.085*binder)))
-      *(1.-smoothstep(.075,.35,width58))*lane58.b*(.25+.75*lane58.r);
-    float skid61=clamp(print61*(.76+ridge61*1.6),0.,1.);
     float grit61=(1.-smoothstep(9.,42.,metres))*(1.-polished*.67);
     // Scanned pores already modulate diffuse colour. Retain the height,
     // wear and GGX response of the road-aligned layer without double contrast.
-    float value = 1.+(rock*.85+binder*(.53+.47*polished))${scanned?'*.46':''}-seal*.60-.17*polished;
-    value *= 1.-pass58*(.26+.32*binder);
-    value *= max(.38,1.+(.5-pass61)*.073-.41*joint61-.34*skid61
+    float value = 1.+(rock*.85+binder*(.53+.47*polished))${scanned?'*.46':''}-seal*.60;
+    value *= max(.38,1.+(.5-pass61)*.073-.41*joint61
       +grit61*(ridge61*${scanned?'.35-.019':'.74-.043'}));
     // Keep fine aggregate neutral. Warm dust collects off-line, too sparse
     // to change the underlying colour of regulatory markings or runoff.
@@ -72,9 +62,9 @@ export function pavement57(mobile:boolean,scanned=false) {
     diffuseSpread58 = (1.-.84*water)*(.94-.57*polished);
     diffuseColor.rgb *= mix(1.,value,amount*(1.-.78*water));
     float dryR = mix(roughnessFactor,uFinishScale57.z,.44)+.21*rock+.15*binder;
-    float laneGloss = smoothstep(.10,.74,polished+.31*skid61);
+    float laneGloss = smoothstep(.10,.74,polished);
     dryR = mix(dryR,clamp(.377+.25*binder+.13*rock,.30,.45),laneGloss);
-    dryR += (1.-.8*laneGloss)*(.107*ridge61*grit61-.09*skid61-.145*joint61);
+    dryR += (1.-.8*laneGloss)*(.107*ridge61*grit61-.145*joint61);
     dryR = mix(dryR-seal*.21,.92,dust58*(1.-laneGloss));
     roughnessFactor = mix(roughnessFactor,clamp(dryR,.30,.95),dry);
     // Partially filled pores keep a broken sheen. A continuous pool

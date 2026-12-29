@@ -6,6 +6,12 @@ export type Finish = 'glass' | 'concrete' | 'steel' | 'panel' | 'canopy' | 'gara
 // Names come from the texture atlases, not the physical surface classifier.
 // In particular, Yas window frames and the start lights share neither finish nor emission.
 export function finishOf(id: string, name: string, cls: string): Finish | null {
+  // Surveyed Interlagos pit atlases. M11 has black glazing and white
+  // mullions, M76 also includes the concrete sill. Preserve cutouts.
+  if(id==='interlagos' && cls==='building'){
+    if(/^rmbla\.004 M(11|76)$/.test(name))return 'suite'
+    if(/^rmbla\.004 M(20|32|37|78)$/.test(name))return 'concrete'
+  }
   if (id === 'yas') {
     if (/^tentrail_(48|49|51|74)$/.test(name)) return 'suite'
     if (/^tentrail_(50|65|67)$/.test(name)) return 'garage'
@@ -112,6 +118,7 @@ export function finishArchitecture(m: MeshStandardMaterial, id: string) {
       (finish==='garage' && !/door|metals/i.test(m.name))) interior(m,finish)
   if (finish === 'glass' || finish === 'suite') {
     if (m.transparent) m.depthWrite = false
+    if(id==='interlagos' && finish==='suite' && 'specularIntensity' in m)m.specularIntensity=.82
     m.envMapIntensity *= 1.18
   }
 }

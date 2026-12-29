@@ -64,7 +64,6 @@ import { loadNightLM, applyNightTile, type NightLM } from './nightlight.ts'
 import { loadKerbs, buildKerbs } from './kerbs.ts'
 import { loadDetail, applyDetail, type DetailSet } from './detail.ts'
 import { classifyGround, resetGround, tintGround, GROUND_KEEP, setTexMeans, groundRole } from './groundRoles.ts'
-import { RearGlow } from './rearGlow.ts'
 import { matRole, probeGain, setPaintTier } from './livery.ts'
 import { makeSkylineGlow } from './skyline.ts'
 import { adaptExposure, WeatherGrade, OutputGrade, DirectWeatherGrade, directGrade, patchChunk } from './grade.ts'
@@ -95,7 +94,6 @@ import * as TreesOrig from './treesOrig.ts'
 import { REMOVED, TREE_RE, prepTreeGeometry, prepTreeMaterial, treeUniforms, loadTreeKit, plantTrees, TREE_MIX, isClassTree, finishTreeBatch, updateTreeBatches, type TreeKit } from './trees.ts'
 import { applyWet, applyWetGeneric, wetU, SkidMarks, RainStreaks, LensDrops, DebrisView } from './weatherfx.ts'
 import { CarSpray, SPRAY_PLAYER } from './carSpray.ts'
-import { W11 } from '../physics/params.ts'
 import type { Game, Pose } from '../core/game.ts'
 import type { TrackSurface } from '../track/surface.ts'
 import { CIRCUIT, type Circuit } from '../core/circuit.ts'
@@ -727,7 +725,6 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       roadSampler(this.grain47,this.roadAn)
       this.trkState = new TrackState(game.env, s2 => game.track.centre(s2))
     }
-    if (q.name !== 'low') { this.rearGlow = new RearGlow(20); this.scene.add(this.rearGlow.group) }
     if (q.name !== 'low' && urlQ().get('asph') !== '0') {
       try { this.asph = await loadAsphalt('./assets/asphalt/', KTX, this.roadAn, q.name); this.trkState = new TrackState(game.env, s2 => game.track.centre(s2)); dlog(`asphalte 2.0 actif (${this.asph.format}, état de piste ${this.trkState.NS}×26)`) } catch (e) { dlog('asphalte 2.0 indisponible : ' + (e as Error).message) }
     }
@@ -807,10 +804,10 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     this.cgOff.set(game.car.cg[0], game.car.cg[1], game.car.cg[2])
     this.cams = new CameraRig(innerWidth / innerHeight, q.drawDistance, track)
     this.fx = new Effects(q.particles); this.scene.add(this.fx.group)
-    this.carSpray = new CarSpray(q.particles * 6); this.scene.add(this.carSpray.group) // embruns de pluie et feux arrière des IA / joueur
+    this.carSpray = new CarSpray(q.particles * 6, track); this.scene.add(this.carSpray.group) // embruns de pluie et feux arrière des IA / joueur
     this.mirrors = new Mirrors(this.r); this.scene.add(this.mirrors.group)
     this.mirrorPass = { begin: (h, fov) => { const k = h / (2 * Math.tan(fov * Math.PI / 360)) / 0.9; this.fx.setScale(k); this.carSpray?.setScale(k) }, end: () => { this.fx.setScale(this.fxH); this.carSpray?.setScale(this.fxH) } }
-    this.skid = new SkidMarks(); this.rain = new RainStreaks(q.name==='ultra'?7400:q.name==='high'?5400:q.name==='medium'?3800:2850,!!this.circuit.night); this.drops = new LensDrops(); this.debrisV = new DebrisView()
+    this.skid = new SkidMarks(this.mobile || q.name==='low' ? 4096 : 6000); this.rain = new RainStreaks(q.name==='ultra'?7400:q.name==='high'?5400:q.name==='medium'?3800:2850,!!this.circuit.night); this.drops = new LensDrops(); this.debrisV = new DebrisView()
     this.scene.add(this.skid.mesh, this.rain.mesh, this.debrisV.group)
     this.rig.onPartLost = (_w, p) => { for (let i = 0; i < 4; i++) this.fx.spark([p.x, p.y, p.z], game.car.vel, 2) }
     // herbe 3D en bord de piste (pas en qualité basse ; ?grass=0 pour comparer)
@@ -1157,7 +1154,6 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   /** v43 : après le lancement d'une séance, les copies CPU des textures envoyées au GPU sont libérées toutes les 1,2 s (au lieu de 8 s) pendant 25 s : le pic CPU+GPU du départ est plus court */
   fastFreeUntil = 0
   lodIn = new Map<string, THREE.Object3D>(); dbgDone = false
-  skK = [0, 0, 0, 0]
   skid!: SkidMarks; rain!: RainStreaks; drops!: LensDrops; debrisV!: DebrisView
   private wx: { sid: number; base: { skyI: number; sunI: number; haze: number; fog: number; fogC: THREE.Color; sun: number; env: number; hemi: number } | null; cloud: number; nDeb: number; w?: string } = { sid: -1, base: null, cloud: -1, nDeb: 0 }
   /** météo visuelle : ciel couvert, brouillard, soleil voilé, chaussée mouillée ; traces, gerbes, pluie, gouttes, débris */
@@ -1216,25 +1212,9 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     const wetT = Math.min(1, Math.max(e.wetness / 0.35, 0.55 * Math.min(1, e.rainRate / 0.8) + e.rainRate / 20)) // continu : plus de marche quand la pluie commence
     wetU.uRainT.value += dt * 1.2; wetU.uRain.value = Math.min(1, (game.env.rainRate ?? 0) / 4)
     wetU.uWet.value = snap ? wetT : wetU.uWet.value + (wetT - wetU.uWet.value) * Math.min(1, dt * 0.3)
-    if (this.rearGlow) { // feu arrière du joueur : actif seulement quand la piste est mouillée
-      const wet = wetU.uWet.value, rg = this.rearGlow, on = wet > 0.25; rg.group.visible = on
-      if (on) {
-        const f = tmpGlow.set(0, 0, -1).applyQuaternion(this.car.quaternion), p = tmpGlow2.set(0, 0.03, 2.62).applyMatrix4(this.car.matrixWorld)
-        rg.set(0, p.x, p.y, p.z, f.x, f.z, THREE.MathUtils.smoothstep(wet, 0.25, 0.7) * (0.3 + 0.7 * Math.min(1, game.car.brakeApplied)), this.cams.cam.position)
-      }
-    }
+
     { const AU = asphaltU.uAR.value; AU.x = Math.min(1, e.rainRate / 9); AU.y = (performance.now() / 1000) % 1000; this.trkState?.update(e, dt) } // asphalte 2.0 : pluie, rides, état de piste (4 Hz)
-    // traces / gerbes par roue
-    const wetK = 1 - 0.8 * Math.min(1, e.wetness / 0.3)
-    for (let i = 0; i < 4; i++) { const w = c.wheels[i]; if (!w.contact) { this.skid.add(i, [0, 0, 0], 0, 0, 0); continue }
-      const vx = Math.abs(w.omega * w.r) + 0.1, lockK = c.brakeApplied > 0.1 && c.speed > 6 && Math.abs(w.omega * w.r) < c.speed * 0.55 ? 1 : 0
-      const slideK = Math.max(0, Math.min(1, (Math.abs(w.alpha) - W11.tyre.aPeak * 1.25) / 0.12)) * Math.min(1, c.speed / 15)
-      const spinK = Math.max(0, Math.min(1, (w.kappa - W11.tyre.kPeak * 1.5) / 0.5)) * Math.min(1, vx / 8)
-      const off = w.type === 4 || w.type === 5
-      const k0 = off ? (c.speed > 3 ? 0.7 : 0) : Math.max(lockK, slideK, spinK) * wetK
-      const k = this.skK[i] = c.speed < 1 ? 0 : Math.max(k0, this.skK[i] - dt * 5) // maintien ~0,15 s : la roue qui bloque/débloque laisse une trace continue
-      this.skid.add(i, [w.px, w.py, w.pz], w.front ? W11.tyreWidthF : W11.tyreWidthR, k, off ? (w.type === 5 ? 1 : 2) : 0)
-    }
+    this.skid.update(c.wheels,c.speed,e,this.surf,game.paused?0:dt)
     const fixedRain=this.cams.mode==='tv'||this.cams.mode==='trackside'
     this.rain.update(this.cams.cam.position, game.time, e.rainRate, e.wind, fixedRain?STILL76:c.vel, this.canvas.width, this.canvas.height, this.fxLevel)
     const onBoard=this.cams.mode==='cockpit'||this.cams.mode==='tcam'||this.cams.mode==='nose'||this.cams.mode==='helmet'
@@ -1257,7 +1237,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     S.begin()
     // pose RENDUE (interpolée) de la voiture, origine au sol : le feu de pluie est posé exactement sur la LED du modèle, sans retard
     const M = this.car.matrixWorld.elements, hl = Math.hypot(M[8], M[10]) || 1
-    S.push(SPRAY_PLAYER, M[12], M[13], M[14], -M[8] / hl, -M[10] / hl, c.speed, e.water[e.idx(c.s, c.d)] ?? 0)
+    S.push(SPRAY_PLAYER, M[12], M[13], M[14], -M[8] / hl, -M[10] / hl, c.speed, e.water[e.idx(c.s, c.d)] ?? 0, M, c.brakeApplied)
     pushAi?.(S)
     const co = Math.max(0, (this.wx.cloud - 0.3) / 0.7)
     S.update(game.paused ? 0 : dt, this.cams.cam.position, e, (this.circuit.night ? 0.3 : 1) * (1 - 0.25 * co))
@@ -1438,8 +1418,6 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   edge: THREE.Group | null = null;
   postFx: PostFx | null = null; private exBox: THREE.Box3 | null = null; private exP = new THREE.Vector3(); private exQ = new THREE.Vector3()
   hazeU = new THREE.Vector4(0, 0.5, 0, 0); tvEV = 0
-  /** reflets des feux arrière sur piste mouillée (joueur ici ; IA via FieldView.glows) */
-  rearGlow: RearGlow | null = null
   skyline: THREE.Mesh | null = null
   grade: WeatherGrade | null = null
   flare: SunFlare | null = null
@@ -1951,6 +1929,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     if (this.nlmP) { void this.nlmP.then(lm => lm?.tex.dispose()); this.nlmP = null }
     this.flora?.dispose();this.flora=null
     this.boards.dispose()
+    this.skid?.dispose()
     this.treeShadows.depth.dispose(); this.treeShadows.distance.dispose()
     this.grain47?.dispose(); this.grain47 = null
     this.paving?.dispose(); this.paving=null

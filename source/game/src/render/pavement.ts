@@ -15,7 +15,7 @@ const recipes: Record<string,Recipe> = {
   marina: {tile:'fine',base:0.108,samples:{'11001Mtl_14':0.259}},
   bahrain: {tile:'fine',base:0.115,samples:{'Material_41.001_71':0.262,'Material_41.001_93':0.427}},
   hungaroring: {tile:'worn',base:0.093,samples:{'drs_floor_a_01.001_56':0.24,'drs_floor_a_01.001_76':0.259}},
-  interlagos: {tile:'worn',base:0.098,samples:{'asph.001':0.281}},
+  interlagos: {tile:'worn',base:0.098,rubber:.41,samples:{'asph.001':0.281}},
   imola: {tile:'fine',base:0.079,samples:{'asphalt.001':0.08,'asphalt_dark.001':0.08}},
   albertpark: {tile:'fine',base:0.088,samples:{'PAT_rolex.004_65':0.127}},
   shanghai: {tile:'fine',base:0.092,samples:{'advert_side_a_22':0.128}},
@@ -60,19 +60,24 @@ export async function loadPavement(id:string,low:boolean,anisotropy:number) {
 }
 export type Pavement = Awaited<ReturnType<typeof loadPavement>>
 
+/** Only blended road decals surveyed in the source glTFs. Opaque meshes
+ * with a similar name can actually carry the base road. */
+export function finishTyreDecal(m:T.MeshStandardMaterial,id:string) {
+  if(!m.transparent || m.userData.decal67)return
+  const groove=/^groove(?:[123]|_custom)?\.\d+$/.test(m.name)
+  const montreal=id==='montreal' && m.name==='groove_01'
+  if(!groove && !montreal)return
+  m.opacity*=recipes[id]?.rubber??.52
+  m.depthWrite=false
+  m.metalness=0
+  m.roughness=.86
+  m.userData.decal67=true
+}
+
 export function preparePavement(m:T.MeshStandardMaterial,id:string) {
   const recipe=recipes[id],d=m.userData
   if(!recipe||d.pavement67||d.decal67)return
-  if(m.transparent){
-    // The exported tyre prints are already blended over the simulated rubber.
-    // Keep their alpha pattern and avoid a second layer of simulated asphalt.
-    if(recipe.rubber && (/^groove\.\d+$/.test(m.name) ||
-       (id==='spa' && /^groove(?:[123]|_custom)\.\d+$/.test(m.name)))){
-      m.opacity*=recipe.rubber
-      d.decal67=true
-    }
-    return
-  }
+  if(m.transparent)return finishTyreDecal(m,id)
   const mean=recipe.samples[m.name]
   if(!mean||m.alphaTest||m.normalMap||!m.map)return
   m.color.setScalar(recipe.base/mean)

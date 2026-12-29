@@ -12,7 +12,7 @@ export class TyreJets {
   private strands:number
   private limit:number
   mesh:T.Mesh<T.InstancedBufferGeometry,T.ShaderMaterial>
-  constructor(budget:number){
+  constructor(budget:number,foam:T.Texture){
     this.strands=budget<1800?36:budget<5000?60:96
     this.limit=budget<1800?5:budget<5000?6:cap
     const g=new T.InstancedBufferGeometry(),verts:number[]=[],tri:number[]=[]
@@ -27,7 +27,7 @@ export class TyreJets {
     this.roots=lane();this.motion=lane()
     g.setAttribute('root76',this.roots);g.setAttribute('flow76',this.motion)
     const m=new T.ShaderMaterial({
-      uniforms:{wake76:this.wake},side:T.DoubleSide,forceSinglePass:true,
+      uniforms:{wake76:this.wake,foam80:{value:foam}},side:T.DoubleSide,forceSinglePass:true,
       transparent:true,depthWrite:false,
       vertexShader:`
         uniform vec4 wake76;
@@ -44,30 +44,39 @@ export class TyreJets {
           float k=flow76.w;
           float pulse=sin(wake76.x*(14.+rnd.z*7.)+seed*3.1-t*6.);
           float drag=t*(1.6+3.8*rnd.x)*(.4+.6*v);
-          float spread=(core?.38:.81)+(.14*rnd.z-.07)+drag*(rnd.y*(core?.25:.39)-.065);
-          float height=.085+(.09+.26*rnd.y)*sqrt(t)+drag*((core?.085:.225)+rnd.z*.29+.046*pulse)*v;
+          // Separate the low sheets of displaced water from the fine
+          // droplets entrained by the diffuser and the tyre shoulders.
+          float flank=rnd.y-.32;
+          float spread=(core?.31:.81)+(.23*rnd.z-.115)
+            +drag*(flank*(core?.31:.48)+.043*pulse*v);
+          float loft=core?.205:.107;
+          float height=.068+(.071+.21*rnd.y)*sqrt(t)+drag*(loft+rnd.z*.39+.046*pulse)*v;
           height-=.026*drag*drag;
           vec2 xz=root76.xz-flow76.xy*(1.91+drag)
                    +vec2(-flow76.y,flow76.x)*(spread*side)+wake76.yz*t*t;
           vec3 world=vec3(xz.x,root76.y+height,xz.y);
           vec3 eye=(viewMatrix*vec4(world,1.)).xyz;
           // Face the streak cross section towards the camera, with no twist.
-          vec3 tangent=mat3(viewMatrix)*vec3(-flow76.x,.19+.21*rnd.z,-flow76.y);
+          vec2 horizontal=-flow76.xy+vec2(-flow76.y,flow76.x)*(side*flank*.41);
+          vec3 tangent=mat3(viewMatrix)*vec3(horizontal.x,(loft+.39*rnd.z)*v-.052*drag,horizontal.y);
           vec2 axis=normalize(vec2(-tangent.y,tangent.x)+vec2(.0001));
-          float width=(.018+.043*rnd.x+drag*(.024+.061*rnd.y))*(.48+.52*k);
+          float width=(.033+.042*rnd.x+drag*(.046+.083*rnd.y))*(.46+.54*k);
           eye.xy+=axis*position.x*width;
           gl_Position=projectionMatrix*vec4(eye,1.);
           float opacity=k*(.7+.3*pulse)*smoothstep(.85,3.8,-eye.z);
           jet76=vec4(position.xy,opacity,seed);
         }`,
       fragmentShader:`
+        uniform sampler2D foam80;
         varying vec4 jet76;
         uniform vec4 wake76;
         void main(){
           float x=jet76.x,t=jet76.y;
-          float froth=.72+.28*sin(23.*t-39.*wake76.x+jet76.w);
-          float alpha=(1.-x*x)*smoothstep(.0,.13,t)*(1.-smoothstep(.16,1.,t));
-          alpha*=jet76.z*froth*${(10.4/this.strands).toFixed(4)};
+          vec2 flow=vec2(.123*x+.43*jet76.w,t*.81-wake76.x*1.67);
+          float froth=texture2D(foam80,flow).r;
+          float body=clamp(1.24-x*x*1.14+(froth-.56)*1.8,0.,1.);
+          float alpha=body*(1.-x*x)*smoothstep(.0,.075,t)*(1.-smoothstep(.23,1.,t));
+          alpha*=jet76.z*froth*${(17.1/this.strands).toFixed(4)};
           gl_FragColor=vec4(vec3(.75,.81,.87)*wake76.w,alpha);
           #include <colorspace_fragment>
         }`

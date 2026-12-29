@@ -1,4 +1,5 @@
 import type { MeshStandardMaterial } from 'three'
+import { finishTyreDecal } from './pavement.ts'
 
 // Artistic daylight balance. The night presets and the sun direction from the sky stay authoritative.
 export function daylight(id: string) {
@@ -16,10 +17,12 @@ export function daylight(id: string) {
 export function finishGround(m: MeshStandardMaterial, id: string) {
   if (m.userData.surface47) return
   m.userData.surface47 = true
+  finishTyreDecal(m,id)
   const cls = m.userData.w11_class
   if (id === 'sepang' && /^Sepang691Mtl_(85|86)$/.test(m.name) && m.transparent) {
     m.depthWrite = false
     m.opacity *= m.name.endsWith('_85') ? .59 : .72
+    m.userData.decal67 = true
     m.roughness = .86
     m.metalness = 0
     return

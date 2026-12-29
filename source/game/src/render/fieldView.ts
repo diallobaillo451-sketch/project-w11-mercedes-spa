@@ -10,7 +10,6 @@ import { absent, deferHiddenLevel, fieldBudget, rejectBrokenParts } from './fiel
 import { capMips, dropTopMip, shrinkUncompressed } from './texCap.ts'
 import { urlQ } from '../urlq.ts'
 import * as THREE from 'three'
-import type { RearGlow } from './rearGlow.ts'
 import { gridShadow, CONTACT_WIDTH, CONTACT_LENGTH } from './contactShadow.ts'
 import { footprint } from './relief.ts'
 import { measureRear, buildRearLights, makeRearLightMats, bindRearLightMats, setRearLights, rainLightState, type RearLightMats } from './rearLightUnit.ts'
@@ -207,10 +206,10 @@ export class FieldView {
     if (!this.ready || !this.root.visible) return
     for (const v of this.views) {
       const r = v.r
-      if (!v.obj.visible || r.v < 0.5) continue   // le feu de pluie reste allumé à l'arrêt (règle FIA) ; les gerbes ne partent qu'au-delà de 12 m/s
+      if (!v.obj.visible) continue   // le feu de pluie reste allumé à l'arrêt (règle FIA) ; les gerbes ne partent qu'au-delà de 12 m/s
       // pose rendue du modèle (origine au sol, cap réel de la caisse, glissades comprises) : feu collé à la LED, pas au cap de la trajectoire
       const M = v.obj.matrixWorld.elements, hl = Math.hypot(M[8], M[10]); if (hl < 1e-6) continue
-      spray.push(r.i, M[12], M[13], M[14], -M[8] / hl, -M[10] / hl, r.v, env.water[env.idx(r.s, r.d)] ?? 0)
+      spray.push(r.i, M[12], M[13], M[14], -M[8] / hl, -M[10] / hl, r.v, env.water[env.idx(r.s, r.d)] ?? 0, M, v.brk ? 1 : 0)
     }
   }
   private lampState = new Map<number, string>()
@@ -815,16 +814,7 @@ export class FieldView {
       n.rotation.x += (target - n.rotation.x) * Math.min(1, dt * 8)
     }
   }
-  /** feux arrière des IA sous la pluie (emplacements 1..19 de RearGlow ; 0 = joueur, géré par le renderer) */
-  glows(rg: RearGlow, cam: THREE.Vector3, wet: number) {
-    let k = 1
-    for (const v of this.views) {
-      const r = v.r; if (!v.obj.visible || r.v < 2) continue
-      const M = v.obj.matrixWorld.elements, h = Math.hypot(M[8], M[10]) || 1, fx = -M[8] / h, fz = -M[10] / h   // cap réel de la caisse rendue
-      rg.set(k++, M[12] - fx * 2.62, M[13] + 0.03, M[14] - fz * 2.62, fx, fz, wet * (0.45 + (v.brk ? 1.1 : 0)), cam)
-    }
-    rg.hideFrom(k)
-  }
+
   gpuBytes() {
     const geos = new Set<THREE.BufferGeometry>(), src = new Set<unknown>(); let tex = 0, geo = 0
     this.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return

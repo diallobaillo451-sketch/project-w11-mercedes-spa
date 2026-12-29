@@ -90,11 +90,8 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
         vec2 st52 = vRoad52.xy;
         float along52 = st52.x * uATP.z;
         vec4 surface52 = texture2D(uATrk,vec2((st52.y-uATP.x)*uATP.y,along52));
-        vec3 stop52 = texture2D(uABrk,vec2(.5,along52)).rgb;
+        vec4 stop52 = texture2D(uABrk,vec2(.5,along52));
         float lateral52 = st52.y - (stop52.g-.5)*20.;
-        float lane52 = abs(lateral52 - .16*bed52.a);
-        float coverage52 = 1.-smoothstep(.15,.55,fwidth(lateral52));
-        float wheel52 = (1.-smoothstep(.085,.29,abs(lane52-.82))) * coverage52;
         float up = smoothstep(.70, .95, vRoadUp);
         float valid52 = up*uATP.w*clamp(vRoad52.z,0.,1.)*(1.-smoothstep(8.6,10.2,abs(st52.y)));
         float fallbackMm = up * uWet * (.25 + 2.8 * smoothstep(.05,.34,bed52.a) * smoothstep(.3,.9,uWet));
@@ -103,21 +100,19 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
         float pool = roadPool(waterMm,.5+.51*bed52.a-.4*micro47.b);
         // Polishing is broader than an individual tyre print. Follow the actual
         // groove through corners and retain the original patches and paint.
-        float groove52 = stop52.b * (1.-smoothstep(.55,2.25,lane52));
-        float aggregate52 = micro47.a * filteredGrit;
         float fragments52 = surface52.g * valid52;
-        wear52 = valid52*clamp(surface52.r*.66+groove52*.26+stop52.b*wheel52*(.18+.82*stop52.r),0.,1.);
+        wear52 = valid52*surface52.r;
         ${base ? binder67(base,'diffuseColor.rgb') : `
         float grey52 = dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
         float chroma52 = max(max(diffuseColor.r,diffuseColor.g),diffuseColor.b) - min(min(diffuseColor.r,diffuseColor.g),diffuseColor.b);
         float binder52 = up*(1.-smoothstep(.02,.085,chroma52))*smoothstep(.008,.04,grey52)*(1.-smoothstep(.26,.46,grey52));
         diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.975,.994,1.02)*(.034+.55*grey52),binder52*.68);
         `}
-        float deposit77=roadPass77(uGrain47,st52,lateral52,stop52.r,stop52.b,valid52);
+        float deposit77=roadPass77(uGrain47,st52,lateral52,stop52,valid52);
         pool=brokenFilm(pool,waterMm,lateral52,deposit77,micro47.b);
         diffuseColor.rgb = rubber77(diffuseColor.rgb,deposit77,micro47.b,length(vViewPosition),wetM);
-        diffuseColor.rgb *= (1.+.18*age52)*(1.-wear52*(.34+.20*aggregate52));
-        wear52 = clamp(wear52+.18*max(0.,deposit77),0.,1.);
+        diffuseColor.rgb *= (1.+.18*age52)*(1.-wear52*.09);
+        wear52 = clamp(wear52*.74+.39*max(0.,deposit77),0.,1.);
         diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.17,.125,.076),surface52.a*valid52*.42);
         diffuseColor.rgb *= 1.-fragments52*close47*(.18+.42*smoothstep(.22,.485,micro47.b));
         ` : kerb ? `

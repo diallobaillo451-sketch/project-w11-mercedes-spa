@@ -8,6 +8,7 @@ export function interior(m:T.MeshStandardMaterial, kind:string){
   const pane = kind==='glass'
   const solid = kind==='concrete' || kind==='stone'
   const pit = (m.userData.w11_src || m.name)==='11001Mtl_7' && kind==='suite'
+  const pitGlass=kind==='suite' && /^rmbla\.004 M(11|76)$/.test(m.userData.w11_src??'')
   const prior=m.onBeforeCompile,key=m.customProgramCacheKey()
   const vary=pane?'varying vec4 vCell75;':'varying float vBase74;'
   m.onBeforeCompile=(sh,r)=>{
@@ -46,7 +47,11 @@ export function interior(m:T.MeshStandardMaterial, kind:string){
         vec2 fp74=fwidth(cell74);
         float fade74=vertical74*close74*(1.-smoothstep(.065,.34,max(fp74.x,fp74.y)));
         float grey74=dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
-        ${pit?`
+        ${pitGlass?`
+        // Black panes in the pit atlas have no blue or diffuse energy.
+        // Match the source frame, keep the solid sill and retain alpha.
+        float window74=fade74*(1.-smoothstep(.064,.22,grey74));
+        roughnessFactor=.76;`:pit?`
         float window74=0.;
         roughnessFactor=.64;
         #ifdef USE_MAP
@@ -90,14 +95,24 @@ export function interior(m:T.MeshStandardMaterial, kind:string){
           light75=lampTint75*illuminate75*mix((.12+.19*hit74.y+1.15*lamp75)*(1.-.7*divider75),.11,blind75);
           shade75=1.-.76*window74;
           `:`room74+=ceiling74*vec3(.12,.115,.10)*smoothstep(.12,.21,hit74.z)*(1.-smoothstep(.70,.79,hit74.z));`}
+          // Trace the short reveal before the room. A grazing view sees
+          // more of the dark jamb, while frontal views retain the interior.
+          vec2 entry80=origin74.xy+rd74.xy*(.12/max(.12,-dot(dir74,n74)));
+          vec2 reveal80=min(entry80,1.-entry80);
+          vec2 clear80=smoothstep(-fp74*.45,vec2(.012)+fp74*.55,reveal80);
+          float open80=clear80.x*clear80.y;
+          float recess80=frame75*(1.-open80);
+          room74=mix(vec3(.019,.023,.025),room74,open80);
           room74*=mix(.24,1.,frame75);
+          light75*=open80;
           diffuseColor.rgb=mix(diffuseColor.rgb,room74,face74*window74*.82);
-          roughnessFactor=mix(roughnessFactor,.05,window74);
+          float gloss80=.052+.018*seed74+.32*recess80;
+          roughnessFactor=mix(roughnessFactor,gloss80,window74);
           metalnessFactor*=1.-window74;
         }`}
       }`)
   }
-  m.customProgramCacheKey=()=>key+'|rooms75:'+kind+':'+Number(pit)
+  m.customProgramCacheKey=()=>key+'|rooms75:'+kind+':'+Number(pit)+':'+Number(pitGlass)
   m.userData.foot74=true
 }
 

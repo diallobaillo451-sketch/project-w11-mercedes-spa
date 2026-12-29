@@ -11,6 +11,21 @@ export const wetU = { uCloudFilm:{value:0}, uWet: { value: 0 }, uRainT: { value:
 const ROAD = /^(road|asph|groove|Parking|kerb|curb|rumble|pit|line|white|paint|concrete-fl|tarmac)/i
 /** chaussée : branche le mouillé sur un matériau de piste (une fois) */
 export function applyWet(mt: THREE.MeshStandardMaterial) {
+  if (mt.userData.decal67) {
+    // Let the wet road beneath the decal supply the reflection and roughness.
+    if(mt.userData.rubberWet80)return
+    mt.userData.rubberWet80=true
+    const prev=mt.onBeforeCompile,key=mt.customProgramCacheKey
+    mt.onBeforeCompile=(sh,r)=>{
+      prev.call(mt,sh,r)
+      sh.uniforms.uRubberWet80=wetU.uWet
+      sh.fragmentShader='uniform float uRubberWet80;\n'+sh.fragmentShader.replace(
+        '#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.a*=1.-.61*clamp(uRubberWet80,0.,1.);')
+    }
+    mt.customProgramCacheKey=()=>key.call(mt)+'|rubberWet80'
+    mt.needsUpdate=true
+    return
+  }
   if (mt.userData.mobileGround === 'track') return
   const road = mt.userData.mobileGround === 'kerb' || mt.userData.mobileGround === 'paint' || mt.userData.mobileGround === 'pit'
   if ((!road && !ROAD.test(mt.name || '')) || mt.userData.wet || mt.userData.asph) return // mt.userData.asph : mouillé intégré à l'asphalte 2.0 (asphalt.ts)
@@ -97,52 +112,7 @@ export function applyWetGeneric(mt: THREE.MeshStandardMaterial) {
   mt.needsUpdate = true
 }
 
-/** traces de pneus : segments instanciés (quad à plat), alpha par instance, ancrés au sol (+1 cm) */
-export class SkidMarks {
-  mesh: THREE.InstancedMesh; private n = 6000; private next = 0; private alpha: Float32Array; private col: Float32Array
-  private last: (number[] | null)[] = [null, null, null, null]
-  private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private v = new THREE.Vector3(); private s = new THREE.Vector3(); private up = new THREE.Vector3(0, 1, 0)
-  constructor() {
-    const g = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
-    this.alpha = new Float32Array(this.n); this.col = new Float32Array(this.n * 3)
-    g.setAttribute('aA', new THREE.InstancedBufferAttribute(this.alpha, 1)); g.setAttribute('aC', new THREE.InstancedBufferAttribute(this.col, 3))
-    const mat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, fog: true,
-      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog]),
-      vertexShader: `attribute float aA; attribute vec3 aC; varying float vA; varying vec3 vC; varying vec2 vUv;
-        #include <fog_pars_vertex>
-        void main(){ vA = aA; vC = aC; vUv = uv; vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mvPosition;
-        #include <fog_vertex>
-        }`,
-      fragmentShader: `varying float vA; varying vec3 vC; varying vec2 vUv;
-        #include <fog_pars_fragment>
-        void main(){ float e = smoothstep(0.0, 0.2, vUv.y) * smoothstep(1.0, 0.8, vUv.y); float str = 0.8 + 0.2 * fract(sin(floor(vUv.y * 7.0) * 91.7) * 437.5); // bords doux en travers, rainures de gomme dans la largeur
-        gl_FragColor = vec4(vC, vA * e * str);
-        #include <fog_fragment>
-        }` })
-    this.mesh = new THREE.InstancedMesh(g, mat, this.n); this.mesh.frustumCulled = false; this.mesh.count = 0; this.mesh.renderOrder = 1; this.mesh.name = 'skidmarks'
-  }
-  /** i : roue ; intensité 0..1 ; kind 0 gomme (noir), 1 terre (brun), 2 herbe arrachée */
-  add(i: number, p: number[], width: number, k: number, kind: number) {
-    const L = this.last[i]
-    if (k <= 0.02) { this.last[i] = null; return }
-    if (!L) { this.last[i] = [p[0], p[1], p[2]]; return }
-    const dx = p[0] - L[0], dz = p[2] - L[2], len = Math.hypot(dx, dz)
-    if (len < 0.35) return
-    if (len > 3) { this.last[i] = [p[0], p[1], p[2]]; return }
-    const j = this.next; this.next = (this.next + 1) % this.n; this.mesh.count = Math.max(this.mesh.count, this.next === 0 ? this.n : this.next)
-    this.v.set((p[0] + L[0]) / 2, (p[1] + L[1]) / 2 + 0.012, (p[2] + L[2]) / 2)
-    this.q.setFromAxisAngle(this.up, Math.atan2(dx, dz) + Math.PI / 2)
-    this.s.set(len + 0.04, 1, width)
-    this.mesh.setMatrixAt(j, this.m.compose(this.v, this.q, this.s))
-    this.alpha[j] = Math.min(0.75, k * 0.75)
-    const c = kind === 0 ? [0.02, 0.02, 0.02] : kind === 1 ? [0.24, 0.19, 0.13] : [0.16, 0.13, 0.08]
-    this.col.set(c, j * 3)
-    this.mesh.instanceMatrix.needsUpdate = true
-    ;(this.mesh.geometry.attributes.aA as THREE.BufferAttribute).needsUpdate = true; (this.mesh.geometry.attributes.aC as THREE.BufferAttribute).needsUpdate = true
-    this.last[i] = [p[0], p[1], p[2]]
-  }
-  clear() { this.mesh.count = 0; this.next = 0; this.last = [null, null, null, null] }
-}
+export { SkidMarks } from './tyreTraces.ts'
 
 export { RainStreaks } from './rainVolume.ts'
 

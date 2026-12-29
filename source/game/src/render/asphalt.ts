@@ -124,8 +124,12 @@ export function brakeZones(NS: number, SS: number, centre: (s: number) => { x: n
     const brk = vb[i] < 91.5 && vb[(i + 1) % NS] < vb[i] - 0.05
     const hard = Math.max(0, Math.min(1, (vb[i] - 30) / 50))
     data[i * 4] = brk ? Math.round(255 * (0.35 + 0.65 * hard)) : 0
+    // Lap-periodic lateral wander in the unused byte. Stays fixed to the
+    // road, continuous across sector boundaries and independent of the camera.
+    const phase=2*Math.PI*i/NS
+    const wander=.62*Math.sin(phase*Math.round(L/141)+.6)+.38*Math.sin(phase*Math.round(L/53))
+    data[i*4+3]=Math.round(127.5*(1+wander))
   }
-  void L
   const t = new THREE.DataTexture(data, 1, NS, THREE.RGBAFormat, THREE.UnsignedByteType)
   t.wrapS = THREE.ClampToEdgeWrapping; t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter
   t.generateMipmaps = false; t.colorSpace = THREE.NoColorSpace; t.flipY = false; t.needsUpdate = true
@@ -263,7 +267,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       // gomme : bandes longitudinales (bruit étiré dans le sens de la piste), plus sombres et plus lisses
       float rn = 0.55 + 0.9 * aN(vec2(sd.x * 0.30, sd.y * 4.5));
       aRub = clamp(aRub * rn, 0.0, 1.0);
-      col *= 1.0 - 0.27 * aRub;
+      col *= 1.0 - ${kind==='track'?'.09':'.27'} * aRub;
       ${kind === 'track' ? `
       // Longitudinal texture follows the road even as the world projection turns.
       float roller = aN(vec2(sd.x * .034, sd.y * .76));
@@ -282,20 +286,12 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       col *= 1.0 - 0.5 * aMb;
       // traces de freinage (phase 9) : stries fines et longues sur la trajectoire, dans les zones de freinage
       ${kind === 'track' ? `
-      vec3 braking = texture2D(uABrk, vec2(0.5, sd.x * uATP.z)).rgb;
+      vec4 braking = texture2D(uABrk, vec2(0.5, sd.x * uATP.z));
       float offset = sd.y - (braking.g - 0.5) * 20.0;
-      float footprint = max(fwidth(offset), 0.001);
-      float drift = (aN(vec2(sd.x * 0.071, 2.4)) - 0.5) * 0.35;
-      float lane = abs(abs(offset - drift) - 0.81);
-      float contact = 1.0 - smoothstep(0.075, 0.32 + footprint, lane);
-      float streak = aN(vec2(sd.x * 0.14, sd.y * 9.0));
-      float coverage = (1.0 - smoothstep(0.12, 0.55, footprint)) * inC * braking.b;
-      aPolish = contact * coverage * (0.28 + 0.72 * braking.r);
-      float deposit77=roadPass77(uAMic,sd.xy,offset,braking.r,braking.b,inC);
+      float deposit77=roadPass77(uAMic,sd.xy,offset,braking,inC);
       aPud=brokenFilm(aPud,aWmm,offset,deposit77,aMic.a-.5);
       col = rubber77(col,deposit77,aMic.a-.5,aDist,aWetM);
-      aPolish=clamp(aPolish+.32*max(0.,deposit77),0.,1.);
-      col *= 1.0 - contact*coverage*(.12+.24*streak)*(.32+.68*braking.r);
+      aPolish=clamp(.76*max(0.,deposit77),0.,1.);
       ` : ''}
       // terre / herbe ramenées en piste
       col = mix(col, vec3(0.21, 0.16, 0.10), aDirt * (0.35 + 0.5 * aN(p * 1.7)));` : ''
@@ -446,7 +442,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
 /** branche l'asphalte 2.0 sur un matériau de route (une fois) ; retourne la famille ou null */
 export function applyAsphalt(mt: THREE.MeshStandardMaterial, circuitId?: string, maps?: Pavement): AsphaltKind | null {
   const kind = asphaltKind(mt.name, circuitId); if (!kind || mt.userData.detail || mt.userData.asph) return null
-  if (maps && kind === 'track' && mt.transparent) return null
+  if (mt.userData.decal67 || maps && kind === 'track' && mt.transparent) return null
   mt.userData.asph = kind
   patchMaterial(mt, kind, circuitId, maps)
   return kind
