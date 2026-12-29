@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Interlagos · Traces de pneus · V80</title>
+<style>
+*{box-sizing:border-box}
+body{background:#101116;color:#fbfbff;margin:0;font:15px system-ui,sans-serif}
+main{width:min(980px,100%);margin:0 auto;padding:clamp(14px,4vw,36px) 15px}
+header,nav,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+b{font-size:12px;letter-spacing:2px;color:#ff756c}h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.04em;margin:4px 0}
+nav{gap:4px;background:#23252c;padding:4px;border-radius:12px}
+button,a{color:inherit;text-decoration:none;background:none;border:0;border-radius:9px;padding:10px 15px;font:bold 14px system-ui;cursor:pointer}
+[aria-pressed=true]{background:#fafbff;color:#18191c}
+a{background:#d82522}
+@media (max-width:400px){nav{width:100%;gap:2px}button{padding:10px 6px}}
+figure{margin:18px 0;isolation:isolate;position:relative;overflow:hidden;border-radius:12px;aspect-ratio:950 /458;background:#1f2125;--p:50%}
+figure>*{position:absolute}
+img,input{width:100%;height:100%;inset:0;margin:0}
+img+img{clip-path:inset(0 0 0 var(--p))}
+span{background:#11131bd9;border-radius:6px;top:10px;left:10px;padding:6px 12px;font-weight:600;font-size:12px}
+span+span{left:auto;right:10px}
+i{left:var(--p);top:0;bottom:0;width:2px;box-shadow:0 0 4px #000;background:white;transform:translateX(-1px)}
+i:after{content:"‹  ›";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:white;color:#111;box-shadow:0 1px 5px #0005;font:bold 22px/36px system-ui;text-align:center;border-radius:50%;width:36px}
+input{cursor:ew-resize;opacity:0;touch-action:pan-y;-webkit-appearance:none;appearance:none}
+figure:focus-within{outline:2px solid #fe766e}
+p{margin:2px 0;color:#b9bfce;font-size:14px}
+@media (max-height:510px) and (orientation:landscape){
+  main{padding:4px 8px;width:min(100%,calc(207vh - 200px))}
+  h1{font-size:18px}figure{margin:5px 0}b,strong{display:none}
+  footer{flex-wrap:nowrap}p{font-size:12px}
+  button,a{font-size:13px;padding:8px 10px;white-space:nowrap}
+}
+</style>
+<main>
+<header>
+<div><b>INTERLAGOS &nbsp; / &nbsp; V80</b><h1>Traces de pneus et pluie</h1></div>
+<nav aria-label="Scène"><button aria-pressed="true">Freinage</button><button aria-pressed="false">Virage 1</button><button aria-pressed="false">Déluge</button></nav>
+</header>
+<figure>
+<img src="lock-avant.png" alt="Freinage avant la mise à jour">
+<img src="lock-apres.png" alt="Freinage avec la nouvelle gomme">
+<span>Avant · V79</span><span>Après · V80</span>
+<i></i><input aria-label="Part de la vue avant modification" type="range" min="0" max="100" value="50">
+</figure>
+<footer><div><strong>Fais glisser la séparation sur la piste.</strong><p aria-live="polite"></p></div><a href="../../?circuit=interlagos&amp;v=80">Jouer à Interlagos</a></footer>
+</main>
+<script>
+const slider=document.querySelector('input'),figure=document.querySelector('figure')
+slider.oninput=()=>figure.style.setProperty('--p',slider.value+'%')
+const buttons=[...document.querySelectorAll('button')]
+const scenes=[
+  ['lock','T-cam · Blocage simulé des roues avant à 148 km/h'],
+  ['senna','T-cam · Gomme en entrée du S de Senna à 198 km/h'],
+  ['storm','Caméra de poursuite · Gerbes simulées à 202 km/h']
+]
+function select(i){
+  const [name,caption]=scenes[i]
+  buttons.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)))
+  document.querySelector('p').textContent=caption+' · Profil Performance'
+  for(const [j,label] of ['avant','apres'].entries()){
+    const img=document.images[j]
+    img.alt=caption+' · '+(j?'Après':'Avant')
+    img.src=name+'-'+label+'.png'
+  }
+  slider.value=50
+  slider.oninput()
+}
+buttons.forEach((b,i)=>b.onclick=()=>select(i))
+select(location.hash==='#pluie'?2:location.hash==='#senna'?1:0)
+</script>
+</html>
