@@ -528,7 +528,13 @@ export class RaceSim {
       // A driver who has cleared the pack can use the whole width again.
       // Commit once, otherwise a pursuing car can make the target oscillate.
       if(elapsed>=10 && nearest>32 && elapsed<(r.mergeAt??GRID_MERGE))r.mergeAt=elapsed
-      dT=launchLine(e0,eL,eR,r.boxD??r.d,r.column??1,elapsed,r.mergeAt)
+      // At Monza the spline is asymmetric. Fit two full lanes into the
+      // available width instead of squeezing both against the left verge.
+      if(ln.venue==='monza' && r.s<480){
+        const centre=.5*(Math.min(5.55,eR)-eL)
+        const half=.5*(Math.min(5.55,eR)+eL)
+        dT=centre+launchLine(e0-centre,half,half,(r.boxD??r.d)-centre,r.column??1,elapsed,r.mergeAt)
+      }else dT=launchLine(e0,eL,eR,r.boxD??r.d,r.column??1,elapsed,r.mergeAt)
     }
     if (r.mode === 'formation' || C.weave(r)) { if (k < 0.0025 && r.v > 12 && r.off === null) dT = e0 * 0.3 + Math.sin(this.t * 3.1 + r.weave) * 2.2 }
     if (r.err?.kind === 'wide') dT = r.side > 0 ? eR + 0.9 : -(eL + 0.9) // sortie large : deux roues sur le vibreur, jamais dans l'herbe

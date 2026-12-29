@@ -25,7 +25,7 @@ import { Tunnel } from './track/tunnel.ts'
 import { Pitlane, type PitlaneData } from './track/pitlane.ts'
 import { Game } from './core/game.ts'
 import { CIRCUIT, CIRCUITS, CIRCUIT_GP_CODE, isCircuitEnabled, rememberCircuit, trackForGrandPrix, type Circuit, type CircuitId } from './core/circuit.ts'
-import { Renderer } from './render/renderer.ts'
+import { Renderer, loadGLB, disposeTree } from './render/renderer.ts'
 import { CAM_LABEL, CAM_ORDER, REPLAY_CAMS, type CamMode } from './render/cameras.ts'
 import { ReplayRec } from './replay/recorder.ts'
 import { titleCard, finishClassification, replayBar, type ReplayUi } from './ui/broadcast.ts'
@@ -833,7 +833,7 @@ function frame(now: number) {
   const spd = c.speed
   const shake = Math.min(1, kerb * Math.min(1, spd / 30) * 0.8 + gravel * Math.min(1, spd / 20) + game.maxImpact * 0.3)
   ren.cams.tcamFx = params.get('tcamfx') !== null ? +params.get('tcamfx')! : settings.tcamFx ?? 0.6
-  ops?.bind((fview?.anchors.get('anchor_pit_exit_light')??fview?.anchors.get('pit_exit_light'))?.node)
+  ren.pitOpen.value=(game.field?.ctrl.pitExitGreen()??true)?1:0
   ops?.update(dt,ren.cams.cam.position)
   const gpuMs=measuring?ren.gpuSample.begin(now):null
   const renderStart=measuring?performance.now():0
@@ -1015,11 +1015,15 @@ function installOperations(){
   const network=circuitStations(game.track,activeCircuit.id)
   const file=marshals as {posts?:unknown[],booths?:unknown[]}|null
   if(!file?.posts?.length)marshals=network
-  ops=new TrackOperations(ren.scene,game,network.native,
-    (fview?.anchors.get('anchor_pit_exit_light')??fview?.anchors.get('pit_exit_light'))?.node)
+  const current=ops=new TrackOperations(ren.scene,game,network.native)
+  // Spa ships its own 58 KiB lamp independently of the garage pack.
+  if(activeCircuit.id==='spa')void loadGLB('./assets/spa_pits/pit_exit_lights.glb',null,ren.ktxAny())
+    .then(({scene})=>{
+      if(ops!==current || ren.contextLost){disposeTree(scene);return}
+      current.attachSpaHead(scene)
+    }).catch(e=>dlog('Signal de sortie Spa '+String(e)))
   if(ren.track)ops.adopt(ren.track)
   fview?.setMarshalBoardFallback(false)
-  fview?.setPitExitLampFallback(false)
   if(params.get('marshals')==='0')return
   const actual=file?.booths?.length && activeCircuit.marshals
   crew=new MarshalCrew(ren.scene)
@@ -1055,7 +1059,8 @@ async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: G
   if (settings.profile.car !== 'w11') await ren.setCar(settings.profile.car).catch(e => dlog('voiture ' + settings.profile.car + ' : ' + (e as Error).message))
   const driver = settings.profile.driver, d = driverById(driver)
   bootProgress('Préparation du pilote…', 0.91)
-  if (driver !== 'ham') await ren.setDriver(driver, d.team !== 'mercedes').catch(e => dlog('pilote ' + driver + ' : ' + (e as Error).message))
+  if (driver === 'ham') void ren.setDriver(driver,false).catch(e=>dlog('casque '+String(e)))
+  else await ren.setDriver(driver, d.team !== 'mercedes').catch(e => dlog('pilote ' + driver + ' : ' + (e as Error).message))
   radio.driver = driver
   if(!wheel)makeWheel()
   bootProgress('Éléments du week-end…', 0.94)
@@ -1731,7 +1736,7 @@ async function main() {
     wireUi(); syncWheelPad()
     bootProgress('Vitrine et commandes…',.97)
     // menu Apple (vitrine 3D) : pilote choisi appliqué dès le démarrage
-    if (settings.profile.driver !== 'ham') applyDriver(settings.profile.driver); else radio.driver = 'ham'
+    applyDriver(settings.profile.driver)
     // lot 8 : la voiture suit l'équipe du pilote ; le volant affiché (écran) est recréé à chaque changement de voiture
     ren.onCarChanged = () => { makeWheel() }
     if (!isGT(settings.profile.car)) settings.profile.car = carOfTeam(driverById(settings.profile.driver).team)

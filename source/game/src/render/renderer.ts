@@ -8,6 +8,7 @@ import { filmic58, hdrResolve } from './hdrResolve.ts'
 import { filterBloom } from './bloomFilter.ts'
 import { finishArchitecture } from './architecture.ts'
 import { facadeBase, windowFrames } from './facades.ts'
+import { bindPitSignal } from './pitSignals.ts'
 import { TrackBoards } from './trackBoards.ts'
 import { gridPaint } from './gridPaint.ts'
 import { finishStructure } from './finish.ts'
@@ -317,6 +318,7 @@ const P0trees = () => urlQ().get('trees') === 'new'
 const ORIGtrees = () => { const v = urlQ().get('trees'); return v !== '0' && v !== 'new' }
 const tmpGlow = new THREE.Vector3(), tmpGlow2 = new THREE.Vector3()
 export class Renderer {
+  readonly pitOpen={value:1}
   private boards = new TrackBoards()
   readonly gpuSample:GpuSampler
   canvas: HTMLCanvasElement; r: THREE.WebGLRenderer; scene = new THREE.Scene()
@@ -983,7 +985,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         for(const tex of [s.map,s.normalMap,s.roughnessMap,s.metalnessMap,s.aoMap,s.alphaMap]){
           if(!tex || tex.userData.cpuFreed)continue
           if(surface) roadSampler(tex,this.roadAn)
-          else if(s.userData.w11_class==='barrier'||s.userData.w11_class==='building'||/^(buildings?|concrete-barrie|grail|guardrail|grandstand|hotel)/i.test(s.name))
+          else if(s.userData.w11_class==='barrier'||s.userData.w11_class==='building'||s.userData.w11_class==='banner'||/^(buildings?|concrete-barrie|grail|guardrail|grandstand|hotel|sponsor|advert|banner|billboard)/i.test(s.name))
             tex.anisotropy=Math.max(tex.anisotropy,Math.min(this.roadAn,q.name==='low'?8:16))
           else if(tex.anisotropy<an) tex.anisotropy=an
         }
@@ -1108,6 +1110,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         // r187 EON diffuse on coarse substrates. Keep the compact Lambert
         // path on phones, and respect authored maps and layered sign paint.
         const p=mat as THREE.MeshPhysicalMaterial
+        bindPitSignal(p,cid,t.id,this.pitOpen)
         const road=p.userData.mobileGround || p.userData.asph
         // The sky alone has no local occlusion from buildings and trees.
         // Compensate for that extra sky energy on the fallback material.
@@ -1135,7 +1138,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       }
     })
     if(!lod && !diag.safe)windowFrames(root,cid,tsh && (q.name==='high'||q.name==='ultra'))
-    if(!lod && !diag.safe && P.get('boards')!=='0')this.boards.attach(root,cid,t.id,an,!!this.circuit.night)
+    if(P.get('boards')!=='0')this.boards.attach(root,cid,t.id,this.roadAn,!!this.circuit.night)
     this.directWeather?.bind(root)
     root.name = 'tile_' + t.id + (lod ? '_lod' : '')
     root.updateMatrixWorld(true)

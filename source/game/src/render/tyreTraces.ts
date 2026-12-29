@@ -29,24 +29,30 @@ export function rubberTransfer(w:Wheel, speed:number, water:number) {
   return sliding*work*speedK*(.4+.6*load)*film*(w.type===2?.48:1)
 }
 
-// A single, periodic 32 KiB mask. V runs along the tyre; narrow channels
-// persist across multiple quads. Broad dropout and fine pores break them up.
+// R carries the fine tread striations. G is a continuous field of pressure
+// islands, a few centimetres wide. Generate once, mip-filter both together.
 function transferMask(){
-  const W=128,H=256,pixels=new Uint8Array(W*H)
+  const W=128,H=256,pixels=new Uint8Array(W*H*2)
   let seed=807
   const noise=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
   const ridges=Float32Array.from({length:W},noise)
   const patches=Float32Array.from({length:W*16},noise)
+  const contact=Float32Array.from({length:16*32},noise)
+  const at=(x:number,y:number)=>contact[(x&15)+16*(y&31)]
+  const mix=(a:number,b:number,t:number)=>a+(b-a)*t
   for(let y=0;y<H;y++){
     const row=(y>>4)*W,next=(row+W)%patches.length
     const f=smooth(y%16,0,16)
     for(let x=0;x<W;x++){
       const clump=patches[row+x]+(patches[next+x]-patches[row+x])*f
       const value=.08+.27*ridges[x]+.39*clump+.4*noise()
-      pixels[y*W+x]=Math.min(255,value*255)
+      const i=x>>3,j=y>>3,u=smooth(x&7,0,8),v=smooth(y&7,0,8)
+      const k=(y*W+x)*2
+      pixels[k]=Math.min(255,value*255)
+      pixels[k+1]=255*mix(mix(at(i,j),at(i+1,j),u),mix(at(i,j+1),at(i+1,j+1),u),v)
     }
   }
-  const map=new T.DataTexture(pixels,W,H,T.RedFormat)
+  const map=new T.DataTexture(pixels,W,H,T.RGFormat)
   map.wrapS=map.wrapT=T.RepeatWrapping
   map.magFilter=T.LinearFilter;map.minFilter=T.LinearMipmapLinearFilter
   map.generateMipmaps=true;map.needsUpdate=true
@@ -82,19 +88,23 @@ function material(){
       varying vec4 vTrack;
       void main(){
         float u=vTrack.x;
+        // Different phases on each lock-up; keep UVs continuous at joins.
         vec2 uv=vec2(u*.39,vTrack.y*.173);
-        float grain=texture2D(uTransfer,uv).r;
-        float patchiness=texture2D(uTransfer,uv*vec2(.13,.41)+.31).r;
+        float patchiness=texture2D(uTransfer,uv*vec2(.32,1.67)+.31).g;
+        vec2 stamp=texture2D(uTransfer,uv+vec2(.013*(patchiness-.5),0.)).rg;
         float aa=min(.42,fwidth(u));
-        float edge=abs(u)+.32*(patchiness-.62);
-        float taper=1.-smoothstep(.53-aa,1.+aa,edge);
+        float pressure=clamp(vTrack.z,0.,1.);
+        float edge=abs(u)+.32*(patchiness-.5)+.1*(1.-pressure);
+        float taper=1.-smoothstep(.41-aa,1.+aa,edge);
         float loose=step(.5,vTrack.w);
-        float body=mix(.26+.75*grain,smoothstep(.24,.94,grain),loose);
-        float coverage=taper*body*clamp(.19+patchiness,0.,1.);
+        float transfer=.54*stamp.g+.46*patchiness;
+        float film=smoothstep(.38-.26*pressure,.75,transfer);
+        float body=mix((.17+.83*film)*(.36+.92*stamp.r),smoothstep(.24,.94,stamp.r),loose);
+        float coverage=taper*body*clamp(.48+.75*patchiness,0.,1.);
         vec3 soil=mix(vec3(.104,.074,.042),vec3(.047,.04,.016),step(1.5,vTrack.w));
         // Nearly neutral absorption lets the original stone, paint, shadow
         // and surface lighting show through the deposited rubber.
-        gl_FragColor=vec4(soil*loose,vTrack.z*coverage*mix(.64,.79,loose));
+        gl_FragColor=vec4(soil*loose,pressure*coverage*mix(.56,.79,loose));
         #include <colorspace_fragment>
       }`
   })
@@ -181,7 +191,7 @@ export class SkidMarks {
       }
       const pieces=surface?Math.min(8,Math.ceil(length/1.45)):1
       const x0=t.centre.x,z0=t.centre.z
-      const width=(w.front?W11.tyreWidthF:W11.tyreWidthR)*(.83+.16*smooth(w.fz,0,5200))
+      const width=(w.front?W11.tyreWidthF:W11.tyreWidthR)*(.75+.23*smooth(w.fz,0,5200))
       for(let j=1;j<=pieces;j++){
         const f=j/pieces,px=x0+dx*f,pz=z0+dz*f
         const hit=j===pieces?n:surface!.sample(px,pz,n.i,this.sample)

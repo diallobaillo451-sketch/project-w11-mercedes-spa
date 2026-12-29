@@ -230,11 +230,16 @@ export class CarRig {
    *  Mémoire : les textures d'origine sont libérées du GPU (gardées en RAM pour revenir à Hamilton), celles du pilote
    *  précédent sont détruites → un seul pilote en mémoire GPU, mêmes tailles que l'original (pas de hausse en course). */
   /** reprise de l'état pilote (textures casque/combinaison) quand le pilote est greffé dans une autre voiture */
-  adoptDriver(o: CarRig) { this.driverId = o.driverId; this.drvOrig = o.drvOrig; this.drvTex = o.drvTex; this.drvSeq = o.drvSeq }
-  driverId = 'ham'; private drvOrig = new Map<THREE.MeshStandardMaterial, THREE.Texture>(); private drvTex: THREE.Texture[] = []; private drvSeq = 0
+  // The driver is reparented while KTX2 may still be decoding. Keep the
+  // request generation with the shared materials across a car swap.
+  adoptDriver(o: CarRig) { this.driver = o.driver; this.drvOrig = o.drvOrig }
+  private driver = {id:'',seq:0,textures:[] as THREE.Texture[]}
+  private drvOrig = new Map<THREE.MeshStandardMaterial, THREE.Texture>()
+  get driverId(){return this.driver.id}
   async setDriver(id: string, load: (url: string) => Promise<THREE.Texture>, hasSuit = true) {
-    if (id === this.driverId || this.noDriver) return // le casque GT reste celui du modèle ; le pilote est réappliqué au retour
-    const seq = ++this.drvSeq
+    if (this.noDriver) return // le casque GT reste celui du modèle
+    const state=this.driver,seq=++state.seq
+    if (id === state.id) return // also cancel pending changes back to the active driver
     const mats: { m: THREE.MeshStandardMaterial; k: 'helmet' | 'suit' | 'gloves' }[] = []
     const seen = new Set<THREE.Material>()
     this.root.traverse(o => { const me = o as THREE.Mesh; if (!me.isMesh) return
@@ -242,20 +247,37 @@ export class CarRig {
         const k = /^Helmet_Base|^Helmet_Visor_Strip/.test(m.name) ? 'helmet' : m.name === 'Driver_Suit' ? 'suit' : m.name === 'Driver_Gloves' ? 'gloves' : null
         if (k) { if (!this.drvOrig.has(m)) this.drvOrig.set(m, m.map); mats.push({ m, k }) } } })
     const want: Record<string, Promise<THREE.Texture> | null> = { helmet: null, suit: null, gloves: null }
-    if (id !== 'ham') { const base = `./drivers/${id}/`; want.helmet = load(base + 'helmet.ktx2'); if (hasSuit) { want.suit = load(base + 'suit.ktx2'); want.gloves = load(base + 'gloves.ktx2') } }
+    const base = `./drivers/${id}/`
+    want.helmet = load(`./cars/helmets82/${id}.ktx2`).catch(e=>{
+      if(id==='ham')throw e
+      return load(base+'helmet.ktx2')
+    })
+    if(id!=='ham' && hasSuit){want.suit=load(base+'suit.ktx2'); want.gloves=load(base+'gloves.ktx2')}
     const got: Record<string, THREE.Texture | null> = {}
-    for (const k of Object.keys(want)) got[k] = want[k] ? await want[k]!.catch(() => null) : null
-    if (seq !== this.drvSeq) { for (const t of Object.values(got)) t?.dispose(); return } // choix plus récent entre-temps
-    const old = this.drvTex; this.drvTex = []
+    await Promise.all(Object.keys(want).map(async k=>{got[k]=await want[k]?.catch(()=>null)??null}))
+    if (seq !== state.seq || state!==this.driver) { for (const t of Object.values(got)) t?.dispose(); return }
+    const old=state.textures
+    state.textures=[]
     for (const { m, k } of mats) {
       const o = this.drvOrig.get(m)!, t = got[k]
-      if (t) { t.colorSpace = o.colorSpace; t.flipY = o.flipY; t.channel = o.channel; t.anisotropy = o.anisotropy; t.wrapS = o.wrapS; t.wrapT = o.wrapT; t.needsUpdate = true; m.map = t; if (!this.drvTex.includes(t)) this.drvTex.push(t) }
+      if(k==='helmet'){
+        m.metalness=.035
+        m.roughness=.34
+        const p=m as THREE.MeshPhysicalMaterial
+        if(p.isMeshPhysicalMaterial){p.clearcoat=.86;p.clearcoatRoughness=.145}
+      }
+      if (t) {
+        t.colorSpace=o.colorSpace; t.flipY=o.flipY; t.channel=o.channel; t.anisotropy=o.anisotropy
+        t.wrapS=o.wrapS; t.wrapT=k==='helmet'?THREE.RepeatWrapping:o.wrapT
+        t.needsUpdate=true; m.map=t
+        if(!state.textures.includes(t))state.textures.push(t)
+      }
       else m.map = o
       m.needsUpdate = true
     }
     for (const [m, o] of this.drvOrig) if (m.map !== o) o.dispose() // original hors GPU (rechargé si on revient à Hamilton)
-    for (const t of old) if (!this.drvTex.includes(t)) t.dispose()
-    this.driverId = id
+    for (const t of old) if (!state.textures.includes(t)) t.dispose()
+    state.id = got.helmet ? id : ''
   }
   private setSteer(theta: number) { // theta en degrés, + = droite, borné ±90 (plage du clip)
     if (!this.mixer || !this.action) return

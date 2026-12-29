@@ -20,7 +20,12 @@ export function applyWet(mt: THREE.MeshStandardMaterial) {
       prev.call(mt,sh,r)
       sh.uniforms.uRubberWet80=wetU.uWet
       sh.fragmentShader='uniform float uRubberWet80;\n'+sh.fragmentShader.replace(
-        '#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.a*=1.-.61*clamp(uRubberWet80,0.,1.);')
+        '#include <map_fragment>', `#include <map_fragment>
+          // Keep the density variations from the scanned groove. Suppress
+          // the broad dark veil and the distant duplicate of the live line.
+          float dry82=1.-.61*clamp(uRubberWet80,0.,1.);
+          float footprint82=1.-.48*smoothstep(18.,105.,length(vViewPosition));
+          diffuseColor.a*=dry82*footprint82*mix(.31,.77,smoothstep(.025,.43,diffuseColor.a));`)
     }
     mt.customProgramCacheKey=()=>key.call(mt)+'|rubberWet80'
     mt.needsUpdate=true

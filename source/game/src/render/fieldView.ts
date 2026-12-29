@@ -1,3 +1,4 @@
+import { gridHelmet } from './gridHelmet.ts'
 import { repairWheelNormals, projectSidewalls } from './wheelSurface.ts'
 import { treadPattern } from './tyreWearAi.ts'
 import { loadPaintDetail, restorePaintDetail } from './paintDetail.ts'
@@ -129,7 +130,6 @@ export class FieldView {
   views: CarView[] = []
   sc: THREE.Object3D | null = null
   private marshalBoardFallback = true
-  private pitExitLampFallback = true
   private scLights: THREE.Object3D[] = []
   private scBar: THREE.Mesh[] = []
   scLodUrl = SAFETY_CAR_LOD
@@ -137,52 +137,8 @@ export class FieldView {
   lamps = new Map<number, Record<string, THREE.Mesh>>()
   anchors: Map<string, Anchor> = new Map()
   private jack0 = new Map<string, number>()
-  private pitGantry: THREE.Group | null = null
-  private pitRed: THREE.MeshStandardMaterial | null = null
-  private pitGreen: THREE.MeshStandardMaterial | null = null
   private boards: { n: number; mat: THREE.MeshStandardMaterial }[] | null = null
   setMarshalBoardFallback(enabled: boolean) { this.marshalBoardFallback = enabled }
-  setPitExitLampFallback(enabled: boolean) { this.pitExitLampFallback = enabled }
-  /** feu de sortie : mât à côté de la voie, hors piste, lampe rouge et lampe verte. L'ancre de Ty remplace ce mât. */
-  private paintExitLamp(sim: RaceSim) {
-    const named = this.anchors.get('anchor_pit_exit_light') ?? this.anchors.get('pit_exit_light')
-    if (named) { if (this.pitGantry) this.pitGantry.visible = false; return }
-    if (!this.pitExitLampFallback) { if (this.pitGantry) this.pitGantry.visible = false; return }
-    const pit = sim.pit; if (!pit) return
-    if (!this.pitGantry) {
-      const dark = new THREE.MeshStandardMaterial({ color: 0x2c3136, roughness: 0.55, metalness: 0.35 })
-      const g = new THREE.Group(); g.name = 'pit_exit_light_fallback'
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.08, 8), dark); base.position.y = 0.04
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 3.15, 8), dark); pole.position.y = 1.6
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.07, 2.15), dark); arm.position.set(0, 3.12, 0.95)
-      const house = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.5, 0.18), dark); house.position.set(0, 3.0, 1.95)
-      this.pitRed = new THREE.MeshStandardMaterial({ color: 0x3a0000, emissive: 0xff1c08, emissiveIntensity: 2.6, toneMapped: false })
-      this.pitGreen = new THREE.MeshStandardMaterial({ color: 0x003010, emissive: 0x000000, emissiveIntensity: 0, toneMapped: false })
-      const red = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.05), this.pitRed); red.position.set(0, 3.12, 2.06); red.name = 'pit_exit_red'
-      const green = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.05), this.pitGreen); green.position.set(0, 2.88, 2.06); green.name = 'pit_exit_green'
-      g.add(base, pole, arm, house, red, green)
-      this.root.add(g); this.pitGantry = g
-    }
-    let i = Math.min(pit.iExit, pit.n - 1)
-    while (i > 1 && Math.abs(pit.d[i]) < 8) i--
-    const smp = { h: 0, nx: 0, ny: 1, nz: 0, type: 1, s: 0, d: 0, i: 0 }
-    sim.track.sample(pit.x[i], pit.z[i], Math.floor(pit.s[i] / sim.track.ds), smp)
-    const pathH = smp.h
-    const c = sim.track.centre(smp.s)
-    let dx = pit.x[i] - c.x, dz = pit.z[i] - c.z, len = Math.hypot(dx, dz) || 1
-    dx /= len; dz /= len
-    const x = pit.x[i] + dx * 3.8, z = pit.z[i] + dz * 3.8
-    sim.track.sample(x, z, smp.i, smp)
-    const h = Math.abs(smp.h - pathH) > 1.5 ? pathH : smp.h
-    this.pitGantry.visible = true
-    this.pitGantry.position.set(x, h, z)
-    this.pitGantry.rotation.y = Math.atan2(-dx, -dz)
-    const on = sim.ctrl.pitExitGreen()
-    if (this.pitRed && this.pitGreen) {
-      this.pitRed.emissive.set(on ? 0x000000 : 0xff1c08); this.pitRed.emissiveIntensity = on ? 0 : 2.8
-      this.pitGreen.emissive.set(on ? 0x18ff62 : 0x000000); this.pitGreen.emissiveIntensity = on ? 2.8 : 0
-    }
-  }
   /** panneaux de repli si le GLB des commissaires n'est pas là : un feu par poste, hors piste */
   private ensureBoards(sim: RaceSim) {
     if (!shouldCreateFallbackMarshalBoards(this.marshalBoardFallback, this.lamps.size, !!this.boards)) return
@@ -217,6 +173,7 @@ export class FieldView {
   // circuits-fix : casques des pilotes IA = vrai casque de la W11 (coque + bandeau de visière, 11 k triangles) avec la livrée du pilote
   // (drivers/<id>/helmet.ktx2 : couleurs, logos d'équipe et sponsors), sur le niveau de détail le plus fin seulement ; au-delà, sphère teintée.
   private helmetGeo: { shell: THREE.BufferGeometry; visor: THREE.BufferGeometry; visorMat: THREE.Material; ref: THREE.MeshStandardMaterial } | null | undefined
+  private gridShell?: THREE.BufferGeometry
   private helmetMats = new Map<string, THREE.MeshStandardMaterial>()
   private helmetGeometry() {
     if (this.helmetGeo !== undefined) return this.helmetGeo
@@ -246,24 +203,40 @@ export class FieldView {
   }
   private helmetMat(id: string, team: string) {
     let m = this.helmetMats.get(id); if (m) return m
-    const H = this.helmetGeo!
-    m = new THREE.MeshStandardMaterial({ color: teamAccent(team), roughness: Math.max(0.3, H.ref.roughness ?? 0.35), metalness: Math.min(0.2, H.ref.metalness ?? 0.1) })
+    m = new THREE.MeshStandardMaterial({ color: teamAccent(team), roughness:.32, metalness:.045 })
     m.name = 'ai_helmet_' + id; this.helmetMats.set(id, m)
     const load = (this.ren as unknown as { loadDriverTex?: (u: string) => Promise<THREE.Texture> }).loadDriverTex
-    const token=this.circuitToken
-    const original=()=>load!('./drivers/'+id+'/helmet.ktx2')
-    if (load && id !== 'ham') (this.ren.mobile
-      ? load('./cars/grid78/'+id+'.ktx2').catch(original) : original()).then(t => {
-      if(token!==this.circuitToken){ t.dispose(); this.helmetMats.delete(id);return } { const cap = this.ren.mobile || this.ren.q.name === 'low' ? 512 : this.ren.q.name === 'medium' ? 1024 : 4096; for (let k = 0; k < 4; k++) dropTopMip(t, cap) }   // v37 : casques 2048 → 512 px sur téléphone (19 × 2,8 Mo → 19 × 0,2 Mo de mémoire GPU)
-      t.flipY = H.ref.map?.flipY ?? false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; m!.map = t; m!.color.set(0xffffff); m!.needsUpdate = true })
-      .catch(e => dlog(`casque ${id} : ${(e as Error).message}`))
+    // Shared across sessions. A circuit reset keeps live materials, a full
+    // disposal clears the map and any outstanding decode then drops its data.
+    const short=this.ren.mobile || this.ren.q.name==='low'
+    if(load)load('./cars/helmets82/'+id+(short?'-grid':'')+'.ktx2')
+      .catch(e=>{
+        if(id==='ham') throw e
+        return load(short?'./cars/grid78/'+id+'.ktx2':'./drivers/'+id+'/helmet.ktx2')
+      }).then(t=>{
+        if(this.helmetMats.get(id)!==m){t.dispose();return}
+        const cap=short?512:this.ren.q.name==='medium'?1024:2048
+        for(let i=0;i<4;i++)dropTopMip(t,cap)
+        t.flipY=false
+        t.wrapT=t.wrapS=THREE.RepeatWrapping
+        t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4
+        m.map=t;m.color.set(0xffffff);m.needsUpdate=true
+      }).catch(e=>dlog('Casque '+id+' '+String(e)))
     return m
   }
   /** remplace la sphère « helmet » du niveau le plus fin par le vrai casque, à la même place */
   private attachHelmet(top: THREE.Object3D, r: Racer) {
-    if (urlQ().get('aihelmet') === '0' || r.id === 'ham' || (this.ren.mobile && leger() && urlQ().get('aihelmet') !== '1')) return   // v38 : téléphone → sphère teintée (19 textures de casque en moins au départ)
-    const H = this.helmetGeometry(); if (!H) return
-    const sp = top.getObjectByName('helmet') as THREE.Mesh | undefined; if (!sp) return
+    if(urlQ().get('aihelmet')==='0')return
+    const sp=top.getObjectByName('helmet') as THREE.Mesh|undefined
+    if(!sp)return
+    if(this.gridShell){
+      sp.geometry=this.gridShell;sp.scale.setScalar(1)
+      sp.material=this.helmetMat(r.id,r.team)
+      sp.updateMatrix()
+      return
+    }
+    if(this.ren.mobile && leger())return
+    const H=this.helmetGeometry();if(!H)return
     const g = new THREE.Group(); g.name = 'helmet_hd'; g.position.copy(sp.position)
     const a = new THREE.Mesh(H.shell, this.helmetMat(r.id, r.team)), b = new THREE.Mesh(H.visor, H.visorMat)
     for (const m of [a, b]) { m.castShadow = false; m.receiveShadow = false; m.frustumCulled = true; g.add(m) }
@@ -494,6 +467,17 @@ export class FieldView {
     const token = this.circuitToken
     const t0 = performance.now()
     const teams = TEAMS.filter(t => !this.protos.has(t) && sim.cars.some(r => !r.player && r.team === t))
+    if(!this.gridShell && (this.ren.mobile || this.ren.q.name==='low') && urlQ().get('aihelmet')!=='0'){
+      // Never hold the grid on an optional mesh. The team models take
+      // priority and the existing LOD stays available during this request.
+      void fetch('./cars/helmets82/shell.bin').then(async res=>{
+        if(!res.ok)return
+        const data=await res.arrayBuffer()
+        if(token!==this.circuitToken || this.gridShell)return
+        this.gridShell=gridHelmet(data)
+        for(const v of this.views)this.attachHelmet(v.obj.levels[0].object,v.r)
+      }).catch(e=>dlog('Casque compact '+String(e)))
+    }
     const batchSize = this.ren.mobile ? 1 : 2
     for (let i = 0; i < teams.length; i += batchSize) await Promise.all(teams.slice(i, i + batchSize).map(t => this.proto(t).catch(e => dlog('IA ' + t + ' : ' + (e as Error).message))))
     if (token !== this.circuitToken) return
@@ -543,7 +527,7 @@ export class FieldView {
     for (const child of [...this.root.children]) { this.root.remove(child); if (!instances.has(child)) disposeTree(child) }
     this.rank.length = 0; this.hidden.clear(); this.denseGrid = false
     this.views = []; this.ready = false; this.sc = null; this.scLights = []; this.scBar = []
-    this.lamps.clear(); this.anchors.clear(); this.jack0.clear(); this.pitGantry = null; this.pitRed = null; this.pitGreen = null; this.boards = null; this.lampState.clear()
+    this.lamps.clear(); this.anchors.clear(); this.jack0.clear(); this.boards = null; this.lampState.clear()
     // The circuit owns these settings across restarts of the same session.
   }
   private buildViews(sim: RaceSim) {
@@ -791,7 +775,6 @@ export class FieldView {
     }
     paintLight(this.anchors.get('anchor_pit_exit_light')?.node ?? this.anchors.get('pit_exit_light')?.node, sim.ctrl.pitExitGreen())
     paintLight(this.anchors.get('anchor_pit_box_light')?.node, sim.ctrl.boxLight === 'green')
-    this.paintExitLamp(sim)
     this.ensureBoards(sim)
     if (this.boards) {
       const blink = Math.floor(t * 4) % 2 === 0
@@ -826,6 +809,7 @@ export class FieldView {
   dispose() {
     this.root.removeFromParent()
     this.resetCircuit()
+    this.gridShell?.dispose();this.gridShell=undefined
     this.helmetGeo?.shell.dispose();this.helmetGeo?.visor.dispose()
     for(const m of this.helmetMats.values()){m.map?.dispose();m.dispose()}
     this.helmetMats.clear();this.helmetGeo=undefined

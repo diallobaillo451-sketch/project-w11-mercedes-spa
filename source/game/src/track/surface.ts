@@ -114,7 +114,9 @@ export class TrackSurface implements Surface {
     }
     if (filter) conditionRoad(this, tmp)
     this.wlR = new Float32Array(this.N); this.wrR = new Float32Array(this.N)
-    const jc = (ND0 - 1) >> 1
+    // The widened Silverstone bake spans -45 to +105 m. Its midpoint
+    // is 30 m off the road. Use the same signed grid origin as sample().
+    const jc = Math.max(0, Math.min(ND0-1, Math.round(-this.D0 / this.DS)))
     for (let i = 0; i < this.N; i++) for (const sg of [-1, 1]) {
       let j = jc
       let hard = false

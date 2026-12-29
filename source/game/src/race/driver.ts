@@ -97,7 +97,10 @@ export class AiDriver {
     // Se réserver une marge de sortie en duel rapide ou dans le sillage.
     const reserve = clamp((v - 40) / 23, 0, 1) * clamp((curveAhead * v * v - 4) / 18, 0, 1)
       * Math.min(1, car.mechanics.wake + Math.abs(this.dev) * .22)
-    const edge = XP.EDGE ? +XP.EDGE : 1.35 + .85 * reserve
+    const station=j*ds
+    const margin=L.venue==='spa' && station>845 && station<1240 ? 1.68 :
+      L.venue==='monza' && station<475 ? 1.9 : 1.35
+    const edge = XP.EDGE ? +XP.EDGE : margin + .85 * reserve
     const target=L.e[j]+this.dev
     // At low speed a moving racing line can steer a stationary car across its box.
     const straight=grid ? clamp((5-age)/2.8,0,1) : 0

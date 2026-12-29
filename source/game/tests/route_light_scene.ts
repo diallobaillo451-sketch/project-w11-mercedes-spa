@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { GridReflections } from '../src/render/gridReflections.ts'
+import { bindPitSignal,pitHeads } from '../src/render/pitSignals.ts'
 import { testOutput,testTemporal,testCarMotion,testDirect } from './hdr_scene.ts'
 import { RouteLighting,routeLayout } from '../src/render/routeLighting.ts'
 import { applyMobileGround,mobileGrain } from '../src/render/mobileGround.ts'
@@ -198,5 +199,30 @@ for(const night of [true,false]){
 }
 single.dispose()
 src.dispose()
+// Sample both original lens centres and the unaffected housing. Toggle
+// the uniform between frames, without rebuilding the material or mesh.
+{
+  const [tile,,heads]=pitHeads.marina
+  const [x,z,green,red]=heads[0],release={value:0}
+  const bulb=new T.MeshStandardMaterial({name:'Merged_materials'})
+  bindPitSignal(bulb,'marina',tile,release)
+  const test=new T.Scene(),eye=new T.OrthographicCamera(-.1,.1,.1,-.1,.1,2)
+  const plane=new T.Mesh(new T.PlaneGeometry(1,2),bulb)
+  plane.position.set(x,(green+red)/2,z)
+  test.add(plane)
+  renderer.setRenderTarget(target)
+  const pixels:number[][]=[]
+  for(const open of [0,1])for(const y of [green,red,plane.position.y]){
+    release.value=open
+    eye.position.set(x,y,z+1)
+    const rgb=new Uint8Array(4)
+    renderer.render(test,eye)
+    renderer.readRenderTargetPixels(target,16,16,1,1,rgb)
+    pixels.push([...rgb])
+  }
+  Object.assign(window,{pitPixels:pixels})
+  plane.geometry.dispose()
+  bulb.dispose()
+}
 Object.assign(window,{probeResult:{receivers,reflected,direct:testDirect(renderer),colors:testOutput(renderer),temporal:testTemporal(renderer),motion:testCarMotion(renderer),materials,structures,seam,bloom,error:renderer.getContext().getError()}})
 for(const item of [g,field,grain,state,target,env,pm,renderer])item.dispose()

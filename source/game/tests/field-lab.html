@@ -29,7 +29,6 @@
   const ktx = new KTX2Loader().setTranscoderPath('/basis/').detectSupport(r)
   const field = new FieldView({ scene:s, mobile:true, q:{name:'low',anisotropy:4}, r, ktxAny:()=>ktx })
   field.setMarshalBoardFallback(false)
-  field.setPitExitLampFallback(false)
   const teams = ['ferrari','redbull','mclaren','renault','alphatauri','racingpoint','alfaromeo','haas','williams','mercedes']
   const grid = p.has('grid')
   const cars = Array.from({length:grid ? 19 : 1}, (_,i)=>({

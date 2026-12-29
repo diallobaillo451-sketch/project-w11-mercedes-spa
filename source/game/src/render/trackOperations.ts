@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import { newSample } from '../track/surface.ts'
+import { paintLight } from './signals.ts'
 import { railAt } from '../track/stations.ts'
 import type { Game } from '../core/game.ts'
 import type { RaceSim } from '../race/sim.ts'
@@ -19,7 +20,7 @@ export function pitTraffic(sim:RaceSim|null) {
 }
 
 /** One sRGB atlas per venue. The timing display, the ten native Barcelona
- * slots, speed limit and pit signal share the upload. No second 3D view. */
+ * slots and speed limit share the upload. No second 3D view. */
 export class TrackOperations {
   group=new T.Group()
   private canvas=document.createElement('canvas')
@@ -30,14 +31,11 @@ export class TrackOperations {
   private flags:{s:number,mesh:T.Mesh<T.PlaneGeometry,T.MeshBasicMaterial>}[]=[]
   private lamps=new Map<string,T.MeshStandardMaterial>()
   private game:Game
-  private pitAnchor?:T.Object3D
-  private exit?:T.Group
+  private spaHead?:T.Object3D
   private elapsed=1
   private key=''
   private lastRelease?:boolean
   private lastLights?:number
-  private lastLap=-1
-  private trap=0
   private lastTime=-1
   private lastSim?:RaceSim|null
   private frame(name:string,x:number,y:number,z:number,yaw:number,w:number,h:number,uv:number[],support=false){
@@ -57,7 +55,7 @@ export class TrackOperations {
     this.group.add(g)
     return g
   }
-  constructor(scene:T.Scene,game:Game,native:number[][],anchor?:T.Object3D) {
+  constructor(scene:T.Scene,game:Game,native:number[][]) {
     this.game=game;this.group.name='circuit_operations'
     const t=game.track,id=game.circuit.id
     this.canvas.width=this.canvas.height=512
@@ -109,11 +107,6 @@ export class TrackOperations {
       const x=p.x[i]-Math.cos(yaw)*d,z=p.z[i]+Math.sin(yaw)*d
       const y=t.sample(p.x[i],p.z[i],-1,newSample()).h
       this.frame('pit_speed',x,y+2.44,z,yaw+Math.PI,1.06,1.06,[384,416,128,96],true)
-      const stand=p.exitStand()
-      const end=Math.min(p.n-1,p.iOut)
-      const h=t.sample(p.x[end],p.z[end],-1,newSample()).h
-      this.exit=this.frame('pit_release',stand.x,h+2.35,stand.z,stand.yaw+Math.PI,1.65,.83,[0,416,192,96],true)
-      this.bind(anchor)
     }
     scene.add(this.group)
   }
@@ -125,37 +118,31 @@ export class TrackOperations {
         this.lamps.set(mat.name,mat)
     })
   }
-  bind(anchor?:T.Object3D){
-    if(!this.exit || !anchor || this.pitAnchor===anchor)return
-    this.pitAnchor=anchor
-    // A named empty node isn't a working traffic light. Use its position
-    // when it has no lamp meshes. The original bulbs stay under FieldView.
-    let red=false,green=false
-    anchor.traverse(o=>{
-      const mat=(o as T.Mesh).material as T.MeshStandardMaterial
-      if(!mat?.emissive)return
-      const name=o.name+mat.name
-      red ||= /red/i.test(name); green ||= /green/i.test(name)
-    })
-    if(red&&green){this.exit.visible=false;return}
-    const at=anchor.getWorldPosition(new T.Vector3())
-    this.exit.position.x=at.x;this.exit.position.z=at.z
+  attachSpaHead(root:T.Object3D){
+    this.spaHead=root
+    this.group.add(root)
   }
   update(dt:number,cam:T.Vector3){
     const g=this.game,sim=g.field??null,ctrl=sim?.ctrl
     const time=sim?.t??g.time
-    if(this.lastSim!==sim||time<this.lastTime){this.key='';this.trap=0;this.lastLap=-1;this.lastSim=sim}
+    if(this.lastSim!==sim||time<this.lastTime){this.key='';this.lastSim=sim}
     this.lastTime=time
-    const lap=sim?.player.laps??g.session.timing.laps.length
-    if(lap!==this.lastLap){
-      this.trap=this.lastLap<0?0:Math.round(g.car.speed*3.6)
-      this.lastLap=lap
-    }
     const blink=Math.floor(time*5)%2===0
     const release=ctrl?.pitExitGreen()??true
+    if(this.spaHead){
+      paintLight(this.spaHead,release)
+      const blue=this.spaHead.getObjectByName('pitexit_blue') as T.Mesh|undefined
+      const lens=blue?.material as T.MeshStandardMaterial|undefined
+      if(lens?.emissive){
+        lens.emissive.setHex(0x114cff)
+        lens.emissiveIntensity=release && blink && pitTraffic(sim)?4:0
+      }
+    }
+    // Monza signal_1 is on the starting gantry, not the pit exit.
     for(const [name,mat] of this.lamps){
-      const on=name.endsWith('green')===release
-      mat.emissive.setHex(on?(release?0x17ff4c:0xff2008):0)
+      const on=name.endsWith('green') ? ctrl?.phase==='racing' && time-ctrl.goT<2 :
+        ctrl?.phase==='lights' && ctrl.lightsN>0
+      mat.emissive.setHex(on?(name.endsWith('green')?0x17ff4c:0xff2008):0)
       mat.emissiveIntensity=on?3.5:0
     }
     for(const {mesh,s} of this.flags){
@@ -169,7 +156,6 @@ export class TrackOperations {
     this.lastRelease=release;this.lastLights=ctrl?.lightsN
     this.elapsed=0
     if(!this.group.children.some(o=>o.visible&&o.name!=='digit_flag'&&o.position.distanceToSquared(cam)<420**2))return
-    const green=release, traffic=green&&pitTraffic(sim)
     const speed=Math.round(g.car.speed*3.6)
     const over=g.inPit&&speed>80
     const status=ctrl?.red?'RED FLAG':ctrl?.sc.active?'SAFETY CAR':ctrl?.vsc?'VSC':sim?.chequered?'FINISH':ctrl?.phase==='lights'?'':ctrl?.phase.toUpperCase()??'TIME TRIAL'
@@ -177,17 +163,11 @@ export class TrackOperations {
     const page=cars.length>10?Math.floor(time/8)%Math.ceil(cars.length/10):0
     const lead=sim?.leader()
     const info=sim?.kind==='race'?'LAP '+Math.min(sim.laps,(lead?.laps??0)+1)+' / '+sim.laps:clock(sim?.sessionLen?Math.max(0,sim.sessionLen-time):Math.floor(time))
-    const drs=ctrl?.drsGlobal()??(g.env.wetness<.3)
-    const best=cars.filter(r=>r.best>0&&r.best<3600).sort((a,b)=>a.best-b.best)[0]
-    const strip=['TRACK '+Math.round(g.env.trackT)+'°C   AIR '+Math.round(g.env.airT)+'°C   RAIN '+g.env.rainRate.toFixed(1)+' mm/h',
-      best?'FASTEST   '+best.code+'   '+clock(best.best):'PERSONAL BEST   '+clock(g.storedBest??0),
-      'DRS  '+(drs?'ENABLED':'OFF')+'     '+(this.trap?'LINE   '+this.trap+' km/h':''),
-      'IN PIT   '+cars.filter(r=>r.inPit||r.mode==='pit').length+'      OUT   '+cars.filter(r=>r.out).length][Math.floor(time/4)%4]
     const lines=cars.slice(page*10,page*10+10).map((r,i)=>{
-      const gap=r.out?'OUT':r.inPit||r.mode==='pit'?'PIT':sim?.kind!=='race'?clock(r.best):r.pos===1?'LEADER':'+'+Math.max(0,r.gap).toFixed(1)
-      return [String(page*10+i+1).padStart(2,'0'),r.code,String(r.num),gap,r.tyre.c,String(r.stops),r.player?'1':'0']
+      const gap=r.out?'OUT':r.inPit||r.mode==='pit'?'PIT':sim?.kind!=='race'?clock(r.best):r.pos===1?'LEADER':'+'+Math.max(0,r.gap).toFixed(2)
+      return [String(page*10+i+1).padStart(2,'0'),r.code,String(r.num),gap]
     })
-    const key=[green,traffic,over?speed:0,info,strip,status,ctrl?.lightsN,lines,cars.slice(0,10).map(r=>r.num)].join('|')
+    const key=[over?speed:0,info,status,ctrl?.lightsN,lines,g.storedBest,cars.slice(0,10).map(r=>r.num)].join('|')
     if(key===this.key)return
     this.key=key
     const c=this.ctx
@@ -195,42 +175,43 @@ export class TrackOperations {
     const text=(str:string,x:number,y:number,size:number,color='#f4f6fd')=>{
       c.font='bold '+size+'px monospace';c.fillStyle=color;c.textBaseline='middle';c.fillText(str,x,y)
     }
-    rect('#090e15',0,0,512,512)
-    rect('#ef3d29',0,0,7,416)
-    text(info,18,19,23);text(status,268,19,21,'#ffd366')
-    if(ctrl?.phase==='lights')for(let k=0;k<5;k++)rect(k<ctrl.lightsN?'#ff2614':'#391717',305+39*k,5,31,28)
-    text('POS   DRIVER     NO     GAP / TIME    TYRE  STOPS',17,48,16,'#9babbc')
-    lines.forEach(([pos,code,num,gap,tyre,stops,player],i)=>{
-      const y=62+32*i
-      rect(player==='1'?'#10443f':i%2?'#101824':'#1c2431',8,y,503,30)
-      text(pos,17,y+16,24,'#ffcb48');text(code,76,y+16,25);text(num,160,y+16,23,'#d7e1ed')
-      text(gap,221,y+16,22);text(tyre,393,y+16,22,({S:'#ff5044',M:'#ffda35',I:'#5bd977',W:'#529fff'} as Record<string,string>)[tyre]??'#fff')
-      text(stops,468,y+16,22)
+    // Restrained trackside timing feed, also legible at the lower mip levels.
+    rect('#080a0c',0,0,512,512)
+    text(info,17,26,26)
+    text(status.replaceAll('_',' '),264,26,20,'#ffc251')
+    rect('#757b7e',15,49,480,2)
+    const amber='#ffbb43'
+    lines.forEach(([pos,code,num,gap],i)=>{
+      const y=70+i*36
+      text(pos.padStart(2,'0'),20,y,28,amber)
+      text(num.padStart(2,'0'),100,y,27,'#c7cacc')
+      text(code,194,y,29)
+      text(gap,316,y,26,amber)
     })
     if(!lines.length){
-      text('01    YOU',18,80,25,'#ffc844')
-      text(clock(g.storedBest??0),222,80,24)
-      text(g.circuit.name.toUpperCase().slice(0,25),18,206,28)
-      text('TRACK   '+Math.round(g.env.trackT)+'°C',18,251,26,'#9babbc')
+      text('01',20,77,28,amber)
+      text('BEST',100,77,27)
+      text(clock(g.storedBest??0),305,77,26,amber)
     }
-    text(strip,17,399,18,'#70e1d0')
     // The position labels are already painted on the original tower.
     cars.slice(0,10).forEach((r,j)=>{
       const x=192+38*(j%5),y=416+48*Math.floor(j/5)
-      rect(r.player?'#10443f':'#0c1012',x,y,38,48)
+      rect('#0c1012',x,y,38,48)
       c.font='bold 28px monospace';c.fillStyle='#ffcb48'
       c.fillText(String(r.num).padStart(2,'0'),x+2,y+24,34)
     })
-    rect(green?'#16f882':'#ff2b19',4,421,60,86)
-    text(green?'GO':'STOP',77,456,37)
-    if(traffic){rect('#1268ff',68,478,121,29);text('TRAFFIC',76,494,23)}
     rect(over?'#ef311d':'#fafafa',386,418,124,92)
     text(over?String(speed):'80',401,468,49,over?'white':'#16191d')
     this.tex.needsUpdate=true
   }
   dispose(){
     this.group.removeFromParent()
-    this.group.traverse(o=>{if(o instanceof T.Mesh)o.geometry.dispose()})
+    this.group.traverse(o=>{
+      if(!(o instanceof T.Mesh))return
+      o.geometry.dispose()
+      if(this.spaHead && o.material!==this.screen && o.material!==this.metal)
+        for(const m of [o.material].flat()){m.map?.dispose();m.dispose()}
+    })
     for(const f of this.flags)f.mesh.material.dispose()
     this.lamps.clear()
     this.screen.dispose();this.metal.dispose();this.tex.dispose()

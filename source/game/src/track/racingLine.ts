@@ -3,10 +3,10 @@ import type { TrackSurface } from './surface.ts'
 import { W11 } from '../physics/params.ts'
 import { profilePower } from '../physics/powertrain.ts'
 
-export interface RacingLine { x: Float64Array; z: Float64Array; e: Float64Array; k: Float64Array; v: Float64Array; N: number; ds: number }
+export interface RacingLine { x: Float64Array; z: Float64Array; e: Float64Array; k: Float64Array; v: Float64Array; N: number; ds: number; venue?:string }
 
 const O2MIN = Number((globalThis as any).process?.env?.O2MIN ?? 99)
-export function buildRacingLine(t: TrackSurface, iters = 1600, mu = 0.92, edgeMargin = 0.95): RacingLine {
+export function buildRacingLine(t: TrackSurface, iters = 1600, mu = 0.92, edgeMargin = 0.95, venue=''): RacingLine {
   const N = t.N, MU_M = W11.profileMuM, MU_A = W11.profileMuA
   const lim = (arr: Float32Array, boundary: Float32Array) => {
     const o = new Float64Array(N)
@@ -22,6 +22,24 @@ export function buildRacingLine(t: TrackSurface, iters = 1600, mu = 0.92, edgeMa
     return o
   }
   const L = lim(t.wlR ?? t.wl, t.wl), Rr = lim(t.wrR ?? t.wr, t.wr)
+  // Constrain the solver *before* deriving curvature and braking. On these
+  // bakes the old pit exit and escape roads are contiguous with the tarmac.
+  for(let i=0;i<N;i++){
+    const s=i*t.ds
+    if(venue==='spa' && s>845 && s<1240){
+      const clearance=1.18
+      L[i]=Math.min(L[i],Math.max(.3,Math.min(5.4,t.wl[i])-clearance))
+      Rr[i]=Math.min(Rr[i],Math.max(.3,Math.min(5.4,t.wr[i])-clearance))
+    }else if(venue==='monza' && (s>t.length-120 || s<475)){
+      // The centre spline shifts towards the grass after the timing line.
+      // Stay on the main carriageway until the braking approach.
+      L[i]=Math.min(L[i],Math.max(.3,Math.min(5.5,t.wl[i])-1.9))
+      Rr[i]=Math.min(Rr[i],Math.max(.3,Math.min(7,t.wr[i])-1.9))
+    }else if(venue==='monza' && s>=555 && s<=735){
+      L[i]=Math.min(L[i],Math.max(.3,t.wl[i]-1.38))
+      Rr[i]=Math.min(Rr[i],Math.max(.3,t.wr[i]-1.38))
+    }
+  }
   const e = new Float64Array(N)
   const rx = new Float64Array(N), rz = new Float64Array(N)
   for (let i = 0; i < N; i++) { rx[i] = -t.tz[i]; rz[i] = t.tx[i] }
@@ -97,7 +115,7 @@ export function buildRacingLine(t: TrackSurface, iters = 1600, mu = 0.92, edgeMa
       v[a] = Math.min(v[a], Math.sqrt(vb * vb + 2 * dec * ds))
     }
   }
-  return { x, z, e, k: ks, v, N, ds }
+  return { x, z, e, k: ks, v, N, ds, venue }
 }
 
 /** Lot 8 C — profil de vitesse générique (même méthode que ci-dessus) pour une voiture quelconque : adversaires IA

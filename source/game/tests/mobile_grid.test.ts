@@ -4,6 +4,26 @@ import assert from 'node:assert/strict'
 import {readFileSync,readdirSync} from 'node:fs'
 import {read} from 'ktx-parse'
 import {CIRCUITS} from '../src/core/circuit.ts'
+import {DRIVERS} from '../src/data/drivers.ts'
+import {gridHelmet} from '../src/render/gridHelmet.ts'
+
+// Test both mip chains and the compact UV layout actually used on the grid.
+const helmets='public/cars/helmets82/'
+for(const {id} of DRIVERS){
+  for(const [suffix,side] of [['',2048],['-grid',512]] as const){
+    const k=read(readFileSync(helmets+id+suffix+'.ktx2'))
+    assert.equal(k.pixelWidth,side,id)
+    assert.equal(k.pixelHeight,side/2,id)
+    assert.ok(k.levels.length>=Math.log2(side),id)
+  }
+}
+const shell=gridHelmet(Uint8Array.from(readFileSync(helmets+'shell.bin')).buffer)
+assert.equal(shell.attributes.position.count,510*3)
+assert.ok(shell.boundingSphere!.radius<.25 && shell.boundingSphere!.radius>.15)
+assert.ok(shell.attributes.normal.normalized)
+assert.ok(Math.max(...shell.attributes.uv.array)>1.9)
+assert.throws(()=>gridHelmet(new ArrayBuffer(16)))
+shell.dispose()
 
 function glb(bytes:Buffer) {
   assert.equal(bytes.readUInt32LE(0),0x46546c67)
