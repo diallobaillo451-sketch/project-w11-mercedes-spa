@@ -9,6 +9,7 @@ import { Session, type SessionKind, type Flag } from './session.ts'
 import { EventBus } from './events.ts'
 import { pitBoxP, type Pitlane, type PitAnchors } from '../track/pitlane.ts'
 import { RaceSim } from '../race/sim.ts'
+import { AutoRace } from '../race/autoRace.ts'
 import { CIRCUIT, CIRCUIT_GP_CODE, type Circuit } from './circuit.ts'
 import { WeatherDirector, type WxScenario } from '../physics/weatherDyn.ts'
 import { PIT_CREW } from '../race/data.ts'
@@ -26,6 +27,7 @@ export class Game {
   track: TrackSurface; line: RacingLine; car: Vehicle; session: Session
   readonly circuit: Circuit
   auto: Autopilot; autopilot = false
+  private racePilot=new AutoRace()
   private lineMu = 1; private apPace = 1.06
   /** Recalcule la trajectoire et le pilote automatique pour la classe de voiture active (F1 ↔ GT). */
   rebuildLine() { this.line = buildRacingLine(this.track, 1600, this.lineMu, this.circuit.id === 'yas' ? 2.0 : 0.95,this.circuit.id); this.auto = new Autopilot(this.line, this.apPace) }
@@ -188,13 +190,15 @@ export class Game {
   /** Départ lancé (contre-la-montre : tour de sortie court avant la ligne) ou arrêté aux stands. */
   sessionId = 0
   start(kind: SessionKind = this.session.kind) {
+    this.racePilot.reset()
+    this.stuckT=0
     this.sessionId++; this.garageExit = null
     this.spectate = null; this.spectateT = 0; this.spectateHide = false
     this.time = 0; this.envAcc = 0; this.previousImpact = 0; this.lastStrike = -1
     if (this.autopilot) {
       this.ctl.throttle = 0; this.ctl.brake = 0; this.ctl.steer = 0
       this.ctl.drs = false; this.ctl.das = false; this.ctl.pitLim = false; this.ctl.noReverse = false; this.ctl.shiftUp = false; this.ctl.shiftDown = false
-      this.stuckT = 0; this.weatherTarget = null; this.envAcc = 0
+      this.weatherTarget = null; this.envAcc = 0
       this.auto.reset(); this.env.resetWind()
     }
     this.session = new Session(this.track.length, kind, this.circuit)
@@ -215,6 +219,7 @@ export class Game {
   lineOffset(s: number) { const i = Math.floor(((s % this.track.length) + this.track.length) % this.track.length / this.line.ds) % this.line.N; return this.line.e[i] }
   /** Remise en piste à l'abscisse courante, sur la trajectoire, à vitesse réduite. */
   resetCar() {
+    this.racePilot.reset()
     const s = this.car.s
     this.car.placeAt(s, this.lineOffset(s), 8)
     this.session.timing.invalidate(); this.events.reset = true; this.bus.emit({ t: 'reset', car: 0 })
@@ -269,20 +274,23 @@ export class Game {
     if (this.paused) { this.alpha = 1; return }
     this.acc += Math.min(realDt, 0.1)
     this.car.wearMul = this.field && this.field.kind === 'race' ? this.field.wearScale : 1
-    let n = 0
+    let n = 0, appliedThrottle=0
     while (this.acc >= DT && n < MAX_STEPS) {
       this.snapshot()
       if (this.garageExit) { this.stepGarageExit(); this.time += DT; this.acc -= DT; n++; continue }
-      const ctl = this.autopilot ? this.auto.control(this.car) : this.ctl
-      if (this.autopilot && this.field) this.followFieldTraffic(ctl)
+      const race=this.autopilot && this.field?.kind==='race' && !this.inPit &&
+        (this.field.ctrl.phase==='racing'||this.field.ctrl.phase==='chequered') ? this.field : null
+      const ctl = race ? this.racePilot.control(race,this.car,DT) : this.autopilot ? this.auto.control(this.car) : this.ctl
+      if (this.autopilot && this.field && !race) this.followFieldTraffic(ctl)
       if (this.inPit) ctl.pitLim = true
-      ctl.noReverse = false
+      ctl.noReverse = !!race
       if (this.holdT > 0 && this.inPit && this.pitStopT > 0) { ctl.throttle = 0; ctl.brake = 1; ctl.noReverse = true }
       if (this.field && (this.field.ctrl.phase === 'lights' || this.field.ctrl.phase === 'gridding') && this.car.speed < 3) {
         if (this.field.ctrl.phase === 'lights') ctl.brake = 1
         else ctl.throttle = Math.min(ctl.throttle, .25)
         ctl.noReverse = true
       }
+      appliedThrottle=ctl.throttle
       this.car.step(DT, ctl)
       if (this.car.shiftEvent) { this.shifts++; this.ctl.shiftUp = false; this.ctl.shiftDown = false }
       this.maxScrape = Math.max(this.maxScrape, this.car.scrape)
@@ -346,9 +354,10 @@ export class Game {
     if (this.spectate) { this.spectateT += realDt; if (this.spectateT > 14) this.spectateHide = true; this.stuckT = 0 }
     else if (this.garageExit) this.stuckT = 0
     else if (this.raceOver()) this.enterSpectate()
-    else if (c.flipped > 1 || (c.offTrack && c.speed < 1 && this.ctl.throttle > 0.5)) this.stuckT += realDt
+    else if (c.flipped > 1 || (c.offTrack && c.speed < 1 &&
+      (this.autopilot ? appliedThrottle>.04 && c.wheelsOut===4 : this.ctl.throttle>.5))) this.stuckT += realDt
     else this.stuckT = 0
-    if (this.stuckT > 3 && !this.spectate) { this.stuckT = 0; this.resetCar() }
+    if (this.stuckT > 3 && !this.spectate && this.rejoinClear()) { this.stuckT = 0; this.resetCar() }
     this.steerVis += ((this.autopilot ? 0 : this.ctl.steer) - this.steerVis) * Math.min(1, realDt * 20)
   }
   /** Voie des stands : entrée/sortie, limiteur forcé dans la zone, pénalité si > 80 km/h plus de 0,5 s
@@ -413,6 +422,19 @@ export class Game {
     } else { this.pitShow.lift = 0; if (this.field && this.field.player.pitPhase) this.field.player.pitPhase = '' }
   }
   /** la voiture ne peut plus rentrer : la course du joueur s'arrête, sans respawn */
+  /** Avoid resetting an immobilised car into a pack. Use signed, wrapped
+   * track distance so the same protection applies across the timing line. */
+  private rejoinClear(){
+    const f=this.field
+    if(!f)return true
+    if(f.player.out || f.player.finished || this.inPit)return false
+    for(const r of f.cars){
+      if(r.player || r.out || !f.onTrack(r))continue
+      const gap=f.road(this.car.s,r.s)
+      if(gap<10 && gap>-(9+Math.max(0,r.v-8)*1.1))return false
+    }
+    return true
+  }
   private raceOver() {
     if (!this.field || this.session.kind !== 'race' || this.field.ctrl.phase === 'formation' || this.field.ctrl.phase === 'lights') return false
     const c = this.car

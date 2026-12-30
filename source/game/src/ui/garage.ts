@@ -144,7 +144,7 @@ export class Garage {
 }
 
 /** écran de résultats (séance du week-end ou course rapide) */
-export interface ResultsOpt { table?: { pos: number | string; code: string; name: string; team: string; time: string; laps: number | string; me: boolean; pen?: number }[]; title: string; eyebrow: string; r: SessionResult; driver: string; race: boolean; note?: string; actions: { label: string; sec?: boolean; on: () => void }[]; summary?: SessionResult[] }
+export interface ResultsOpt { performance?:string; table?: { pos: number | string; code: string; name: string; team: string; time: string; laps: number | string; me: boolean; pen?: number }[]; title: string; eyebrow: string; r: SessionResult; driver: string; race: boolean; note?: string; actions: { label: string; sec?: boolean; on: () => void }[]; summary?: SessionResult[] }
 export function showResults(root: HTMLElement, o: ResultsOpt) {
   root.className = 'ap'; root.innerHTML = ''
   const d = driverById(o.driver), tc = teamAccent(d.team); root.style.setProperty('--tc', tc)
@@ -152,6 +152,7 @@ export function showResults(root: HTMLElement, o: ResultsOpt) {
   const panel = h('div', 'ap-panel'), nav = h('div', 'ap-nav'), st = h('div', 'ap-stack'), B = h('div', 'ap-page'), F = h('div', 'ap-foot')
   st.append(B); panel.append(st, F); F.classList.add('row'); B.style.paddingTop = '14px'; void nav
   B.append(h('div', 'ap-eyebrow', emblem(d.team)+o.eyebrow)); const t = h('div', 'ap-large'); t.textContent = o.title; B.append(t)
+  if(o.performance)B.append(footnote(o.performance))
   const r = o.r, big = h('div', 'rs-big')
   const cell = (k: string, v: string) => { const c = h('div'); c.innerHTML = `<small>${k}</small><b>${v}</b>`; return c }
   if (o.race) big.append(cell('Temps', r.total != null ? fmtTime(r.total) : '—'), cell('Meilleur', fmtTime(r.best)), cell('Vmax', Math.round(r.vmax * 3.6) + ' km/h'))

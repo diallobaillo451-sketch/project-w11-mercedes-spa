@@ -26,7 +26,7 @@ function decode(value:string|null):Trace|null{
   return null
 }
 function fresh(device:Fields):Trace{
-  return {schema:1,build:'V84',device,stage:'boot',bootMs:null,samples:[],events:[],marks:[],
+  return {schema:1,build:'V85',device,stage:'boot',bootMs:null,samples:[],events:[],marks:[],
     transfer:{resources:0,bytes:0,slow:0,longestMs:0}}
 }
 function noteworthy(r:Trace){
@@ -40,7 +40,43 @@ export function summary(r:Trace){
   }
   return {frames,ms,stalls,fps:ms?round(1000*frames/ms):null,worst}
 }
+/** Whole race, independent of the 90 s rolling diagnostic log. Quarter-ms
+ * buckets up to 256 ms, then 1 ms buckets. Preserve the actual time spent
+ * in each bucket, including long stalls. No per-frame allocations. */
+export class RaceFrames {
+  private count=new Uint32Array(2049)
+  private times=new Float64Array(2049)
+  private frames=0
+  private ms=0
+  private stalls=0
+  private worst=0
+  add(dt:number,target:number){
+    if(!Number.isFinite(dt) || dt<=0)return
+    const bin=dt<256?Math.floor(dt*4):Math.min(2048,768+Math.floor(dt))
+    this.count[bin]++
+    this.times[bin]+=dt
+    this.frames++
+    this.ms+=dt
+    this.worst=Math.max(dt,this.worst)
+    if(dt>=Math.max(50,2000/target))this.stalls++
+  }
+  stats(){
+    if(!this.frames)return null
+    const slow=Math.ceil(this.frames/100)
+    let remaining=slow,elapsed=0
+    for(let i=this.count.length-1;i>=0 && remaining;i--){
+      if(!this.count[i])continue
+      const n=Math.min(remaining,this.count[i])
+      elapsed+=this.times[i]*n/this.count[i]
+      remaining-=n
+    }
+    return {frames:this.frames,ms:round(this.ms),fps:round(1000*this.frames/this.ms),
+      low1:round(1000*slow/elapsed),worst:round(this.worst),stalls:this.stalls}
+  }
+}
 export class Recorder {
+  private race:RaceFrames|null=null
+  raceStats(){return this.race?.stats()??null}
   enabled=true
   persistent=true
   previous:Trace|null=null
@@ -84,11 +120,13 @@ export class Recorder {
   }
   setEnabled(on:boolean){
     this.enabled=on
+    this.race=null
     this.resetFrames()
     try{if(on)this.store?.removeItem(OFF);else this.store?.setItem(OFF,'1')}catch{this.persistent=false}
     if(on)this.event('recording',{},true)
   }
   erase(){
+    this.race=null
     const {device,stage}=this.current
     this.current=fresh(device); this.current.stage=stage
     this.previous=null;this.resetFrames();this.lastHitch=-Infinity
@@ -117,6 +155,8 @@ export class Recorder {
   }
   stage(name:string,track=this.track,mode=this.mode){
     this.flush()
+    if(name==='session')this.race=this.enabled&&mode==='race'?new RaceFrames():null
+    if(name==='switch'||name==='menu'||name==='results')this.race=null
     this.track=track;this.mode=mode;this.current.stage=name
     this.event(name,{},true)
   }
@@ -163,6 +203,7 @@ export class Recorder {
     if(!this.lastFrame || delta<=0){this.lastFrame=now;return}
     this.lastFrame=now
     this.values[this.n++]=delta
+    if(this.current.stage==='drive')this.race?.add(delta,target)
     this.peakTriangles=Math.max(this.peakTriangles,triangles)
     this.peakProbe=Math.max(this.peakProbe,probeTriangles)
     this.target=target

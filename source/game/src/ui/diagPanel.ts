@@ -6,7 +6,8 @@ import type { Renderer } from '../render/renderer.ts'
 import type { AdaptiveResolution } from '../quality/quality.ts'
 const esc = (s: string) => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!))
 const mb = (b: number) => (b / 1048576).toFixed(0) + ' Mo'
-export function diagPanel(body: HTMLElement, ren: () => Renderer | undefined, adapt: () => AdaptiveResolution, reloadSafe: (on: boolean) => void) {
+export function diagPanel(body: HTMLElement, ren: () => Renderer | undefined, adapt: () => AdaptiveResolution,
+    reloadSafe: (on: boolean) => void, testRace?:()=>void) {
   body.innerHTML = '<div class="diag full"><section></section><details><summary>Diagnostic technique et journal</summary><table id="dT"></table><div class="frow" style="display:flex;gap:8px;margin:8px 0;flex-wrap:wrap">' +
     `<button class="btn small" id="dSafe">${diag.safe ? 'Quitter le mode sans échec' : 'Relancer en mode sans échec'}</button>` +
     '<button class="btn small" id="dCopy">Copier le journal</button></div><pre id="dLog"></pre></details></div>'
@@ -16,6 +17,15 @@ export function diagPanel(body: HTMLElement, ren: () => Renderer | undefined, ad
   debug.className='btn small'
   debugToggle(debug)
   body.querySelector('section')!.after(debug)
+  if(testRace){
+    const launch=document.createElement('button')
+    launch.type='button'
+    launch.id='dRace'
+    launch.className='btn small'
+    launch.textContent='Tester 3 tours en pilotage automatique'
+    launch.onclick=testRace
+    debug.before(launch)
+  }
   body.querySelector<HTMLElement>('#dSafe')!.onclick = () => reloadSafe(!diag.safe)
   body.querySelector<HTMLElement>('#dCopy')!.onclick = () => { void navigator.clipboard?.writeText(diag.log.join('\n') + '\n' + diag.lastError + (prevCrumbs().length ? '\n--- étapes de la session précédente ---\n' + prevCrumbs().join('\n') : '')).catch(() => {}) }
   const tick = () => {

@@ -17,6 +17,20 @@ for (const laps of [3,10,20]) {
   field.planRace()
   const bots = field.cars.filter(r=>!r.player)
   assert.equal(bots.length,19)
+  // An approaching car on the preceding side of the timing line
+  // must delay an automatic recovery just beyond the line.
+  const probe=new Game(surface,'race')
+  probe.start('race')
+  const f=probe.startField({kind:'race',laps,player:'ham',seed:7})
+  probe.car.s=2
+  for(const other of f.cars)if(!other.player)other.mode='garage'
+  const rival=f.cars.find(other=>!other.player)!
+  rival.mode='race';rival.s=f.L-55;rival.v=75
+  assert.equal(probe['rejoinClear'](),false)
+  rival.s=20
+  assert.equal(probe['rejoinClear'](),true)
+  f.player.out='Accident'
+  assert.equal(probe['rejoinClear'](),false)
   for (const r of bots) {
     assert.equal(r.plan.length === 0,laps <= 10)
     if (laps > 10) continue

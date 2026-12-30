@@ -387,7 +387,7 @@ function setupField(k: SessionKind | 'demo') {
   }
   const tf0 = performance.now()
   crumb('plateau : startField', memBrief())
-  const F = game.startField({ kind, laps: run.laps, player, grid, exclude, sessionLen: kind === 'race' ? undefined : run.remaining, posts: marshals })
+  const F = game.startField({ kind, laps: run.laps, player, grid, exclude, seed:run.testRace?7:undefined, sessionLen: kind === 'race' ? undefined : run.remaining, posts: marshals })
   dlog(`plateau : startField ${Math.round(performance.now() - tf0)} ms`)
   F.difficulty = settings.profile.difficulty
   F.hullCollisions = new URLSearchParams(location.search).get('hull') !== '0' // SAT actif par défaut pour le test ; ?hull=0 pour le désactiver
@@ -484,6 +484,7 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   ws.ot = ws.pitLim = false
   ws.otT = 0
   applySettings(true)
+  if(run?.testRace)game.car.setup.autoGear=true
   syncWheelPad()
   const T3 = performance.now()
   crumb('séance : écran de conduite')
@@ -525,7 +526,7 @@ function setScreen(s: Screen) {
   const wkDrive = !!run && run.kind === 'weekend' && run.id !== 'RACE'
   show('pGarage', wkDrive); show('pRestart', !run || run.kind === 'quick'); $('pMenu').textContent = run?.kind === 'weekend' ? 'Quitter' : 'Menu'
   show('hud', s === 'drive' || s === 'pause')
-  show('controls', s === 'drive' && !game?.autopilot)
+  show('controls', s === 'drive' && !game?.autopilot && !run?.testRace)
   show('panel', false)
   if (s === 'menu') {
     menu?.refresh()
@@ -620,7 +621,8 @@ function openPanel(which: 'setup' | 'options' | 'about' | 'diag') {
     gyroState: () => gyroHint,
     diag: () => openPanel('diag'),
   })
-  else if (which === 'diag') diagPanel(body, () => ren, () => adapt, reloadSafe)
+  else if (which === 'diag') diagPanel(body, () => ren, () => adapt, reloadSafe,
+    screen==='menu' && !isGT(settings.profile.car)?startRaceTest:undefined)
   else aboutPanel(body)
   show('menu', false); show('pause', false); show('panel', true)
   if (game) game.paused = true
@@ -651,7 +653,7 @@ function wireUi() {
       const F = game.field
       if (F?.ctrl.skipSafety()) { hud.toast('Neutralisation passée · la course reprend', 2200); setScreen('drive') }
     }
-    else if (a === 'restart') { if (run?.kind === 'quick') startQuick(); else startSession(mode) }
+    else if (a === 'restart') { if(run?.testRace)startRaceTest();else if (run?.kind === 'quick') startQuick(); else startSession(mode) }
     else if (a === 'reset') { game.resetCar(); setScreen('drive') }
     else if (a === 'menu') menuFromSession()
   }))
@@ -827,7 +829,10 @@ function frame(now: number) {
   if (run && screen === 'drive') runPost(dt)
   if (ev.lap) hud.toast((ev.lap.best ? 'Meilleur tour ! ' : 'Tour ') + fmt(ev.lap.time) + (ev.lap.valid ? '' : ' (invalide)'), 3200)
   else if (ev.invalid && !game.autopilot) hud.toast('Tour invalidé · limites de piste', 2000)
-  else if (ev.reset) hud.toast('Remise en piste')
+  else if (ev.reset) {
+    recorder.event('track-recovery',{auto:game.autopilot,metres:Math.round(c.s)},true)
+    hud.toast('Remise en piste')
+  }
   if (ev.pitEntry && !game.autopilot) { hud.toast('Voie des stands · limiteur 80 km/h', 2400); wheel?.say('PIT LIMITER'); audio.beep(1320) }
   pitTyreTick(ev)
   if (ev.pitExit && !game.autopilot) { hud.toast('Sortie des stands', 1800); wheel?.say('PIT EXIT'); audio.beep(880) }
@@ -983,13 +988,21 @@ function frame(now: number) {
 
 // ---------- lot 7 : menu Apple, course rapide, week-end de GP (séances chronométrées, garage, résultats)
 /** séance en cours : course rapide, séance d'un week-end, ou mode historique (contre-la-montre / essais / démo) */
-interface Run { kind: 'quick' | 'weekend' | 'legacy'; id?: WkSessionId; laps: number; remaining: number; chequered: boolean; tel: Telemetry; lockPrev: boolean
+interface Run { kind: 'quick' | 'weekend' | 'legacy'; testRace?:boolean; id?: WkSessionId; laps: number; remaining: number; chequered: boolean; tel: Telemetry; lockPrev: boolean
   raceT: number; lightsT: number; lightsN: number; lightsHold: number; lightsDone: boolean; started: boolean; ended: boolean; ending?: boolean; lapsSeen?: number; lineSeen?: number; goT?: number; pen0: number; fuel: number }
 let run: Run | null = null, menu!: Menu, garage: Garage | null = null, wk: Weekend | null = null
 const sessionKindOf = (r: Run): SessionKind => r.kind === 'quick' ? 'race' : r.id ? sessionKind(r.id) : mode === 'demo' ? 'timetrial' : mode
 const newRun = (kind: Run['kind'], laps: number, minutes: number, fuel: number): Run => ({ kind, laps, remaining: minutes * 60, chequered: false, tel: newTelemetry(), lockPrev: false,
   raceT: 0, lightsT: 0, lightsN: 0, lightsHold: 0.4 + Math.random() * 2.4, lightsDone: false, started: false, ended: false, pen0: 0, fuel })
 function applyDriver(id: string) { const d = driverById(id); void ren.setDriver(id, d.team !== 'mercedes'); radio.driver = id }
+function startRaceTest(){
+  if((screen!=='menu' && !run?.testRace) || transitioning || isGT(settings.profile.car))return
+  run=newRun('quick',3,0,raceFuel(3,game.track.length))
+  run.testRace=true
+  startSession('race',true)
+  recorder.event('race-test',{laps:3,circuit:activeCircuit.id,driver:settings.profile.driver},true)
+  hud.toast('Test de stabilité · 3 tours en pilotage automatique',3500)
+}
 function startQuick() {
   if (isGT(settings.profile.car)) { menu?.refresh(); return }
   const P = settings.profile; run = newRun('quick', P.laps, 0, quickFuel())
@@ -1450,8 +1463,8 @@ function endSession() {
   if(rebuilding){pendingFinish=run;return}
   run.ended = true
   const owner=run,field=game.field
-  if(field && (field.kind==='qualifying' || (field.kind==='race' && owner.kind==='weekend' &&
-      wk?.st.plan.careerRound!=null && field.ctrl.phase==='chequered'))){
+  if(field && (field.kind==='qualifying' || (field.kind==='race' && field.ctrl.phase==='chequered' &&
+      (!!field.player.out || (owner.kind==='weekend' && wk?.st.plan.careerRound!=null))))){
     classifying=owner
     game.paused=true;haptics.stop();audio.setMuted(true)
     hud.toast('Classement en cours…',3000)
@@ -1480,7 +1493,13 @@ function presentResults() {
     const race = F.kind === 'race'
     table = fieldTable(race)
     const me = table.find(x => x.me)!; r.pos = typeof me.pos === 'number' ? me.pos : table.length
-    if (race) { const p = F.player; r.dnf = !p.finished; r.total = p.finished ? p.finishT - F.ctrl.goT + p.pen + pen : undefined }
+    if (race) {
+      const p=F.player
+      r.dnf=!!p.out || !p.finished
+      r.total=r.dnf?undefined:p.finishT-F.ctrl.goT+p.pen+pen
+      recorder.event('race-result',{...recorder.raceStats(),auto:!!run.testRace,laps:p.laps,planned:run.laps,
+        finished:!r.dnf,reason:p.out??null,seconds:r.total??null},true)
+    }
     const order = F.kind === 'qualifying' && run.kind === 'weekend' && run.id?.startsWith('Q') ? rankByLapTime(F.cars) : F.ordered()
     r.cls = order.map(x => ({ id: x.id, best: isFinite(x.best) ? x.best : null, laps: x.laps, out: x.out === 'Éliminé' ? null : x.out, pen: x.pen }))
     if (run.id === 'Q2' || run.id === 'Q3' || run.id === 'Q1') r.cls = r.cls.filter(x => !(excludedFor(wk!, run!.id!).includes(x.id)))
@@ -1489,8 +1508,10 @@ function presentResults() {
   }
   game.paused = true; haptics.stop(); audio.setMuted(true)
   if (run.kind === 'quick') {
-    showResults($('results'), { title: 'Course rapide', eyebrow: `${activeCircuit.name} · ${run.laps} tour${run.laps > 1 ? 's' : ''}`, r, driver: settings.profile.driver, race: true, table,
-      actions: [...replayAction(), { label: 'Rejouer', on: () => startQuick() }, { label: 'Menu', sec: true, on: () => { run = null; menu.reset(); setScreen('menu') } }] })
+    const perf=run.testRace?recorder.raceStats():null
+    showResults($('results'), { title: run.testRace?'Test de stabilité':'Course rapide', eyebrow: `${activeCircuit.name} · ${run.laps} tour${run.laps > 1 ? 's' : ''}`, r, driver: settings.profile.driver, race: true, table,
+      performance:perf?`${perf.fps} i/s en moyenne · 1 % bas ≈ ${perf.low1} i/s · Image la plus lente ${Math.round(perf.worst)} ms`:undefined,
+      actions: [...replayAction(), { label: run.testRace?'Relancer le test':'Rejouer', on: run.testRace?startRaceTest:startQuick }, { label: 'Menu', sec: true, on: () => { run = null; menu.reset(); setScreen('menu') } }] })
   } else if (run.kind === 'weekend' && wk) {
     const id = run.id!; wk.finish(r); wk.st.rem = undefined; wk.save()
     const nx = wk.done ? null : wk.cur
@@ -1550,6 +1571,7 @@ function runPre(dt: number) {
     $('lights').hidden = C.phase !== 'lights'
     if (C.phase === 'lights' && C.lightsN !== r.lightsN) { r.lightsN = C.lightsN; document.querySelectorAll('#lights i').forEach((e, i) => e.classList.toggle('on', i < C.lightsN)); if (C.lightsN > 0) audio.beep(660); if (C.lightsN === 1 && ren.cams.mode === 'cine') setCam(settings.camera) }
     if (C.phase === 'racing') {
+      if(r.testRace)game.autopilot=true
       r.lightsDone = true; document.querySelectorAll('#lights i').forEach(e => e.classList.remove('on')); $('lights').hidden = true; show('bSkipF', false); hud.toast('Extinction des feux !', 1600)
       r.raceT = 0; r.goT = game.time
       // chronométrage du joueur remis à zéro à l'extinction des feux (le tour de formation ne compte pas)
@@ -1586,7 +1608,19 @@ function runPost(dt: number) {
     syncRaceSkipButton(F, show)
     if (r.lightsDone) r.raceT += dt
     const txt = !r.lightsDone ? 'Départ · feux' : `P${p.pos} · Tour ${Math.min(p.laps + 1, r.laps)}/${r.laps}`; if (sc.textContent !== txt) sc.textContent = txt; sc.hidden = false
-    if (p.laps !== r.lapsSeen) { r.lapsSeen = p.laps; if (p.laps === r.laps - 1 && r.laps > 1 && !F.chequered) hud.toast('Dernier tour !', 2000) }
+    if (p.laps !== r.lapsSeen) {
+      r.lapsSeen=p.laps
+      if(p.laps>0)recorder.event('race-lap',{auto:!!r.testRace,lap:p.laps,
+        seconds:Number.isFinite(p.last)?p.last:null,damage:c.damage.total},true)
+      if (p.laps === r.laps - 1 && r.laps > 1 && !F.chequered) hud.toast('Dernier tour !', 2000)
+    }
+    // A retired driver watching the remaining cars cannot cross the line.
+    // Finalise once the winner has taken the flag, preserving the retirement.
+    if(F.chequered && p.out && !r.chequered){
+      r.chequered=true
+      endSession()
+      return
+    }
     if (F.chequered && !r.chequered && (p.finished || p.laps >= r.laps)) { r.chequered = true; game.session.setFlag('chequered', 999); hud.toast(`Drapeau à damier · P${p.pos}`, 3000); setCam('cine'); ren.cams.startCine('finish', 7, settings.camera); finishOverlay(); setTimeout(()=>{if(run===r)endSession()}, 7000) }
   } else if (k === 'race') {
     if (r.lightsDone) r.raceT += dt

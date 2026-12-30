@@ -17,6 +17,32 @@ function boot(){
 }
 let r=boot()
 {
+  const race=new Recorder()
+  race.stage('session','spa','race')
+  race.stage('drive')
+  let time=100
+  const render=(dt:number)=>race.frame(time+=dt,60,1,1,1,null)
+  render(0)
+  for(let n=0;n<198;n++)render(10)
+  render(100)
+  race.stage('pause')
+  time+=60000
+  race.stage('drive')
+  render(0)
+  render(300)
+  assert.deepEqual(race.raceStats(),{frames:200,ms:2380,fps:84,low1:5,worst:300,stalls:2})
+  for(let n=0;n<10000;n++)render(10)
+  assert.equal(race.raceStats()?.frames,10200)
+  assert.equal(race.raceStats()?.worst,300)
+  assert.ok(race.current.samples.length<=90)
+  race.stage('session','spa','race')
+  assert.equal(race.raceStats(),null)
+  race.stage('drive')
+  render(0);render(11)
+  race.setEnabled(false)
+  assert.equal(race.raceStats(),null)
+}
+{
   const check=boot()
   check.frame(1000,30,4,1,3,null)
   check.frame(1050,30,4,1,3,null,2000000,870000)

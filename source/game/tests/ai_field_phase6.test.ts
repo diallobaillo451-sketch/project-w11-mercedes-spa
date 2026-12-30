@@ -99,6 +99,7 @@ async function run() {
   let samples=0, edgeExcursions=0
   let observed=0, outside=0, nearEdge=0, speedSum=0, physical=0, fourOut=0
   const toFinish=process.env.TO_FINISH==='1'
+  let resets=0, stoppedTime=0, longestStop=0
   // The original benchmark feeds one physics tick at a time. Exercise
   // frame accumulation as well for a full race at 60 rendered frames/s.
   const fps=toFinish?60:240
@@ -111,6 +112,12 @@ async function run() {
     const a = performance.now(); g.advance(1 / fps); physMs += performance.now() - a; physN+=240/fps
     if (F.ctrl.phase === 'racing' && t0 < 0) t0 = F.t
     if (t0 < 0) continue
+    if(toFinish){
+      if(g.events.reset)resets++
+      const stopped=F.ctrl.phase==='racing' && g.car.speed<1 && g.car.offTrack && !g.inPit
+      stoppedTime=stopped?stoppedTime+1/fps:0
+      longestStop=Math.max(longestStop,stoppedTime)
+    }
     const el = F.t - t0
     if(corridor && k%(fps/10)===0){
       for(const r of F.cars){
@@ -162,8 +169,11 @@ async function run() {
   }
   let ok = true
   if(toFinish){
-    console.log('FINISH '+JSON.stringify({laps:p.laps,finished:p.finished,out:p.out,time:F.t}))
+    console.log('FINISH '+JSON.stringify({laps:p.laps,finished:p.finished,out:p.out,time:F.t,
+      seconds:p.finishT-F.ctrl.goT,position:p.pos,metres:g.car.s,speed:g.car.speed,
+      damage:g.car.damage.total,resets,longestStop}))
     if(!p.finished || p.out || !Number.isFinite(p.finishT))ok=false
+    if(process.env.CLEAN_FINISH==='1' && (resets || p.laps!==LAPS))ok=false
   }
   if (!(bests.length >= 15)) { console.error('ÉCHEC : trop peu de tours chronométrés', bests.length); ok = false }
   if (RAIN_AT >= 0 && wetTyres < 10) { console.error('ÉCHEC : sous la pluie, seulement', wetTyres, 'IA en pneus pluie/inter'); ok = false }
