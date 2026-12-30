@@ -12,7 +12,7 @@ function estimates(crowd: Crowd, points: Vector3[]) {
   for (const point of points) {
     crowd.update(point)
     for (const {im} of crowd.chunks) if (im.visible)
-      count += im.count * (im.geometry.index?.count ?? im.geometry.attributes.position.count)/3
+      count += im.count * Math.min(im.geometry.drawRange.count,im.geometry.index?.count ?? im.geometry.attributes.position.count)/3
   }
   return Math.round(count / points.length)
 }
@@ -31,7 +31,8 @@ for (const c of Object.values(CIRCUITS)) {
     assert.equal(near.count,crowd.chunks[i].im.count)
     assert.equal(near.instanceMatrix,far.instanceMatrix)
     assert.deepEqual(near.instanceMatrix.array,crowd.chunks[i].im.instanceMatrix.array)
-    assert.ok(near.geometry.attributes.position.count/3<=36)
+    assert.ok(near.geometry.drawRange.count/3<=36)
+    assert.equal(near.geometry.index?.count,near.geometry.drawRange.count)
     assert.ok(near.geometry.attributes.normal.array.every(Number.isFinite))
   }
   const total = (lod:boolean) => crowd.chunks.reduce((sum,k)=>sum+(k.far===lod?k.im.count:0),0)
@@ -50,9 +51,18 @@ for (const c of Object.values(CIRCUITS)) {
     assert.equal(a.instanceMatrix,b.instanceMatrix)
     assert.equal(a.instanceColor,b.instanceColor)
     if(j===0){
-      assert.equal(a.geometry.attributes.position.count/3,100)
-      assert.equal(b.geometry.attributes.position.count/3,4)
+      assert.deepEqual(a.geometry.drawRange,{start:0,count:300})
+      assert.equal(b.geometry.index!.count/3,4)
+      // The buffer contains both poses. Check vertices used by each draw.
+      const indices=a.geometry.index!.array
+      assert.equal(indices.length,408)
+      assert.equal(new Set(indices.slice(0,300)).size,116)
+      assert.equal(new Set(indices.slice(300)).size,36)
       assert.ok(a.geometry.attributes.normal.array.every(Number.isFinite))
+    }else{
+      assert.equal(a.geometry.index,crowd.chunks[0].im.geometry.index)
+      assert.equal(a.geometry.attributes.position,crowd.chunks[0].im.geometry.attributes.position)
+      assert.notEqual(a.geometry.attributes.aSkin,crowd.chunks[0].im.geometry.attributes.aSkin)
     }
   }
   console.log(c.id,n,total(true))
@@ -62,4 +72,17 @@ for (const c of Object.values(CIRCUITS)) {
     console.log({baseline,mobile,points:points.length})
     assert.ok(mobile<baseline)
   }
+}
+// Exercise the projected height hysteresis at fixed camera distance.
+const one=new ArrayBuffer(20)
+new Uint32Array(one)[0]=1
+const c=new Crowd(one)
+const {c:centre,r,im}=c.chunks[0], camera=centre.clone()
+camera.z+=r+20
+for(const [pixels,start] of [[34,0],[24,0],[20,300],[24,300],[32,0]]) {
+  c.update(camera,1/60,pixels*20/1.35)
+  assert.equal(im.visible,true)
+  assert.equal(im.geometry.drawRange.start,start)
+  assert.equal(im.geometry.drawRange.count,start?108:300)
+  assert.ok(im.geometry.drawRange.count+start<=im.geometry.index!.count)
 }

@@ -108,12 +108,12 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
         float binder52 = up*(1.-smoothstep(.02,.085,chroma52))*smoothstep(.008,.04,grey52)*(1.-smoothstep(.26,.46,grey52));
         diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.975,.994,1.02)*(.034+.55*grey52),binder52*.68);
         `}
-        vec2 film81=roadPass81(uGrain47,st52,lateral52,stop52,valid52,wetM);
+        vec3 film81=roadPass81(uGrain47,st52,lateral52,stop52,valid52,wetM);
         float deposit77=film81.x;
         pool=brokenFilm(pool,waterMm,lateral52,deposit77,micro47.b);
-        diffuseColor.rgb = rubber77(diffuseColor.rgb,deposit77,micro47.b,length(vViewPosition),wetM);
+        diffuseColor.rgb = rubber77(diffuseColor.rgb,deposit77,micro47.b,length(vViewPosition),wetM,film81.z,film81.y);
         diffuseColor.rgb *= (1.+.18*age52)*(1.-wear52*.09);
-        wear52 = clamp(wear52*.62+.24*max(0.,deposit77)+.71*film81.y,0.,1.);
+        wear52 = clamp(wear52*.62+.24*max(0.,deposit77)+film81.y*(.82-.36*film81.z),0.,1.);
         diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.17,.125,.076),surface52.a*valid52*.42);
         diffuseColor.rgb *= 1.-fragments52*close47*(.18+.42*smoothstep(.22,.485,micro47.b));
         ` : kerb ? `

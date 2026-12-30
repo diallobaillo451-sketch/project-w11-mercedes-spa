@@ -1881,7 +1881,11 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     if (this.flare) this.flare.update(this.cams.cam.position, this.sunDir, 1 - Math.min(1, Math.max(0, (game.env.cloud - 0.5) / 0.4)))
     if (this.outputGrade || this.grade) (this.outputGrade ?? this.grade)!.update(WeatherGrade.mood(game.env, !!this.circuit.night))
     if (this.skyline) { const cp = this.cams.cam.position; this.skyline.position.set(cp.x, Math.min(cp.y - 20, this.car.position.y - 6), cp.z) }
-    if (this.crowd) { this.crowd.setNight(this.circuit.night ? 1 : 0); this.crowd.update(this.cams.cam.position, game.paused ? 0 : dt) }
+    if (this.crowd) {
+      this.crowd.setNight(this.circuit.night ? 1 : 0)
+      const cam=this.cams.cam
+      this.crowd.update(cam.position,game.paused ? 0 : dt,this.canvas.height*cam.projectionMatrix.elements[5]*.5)
+    }
     if(this.flora){
       const cam=this.cams.cam
       this.flora.group.visible=!this.show.active

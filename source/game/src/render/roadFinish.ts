@@ -43,8 +43,9 @@ float roadPool(float mm, float relief) {
 // One worn swath, not mirrored rails. The same field drives both material
 // paths. Strong braking leaves intermittent offset deposits on the loaded side.
 // Density of the rubber film and the more persistent polishing underneath
-// it are related but distinct. Return both from a single texture footprint.
-vec2 roadPass81(sampler2D source,vec2 sd,float line,vec4 lane,float valid,float water){
+// it are related but distinct. Z carries the longer-scale aggregate relief
+// from this same sample, filtered in the longitudinal road coordinates.
+vec3 roadPass81(sampler2D source,vec2 sd,float line,vec4 lane,float valid,float water){
   float repeat81=floor(.043/max(uATP.z,.000001)+.5);
   vec2 uv=vec2(sd.x*(uATP.z*repeat81),sd.y*.36);
   vec4 pass77=texture2D(source,uv+vec2(.17,.61));
@@ -70,8 +71,9 @@ vec2 roadPass81(sampler2D source,vec2 sd,float line,vec4 lane,float valid,float 
   vec2 ramp=1.-smoothstep(vec2(.10),vec2(.73+aa),vec2(left,right));
   float wheel=max(ramp.x,ramp.y)*(1.-smoothstep(.21,.78,aa));
   float traffic=smoothstep(.03,.48,lane.b);
-  float polish=traffic*(.29*groove+.42*wheel+.17*braking)*(.65+.45*patch77);
-  return valid*vec2(laid,polish*(1.-water));
+  float pores88=clamp((pass77.a-.5)*1.3-(pass77.b-.5)*.54,-.48,.48);
+  float polish=traffic*(.34*groove+.36*wheel+.19*braking)*(.82+.32*patch77);
+  return valid*vec3(laid,polish*(1.-water),pores88);
 }
 // Exposed grain in wheel tracks breaks up the reflected sky. The simulated
 // water depth still controls flooding: heavy water fills both tracks.
@@ -82,10 +84,13 @@ float brokenFilm(float pool,float mm,float line,float rubber,float grain){
   float clear=clamp(rubber,0.,1.)*(1.-smoothstep(1.25,2.8,mm));
   return pool*(1.-clear*(.13+.56*tread));
 }
-vec3 rubber77(vec3 asphalt,float deposit,float aggregate,float distanceM,float wetness){
+vec3 rubber77(vec3 asphalt,float deposit,float aggregate,float distanceM,float wetness,float pores,float polish){
   float rubber=max(0.,deposit),dust=max(0.,-deposit);
   float stone=aggregate*(1.-smoothstep(6.,48.,distanceM));
-  float lift=1.+(.35*stone+.09*dust)*(1.-wetness)-mix(.34,.14,wetness)*rubber;
+  // The compacted binder darkens on a dry line. Exposed stone interrupts
+  // the rubber film. Suppress this contrast as water fills the pores.
+  float texture88=.38*stone+.085*dust+.46*pores*(1.-smoothstep(12.,74.,distanceM));
+  float lift=1.+(texture88-.16*polish)*(1.-wetness)-mix(.46,.14,wetness)*rubber;
   return asphalt*max(.35,lift)*mix(vec3(1.),vec3(1.09,1.035,.96),dust);
 }
 // Bring out the warm aggregate through cool skylight. Keep the wet film,
@@ -93,7 +98,9 @@ vec3 rubber77(vec3 asphalt,float deposit,float aggregate,float distanceM,float w
 vec3 dryRoad77(vec3 rgb,float wetness,float facing){
   float l=dot(rgb,vec3(.2126,.7152,.0722));
   float mask=(1.-wetness)*facing*(1.-smoothstep(.24,.56,l));
-  vec3 aggregate=mix(rgb,vec3(l),.46)*vec3(1.077,1.012,.913);
+  // Keep the original dark pavement and resolve warm stone in the midtones.
+  vec3 aggregate=mix(rgb,vec3(l),.33)*vec3(1.025,1.,.959);
+  aggregate*=1.-.145*smoothstep(.017,.108,l);
   return mix(rgb,aggregate,mask);
 }
 float roadDry(float substrate, float stone, float polish, float debris) {

@@ -81,7 +81,8 @@ export class DirectResolve {
       if(flow76>.045){
         vec2 shift=normalize(d)*px*min(3.4,flow76*4.8);
         vec3 a=read58(vUv-shift,c),b=read58(vUv+shift,c);
-        float mask=1.-smoothstep(.12,.59,max(abs(luma64(a)-yc),abs(luma64(b)-yc)));
+        float delta88=max(abs(luma64(a)-yc),abs(luma64(b)-yc));
+        float mask=1.-smoothstep(.12,.50,delta88/(.28+hi));
         c=mix(c,(a+b)*.5,mask*min(.57,flow76*.83));
       }
       if(uLens76.y>.001)c=glass76(c,vUv,px,13.3);

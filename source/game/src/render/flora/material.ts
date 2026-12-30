@@ -97,8 +97,8 @@ export function groveMaterials(atlas:T.Texture,surface:T.Texture|undefined,site:
         vec3 raw77=diffuseColor.rgb;
         float lum77=dot(raw77,vec3(.2126,.7152,.0722));
         float peak77=smoothstep(.058,.29,lum77);
-        vec3 tissue77=mix(raw77,vec3(lum77),.14+.24*peak77);
-        tissue77*=vec3(1.09,.94,.88)*(.91-.16*peak77+.105*top66);
+        vec3 tissue77=mix(raw77,vec3(lum77),.09+.13*peak77);
+        tissue77*=vec3(.99,.995,.91)*(.93-.25*peak77+.065*top66);
         diffuseColor.rgb=mix(raw77,tissue77,leaf66);
         diffuseColor.rgb*=pigment66*(.96+.16*warmth66+.04*leaf66*top66)*(1.-.13*wet66);
         diffuseColor.rgb*=vStem66.x*mix(.68,1.,smoothstep(.0,.38,vStem66.w));
@@ -113,6 +113,10 @@ export function groveMaterials(atlas:T.Texture,surface:T.Texture|undefined,site:
       .replace('#include <opaque_fragment>',`
         vec3 sun66=(viewMatrix*vec4(uSky66.xyz,0.)).xyz;
         float through66=pow(max(0.,dot(normalize(-vViewPosition),sun66)),4.);
+        // A crown is a cluster of leaves. A single grazing card normal
+        // would reflect the whole sky as a silver sheet, especially dry.
+        ${distant||!surface?'':`outgoingLight-=(reflectedLight.indirectSpecular+.47*reflectedLight.directSpecular)
+          *leaf66*mix(.78,.32,wet66);`}
         float sky66=clamp(inverseTransformDirection(normal,viewMatrix).y*.5+.5,0.,1.);
         vec3 ambient66=mix(uLower66,uUpper66,sky66);
         ambient66=mix(ambient66,uGrey66,max(wet66,1.-clamp(uSky66.w,0.,1.))*${night?'.1':'.84'});

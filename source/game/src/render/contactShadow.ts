@@ -142,16 +142,24 @@ export function gridShadow(sun:THREE.Vector3, light:THREE.DirectionalLight, nigh
       vec2 scale61=vec2(1./${CONTACT_WIDTH},-1./${CONTACT_LENGTH});
       vMapUv=transformed.xz*scale61+.5;
       vCaster61=vec3(ray61*scale61,cast61);`)
-    sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vCaster61;')
+    sh.fragmentShader=sh.fragmentShader.replace('#include <common>',`#include <common>
+      varying vec3 vCaster61;
+      // The shifted projections leave [0,1]. Mip levels can have nonzero
+      // border texels even with a black border on the full-resolution bake.
+      float footprint88(vec2 uv) {
+        vec2 rim=(.5-abs(uv-.5))*vec2(${CONTACT_WIDTH},${CONTACT_LENGTH});
+        return smoothstep(.0,.095,min(rim.x,rim.y));
+      }`)
       .replace('#include <map_fragment>',`
-      float ao61=texture2D(map,vMapUv).a;
+      float ao61=texture2D(map,vMapUv).a*footprint88(vMapUv);
       ao61+=.36*ao61*(1.-ao61);
       vec2 d61=vCaster61.xy;
-      float shade61=texture2D(map,vMapUv-d61*.16).r;
-      shade61=max(shade61,texture2D(map,vMapUv-d61*.46).g);
-      shade61=max(shade61,texture2D(map,vMapUv-d61*.87).b);
+      vec2 floor88=vMapUv-d61*.16, mid88=vMapUv-d61*.46, top88=vMapUv-d61*.87;
+      float shade61=texture2D(map,floor88).r*footprint88(floor88);
+      shade61=max(shade61,texture2D(map,mid88).g*footprint88(mid88));
+      shade61=max(shade61,texture2D(map,top88).b*footprint88(top88));
       diffuseColor=vec4(.003,.005,.009,1.-(1.-ao61)*(1.-shade61*vCaster61.z));`)
   }
-  m.customProgramCacheKey=()=>'gridShadow61'
+  m.customProgramCacheKey=()=>'gridShadow88'
   return m
 }

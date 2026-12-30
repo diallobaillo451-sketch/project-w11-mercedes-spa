@@ -12,7 +12,10 @@ export class CircuitAO extends GTAOPass {
   _overrideVisibility() {
     this.scene.traverseVisible(obj => {
       const mesh = obj as Mesh
-      if (obj.type === 'Points' || obj.type === 'Line' || obj.type === 'LineSegments' ||
+      // The crowd selects seats, poses arms and faces cards in its vertex
+      // shader. A normal override would draw BOTH levels at their rest pose.
+      // Retain stand geometry for depth and the per-seat baked occlusion.
+      if (obj.userData.seatOcclusion || obj.type === 'Points' || obj.type === 'Line' || obj.type === 'LineSegments' ||
           (mesh.isMesh && (Array.isArray(mesh.material) ? mesh.material.some(cutout) : cutout(mesh.material)))) {
         mesh.visible = false
         this.hidden.push(mesh)
@@ -25,7 +28,19 @@ export class CircuitAO extends GTAOPass {
   }
   override render(...args: Parameters<GTAOPass['render']>) {
     const original = this.scene.overrideMaterial
+    // This pass immediately follows RenderPass with the same camera. The
+    // transforms and the sun map are already current. Never regenerate the
+    // map with cutouts hidden, or leave the next frame with a frozen light.
+    const shadow=args[0].shadowMap
+    const auto=shadow.autoUpdate, dirty=shadow.needsUpdate, matrices=this.scene.matrixWorldAutoUpdate
+    shadow.autoUpdate=shadow.needsUpdate=this.scene.matrixWorldAutoUpdate=false
     try { super.render(...args) }
-    finally { this._restoreVisibility(); this.scene.overrideMaterial = original }
+    finally {
+      shadow.autoUpdate=auto
+      shadow.needsUpdate=dirty
+      this.scene.matrixWorldAutoUpdate=matrices
+      this._restoreVisibility()
+      this.scene.overrideMaterial = original
+    }
   }
 }

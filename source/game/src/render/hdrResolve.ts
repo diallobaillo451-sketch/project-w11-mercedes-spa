@@ -103,6 +103,9 @@ export function hdrResolve(saturation:number,contrast:number,sharpness:number,ha
         float speed76=clamp(roadside76+.44*near76,0.,1.);
         trail*=min(1.,mix(3.2,15.,speed76)/pixels);
         amount=smoothstep(.65,3.,pixels)*smoothstep(.0,.24,uK)*mix(.28,.92,speed76);
+        // Keep the full trail on continuous surfaces while rejecting
+        // contrasting signs, fence wires and white lines at a similar depth.
+        float base88=luma58(c);
         vec3 total=c;
         float weight=1.;
         for(int i=-2;i<=2;i++){
@@ -111,9 +114,13 @@ export function hdrResolve(saturation:number,contrast:number,sharpness:number,ha
           vec4 tap=textureLod(tDiffuse,pos,0.);
           if(bad58(tap.rgb) || tap.a<=0.)continue;
           float w=1.-smoothstep(.055,.20,abs(tap.a-z)/z);
+          float y88=luma58(tap.rgb);
+          float change88=abs(y88-base88)/(.035+max(y88,base88));
+          w*=1.-.84*smoothstep(.22,.74,change88);
           total+=tap.rgb*w;
           weight+=w;
         }
+        amount*=smoothstep(1.,3.,weight);
         return mix(c,total/weight,amount);
       }
       #endif
