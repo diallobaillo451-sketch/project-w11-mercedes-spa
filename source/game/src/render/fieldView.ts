@@ -1,6 +1,8 @@
 import { gridHelmet } from './gridHelmet.ts'
 import { repairWheelNormals, projectSidewalls } from './wheelSurface.ts'
-import { treadPattern } from './tyreWearAi.ts'
+import { treadPattern, surfaceHeat } from './tyreWearAi.ts'
+import { W11 } from '../physics/params.ts'
+import { COMP } from '../race/hybrid.ts'
 import { loadPaintDetail, restorePaintDetail } from './paintDetail.ts'
 /** Plateau : 19 IA + safety car, livrées réelles à toute distance, roues et suspension visuelles partout,
  *  physique hybride (quaternion) pour les 3–4 voitures autour du joueur.
@@ -744,7 +746,8 @@ export class FieldView {
       v.spin -= r.v / 0.33 * dt
       if (v.tw.length && v.obj.getCurrentLevel() <= (v.hasHi ? 1 : 0)) {
         const car = sim.hybridOn && sim.drives(r) ? sim.vehicleOf(r) : null
-        updateFieldTyres(v.tw, car, sim.wearOf(r), r.tyre.flat, r.v, v.spin, jacked, dt)
+        const heat=surfaceHeat(W11.tyre.window[COMP[r.tyre.c]][0]+40*(r.tyre.temp-1))
+        updateFieldTyres(v.tw, car, sim.wearOf(r), r.tyre.flat, r.v, v.spin, jacked, dt,heat)
       }
       v.steerVis += (wheelSteerAngle(r) - v.steerVis) * Math.min(1, dt * 14)
       if (!v.blob.visible) continue

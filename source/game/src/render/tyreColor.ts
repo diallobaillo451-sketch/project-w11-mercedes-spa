@@ -54,7 +54,9 @@ function installStripeShader(material: THREE.MeshStandardMaterial): ShaderState 
     if (shader.fragmentShader.includes(common)) {
       shader.fragmentShader = shader.fragmentShader.replace(common, `${common}\nuniform vec3 uTyreCompoundColor;`)
     }
-    const mapFragment = '#include <map_fragment>'
+    // Apply the compound once to the complete exposure. Tinting only the
+    // centre sample would let the yellow source ink leak through in motion.
+    const mapFragment = shader.fragmentShader.includes('/*tyreInk87*/') ? '/*tyreInk87*/' : '#include <map_fragment>'
     // Bande Pirelli : « peinture » = tout pixel coloré posé sur le caoutchouc neutre (jaune d'origine ; bleu chez AlphaTauri).
     // On pose la couleur du composé à la place de la peinture, sans mélange avec la couleur d'origine : l'ancien mélange laissait du jaune
     // (rouge orangé, blanc sale, vert citron, bleu gris) et ne voyait pas du tout la bande bleue d'AlphaTauri.

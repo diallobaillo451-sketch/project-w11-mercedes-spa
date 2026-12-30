@@ -110,6 +110,8 @@ assert.equal((compile(wheel.material).uniforms as {uSpin?:unknown}).uSpin,speed)
 assert.doesNotMatch(compile(rim).fragmentShader,/uExposure74/)
 const filtered=compile(wheel.material)
 assert.ok(filtered.fragmentShader.includes('curve86=radial86'))
+assert.match(filtered.fragmentShader,/normal=normalize\(mix\(normal,mean87,.94\*spoke87\)\)/)
+assert.match(filtered.vertexShader,/vRadius87=normalMatrix\*vec3/)
 assert.equal(filtered.fragmentShader.match(/textureGrad\(map,/g)?.length,4)
 const contact=playerShadow(blobTex())
 const shader={...T.ShaderLib.basic,uniforms:{} as Record<string,{value:T.Vector4}>}

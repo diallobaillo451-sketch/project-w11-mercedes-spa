@@ -41,13 +41,46 @@ export function combinedForce(out: Float64Array, omega: number, radius: number, 
   return scale * (radial * sx*sx + ratio * sy*sy) * radius / (s2 * v0 * T.kPeak)
 }
 
+/** Relative flexibility of the tread, distinct from the pressure-supported
+ * carcass. Estimated, bounded tuning values, not manufacturer data.
+ * A hot, deep soft tread shears further before building lateral force. */
+const compliance:Record<Compound,number>={C1:-.045,C2:-.026,C3:0,C4:.023,C5:.038,I:.052,W:.08}
+function treadFlex(ty:TyreState,c:Compound) {
+  const [lo,hi]=T.window[c]
+  const heat=Math.max(-1,Math.min(1,(ty.temp-(lo+hi)*.5)/48))
+  const worn=Math.min(1,Math.max(0,ty.wear))
+  return 1+(compliance[c]+.049*heat)*(1-.55*worn)-.057*worn
+}
+
+/** Vertical deformation as a fraction of free radius. Use the actual hot
+ * pressure and retain the same load ceiling on player and hybrid cars. */
+export function tyreDeflection(load:number,radius:number,front:boolean,ty:TyreState,c:Compound) {
+  if(!(load>0 && radius>0))return 0
+  const nominal=front ? T.pColdF : T.pColdR
+  const pressure=Math.min(1.35,Math.max(.7,ty.pressure/(1.12*nominal)))
+  const flex=W11.isGT?1:treadFlex(ty,c)
+  const stiffness=(front?260000:288000)*(.36+.64*pressure)
+  return Math.min(.085,load*(.58+.42*flex)/(stiffness*radius))
+}
+
+/** Pick up loose rubber only where the track simulation reports marbles.
+ * Integrate per travelled metre. A wet or cold tyre retains less debris. */
+export function collectRubber(ty:TyreState,c:Compound,density:number,water:number,speed:number,dt:number){
+  if(density<=0 || speed<=1 || dt<=0)return
+  const sticky=Math.min(1,Math.max(0,(ty.temp-T.window[c][0]+47)/61))
+  const dry=1-.86*Math.min(1,Math.max(0,water/.6))
+  const rate=Math.min(1,density)*Math.min(55,speed)*.0039*(.44+.78*sticky)*dry
+  ty.pickup+=(1-ty.pickup)*(-Math.expm1(-rate*dt))
+}
+
 /** Longueur de relaxation (m). Une empreinte chargée s'allonge, une
  * carcasse plus gonflée réagit plus vite. Bornes estimées hors crevaison. */
-export function relaxationLength(load: number, pressure: number, front: boolean) {
+export function relaxationLength(load: number, pressure: number, front: boolean,ty?:TyreState,c?:Compound) {
   const relativeLoad = load / (front ? T.fz0 : 1.25 * T.fz0)
   const relativePressure = pressure / (front ? T.pColdF : T.pColdR)
-  return T.relax * Math.min(1.24, Math.max(.83,
-    1 + .115 * (relativeLoad - 1) / (1 + .4 * relativeLoad) + .36 * (1.08 - relativePressure)))
+  const flex=ty && c?treadFlex(ty,c):1
+  return T.relax * Math.min(1.24, Math.max(.83,flex*(
+    1 + .115 * (relativeLoad - 1) / (1 + .4 * relativeLoad) + .36 * (1.08 - relativePressure))))
 }
 
 export interface TyreState {
@@ -177,7 +210,11 @@ export function tyreThermal(ty: TyreState, slipPower: number, speed: number, air
   if (lockK > 0 && speed > 8) { const f = speed * 9e-4 * dt * T.wearC[c] * lockK * Math.max(1, wc.mul * 0.5); ty.flatSpot = Math.min(1, ty.flatSpot + f); ty.wear += f * 0.04 }
   ty.wear = Math.min(1.1, ty.wear)
   // pick-up et saleté se nettoient en roulant (plus vite si la gomme est chaude et glisse)
-  ty.pickup = Math.max(0, ty.pickup - dt * (0.004 + slipPower * 3e-8))
+  if(ty.pickup>0) {
+    const warm=Math.min(1,Math.max(0,(te-lo+20)/40))
+    const clean=W11.isGT ? .004+sp*3e-8 : Math.min(v,80)*(.000057+.000069*warm)+sp*3e-8
+    ty.pickup=Math.max(0,ty.pickup-dt*clean)
+  }
   ty.dirt = Math.max(0, ty.dirt - dt * speed * 0.0009)
   // crevaison : la pression tombe en quelques secondes
   const cold = (front ? T.pColdF : T.pColdR) + (ty.pOff ?? 0)

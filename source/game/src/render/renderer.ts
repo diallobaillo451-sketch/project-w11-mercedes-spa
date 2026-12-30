@@ -83,6 +83,7 @@ import { Mirrors, type MirrorPass } from './mirrors.ts'
 import { asphaltKind, loadAsphalt, applyAsphalt, annotateSD, TrackState, asphaltU, setAsphaltFull, type AsphaltSet } from './asphalt.ts'
 import { linearMaps, roadLight, roadSampler, roadTextureRole } from './optics.ts'
 import { wheelExposure } from './wheelExposure.ts'
+import { setTyreFiltering } from './tyreWearAi.ts'
 import { applyBakedAO, stripBakedAO, BAKED_AO_DEFAULT } from './bakedAO.ts'
 import { ReflectionProbe } from './probe.ts'
 import { loadBodyVisibility, bindBodyVisibility, shadeBodyVisibility } from './bodyVisibility.ts'
@@ -705,6 +706,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     this.track = new THREE.Group(); this.track.name = 'track'
     const an = Math.min(this.r.capabilities.getMaxAnisotropy(), q.anisotropy); this.an = an
     this.roadAn = Math.max(1,Math.min(16,this.r.capabilities.getMaxAnisotropy()))
+    setTyreFiltering(this.roadAn)
     const mode66=urlQ().get('flora')
     const low=q.name==='low'
     const paving=!diag.safe && urlQ().get('pave')!=='0' && urlQ().get(low?'grain':'asph')!=='0'

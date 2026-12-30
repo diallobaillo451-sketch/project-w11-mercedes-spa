@@ -56,16 +56,35 @@ export function bindRimExposure(spin:Object3D, speed:{value:number}, owned?:Mesh
       m.onBeforeCompile=(sh,r)=>{
         prev.call(src,sh,r)
         Object.assign(sh.uniforms,{uSpin:speed,uExposure74:wheelExposure})
-        sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec2 vWheel74;')
-          .replace('#include <begin_vertex>','#include <begin_vertex>\nvWheel74=position.yz;')
-        sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nvarying vec2 vWheel74; uniform float uSpin,uExposure74;')
+        const wheelVaryings='\nvarying vec2 vWheel74; varying vec3 vAxis87, vRadius87;'
+        sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>'+wheelVaryings)
+          .replace('#include <begin_vertex>',`#include <begin_vertex>
+            vWheel74=position.yz;
+            vAxis87=normalize(normalMatrix[0]);
+            vRadius87=normalMatrix*vec3(0.,position.yz);`)
+        sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>'+wheelVaryings+' uniform float uSpin,uExposure74;')
           .replace('#include <map_fragment>',`#include <map_fragment>
-            float wheelMask74=smoothstep(.02,.07,length(vWheel74))*(1.-smoothstep(8.,26.,length(vViewPosition)));
-            ${angularSamples}`)
+            float radius87=length(vWheel74);
+            float wheelMask74=smoothstep(.02,.07,radius87)*(1.-smoothstep(8.,26.,length(vViewPosition)));
+            ${angularSamples}
+            // Once the shutter sweeps across a spoke, the time-averaged
+            // highlight follows the rim's cross section, not individual facets.
+            float arc87=smoothstep(11.1111,20.,uSpin)*smoothstep(.19,.89,uSpin*uExposure74/.33);
+            float spoke87=arc87*wheelMask74*(1.-smoothstep(.117,.147,radius87));
+            #ifdef USE_MAP
+              // Keep high-contrast stamps on narrow spoke UV islands
+              // from flashing when the arc no longer fits the chart.
+              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.033,.035,.038),.95*arc87*wheelMask74);
+            #endif`)
           .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
             roughnessFactor=mix(roughnessFactor,.54,wheelMask74*smoothstep(11.1111,31.,uSpin)*smoothstep(0.,.004,uExposure74));`)
+          .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+            vec3 axial87=vAxis87*(dot(vAxis87,isOrthographic?vec3(0.,0.,1.):vViewPosition)<0.?-1.:1.);
+            vec3 radial87=vRadius87*inversesqrt(max(1.e-10,dot(vRadius87,vRadius87)));
+            vec3 mean87=normalize(axial87-radial87*mix(.25,1.45,smoothstep(.057,.124,radius87)));
+            normal=normalize(mix(normal,mean87,.94*spoke87));`)
       }
-      m.customProgramCacheKey=()=>key+'|rim-exposure86'
+      m.customProgramCacheKey=()=>key+'|rim-exposure87'
       copies.set(src,m)
       owned?.push(m)
     }

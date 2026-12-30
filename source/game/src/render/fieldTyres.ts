@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { Vehicle } from '../physics/vehicle.ts'
+import { tyreDeflection } from '../physics/tyre.ts'
 import { collectWheels } from './wheelRig.ts'
 import { bindRimExposure } from './wheelExposure.ts'
 import { applyWearState, installTyreWear, newWearUniforms, tyreDims, type TyreWearUniforms } from './tyreWearAi.ts'
@@ -29,7 +30,7 @@ export function bindFieldTyres(root: THREE.Object3D, materials: Material[], deta
       }
       let mat = copies.get(src)
       if (!mat) {
-        const d = tyreDims(mesh), u = newWearUniforms(d.halfW, detail)
+        const d = tyreDims(mesh), u = newWearUniforms(d.halfW, detail,index)
         u.uRad.value = d.rad
         // Ground the flattened footprint on the fixed-height AI axle.
         const centre=root.worldToLocal(mesh.getWorldPosition(new THREE.Vector3()))
@@ -56,16 +57,17 @@ export function bindFieldTyres(root: THREE.Object3D, materials: Material[], deta
 }
 
 export function updateFieldTyres(tyres: FieldTyre[], car: Vehicle | null, wear: number, flat: number,
-  speed: number, spin: number, jacked: boolean, dt: number) {
+  speed: number, spin: number, jacked: boolean, dt: number, heat=.5) {
   for (const t of tyres) {
     const u = t.u, wheel = car?.wheels[t.index]
     if (wheel) {
       applyWearState(u, wheel.tyre, dt)
       u.uSpin.value = Math.abs(wheel.omega * wheel.r)
-      u.uSquash.value = wheel.contact ? Math.min(.085, Math.max(0, wheel.fz) / (260000 * wheel.r)) : 0
+      u.uSquash.value = wheel.contact && car ? tyreDeflection(wheel.fz,wheel.r,wheel.front,wheel.tyre,car.setup.compound) : 0
     } else {
       // RaceSim applies this same front/rear distribution when entering hybrid simulation.
-      u.uWear.value = wear * (t.index < 2 ? 1.04 : .96)
+      u.uWear.value = THREE.MathUtils.clamp(wear*(t.index<2?1.04:.96),0,1)
+      u.uTemperature.value=THREE.MathUtils.clamp(heat,0,1)
       u.uFlat.value = flat * .8
       u.uGrain.value = u.uBlister.value = u.uPickup.value = u.uDirt.value = u.uZone.value = 0
       u.uSpin.value = Math.abs(speed)

@@ -8,7 +8,7 @@ import { gravelDrag } from './gravel.ts'
  * Pas fixe (240 Hz par défaut). Aucune dépendance à three.js → testable sous Node.
  */
 import { W11, SURFACE, type Compound } from './params.ts'
-import { combinedForce, relaxationLength, muPeak, newTyre, tyreThermal, kindOf, type TyreState, type WearCtx } from './tyre.ts'
+import { collectRubber, combinedForce, relaxationLength, muPeak, newTyre, tyreThermal, kindOf, type TyreState, type WearCtx } from './tyre.ts'
 import { TrackEnv, type GripSample } from './env.ts'
 import { ERS, GEAR_RATIOS, REVERSE_RATIO, ramp, type EngineMode } from './powertrain.ts'
 import { Mechanics } from './mechanics.ts'
@@ -590,7 +590,11 @@ export class Vehicle {
           const near = Math.min(Math.abs(d - e[0]), Math.abs(d + e[0]), Math.abs(d - e[1]), Math.abs(d + e[1]))
           if (near < 0.25) mu *= 1 - 0.25 * Math.min(1, g.water / 0.6) }
         if (w.front) { this.aqua = Math.max(this.aqua * 0.98, g.aqua); this.wetGrip = g.mu }
-        if (g.marbles > 0.2 && Math.abs(vx) > 5) w.tyre.pickup = Math.min(1, w.tyre.pickup + g.marbles * 0.12 * dt)
+        if (W11.isGT) {
+          if (g.marbles > .2 && Math.abs(vx)>5) w.tyre.pickup=Math.min(1,w.tyre.pickup+g.marbles*.12*dt)
+        } else if (w.type<=3 && g.marbles>0) {
+          collectRubber(w.tyre,S.compound,g.marbles,wet,Math.abs(vx),dt)
+        }
       }
       if (w.type === 4 || w.type === 5) { w.tyre.dirt = Math.min(1, w.tyre.dirt + dt * 0.35 * Math.min(1, Math.abs(vx) / 15)); this.wasOff[wi] = true }
       else if (this.wasOff[wi]) { this.wasOff[wi] = false; if (this.env && Math.abs(vx) > 8) this.env.dropDirt(w.sample.s, w.sample.d, 0.5) }
@@ -599,7 +603,7 @@ export class Vehicle {
       // dérive avec longueur de relaxation
       const aRaw = Math.atan2(vy, Math.max(Math.abs(vx), 2.5))
       w.alpha = W11.isGT ? w.alpha + (aRaw - w.alpha) * Math.min(1, dt * Math.max(Math.abs(vx), 3) / TY.relax)
-        : relaxSlip(w.alpha, aRaw, vx, dt, relaxationLength(fzE, w.tyre.pressure, w.front))
+        : relaxSlip(w.alpha, aRaw, vx, dt, relaxationLength(fzE, w.tyre.pressure, w.front,w.tyre,S.compound))
       const v0 = Math.max(Math.abs(vx), 3)
       const sy = Math.tan(w.alpha) / TY.aPeak
       const fxy = this.tyreResult
