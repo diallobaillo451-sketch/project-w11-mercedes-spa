@@ -182,27 +182,25 @@ export function glossPaint(mt: Pbr) {
         roughnessFactor = mix(roughnessFactor, 0.43, coverage);
         ${grain}`)
         .replace('#include <lights_physical_fragment>', `
-          // Broaden highlights where the normal varies faster than a pixel.
-          vec3 nx59=dFdx(normal),ny59=dFdy(normal);
-          float variance59=min(.11,.18*(dot(nx59,nx59)+dot(ny59,ny59)));
-          roughnessFactor=sqrt(roughnessFactor*roughnessFactor+variance59);
+          // Filter each lobe once in lights_physical_fragment. Applying
+          // the base normal variance again here smears the lacquer.
           #include <lights_physical_fragment>
           #ifdef USE_CLEARCOAT
-            // Decals on satin paint reflect through a thinner, smoother
-            // finish. Their actual contours come from the livery atlas.
-            float film63=ink*.32;
+            // Do not undo the anti-aliasing floor on sub-pixel decals.
+            float film63=ink*.32*(1.-smoothstep(.06,.13,material.clearcoatRoughness));
             material.clearcoatRoughness=mix(material.clearcoatRoughness,.04,film63);
-            material.clearcoatRoughness=min(1.,sqrt(material.clearcoatRoughness*material.clearcoatRoughness+variance59));
           #endif`)
         .replace('#include <opaque_fragment>', `
           // Compress the specular lobe continuously without tinting the base print.
           vec3 shine = max(outgoingLight - totalDiffuse - totalEmissiveRadiance, vec3(0.0));
           float peakShine = max(max(shine.r, shine.g), shine.b);
-          float excessShine = max(peakShine - 0.29, 0.0);
-          outgoingLight -= shine * (excessShine / (1.46 + excessShine)) * (excessShine / max(peakShine, 0.001));
+          // Allow a real sky reflection to pass into HDR bloom. Roll
+          // off only high radiance spikes, preserving the specular hue.
+          float excessShine = max(peakShine - 0.86, 0.0);
+          outgoingLight -= shine * (excessShine / (2.1 + excessShine)) * (excessShine / max(peakShine, 0.001));
           #include <opaque_fragment>`)
     }
-    mt.customProgramCacheKey = () => priorKey.call(mt) + '|pigment63:'+Number(graphite)+':'+Number(!!grain)
+    mt.customProgramCacheKey = () => priorKey.call(mt) + '|pigment86:'+Number(graphite)+':'+Number(!!grain)
   }
   mt.envMapIntensity = TIER === 'low' ? .74 : .8
   if (p.isMeshPhysicalMaterial) {

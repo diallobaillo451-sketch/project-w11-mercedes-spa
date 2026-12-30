@@ -4,7 +4,7 @@ import { DirectResolve } from './edgeResolve.ts'
 import { attachHistory } from './temporal.ts'
 import { repairWheelNormals } from './wheelSurface.ts'
 import { bindFieldOcclusion, fieldTeams, loadFieldOcclusion, shadeShell } from './fieldOcclusion.ts'
-import { filmic58, hdrResolve } from './hdrResolve.ts'
+import { filmic58, hdrResolve, linearGrade } from './hdrResolve.ts'
 import { filterBloom } from './bloomFilter.ts'
 import { finishArchitecture } from './architecture.ts'
 import { facadeBase, windowFrames } from './facades.ts'
@@ -70,7 +70,7 @@ import { makeSkylineGlow } from './skyline.ts'
 import { adaptExposure, WeatherGrade, OutputGrade, DirectWeatherGrade, directGrade, patchChunk } from './grade.ts'
 import { SunFlare } from './sunflare.ts'
 import { PlanarWet } from './planarWet.ts'
-import { blobTex, CONTACT_WIDTH, CONTACT_LENGTH } from './contactShadow.ts'
+import { blobTex, playerShadow } from './contactShadow.ts'
 import { bindRelief, footprint, parseRelief, readRelief, type Relief } from './relief.ts'
 import { CarFxPlus, type FxCar } from './carFxPlus.ts'
 import { TrackVisibility } from './trackVisibility.ts'
@@ -81,7 +81,7 @@ const SKYLINE: Record<string, { warm: [number, number, number]; cool: [number, n
   marina: { warm: [0.55, 0.3, 0.12], cool: [0.12, 0.16, 0.3], az: 2.2 }, yas: { warm: [0.5, 0.26, 0.14], cool: [0.14, 0.13, 0.28], az: -0.6 } }
 import { Mirrors, type MirrorPass } from './mirrors.ts'
 import { asphaltKind, loadAsphalt, applyAsphalt, annotateSD, TrackState, asphaltU, setAsphaltFull, type AsphaltSet } from './asphalt.ts'
-import { linearMaps, roadLight, roadSampler } from './optics.ts'
+import { linearMaps, roadLight, roadSampler, roadTextureRole } from './optics.ts'
 import { wheelExposure } from './wheelExposure.ts'
 import { applyBakedAO, stripBakedAO, BAKED_AO_DEFAULT } from './bakedAO.ts'
 import { ReflectionProbe } from './probe.ts'
@@ -372,7 +372,7 @@ export class Renderer {
   private relief:Relief|null=null
   reliefVertices=0
   footprintData:Uint8Array|null=null
-  private contactPatch?:THREE.Mesh<THREE.PlaneGeometry,THREE.MeshBasicMaterial>
+  private contactPatch?:ReturnType<typeof playerShadow>
   readonly reflections=new GridReflections()
   appleGPU=false
   lightRival(m:THREE.MeshStandardMaterial) {
@@ -495,7 +495,7 @@ export class Renderer {
     { const C = THREE.ShaderChunk as unknown as Record<string, string>, f = (v: number) => v.toFixed(4)
       C.colorspace_fragment = BASE_OUTPUT + (P.get('lut') === '0' ? '' : directGrade(!!NT))
       C.tonemapping_fragment = patchChunk(BASE_TONEMAPPING,'gl_FragColor.rgb = toneMapping( gl_FragColor.rgb );',
-        `/*w11grade*/ { vec3 gc = max(gl_FragColor.rgb, 0.0); float gl = dot(gc, vec3(0.2126, 0.7152, 0.0722)); gc = max(mix(vec3(gl), gc, ${f(this.look.sat)}), 0.0); gl_FragColor.rgb = 0.22 * pow(gc / 0.22, vec3(${f(this.look.con)})); }\n\tgl_FragColor.rgb = toneMapping( gl_FragColor.rgb );`,dlog) }
+        `${linearGrade('gl_FragColor.rgb',f(this.look.sat),f(this.look.con))}\n\tgl_FragColor.rgb = toneMapping( gl_FragColor.rgb );`,dlog) }
     const air=airTransfer(THREE.ShaderChunk.tonemapping_fragment,BASE_FOG)
     THREE.ShaderChunk.fog_fragment=air.fog
     THREE.ShaderChunk.tonemapping_fragment=air.tone
@@ -806,10 +806,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       }
     })
     this.car.add(this.rig.root)
-    { // ombre de contact sous la voiture du joueur (même texture que les IA) : occlusion du plancher et des pneus
-      const cs = new THREE.Mesh(new THREE.PlaneGeometry(CONTACT_WIDTH, CONTACT_LENGTH).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: footprint(contactData,'w11')??blobTex(), color:0x000000, transparent: true, depthWrite: false, opacity: 0.85, polygonOffset: true, polygonOffsetFactor: -2 }))
-      this.contactPatch=cs
-      cs.position.set(0, 0.025, 0); cs.renderOrder = 1; cs.name = 'contact_shadow'; this.car.add(cs) }
+    this.contactPatch=playerShadow(footprint(contactData,'w11')??blobTex())
+    this.car.add(this.contactPatch)
     // reflets réels de l'environnement sur la voiture (sonde cube dynamique), sinon IBL du ciel seul
     const P = urlQ()
     // WebKit (Safari, donc tout navigateur iPhone) : la sonde cube filtrée PMREM rend la carrosserie NOIRE (vu dans
@@ -981,8 +979,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) {
         const s = mt as THREE.MeshPhysicalMaterial
         if(s.isMeshStandardMaterial) linearMaps(s)
-        const surface = s.isMeshStandardMaterial && asphaltKind(s.name,cid)
-        for(const tex of [s.map,s.normalMap,s.roughnessMap,s.metalnessMap,s.aoMap,s.alphaMap]){
+        const surface = roadTextureRole(s) || (s.isMeshStandardMaterial && asphaltKind(s.name,cid))
+        for(const tex of [s.map,s.normalMap,s.roughnessMap,s.metalnessMap,s.aoMap,s.alphaMap,s.bumpMap,s.clearcoatNormalMap,s.clearcoatRoughnessMap]){
           if(!tex || tex.userData.cpuFreed)continue
           if(surface) roadSampler(tex,this.roadAn)
           else if(s.userData.w11_class==='barrier'||s.userData.w11_class==='building'||s.userData.w11_class==='banner'||/^(buildings?|concrete-barrie|grail|guardrail|grandstand|hotel|sponsor|advert|banner|billboard)/i.test(s.name))
@@ -1284,11 +1282,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   show = new Showroom(); showPanel = 0.46
   private studioEnv: THREE.WebGLRenderTarget | null = null
   private resetContact() {
-    const patch=this.contactPatch
-    if(!patch)return
-    patch.position.y=.025
-    patch.rotation.set(0,0,0)
-    patch.material.opacity=.85
+    this.contactPatch?.resetGround()
   }
   /** studio : environnement « boîtes à lumière » (RoomEnvironment → PMREM, ~3 Mo) créé à l'entrée du menu, libéré avant la course */
   enterShowroom() {
@@ -1818,13 +1812,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     // Same interpolated travel and ride-height reference as the wheel meshes.
     const patch=this.contactPatch
     if(patch && this.carId!=='gt296'){
-      const f=(wheels[0].c+wheels[1].c)*.5-c.setup.rideF*.001
-      const b=(wheels[2].c+wheels[3].c)*.5-c.setup.rideR*.001
-      const roll=(wheels[1].c-wheels[0].c+wheels[3].c-wheels[2].c)*.5
-      patch.position.y=.024+(b+f)*.5-(game.pitShow?.lift??0)
-      patch.rotation.set((f-b)/3.64,0,roll/1.58)
-      patch.material.opacity=.96-.24*(c.wheels[0].contact?0:1)-.24*(c.wheels[1].contact?0:1)
-        -.24*(c.wheels[2].contact?0:1)-.24*(c.wheels[3].contact?0:1)
+      patch.followGround(wheels,c.wheels,c.setup.rideF,c.setup.rideR,game.pitShow?.lift??0,dt)
     }
     // particules : plancher qui frotte → étincelles ; blocage / patinage → fumée
     if (game.maxScrape > 0.05) this.fx.spark(c.scrapePos, c.vel, game.maxScrape)

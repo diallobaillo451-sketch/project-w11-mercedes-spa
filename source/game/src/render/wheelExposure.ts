@@ -4,9 +4,9 @@ import type { Mesh, MeshStandardMaterial, Object3D } from 'three'
 // at real playback speed, bounded for frame stalls and paused replay.
 export const wheelExposure={value:1/120}
 
-/** Local YZ is the wheel plane. Differentiate the UV chart along the tangent
- * of rotation, not across the circular paint bands. Clamp at atlas borders.
- * For very wide arcs the filtered annulus in the tyre shader takes over. */
+/** Invert the local wheel-plane Jacobian to map both axes of rotation
+ * into the material's UV chart. Four extra shutter samples, same cost in
+ * texture reads as the old tangent filter. Works with mirrored UVs. */
 export const angularSamples = /* glsl */ `
 #ifdef USE_MAP
 {
@@ -14,18 +14,26 @@ export const angularSamples = /* glsl */ `
   vec2 a74=dFdx(p74),b74=dFdy(p74);
   vec2 x74=dFdx(vMapUv),y74=dFdy(vMapUv);
   float area74=a74.x*b74.y-a74.y*b74.x;
-  float blend74=smoothstep(11.1111,17.,uSpin)*wheelMask74;
+  float blend74=smoothstep(11.1111,17.,uSpin)*wheelMask74*smoothstep(0.,.002,uExposure74);
   if(blend74>.001 && abs(area74)>1.e-10){
     vec2 arc74=(y74*dot(p74,a74)-x74*dot(p74,b74))/area74;
-    vec2 delta74=arc74*min(.34,uSpin*uExposure74/.33)*.2;
-    delta74*=min(1.,.026/max(1.e-6,length(delta74)));
-    vec2 span74=abs(delta74)*2.;
-    if(all(greaterThan(fract(vMapUv),span74)) && all(lessThan(fract(vMapUv),1.-span74))){
-      vec3 sum74=vec3(0.);
-      for(int j=-2;j<=2;j++){
-        if(j!=0)sum74+=textureGrad(map,vMapUv+float(j)*delta74,x74,y74).rgb;
-      }
-      diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*.2+diffuse*sum74*.2,blend74);
+    vec2 radial86=(x74*(p74.x*b74.y-p74.y*b74.x)+y74*(a74.x*p74.y-a74.y*p74.x))/area74;
+    // Sample R(+/-a)p and R(+/-2a)p. Bound the chart displacement
+    // near the tyre shoulder, where the plane is almost edge-on.
+    float angle86=min(.16,uSpin*uExposure74*(.2/.33));
+    angle86=min(angle86,.032/max(.0001,length(arc74)+angle86*length(radial86)));
+    float s86=sin(angle86),c86=cos(angle86);
+    vec2 side86=arc74*s86, inset86=radial86*(c86-1.);
+    vec2 outer86=side86*(2.*c86), curve86=radial86*(-2.*s86*s86);
+    vec2 room86=.5-abs(fract(vMapUv)-.5)-abs(outer86)-abs(curve86);
+    blend74*=smoothstep(0.,.006,min(room86.x,room86.y));
+    if(blend74>.001){
+      vec2 uv86=vMapUv+inset86, uvFar86=vMapUv+curve86;
+      vec3 sum74=textureGrad(map,uv86+side86,x74,y74).rgb
+                +textureGrad(map,uv86-side86,x74,y74).rgb
+                +textureGrad(map,uvFar86+outer86,x74,y74).rgb
+                +textureGrad(map,uvFar86-outer86,x74,y74).rgb;
+      diffuseColor.rgb=mix(diffuseColor.rgb,(diffuseColor.rgb+diffuse*sum74)*.2,blend74);
     }
   }
 }
@@ -55,9 +63,9 @@ export function bindRimExposure(spin:Object3D, speed:{value:number}, owned?:Mesh
             float wheelMask74=smoothstep(.02,.07,length(vWheel74))*(1.-smoothstep(8.,26.,length(vViewPosition)));
             ${angularSamples}`)
           .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-            roughnessFactor=mix(roughnessFactor,.54,wheelMask74*smoothstep(11.1111,31.,uSpin));`)
+            roughnessFactor=mix(roughnessFactor,.54,wheelMask74*smoothstep(11.1111,31.,uSpin)*smoothstep(0.,.004,uExposure74));`)
       }
-      m.customProgramCacheKey=()=>key+'|rim-exposure'
+      m.customProgramCacheKey=()=>key+'|rim-exposure86'
       copies.set(src,m)
       owned?.push(m)
     }

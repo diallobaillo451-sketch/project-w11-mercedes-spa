@@ -3,6 +3,19 @@ import { lensFilm } from './lensFilm.ts'
 import { Vector4 } from 'three'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
 
+/** Grade in scene-linear light. Applying contrast to R,G,B separately
+ * changes team colours with exposure. Use one luminance gain instead,
+ * ease out of contrast in the shadows, and leave the HDR shoulder to ACES. */
+export function linearGrade(rgb:string, sat:string, con:string){
+  return /* glsl */ `/*w11grade*/ {
+    vec3 plate86=max(${rgb},vec3(0.));
+    float y86=dot(plate86,vec3(.2126,.7152,.0722));
+    float toe86=1.-smoothstep(.004,.095,y86);
+    float gain86=pow(max(y86,.004)/.22,(${con}-1.)*(1.-toe86)*(1.-smoothstep(.55,2.4,y86)));
+    ${rgb}=max(mix(vec3(y86),plate86,${sat}),0.)*gain86*(1.+.085*toe86);
+  }`
+}
+
 /** Luminance-based toe and peak-aware shoulder followed by a soft excursion limit
  * around the mapped grey. Bright, saturated paint keeps its hue through the
  * transition instead of clipping the brightest channel independently. */
@@ -153,12 +166,12 @@ export function hdrResolve(saturation:number,contrast:number,sharpness:number,ha
           // Keep HDR light sources compact. Tone mapping happens later.
           if(hi<3.)c=mix(c,resolveEdge64(uv,px,c,yc,y,(l+r+t+b)*.25,hi,lo),1.-smoothstep(1.2,3.,hi));
         }
-        c=max(mix(vec3(luma58(c)),c,sat),0.);
         if(uLens76.y>.001){
           c=glass76(c,vUv,px,12.7);
           if(uLens76.y>.36)c=glass76(c,vUv,px,23.5);
         }
-        gl_FragColor=vec4(min(.22*pow(c/.22,vec3(con)),48.),1.);
+        ${linearGrade('c','sat','con')}
+        gl_FragColor=vec4(min(c,vec3(48.)),1.);
       }
     `,
   })

@@ -93,8 +93,10 @@ export function binder67(base:number,col:string) {
     const float ref67=${base.toFixed(4)};
     float l67=dot(${col},vec3(.2126,.7152,.0722));
     float d67=l67-ref67;
-    float tone67=ref67+.53*d67/(1.+abs(d67)*7.5);
-    vec3 neutral67=vec3(1.043,1.,.927)*tone67+(${col}-l67)*.24;
+    // Keep baked mottling subordinate to the measured grain, tyre film
+    // and aggregate normals. The source's warm dust is not a coating.
+    float tone67=ref67+.34*d67/(1.+abs(d67)*9.);
+    vec3 neutral67=vec3(1.013,1.,.981)*tone67+(${col}-l67)*.18;
     ${col}=mix(${col},max(neutral67,vec3(.006)),up);
   }`
 }

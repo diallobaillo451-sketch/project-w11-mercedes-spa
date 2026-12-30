@@ -142,7 +142,7 @@ const FRAG_SIDE = /* glsl */`
   vec3 c = diffuseColor.rgb; float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
   tyPaint = clamp(max((mx - mn - 0.04) / 0.18, (mx - 0.13) / 0.2), 0.0, 1.0) * side;
   // flou de rotation : à grande vitesse le lettrage se fond en anneau (lecture du texte à mip très flou, masque recalculé)
-  float bk = smoothstep(18.0, 42.0, uSpin) * side * smoothstep(0.62, 0.72, r);
+  float bk = smoothstep(.44, 1.08, uSpin*uExposure74/.33) * side * smoothstep(0.62, 0.72, r);
 #ifdef USE_MAP
   if (bk > 0.01) { vec3 cb = textureLod(map, vMapUv, 5.0).rgb; float bmx = max(cb.r, max(cb.g, cb.b)), bmn = min(cb.r, min(cb.g, cb.b));
     float bp = clamp(max((bmx - bmn - 0.02) / 0.25, (bmx - 0.08) / 0.3), 0.0, 1.0);

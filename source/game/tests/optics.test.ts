@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import * as T from 'three'
-import { linearMaps,roadLight,roadSampler } from '../src/render/optics.ts'
+import { linearMaps,roadLight,roadSampler,roadTextureRole } from '../src/render/optics.ts'
+import { blobTex,playerShadow } from '../src/render/contactShadow.ts'
+import { hdrResolve,linearGrade } from '../src/render/hdrResolve.ts'
 import { finishArchitecture } from '../src/render/architecture.ts'
 import { facadeBase,windowFrames } from '../src/render/facades.ts'
 import { bindRimExposure } from '../src/render/wheelExposure.ts'
@@ -25,6 +27,22 @@ roadSampler(compressed,8)
 assert.equal(compressed.minFilter,T.LinearFilter)
 assert.equal(compressed.generateMipmaps,false)
 assert.equal(compressed.anisotropy,8)
+const unknown=new T.MeshBasicMaterial({name:'Sepang691Mtl_88'})
+unknown.userData.w11_class='kerb'
+assert.ok(roadTextureRole(unknown))
+assert.ok(roadTextureRole(new T.MeshBasicMaterial({name:'paint_RumbleStrip.001'})))
+assert.ok(!roadTextureRole(new T.MeshBasicMaterial({name:'grandstand_001'})))
+roadSampler(albedo,32)
+assert.equal(albedo.anisotropy,16)
+const ver=albedo.version
+roadSampler(albedo,16)
+assert.equal(albedo.version,ver)
+road.bumpMap=road.map
+road.clearcoatNormalMap=new T.Texture()
+road.clearcoatNormalMap.colorSpace=T.SRGBColorSpace
+linearMaps(road)
+assert.equal(road.map?.colorSpace,T.SRGBColorSpace)
+assert.equal(road.clearcoatNormalMap.colorSpace,T.NoColorSpace)
 compressed.userData.cpuFreed=true
 const version=compressed.version
 roadSampler(compressed,16)
@@ -90,4 +108,31 @@ assert.equal(owned.length,1)
 assert.notEqual(wheel.material,rim)
 assert.equal((compile(wheel.material).uniforms as {uSpin?:unknown}).uSpin,speed)
 assert.doesNotMatch(compile(rim).fragmentShader,/uExposure74/)
+const filtered=compile(wheel.material)
+assert.ok(filtered.fragmentShader.includes('curve86=radial86'))
+assert.equal(filtered.fragmentShader.match(/textureGrad\(map,/g)?.length,4)
+const contact=playerShadow(blobTex())
+const shader={...T.ShaderLib.basic,uniforms:{} as Record<string,{value:T.Vector4}>}
+contact.material.onBeforeCompile(shader as never,null as never)
+assert.ok(shader.vertexShader.includes('dot(weights86,contactTravel)'))
+assert.ok(shader.fragmentShader.includes('opacity*ao86'))
+const ride=[.06,.04,.05,.05].map(c=>({c}))
+const loads=[false,true,true,true].map(contact=>({contact,fz:4900}))
+contact.followGround(ride,loads,40,50,0,1)
+assert.ok(shader.uniforms.contactTravel.value.clone().sub(new T.Vector4(.02,0,0,0)).length()<1e-6)
+const load=shader.uniforms.contactLoad.value
+assert.ok(load.x<.0001 && load.y===1 && load.z===1 && load.w===1)
+assert.equal(contact.material.opacity,.96)
+for(const w of loads) w.contact=false
+contact.followGround(ride,loads,40,50,.12,.016)
+assert.ok(contact.material.opacity>0 && contact.material.opacity<.96)
+contact.followGround(ride,loads,40,50,.12,1)
+assert.ok(contact.material.opacity<1e-5)
+contact.resetGround()
+assert.equal(contact.position.y,.025)
+assert.equal(shader.uniforms.contactTravel.value.length(),0)
+assert.equal(load.length(),2)
+const resolve=hdrResolve(1,1,.25,new T.Vector4())
+assert.ok(resolve.material.fragmentShader.includes(linearGrade('c','sat','con')))
+resolve.dispose()
 console.log('Optics, window registration, performance fallback and per-wheel uniforms OK')

@@ -3,6 +3,70 @@ import * as THREE from 'three'
 /** Same dimensions for the player and grid. The plane's +V is the nose (-Z). */
 export const CONTACT_WIDTH = 2.3, CONTACT_LENGTH = 5.6
 
+// Same local origin as CarRig. Keep the four corners independent on a
+// diagonal kerb. Changing the opacity of a rigid quad lifts all four tyres.
+export function playerShadow(map: THREE.Texture) {
+  const travel = new THREE.Vector4(0,0,0,0)
+  const pressure = new THREE.Vector4(1,1,1,1)
+  const material = new THREE.MeshBasicMaterial({ map, transparent:true, depthWrite:false,
+    opacity:.96, polygonOffset:true, polygonOffsetFactor:-2, polygonOffsetUnits:-1 })
+  material.onBeforeCompile=shader=>{
+    shader.uniforms.contactTravel={value:travel}
+    shader.uniforms.contactLoad={value:pressure}
+    shader.vertexShader=shader.vertexShader
+      .replace('#include <common>',`#include <common>
+        uniform vec4 contactTravel,contactLoad;
+        varying float vLoad86;`)
+      .replace('#include <begin_vertex>',`#include <begin_vertex>
+        float rear86=clamp(.5+position.z/3.642,0.,1.);
+        float right86=clamp(.5+position.x/mix(1.574,1.552,rear86),0.,1.);
+        vec4 weights86=vec4((1.-right86)*(1.-rear86),right86*(1.-rear86),
+          (1.-right86)*rear86,right86*rear86);
+        transformed.y+=dot(weights86,contactTravel);
+        vLoad86=dot(weights86,contactLoad);`)
+    shader.fragmentShader=shader.fragmentShader
+      .replace('#include <common>','#include <common>\nvarying float vLoad86;')
+      .replace('#include <map_fragment>',`
+        // Keep the baked contact silhouette. Tighten its core only at the
+        // contact patches, letting the floor retain its wider penumbra.
+        float ao86=texture2D(map,vMapUv).a;
+        vec2 p86=(vMapUv-.5)*vec2(${CONTACT_WIDTH},-${CONTACT_LENGTH});
+        float front86=step(p86.y,0.);
+        vec2 d86=(abs(p86)-vec2(mix(.776,.787,front86),1.821))
+          /vec2(mix(.254,.211,front86),.32);
+        float tyre86=1.-smoothstep(.06,1.,dot(d86,d86));
+        ao86+=ao86*(1.-ao86)*(.38+.6*tyre86);
+        diffuseColor=vec4(.003,.005,.009,opacity*ao86*mix(1.,vLoad86,tyre86));`)
+  }
+  material.customProgramCacheKey=()=>'ground-contact86'
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(CONTACT_WIDTH,CONTACT_LENGTH,8,16).rotateX(-Math.PI/2),material)
+  mesh.name='contact_shadow'
+  mesh.renderOrder=1
+  mesh.position.y=.025
+  return Object.assign(mesh,{
+    resetGround(){
+      travel.set(0,0,0,0)
+      pressure.set(1,1,1,1)
+      mesh.position.y=.025
+      material.opacity=.85
+    },
+    followGround(wheels:readonly {c:number}[], loads:readonly {contact:boolean,fz:number}[],
+      rideF:number, rideR:number, lift:number, dt:number){
+      mesh.position.y=.024-lift
+      let grounded=0
+      const gain=1-Math.exp(-Math.max(0,dt)*36)
+      for(let i=0;i<4;i++){
+        travel.setComponent(i,wheels[i].c-(i<2?rideF:rideR)*.001)
+        const w=loads[i]
+        const target=w.contact ? .82+.18*THREE.MathUtils.smoothstep(w.fz,0,4600) : 0
+        pressure.setComponent(i,THREE.MathUtils.lerp(pressure.getComponent(i),target,gain))
+        if(w.contact)grounded++
+      }
+      material.opacity=THREE.MathUtils.lerp(material.opacity,grounded ? .96 : 0,gain)
+    },
+  })
+}
+
 /** Occlusion in model metres. Wheel centres measured on W_FL / W_RL of
  * w11_lh2020_high.glb. Soft penumbra around a denser tyre contact patch.
  * Deterministic on WebKit too, independent of Canvas2D blur support. */

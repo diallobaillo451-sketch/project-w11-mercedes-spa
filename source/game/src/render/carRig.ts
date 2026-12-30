@@ -11,7 +11,7 @@ import { glossPaint, trackWetMaterial } from './livery.ts'
 import { cloneTyreMaterials, setTyreCompoundColor, tyreCompoundColor } from './tyreColor.ts'
 import { applyCarDirt, updateCarDirt } from './carDirt.ts'
 import { treadPattern, installTyreWear, newWearUniforms, applyWearState, tyreDims, type TyreWearUniforms } from './tyreWearAi.ts'
-import { bindRimExposure } from './wheelExposure.ts'
+import { bindRimExposure, wheelExposure } from './wheelExposure.ts'
 
 const WN = ['FL', 'FR', 'RL', 'RR'] as const
 import { DriverGrip, steeringArm, type Arm } from './driverGrip.ts'
@@ -319,7 +319,11 @@ export class CarRig {
       hub.rotation.set(0, -w.steer, i%2 ? -tilt : tilt)
       this.spins[i].rotation.x = -w.angle
       // flou de jante à haute vitesse (modèle d'origine : jantes « BLUR »)
-      const fast = Math.abs(fw[i].omega) * fw[i].r > 21
+      // Hysteresis in exposed angle keeps the GLB's two rim meshes
+      // from alternating under braking and on variable-refresh displays.
+      const speed = Math.abs(fw[i].omega) * fw[i].r
+      const fast = speed > 11.1111 && Math.abs(fw[i].omega)*wheelExposure.value >
+        (this.blur[i][0]?.visible ? .55 : .74)
       for (const m of this.blur[i]) m.visible = fast
       for (const m of this.sharp[i]) m.visible = !fast || !this.blur[i].length
       const T = fw[i].brakeT, g = Math.max(0, Math.min(1, (T - 480) / 520))
