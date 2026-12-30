@@ -4,6 +4,9 @@ usage : blender -b --python t1_team_car.py -- <id> <src.glb> [--render] [--diag]
 origine = milieu des essieux) → roues W_xx (pivot braquage) / W_xx_spin (rotation) → volet DRS (DRS_pivot au bord de fuite)
 → matériaux renommés (PAINT/CARBON/...) + vernis → volant d'origine conservé sur un pivot séparé → export GLB haute + LOD1 + LOD2 dans assets-work/cars/ + méta JSON."""
 import bpy, bmesh, sys, json, math, os, re
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pbr_export import export_glb
 import numpy as np
 from mathutils import Vector, Matrix
 A = sys.argv[sys.argv.index('--') + 1:]
@@ -140,7 +143,7 @@ if ONLY:
     bpy.ops.object.select_all(action='DESELECT')
     for o in [pivot]+steering: o.select_set(True)
     bpy.context.view_layer.objects.active = pivot
-    bpy.ops.export_scene.gltf(filepath=f'{OUT}/{CID}.glb', export_format='GLB', use_selection=True,
+    export_glb(filepath=f'{OUT}/{CID}.glb', export_format='GLB', use_selection=True,
         export_yup=True, export_animations=False, export_image_format='AUTO', export_extras=False)
     sys.exit(0)
 
@@ -327,7 +330,7 @@ bpy.ops.wm.save_as_mainfile(filepath=f'{OUT}/{CID}_rig.blend')
 def export(path, objs_root):
     bpy.ops.object.select_all(action='DESELECT')
     for o in objs_root.children_recursive + [objs_root]: o.select_set(True)
-    bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True, export_yup=True, export_apply=False,
+    export_glb(filepath=path, export_format='GLB', use_selection=True, export_yup=True, export_apply=False,
         export_image_format='AUTO', export_animations=False, export_extras=False, export_draco_mesh_compression_enable=False)
 export(f'{OUT}/{CID}_hi.glb', root)
 

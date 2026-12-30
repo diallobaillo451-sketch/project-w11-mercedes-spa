@@ -1,8 +1,11 @@
 """Assemblage piste Spa : suppression doublons, ordre de couches anti z-fighting, tuilage spatial, export GLB.
 Ne modifie pas les sources (assets-raw) ; part de stages/t1_track_raw.blend."""
 import bpy,sys,json,math,re
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pbr_export import export_glb
 import numpy as np, bmesh
-sys.path.insert(0,'/workspace/w11/blender/scripts'); from common import *
+from common import *
 bpy.ops.wm.open_mainfile(filepath=STAGES+'/t1_track_raw.blend')
 def base(n): return re.sub(r'\.\d{3}$','',n)
 PRIO=[(['GRASS','grass-side1','grass-side2','grass-side4','grass-side1B','grass-ext-shad','sand','construction_dirt','Parking','top-ext','road-ext-tile','sbancamento_D','water'],0),
@@ -97,6 +100,6 @@ log['tiles']=len(final); log['tris']=sum(sum(len(p.vertices)-2 for p in o.data.p
 print('FINAL objects',len(final),'tris',log['tris'])
 json.dump(log,open(R+'/reports/track_assemble.json','w'),indent=1)
 save('t2_track_assembled')
-bpy.ops.export_scene.gltf(filepath=R+'/assets-work/spa_assembled.glb',export_format='GLB',export_extras=True,
+export_glb(filepath=R+'/assets-work/spa_assembled.glb',export_format='GLB',export_extras=True,
     export_yup=True,export_apply=True,export_cameras=False,export_lights=False,export_image_format='AUTO')
 print('EXPORTED')
