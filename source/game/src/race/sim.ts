@@ -134,6 +134,7 @@ export class RaceSim {
   private flap = new Float32Array(20)
   /** corps rigide d'une IA en physique complète (rendu : débattement réel des roues), null en 1D */
   vehicleOf(r: Racer): Vehicle | null { return this.hybridBank?.vehicleOf(r) ?? null }
+  driverTelemetry(r:Racer){ return this.drives(r) ? this.hybridBank?.telemetry(r) ?? null : null }
   wetness = () => 0
   /** météo dynamique (phase 16) : pluie moyenne attendue (mm/h) sur les h prochaines secondes ; 0 = pas de prévision (météo fixe) */
   forecast = (_h: number) => 0

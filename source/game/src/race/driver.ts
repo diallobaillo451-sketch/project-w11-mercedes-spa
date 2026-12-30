@@ -1,4 +1,5 @@
 import { aiDifficultyTuning } from './ai-difficulty.ts'
+import { Pedals } from './pedals.ts'
 import { GRID_END, LAUNCH_SECONDS, mixedGridTracking, trafficLimit } from './pursuit.ts'
 /** Pilote des voitures physiques (IA « hybrides » : modèle Vehicle complet, physique de LEUR équipe).
  *  Base : l'autopilote de calibrage (physics/autopilot.ts, tour de référence validé à Spa) : mêmes lois de direction
@@ -19,10 +20,9 @@ export type PhysEvent = 'spin' | 'stuck' | 'wreck'
 const XP = ((globalThis as any).process?.env ?? {}) as Record<string, string | undefined>   // réglages d'essai (Node uniquement)
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x)
 const fin = (x: number) => (Number.isFinite(x) ? x : 0)
-/** accélérateur qui maintient la vitesse en palier (traînée ∝ v³, carte d'accélérateur ∝ t^1,25 ; ≈ 0,68 à 80 m/s) */
-const holdThrottle = (v: number) => Math.min(0.85, Math.pow(0.62 * Math.pow(v / 80, 3), 0.8))
-
 export class AiDriver {
+  private pedals=new Pedals()
+  readonly debug={x:0,z:0,target:0,actual:0,throttle:0,brake:0,look:0}
   /** incident détecté : lu par HybridBank, transmis à RaceSim.physIncident */
   event: PhysEvent | null = null
   /** cap par rapport à la tangente de piste (rad, > 0 : vers la droite) */
@@ -41,7 +41,7 @@ export class AiDriver {
   private offT = 0
   private trT2 = -1
 
-  reset() { this.event = null; this.yaw = 0; this.dev = 0; this.devInit = false; this.hardB = 0; this.bScale = 1; this.gS = 1; this.spinT = 0; this.stuckT = 0; this.beachT = 0; this.idleT = 0; this.side = 0; this.offT = 0 }
+  reset() { this.pedals.reset(); this.event = null; this.yaw = 0; this.dev = 0; this.devInit = false; this.hardB = 0; this.bScale = 1; this.gS = 1; this.spinT = 0; this.stuckT = 0; this.beachT = 0; this.idleT = 0; this.side = 0; this.offT = 0 }
 
   control(sim: RaceSim, r: Racer, car: Vehicle, cmd: DriveCmd, dt: number): Controls {
     const L = sim.line, T = sim.track, N = sim.N, ds = sim.ds
@@ -123,8 +123,10 @@ export class AiDriver {
                             : dAbs-pressure*.5-drift
       dAbs=clamp(corrected,-left,right)
     }
-    const tx = L.x[j] - T.tz[j] * (dAbs - L.e[j]) - car.pos[0]
-    const tz = L.z[j] + T.tx[j] * (dAbs - L.e[j]) - car.pos[2]
+    // Pure pursuit uses the actual chord to the constrained target. The
+    // preview measured along the track overestimates this chord in bends.
+    const tx=L.x[j]-T.tz[j]*(dAbs-L.e[j])-car.pos[0]
+    const tz=L.z[j]+T.tx[j]*(dAbs-L.e[j])-car.pos[2]
     const lx = tx * R[0] + tz * R[2], lz = tx * R[6] + tz * R[8]
     const alpha = Math.atan2(lx, -lz)
     const dist = Math.hypot(lx, lz)
@@ -156,7 +158,8 @@ export class AiDriver {
     if (trouble > 0 && v > 15) { const clean = leadG > 60 && alongV > 1e8; this.gS = Math.max(clean ? +(XP.GSF ?? 0.8) : 0.8, this.gS - trouble * dt * 1.5 * (clean ? +(XP.GSK ?? 1) : 1)) }
     // retour du gouverneur : lent en courbe (là où l'on a décroché), rapide en ligne droite où il n'y a rien à perdre
     else this.gS = Math.min(1, this.gS + dt * (XP.GSLOW ? 0.05 : curveAhead < 0.0025 ? 0.5 : +(XP.GSR ?? (.05+.18*skill))))
-    let vt = vCmd * this.gS
+    const corner=this.pedals.cornerLimit(Math.max(slipF,slipR),curveAhead*v*v,dt)
+    let vt = vCmd * Math.min(this.gS,corner)
     vt *= 1 - .04 * reserve
     const film = car.env?.wetness ?? 0
     if (film > .55 && vCmd > 45) {
@@ -201,14 +204,15 @@ export class AiDriver {
     // Keep power through shallow bends only when the future profile is
     // level or rising. The driver still lifts if the tyres approach the limit.
     const headroom=cleanFast && vCmd>=cmd.vt-.05 ? precision*.62 : 0
-    const err = vt - v + headroom
-    let throttle = 0, brake = 0
-    if (r.mode === 'spun' || r.err?.kind === 'launch') brake = 1
+    vt+=headroom
+    const err = vt - v
+    const u=this.pedals.demand(v,err,dt,+(XP.BKG ?? (.16+(film<.04 ? .026*precision : 0))),
+      this.bScale<.97 || this.hardB>0 || slipR>1 || launch || Math.max(rl.kappa,rr.kappa)>W11.tyre.kPeak)
+    let throttle = Math.max(0,u), brake = Math.max(0,-u)
+    if (r.mode === 'spun' || r.err?.kind === 'launch') {throttle=0;brake=1}
     else if (launch && film<.04 && err>1 && slipR<.55 && v<47) throttle = 1
     else if (cleanFast && err>.1 && headroom>0) throttle=1
-    else if (err > 0.3) throttle = Math.min(1, 0.55 + err * 0.5)
-    else if (err < -1.2) brake = Math.min(1, -err * +(XP.BKG ?? (.16+(film<.04 ? .026*precision : 0))))
-    else throttle = clamp(holdThrottle(v) + err * 0.2, 0, 1)
+    if(throttle>0)brake=0
     if (this.hardB > 0) { throttle = 0; brake = Math.max(brake, this.hardB); this.hardB = 0 }   // freinage d'urgence derrière une voiture
     // modulation pilote : pas de blocage et budget d'adhérence combiné en courbe
     // L'ABS module déjà les roues séparément. Éviter de vider tout le
@@ -248,6 +252,10 @@ export class AiDriver {
       throttle *= 1 - rain * Math.min(.82, load * (slick ? .58 : .32) + .38 * spin)
     }
     if (r.mode === 'out' || r.mode === 'cool' || r.mode === 'in') throttle = Math.min(throttle, 0.6)
+    throttle=this.pedals.apply(throttle,dt,!launch && v>9 && (latR>.45 || lat>.55 || film>.04),film)
+    const dbg=this.debug
+    dbg.x=car.pos[0]+tx;dbg.z=car.pos[2]+tz;dbg.look=dist
+    dbg.target=vt;dbg.actual=v;dbg.throttle=throttle;dbg.brake=brake
 
     if (XP.TRACE && XP.TRACE.includes(r.code) && this.trT === ((sim.t * 2) | 0) && this.trT2 !== this.trT) { this.trT2 = this.trT; console.log('TR2', r.code, 'thr', throttle.toFixed(2), 'brk', brake.toFixed(2), 'slipF', slipF.toFixed(2), 'slipR', slipR.toFixed(2), 'latErr', latErr.toFixed(1), 'steer', steer.toFixed(2)) }
     // 4. perte de contrôle, immobilisation, épave : la simulation prend le relais

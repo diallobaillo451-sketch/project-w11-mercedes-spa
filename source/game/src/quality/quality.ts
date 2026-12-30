@@ -67,6 +67,14 @@ export class AdaptiveResolution {
     this.ladder = ADAPT_LADDER.filter(([,fx]) => (fx !== 1 || ao) && (fx !== 2 || bloom))
     this.reset()
   }
+  /** Rejoin at a real ladder step. A slow first sample must not increase
+   * buffer size immediately after a memory-related context loss. */
+  afterContextLoss(){
+    this.reset()
+    this.lock30=true
+    this.step=Math.max(0,this.ladder.findIndex(([scale])=>scale<=.8))
+    this.targetMs=Math.max(this.baseMs,1000/30)
+  }
   resetWindow() {
     this.fti = 0
     this.acc = this.n = this.stable = this.recovery = 0

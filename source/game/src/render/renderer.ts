@@ -74,6 +74,7 @@ import { blobTex, CONTACT_WIDTH, CONTACT_LENGTH } from './contactShadow.ts'
 import { bindRelief, footprint, parseRelief, readRelief, type Relief } from './relief.ts'
 import { CarFxPlus, type FxCar } from './carFxPlus.ts'
 import { TrackVisibility } from './trackVisibility.ts'
+import { TileCache } from './tileCache.ts'
 import { newSample } from '../track/surface.ts'
 /** halo de ville de nuit : couleurs (linéaires) chaude / froide et azimut du centre-ville */
 const SKYLINE: Record<string, { warm: [number, number, number]; cool: [number, number, number]; az: number }> = {
@@ -335,7 +336,7 @@ export class Renderer {
   private prefetchAbort = new AbortController()
   private contextLostHandler: ((e: Event) => void) | null = null
   // Uploaded assets may no longer have a CPU copy. Recovery rebuilds the
-  // renderer on reload, never by resuming this scene after webglcontextrestored.
+  // renderer from source assets instead of resubmitting this scene.
   contextLost = false
   q: QualityPreset; sun = new THREE.DirectionalLight(0xfff1e0, 3.1); hemi = new THREE.HemisphereLight(0xbfd6ff, 0x4a4632, 0.25)
   sunDir = new THREE.Vector3()
@@ -356,10 +357,9 @@ export class Renderer {
   memTier = 0
   scale = 1
   mobile = false
-  private ctex = new Set<THREE.CompressedTexture>()
   probeSize = 0
   lastTile = '—'
-  private parked = new Map<string, THREE.Object3D>()
+  readonly parked = new TileCache()
   irradiance: Irradiance | null = null
   routeLight: RouteLighting | null = null
   compactReflections: CompactReflections | null = null
@@ -954,7 +954,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     // 2 essais sur la géométrie _lm : le déploiement ne publie plus la tuile d'origine en double pour ces tuiles
     const g = useLM ? await ld.loadAsync(lmUrl).catch(() => ld.loadAsync(lmUrl)).catch(() => { useLM = false; dlog('lightmap ' + t.id + ' absente : tuile d’origine'); return ld.loadAsync(base) }) : await ld.loadAsync(base)
     const root = g.scene, q = this.q, an = this.an, cid = this.circuit.id
-    if (this.disposed) { disposeTree(root); return }
+    if (this.disposed || this.contextLost) { disposeTree(root); return }
     // Full and reduced tiles reference one persistent set of world-space
     // anchors. Detach just the verified card meshes before the AO passes.
     if(this.flora){
@@ -989,7 +989,6 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
             tex.anisotropy=Math.max(tex.anisotropy,Math.min(this.roadAn,q.name==='low'?8:16))
           else if(tex.anisotropy<an) tex.anisotropy=an
         }
-        for (const k of ['map', 'specularIntensityMap', 'specularColorMap', 'emissiveMap'] as const) { const t = s[k] as THREE.CompressedTexture | null; if (t?.isCompressedTexture) this.ctex.add(t) }
         // correction d'albédo PBR : textures d'asphalte trop claires (moy. sRGB 180 ≈ 0,46 linéaire ; asphalte réel ≈ 0,08–0,15)
         const matName = s.name.replace(/\.\d+$/, '')
         const fix = this.circuit.id === 'nurburgring' ? (NURBURGRING_ALBEDO_FIX[matName] ?? ALBEDO_FIX[matName]) : ALBEDO_FIX[matName]
@@ -1149,10 +1148,17 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'alphaMap'] as const) if (mt[k]) texs.add(mt[k]!) })
       // envoi au GPU étalé : une grosse texture d'un coup = un pic d'image ; on travaille ~4 ms puis on rend la main (les images continuent d'être dessinées)
       let tu = performance.now()
-      for (const tx of texs) { this.r.initTexture(tx); if (performance.now() - tu > 4) { await new Promise<void>(res => setTimeout(res, 0)); tu = performance.now() } }
+      for (const tx of texs) {
+        if(this.disposed || this.contextLost){disposeTree(root);return}
+        this.r.initTexture(tx)
+        if (performance.now() - tu > (this.mobile?2:4)) {
+          await new Promise<void>(res => setTimeout(res,0))
+          tu=performance.now()
+        }
+      }
       this.freeUploaded(root)
     }
-    if (this.disposed) { disposeTree(root); return }
+    if (this.disposed || this.contextLost) { disposeTree(root); return }
     this.swapPlaceholders(root)
     this.track!.add(root)
     this.onTile?.(root)
@@ -1481,7 +1487,6 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         t.offset.copy(ph!.offset); t.repeat.copy(ph!.repeat); t.rotation = ph!.rotation; t.center.copy(ph!.center)
         if (k === 'map' || k === 'normalMap' || k === 'roughnessMap') t.anisotropy = this.an
         ;(mt as unknown as Record<string, THREE.Texture>)[k] = t
-        if ((t as THREE.CompressedTexture).isCompressedTexture) this.ctex.add(t as THREE.CompressedTexture)
         ph!.dispose()
       } })
   }
@@ -1530,6 +1535,13 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     const AHEAD = (lean ? 1220 : mobile ? 1500 : 2000) * mk
     const BEHIND = (lean ? 630 : mobile ? 800 : 1100) * mk, HYST = 200
     const T = this.tiles!, wait = (ms: number) => delay(ms, this.streamAbort.signal)
+    const parkingBudget=mobile?(this.memTier?16:32)*1048576:Infinity
+    const park=(t:TileInfo)=>{
+      const root=this.track!.getObjectByName('tile_'+t.id)
+      if(!root)return
+      drop(root)
+      this.parked.put(t.id,root,t.geoBytes,parkingBudget,T)
+    }
     let prev: number[] | null = null, fx = 0, fz = 1
     const drop = (root: THREE.Object3D) => { this.track!.remove(root); this.lmRelease(root); root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose() }) }
     for (;;) {
@@ -1554,14 +1566,14 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       const urgent = tl.some(t => !full(t) && d(t) < 160)
       // 1) retirer ce qui sort de la fenêtre
       const out = tl.find(t => (full(t) || this.lodIn.has(t.id)) && d(t) > lim(t) + HYST)
-      if (out && !urgent) { if (full(out)) { const r = this.track.getObjectByName('tile_' + out.id); if (r) { drop(r); this.parked.set(out.id, r) } }
+      if (out && !urgent) { if (full(out))park(out)
         const l = this.lodIn.get(out.id); if (l) { drop(l); this.lodIn.delete(out.id) }
         this.memLog('tuile ' + out.id + ' retirée (loin)'); continue }
       // 2) pleine qualité pour la plus proche qui en manque (puis on retire son LOD)
       const near = tl.filter(t => !full(t) && d(t) < FULL).sort((a,b) => priority(a)-priority(b))[0]
       if (near) {
-        const pk = this.parked.get(near.id)
-        if (pk) { this.parked.delete(near.id); if (this.lmTiles.has(near.id)) this.lmLoad(near.id); this.swapPlaceholders(pk); this.track.add(pk); this.lastTile = near.id; this.memLog('tuile ' + near.id + ' remise') }
+        const pk = this.parked.take(near.id)
+        if (pk) { if (this.lmTiles.has(near.id)) this.lmLoad(near.id); this.swapPlaceholders(pk); this.track.add(pk); this.lastTile = near.id; this.memLog('tuile ' + near.id + ' remise') }
         else try { await this.loadTile(near) } catch (e) { if (!this.streaming || token !== this.streamToken) return; dlog('tuile ' + near.id + ' : ' + (e as Error).message); await wait(3000); continue }
         if (!this.streaming || token !== this.streamToken || this.disposed) return
         const l = this.lodIn.get(near.id); if (l) { drop(l); this.lodIn.delete(near.id) }
@@ -1574,7 +1586,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       const dn = tl.find(t => full(t) && d(t) > FULL + HYST && d(t) < lim(t))
       if (hasLods && dn) { if (!this.lodIn.has(dn.id)) try { await this.loadTile(dn, true) } catch (e) { if (!this.streaming || token !== this.streamToken) return; dlog('LOD ' + dn.id + ' : ' + (e as Error).message); await wait(1000); continue }
         if (!this.streaming || token !== this.streamToken || this.disposed) return
-        const r = this.track.getObjectByName('tile_' + dn.id); if (r) { drop(r); this.parked.set(dn.id, r) } this.memLog('tuile ' + dn.id + ' → LOD'); continue }
+        park(dn);this.memLog('tuile ' + dn.id + ' → LOD'); continue }
       await wait(game.car.speed > 45 ? 150 : 750)
     }
   }
@@ -1952,7 +1964,10 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
   /** libère une piste entière avant de réutiliser le même canvas et son contexte WebGL. */
   async dispose() {
     if (this.disposed) return
-    await this.stopStreaming()
+    const stopped=this.stopStreaming()
+    // On loss, detach Three's restore handler synchronously. In-flight
+    // downloads already guard against publishing into this dead renderer.
+    if(!this.contextLost)await stopped
     this.disposed = true
     this.gpuSample.dispose()
     this.carSeq++
@@ -1964,8 +1979,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     else { this.studioEnv?.dispose(); this.studioEnv = null }
     this.releaseCarCache()
     if (this.w11Rig && this.w11Rig.root.parent !== this.car) disposeTree(this.w11Rig.root)
-    for (const root of this.parked.values()) disposeTree(root)
-    this.parked.clear(); this.lodIn.clear()
+    this.parked.clear(disposeTree); this.lodIn.clear()
     this.irradiance?.dispose(); this.irradiance = null
     this.routeLight?.dispose(); this.routeLight = null
     this.compactReflections?.dispose(); this.compactReflections = null
@@ -2003,10 +2017,11 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     this.directResolve?.dispose(); this.directResolve=null
     this.mirrors?.dispose()
     disposeTree(this.scene); this.scene.clear()
-    clearSharedAssets(this.cacheNamespace); this.ctex.clear()
+    clearSharedAssets(this.cacheNamespace)
     // The next circuit reuses this canvas and its WebGL context.
-    this.r.resetState()
+    if(!this.contextLost)this.r.resetState()
     this.r.dispose()
     this.track = null; this.tiles = null; this.kerbs = null
+    await stopped
   }
 }

@@ -1,6 +1,7 @@
 /** Panneau Diagnostic (Options → Diagnostic) : i/s, mémoire estimée, préréglage actif, dernière erreur, journal. */
 import { diag, prevCrumbs, leger } from '../diag.ts'
 import { recorderPanel } from './recorderPanel.ts'
+import { debugToggle } from './aiDebug.ts'
 import type { Renderer } from '../render/renderer.ts'
 import type { AdaptiveResolution } from '../quality/quality.ts'
 const esc = (s: string) => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!))
@@ -11,6 +12,10 @@ export function diagPanel(body: HTMLElement, ren: () => Renderer | undefined, ad
     '<button class="btn small" id="dCopy">Copier le journal</button></div><pre id="dLog"></pre></details></div>'
   body.scrollTop=0
   recorderPanel(body.querySelector('section')!)
+  const debug=document.createElement('button')
+  debug.className='btn small'
+  debugToggle(debug)
+  body.querySelector('section')!.after(debug)
   body.querySelector<HTMLElement>('#dSafe')!.onclick = () => reloadSafe(!diag.safe)
   body.querySelector<HTMLElement>('#dCopy')!.onclick = () => { void navigator.clipboard?.writeText(diag.log.join('\n') + '\n' + diag.lastError + (prevCrumbs().length ? '\n--- étapes de la session précédente ---\n' + prevCrumbs().join('\n') : '')).catch(() => {}) }
   const tick = () => {

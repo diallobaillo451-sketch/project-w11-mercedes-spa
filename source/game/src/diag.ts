@@ -93,9 +93,9 @@ export function decideSafe(params: URLSearchParams) {
 export function setSafe(on: boolean) { if (on) ls.set(SAFE, '1'); else { ls.del(SAFE); ls.del(DROP) } }
 /** plantage GPU : on baisse d'UN cran seulement (haute → moyenne → basse → sans échec) */
 function bumpDrop(why: string) { if (isMobile()) { ls.set('w11.leger.auto', '1'); dlog('mode allégé activé automatiquement (téléphone après plantage)') }; const n = Math.min(3, (Number(ls.get(DROP) || 0) | 0) + 1); ls.set(DROP, String(n)); ls.set(DROP + '.why', why + ' · ' + new Date().toISOString()); dlog('plantage → qualité −1 cran (' + n + ') : ' + why) }
-/** contexte WebGL perdu : journal, −1 cran, rechargement automatique */
+/** En piste, conserver la séance en mémoire pendant la restauration WebGL. */
 let lostOnce = false
-export function gpuLost() {
+export function gpuLost(rebuild=false) {
   if (lostOnce) return   // v38 : l'événement arrive parfois 2× (journal iPhone v37) → une seule réaction, sinon 2 crans perdus d'un coup
   lostOnce = true
   recorder.flush()
@@ -103,13 +103,23 @@ export function gpuLost() {
   // Reduce the next peak on phones from the first confirmed context loss.
   const prev = Number(ls.get('w11.lost') || 0), now = Date.now(); ls.set('w11.lost', String(now))
   if (isMobile() || now - prev < 600000) { dlog('contexte WebGL perdu → protection mémoire'); bumpDrop('contexte WebGL perdu · ' + diag.log.slice(-3).join(' | ')) }
-  else dlog('contexte WebGL perdu → rechargement à la même qualité')
+  else if(!rebuild)dlog('contexte WebGL perdu → rechargement à la même qualité')
+  if(rebuild){
+    diag.drop=Math.min(3,Number(ls.get(DROP) || 0)|0)
+    dlog('Séance suspendue · restauration du rendu')
+    return
+  }
   ls.del(ALIVE)
   if (now-prev<600000 && (diag.drop>=2 || diag.safe)) {
     fatal('Rendu interrompu', 'Le contexte graphique a été perdu plusieurs fois. Relance le jeu en mode sans échec.')
     return
   }
   setTimeout(() => location.reload(), 600)
+}
+export function gpuRestored(){
+  lostOnce=false
+  recorder.event('gpu-restored',{drop:diag.drop},true)
+  markSession()
 }
 export function reloadSafe(on: boolean) {
   setSafe(on); ls.del(ALIVE)

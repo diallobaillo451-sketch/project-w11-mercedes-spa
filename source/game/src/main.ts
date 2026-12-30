@@ -49,7 +49,9 @@ import { FLAG_LABEL } from './core/session.ts'
 import { fmt } from './timing/timing.ts'
 import { Radio } from './audio/radio.ts'
 import { assessLap, assessSector, punctureGuidance, redFlagGuidance, wheelLocation } from './audio/radio-intelligence.ts'
-import { diag, dlog, derr, decideSafe, watchdog, bootDone, fatal, reloadSafe, gpuLost, crumb, markSession } from './diag.ts'
+import { diag, dlog, derr, decideSafe, watchdog, bootDone, fatal, reloadSafe, gpuLost, gpuRestored, crumb, markSession } from './diag.ts'
+import { showAiDebug } from './ui/aiDebug.ts'
+import { settleField } from './race/settle.ts'
 import { diagPanel } from './ui/diagPanel.ts'
 import type { SessionKind } from './core/session.ts'
 import { Menu } from './ui/menu.ts'
@@ -162,6 +164,7 @@ startMonitor(activeCircuit.id,()=>{
     playerTraceSegments:ren.skid?.playerSegments??0,rivalTraceSegments:ren.skid?.rivalSegments??0,
     reflection:ren.compactReflections?'compact':ren.tprobes?'track':ren.probe?'cube':ren.routeLight?'route':'sky',
     culledTriangles:ren.trackVisibility.triangles,
+    parkedMiB:mib(ren.parked.bytes),tileEvictions:ren.parked.evictions,
     geometries:info.memory.geometries,programs:info.programs?.length??null,
     tiles:ren.tilesInScene,tile:ren.lastTile,limit:diag.limit,refresh:Math.round(diag.hz),
     gpuEstimateMiB:m?mib(m.total):null,texturesMiB:m?mib(m.tex):null,heapMiB:heap?mib(heap.usedJSHeapSize):null
@@ -499,10 +502,12 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   else hud.toast(k === 'timetrial' ? 'Contre-la-montre · tour lancé' : k === 'practice' ? (run?.id ? WK_LABEL[run.id] : 'Essais libres') + ' · départ des stands' : 'Démo : pilote automatique')
 }
 function setScreen(s: Screen) {
+  if(rebuilding && s!=='pause')return
   if(s!==screen)recorder.stage(s,activeCircuit.id)
   if(s==='menu'||s==='results'||s==='garage')audio.leaveField()
   screen = s
   if (s !== 'drive') {
+    showAiDebug(null)
     haptics.stop()
     sessionCover=false; $('gridWait').hidden=true
   }
@@ -759,6 +764,7 @@ function immersion(F: RaceSim, dt: number) {
 const pacer = new FramePacer()
 let skipAcc = 0
 function frame(now: number) {
+  if(rebuilding || (classifying && classifying===run)){last=now;requestAnimationFrame(frame);return}
   // Leave the recovery screen and diagnostic export responsive. Never submit
   // a half-restored set of lightmaps to Three or keep simulating unseen.
   if (ren?.contextLost) {
@@ -841,6 +847,7 @@ function frame(now: number) {
   try { ren.frame(game, dt, shake) }
   finally { if(measuring)ren.gpuSample.end() }
   const renderMs=measuring?performance.now()-renderStart:0
+  if(screen==='drive')showAiDebug(game.field,ren.cams.cam)
   if(sessionCover){
     recorder.event('first-frame',{ms:Math.round(performance.now()-sessionStart),teams:game.field?gridDone:0,
       triangles:ren.r.info.render.triangles,probeTriangles:ren.probeTriangles,calls:ren.r.info.render.calls},true)
@@ -1038,21 +1045,100 @@ async function loadCircuitAccessories() {
   installOperations()
   screens?.bind(fview?.anchors ?? new Map())
 }
-async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: Game, graphics: RuntimeGraphics, rewireBus: boolean) {
+let rebuilding=false,lastRecovery=-Infinity
+let pendingFinish:Run|null=null
+function graphicsLost(){
+  if(rebuilding)return
+  if(transitioning || !ren?.cams || (screen!=='drive' && screen!=='pause')){
+    gpuLost()
+    return
+  }
+  const old=ren, camera=old.cams.mode
+  const repeat=performance.now()-lastRecovery<90000
+  gpuLost(true)
+  game.paused=true
+  haptics.stop();audio.suspend()
+  setScreen('pause')
+  if(repeat){
+    fatal('Rendu interrompu','Deux pertes graphiques rapprochées. Le diagnostic a été conservé.')
+    return
+  }
+  rebuilding=transitioning=true
+  resetBootScreen(activeCircuit);show('boot',true);show('pause',false);$('bootGo').hidden=true
+  setBootMessage('Course en pause · rétablissement du rendu…')
+  const canvas=old.canvas
+  const fail=(e:unknown)=>{
+    rebuilding=transitioning=false
+    ren.contextLost=true
+    recorder.event('gpu-recovery-failed',{},true)
+    fatal('Restauration impossible',String(e))
+  }
+  // Release handles while the context is lost. After restoration even
+  // deleting a handle from the previous generation is INVALID_OPERATION.
+  async function retire(){
+    releaseGrid();waitingField=false
+    ops?.dispose();ops=null;crew?.dispose();crew=null
+    resetPitDress();resetTimeTowers();screens?.bind(new Map())
+    wheel?.dispose();wheel=null
+    await old.dispose()
+  }
+  const timer=window.setTimeout(()=>{
+    canvas.removeEventListener('webglcontextrestored',restore)
+    fail('Le navigateur n’a pas rendu le contexte graphique à temps.')
+  },45000)
+  async function restore(){
+    clearTimeout(timer)
+    try{
+      // The discarded CPU mip levels cannot be uploaded a second time.
+      // Rebuild only the graphics. Retain the live Game, field and race clock.
+      if(!await retired)return
+      await installCircuitRuntime(activeCircuit,game.track,game,
+        {quality:'low',safe:true,mobile:diag.mobile,ktx:rendererKtx},false,true)
+      if(ren.contextLost || ren.r.getContext().isContextLost())throw new Error('Contexte graphique indisponible')
+      setCam(camera==='cine'?settings.camera:camera)
+      adapt.afterContextLoss()
+      ren.setFx(adapt.fx)
+      ren.setScale(adapt.scale)
+      pacer.reset()
+      last=lastRecovery=performance.now()
+      setScreen('pause')
+      if(!document.hidden)audio.resume()
+      gpuRestored()
+      rebuilding=transitioning=false
+      // The finish camera timer or the last classification step can fire
+      // while the renderer is being replaced. Present that result once.
+      if(pendingFinish && pendingFinish===run){
+        pendingFinish=null
+        if(run.ended)presentResults()
+        else endSession()
+        return
+      }
+      hud.toast('Rendu rétabli · séance conservée',4500)
+    }catch(e){fail(e)}
+  }
+  canvas.addEventListener('webglcontextrestored',restore,{once:true})
+  const retired=retire().then(()=>true,e=>{
+    clearTimeout(timer)
+    canvas.removeEventListener('webglcontextrestored',restore)
+    fail(e)
+    return false
+  })
+}
+async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: Game, graphics: RuntimeGraphics, rewireBus: boolean, resume=false) {
   activeCircuit = circuit; game = g
-  game.pit = pitData ? new Pitlane(pitData, circuit.pit) : null
-  game.garage = null
+  if(!resume)game.pit = pitData ? new Pitlane(pitData, circuit.pit) : null
+  if(!resume)game.garage = null
   const canvas = document.getElementById('c') ?? document.getElementById('gl')
   if (!canvas) throw new Error('Canvas de rendu introuvable')
-  ren = new Renderer(canvas as HTMLCanvasElement, graphics.quality, { ...graphics, onLost: gpuLost,
-    memTier: diag.drop, res: (params.get('res') as Settings['res'] | null) ?? settings.res }, circuit)
+  ren = new Renderer(canvas as HTMLCanvasElement, graphics.quality, { ...graphics, onLost: graphicsLost,
+    memTier: resume?Math.max(2,diag.drop):diag.drop, res: (params.get('res') as Settings['res'] | null) ?? settings.res }, circuit)
   fieldSafety.reset(); fieldSafety.setNoPost(!ren.q.gtao && !ren.q.bloom); pacer.reset()
   ren.onTile = bindPit
   ren.onCarChanged = makeWheel
   fview=new FieldView(ren)
   await ren.load(game, track, (label, f) => bootProgress(label, 0.05 + 0.80 * f))
   bootProgress('Tuiles de départ prêtes', 0.86)
-  if(!diag.mobile || game.field)void ren.streamTiles(game)
+  if(!resume && (!diag.mobile || game.field))void ren.streamTiles(game)
   if (ren.track) { bindPit(ren.track); fview?.adoptScene(ren.track) }
   tower?.bind(game.field)
   applyCarPhysics(settings.profile.car)
@@ -1067,10 +1153,11 @@ async function installCircuitRuntime(circuit: Circuit, track: TrackSurface, g: G
   bootProgress('Éléments du week-end…', 0.94)
   if (game.field && fview) await fview.load(game.field)
   await loadCircuitAccessories()
+  if(resume)void ren.streamTiles(game).catch(e=>derr(e,'piste'))
   if (rewireBus) wireRadio()
   adapt.configureEffects(!!ren.gtao, !!ren.bloom)
   adapt.baseMs = adapt.targetMs = 1000 / ren.q.fps
-  applySettings()
+  if(!resume)applySettings()
   bootProgress('Circuit prêt', 1)
 }
 async function transitionRuntimeCircuit(id: CircuitId, inCareer: boolean): Promise<boolean> {
@@ -1357,9 +1444,31 @@ function replayFrame(dt: number) {
   ren.frame(game, dt, 0)
   if (fview) fview.update(F, dt, ren.cams.cam)
 }
+let classifying:Run|null=null
 function endSession() {
   if (!run || run.ended) return
+  if(rebuilding){pendingFinish=run;return}
   run.ended = true
+  const owner=run,field=game.field
+  if(field && (field.kind==='qualifying' || (field.kind==='race' && owner.kind==='weekend' &&
+      wk?.st.plan.careerRound!=null && field.ctrl.phase==='chequered'))){
+    classifying=owner
+    game.paused=true;haptics.stop();audio.setMuted(true)
+    hud.toast('Classement en cours…',3000)
+    const current=()=>run===owner && game.field===field
+    void settleField(field,current).then(active=>{
+      if(active)presentResults()
+    }).catch(e=>{
+      derr(e,'classement')
+      if(current())fatal('Classement interrompu',String(e))
+    }).finally(()=>{if(classifying===owner)classifying=null})
+    return
+  }
+  presentResults()
+}
+function presentResults() {
+  if(!run)return
+  if(rebuilding){pendingFinish=run;return}
   const T = game.session.timing, laps = run.started ? T.laps : [], best = laps.filter(l => l.valid).reduce<number | null>((a, l) => a == null || l.time < a ? l.time : a, null)
   const pen = game.penalties - run.pen0
   const r: SessionResult = { id: run.id ?? 'RACE', best, sectors: T.best?.sectors ?? null, bestSectors: run.started ? [...T.bestSectors] : [Infinity, Infinity, Infinity], laps: laps.length, valid: laps.filter(l => l.valid).length,
@@ -1368,13 +1477,6 @@ function endSession() {
   let table: ReturnType<typeof fieldTable> | undefined
   const F = game.field
   if (F) {
-    // En championnat, laisse le plateau finir après le damier avant de figer les points.
-    if (run.kind === 'weekend' && wk?.st.plan.careerRound != null && F.kind === 'race' && F.ctrl.phase === 'chequered') {
-      let guard = 0
-      while (F.ctrl.phase === 'chequered' && guard++ < 600) F.advance(1)
-    }
-    // qualif : on laisse le plateau finir ses tours lancés (avance rapide jusqu'au drapeau + 100 s)
-    if (F.kind === 'qualifying') { let guard = 0; while (F.t < F.sessionLen + 100 && guard++ < 2000) F.advance(1) }
     const race = F.kind === 'race'
     table = fieldTable(race)
     const me = table.find(x => x.me)!; r.pos = typeof me.pos === 'number' ? me.pos : table.length
@@ -1485,13 +1587,13 @@ function runPost(dt: number) {
     if (r.lightsDone) r.raceT += dt
     const txt = !r.lightsDone ? 'Départ · feux' : `P${p.pos} · Tour ${Math.min(p.laps + 1, r.laps)}/${r.laps}`; if (sc.textContent !== txt) sc.textContent = txt; sc.hidden = false
     if (p.laps !== r.lapsSeen) { r.lapsSeen = p.laps; if (p.laps === r.laps - 1 && r.laps > 1 && !F.chequered) hud.toast('Dernier tour !', 2000) }
-    if (F.chequered && !r.chequered && (p.finished || p.laps >= r.laps)) { r.chequered = true; game.session.setFlag('chequered', 999); hud.toast(`Drapeau à damier · P${p.pos}`, 3000); setCam('cine'); ren.cams.startCine('finish', 7, settings.camera); finishOverlay(); setTimeout(endSession, 7000) }
+    if (F.chequered && !r.chequered && (p.finished || p.laps >= r.laps)) { r.chequered = true; game.session.setFlag('chequered', 999); hud.toast(`Drapeau à damier · P${p.pos}`, 3000); setCam('cine'); ren.cams.startCine('finish', 7, settings.camera); finishOverlay(); setTimeout(()=>{if(run===r)endSession()}, 7000) }
   } else if (k === 'race') {
     if (r.lightsDone) r.raceT += dt
     const done = game.session.timing.laps.length
     const txt = `Tour ${Math.min(done + 1, r.laps)}/${r.laps}`; if (sc.textContent !== txt) sc.textContent = txt; sc.hidden = false
     if (done !== r.lapsSeen) { r.lapsSeen = done; if (done === r.laps - 1 && r.laps > 1) hud.toast('Dernier tour !', 2000) }
-    if (done >= r.laps && !r.chequered) { game.session.setFlag('chequered', 999); r.chequered = true; hud.toast('Drapeau à damier · P1', 3000); setCam('cine'); ren.cams.startCine('finish', 7, settings.camera); setTimeout(endSession, 7000) }
+    if (done >= r.laps && !r.chequered) { game.session.setFlag('chequered', 999); r.chequered = true; hud.toast('Drapeau à damier · P1', 3000); setCam('cine'); ren.cams.startCine('finish', 7, settings.camera); setTimeout(()=>{if(run===r)endSession()}, 7000) }
   } else if (r.kind === 'weekend') {
     r.remaining = Math.max(0, r.remaining - dt)
     const txt = `${WK_SHORT[r.id!]} · ${fmtClock(r.remaining)}`; if (sc.textContent !== txt) sc.textContent = txt; sc.hidden = false
@@ -1499,7 +1601,7 @@ function runPost(dt: number) {
     // franchissement de la ligne (tour bouclé ou tour de sortie) après le damier, ou entrée aux stands → fin de séance
     const line = game.session.timing.laps.length + (game.session.timing.lapStart >= 0 ? 1 : 0)
     if (r.lineSeen == null || !r.chequered) r.lineSeen = line
-    if (r.chequered && !r.ending && (line !== r.lineSeen || ev.pitEntry || game.inPit)) { r.ending = true; setTimeout(endSession, 1500) }
+    if (r.chequered && !r.ending && (line !== r.lineSeen || ev.pitEntry || game.inPit)) { r.ending = true; setTimeout(()=>{if(run===r)endSession()}, 1500) }
     if (ev.pitEntry && !r.chequered) hud.toast('Arrête-toi devant ton garage (2 s) pour voir l’ingénieur', 3000)
     if (ev.pitStop && !r.chequered && !r.ending) setTimeout(() => { if (screen === 'drive' && run === r) openGarage() }, 400)
   }
@@ -1707,7 +1809,7 @@ async function main() {
     rendererKtx = ktx
     const canvas = document.getElementById('c') ?? document.getElementById('gl')
     if (!canvas) throw new Error('Canvas de rendu introuvable')
-    ren = new Renderer(canvas as HTMLCanvasElement, qn, { safe: diag.safe, mobile: diag.mobile, ktx, onLost: () => gpuLost(), memTier: diag.drop, res: (params.get('res') as typeof settings.res | null) ?? settings.res }, activeCircuit)
+    ren = new Renderer(canvas as HTMLCanvasElement, qn, { safe: diag.safe, mobile: diag.mobile, ktx, onLost: graphicsLost, memTier: diag.drop, res: (params.get('res') as typeof settings.res | null) ?? settings.res }, activeCircuit)
     ren.onTile = root => bindPit(root)
     fieldSafety.setNoPost(!ren.q.gtao && !ren.q.bloom)
     diag.preset = (diag.safe ? 'sans échec (' + ren.q.name + ')' : ren.q.label) + ' · ' + detectDevice().model + ' · DPR max ' + ren.q.dprMax + (ktx ? ' · KTX2' : ' · WebP')

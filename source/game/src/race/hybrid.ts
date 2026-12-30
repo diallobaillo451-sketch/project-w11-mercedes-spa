@@ -48,6 +48,10 @@ export class HybridBank {
   private next: Racer[] = []
   private activeSlots: Slot[] = []
   active(r: Racer) { return this.assigned[r.i]?.r === r }
+  telemetry(r:Racer){
+    const s=this.assigned[r.i]
+    return s?.r===r ? s.d.debug : null
+  }
   vehicleOf(r: Racer): Vehicle | null {
     const s = this.assigned[r.i]
     return s?.r === r ? s.v : null
