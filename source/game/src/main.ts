@@ -1498,6 +1498,7 @@ function presentResults() {
       r.dnf=!!p.out || !p.finished
       r.total=r.dnf?undefined:p.finishT-F.ctrl.goT+p.pen+pen
       recorder.event('race-result',{...recorder.raceStats(),auto:!!run.testRace,laps:p.laps,planned:run.laps,
+        ...F.intelligence.stats,
         finished:!r.dnf,reason:p.out??null,seconds:r.total??null},true)
     }
     const order = F.kind === 'qualifying' && run.kind === 'weekend' && run.id?.startsWith('Q') ? rankByLapTime(F.cars) : F.ordered()
@@ -1611,6 +1612,7 @@ function runPost(dt: number) {
     if (p.laps !== r.lapsSeen) {
       r.lapsSeen=p.laps
       if(p.laps>0)recorder.event('race-lap',{auto:!!r.testRace,lap:p.laps,
+        ...F.intelligence.stats,
         seconds:Number.isFinite(p.last)?p.last:null,damage:c.damage.total},true)
       if (p.laps === r.laps - 1 && r.laps > 1 && !F.chequered) hud.toast('Dernier tour !', 2000)
     }

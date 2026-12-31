@@ -62,5 +62,13 @@ export function showAiDebug(sim:RaceSim|null,camera?:PerspectiveCamera){
     target.setAttribute('cx',x);target.setAttribute('cy',y)
   }
   const label=driver.code+'   '+Math.round(3.6*d.actual)+' km/h   ·   Cible '+Math.round(3.6*d.target)+' km/h\nGaz '+Math.round(d.throttle*100)+' %    Frein '+Math.round(d.brake*100)+' %    Visée '+d.look.toFixed(1)+' m'
-  if(stats.textContent!==label)stats.textContent=label
+  const duel=sim.intelligence.duels[driver.i], pitScore=sim.intelligence.windows[driver.i]
+  const rival=duel && sim.cars.find(c=>c.i===duel.front)
+  let detail=''
+  if(duel && rival && duel.lap===driver.laps && rival.laps===driver.laps && rival.dist>driver.dist){
+    const plan=duel.intent>.2?'Préparer l’attaque':duel.intent<-.2?'Garder l’aspiration':'Observer'
+    detail='\nML au passage · '+plan+' · '+rival.code
+  }
+  if(pitScore!==undefined)detail+='\nStands · '+(pitScore>.035?'Fenêtre favorable':'Surveiller l’usure')
+  if(stats.textContent!==label+detail)stats.textContent=label+detail
 }

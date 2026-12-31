@@ -29,6 +29,7 @@ import { HybridBank, COMP, type DriveCmd } from './hybrid.ts'
 import { tempFactor, effTemp } from '../physics/tyre.ts'
 import { AI_SPREAD, AI_BOOST_T, AI_TEAM_SPREAD, physKFor } from './tuning.ts'
 import { aiDifficultyTuning } from './ai-difficulty.ts'
+import { RaceIntelligence } from './intelligence.ts'
 import { readCorners } from './corners.ts'
 import { type Scenarios, type ScnPlan, planScenarios, scenariosFromEnv } from './scenarios.ts'
 
@@ -88,6 +89,7 @@ const PHYS_BASE = 1
 const aiTime = (t: number, pole: number, _circuit = '') => (pole + (t - pole) * AI_SPREAD) / AI_BOOST_T
 
 export class RaceSim {
+  readonly intelligence = new RaceIntelligence()
   readonly corners:ReturnType<typeof readCorners>
   track: TrackSurface; line: RacingLine; L: number; N: number; ds: number
   kind: SessionKind; circuit: string; laps: number; rng: Rng
@@ -712,7 +714,22 @@ export class RaceSim {
       const laneD = passingLane(ahead.d, ln.e[i], ln.e[qi], gA, CL)
       const gain = brakeAhead ? 0 : this.flows[r.i].tow * ramp(r.v, 45, 70) * .15
       const pot = Math.min(r.prof.v[qi] * this.paceKCache(r), r.prof.vP[qi]) * ((r.drs ? 1.03 : 1) + gain)
-      if (pot > ahead.v + difficulty.overtakeMargin + .45 * (1 - (DRIVING[r.id]?.commitment ?? r.sk.craft)) || C.isBlue(ahead, r) || ahead.mode === 'out' || ahead.mode === 'cool' || ahead.mode === 'in' || ahead.err) {
+      const commitment = DRIVING[r.id]?.commitment ?? r.sk.craft
+      const threshold = ahead.v + difficulty.overtakeMargin + .45 * (1 - commitment)
+      // Only influence the preparation of a move, never a side-by-side car,
+      // an avoidance manoeuvre, a blue flag or an approaching braking zone.
+      const straight = this.intelligence.duels[r.i] && r.v >= 42 && Math.abs(ln.k[i]) * r.v * r.v < 5 &&
+        r.prof.v[(i + Math.round(1.1 * r.v / this.ds)) % this.N] >= r.v - 4 &&
+        r.prof.v[(i + Math.round(2.2 * r.v / this.ds)) % this.N] >= r.v - 4
+      const intent = straight && !brakeAhead && gA > CL + 2 && !r.attackT && !ahead.err && !C.isBlue(ahead, r)
+        ? this.intelligence.intent(this, r, ahead) : 0
+      // Do not defer a rapidly closing pass or pull out behind a faster rival.
+      const stayInTow = intent < 0 && gA > Math.max(17, r.v * (1.2 + .75 * intent))
+        && r.v - ahead.v < 2
+      const discount = intent > 0 && r.v >= ahead.v ? intent * (.12 + .22 * commitment) : 0
+      const prepare = !stayInTow && pot > Math.max(ahead.v, threshold - discount)
+      if (intent && !prepare && pot > threshold) this.intelligence.applied(r)
+      if (prepare || C.isBlue(ahead, r) || ahead.mode === 'out' || ahead.mode === 'cool' || ahead.mode === 'in' || ahead.err) {
         let room=true
         if (r.attackT === 0) {
           // La courbe suivante peut commencer de l'autre côté de l'axe,
@@ -753,7 +770,8 @@ export class RaceSim {
           if(room)r.side = side
         }
         if(room) {
-          r.attackT = difficulty.attackDuration * (.9 + .2 * (DRIVING[r.id]?.commitment ?? r.sk.craft))
+          if (intent && pot <= threshold) this.intelligence.applied(r)
+          r.attackT = difficulty.attackDuration * (.9 + .2 * commitment)
           r.off = Math.max(-edgeL, Math.min(edgeR, laneD + r.side * 2.65))
           return
         }
@@ -882,7 +900,10 @@ export class RaceSim {
       for (let m = 2; m <= left - 2; m++) { const later = this.stintCost(cur, a0, m, sk) + loss + this.stintCost(c, 0, left - m, sk); if (later < laterBest) laterBest = later }
     }
     const margin = aiDifficultyTuning(this.difficulty).strategyMargin
-    return { pit: nowBest + margin + gain < noStop && nowBest + gain <= laterBest, c: nowC }
+    const allowance = k === 1 ? this.intelligence.pitAllowance(this, r) : 0
+    const pit = nowBest + margin + gain < noStop && nowBest + gain <= laterBest + allowance
+    if (pit && nowBest + gain > laterBest) this.intelligence.stats.earlier++
+    return { pit, c: nowC }
   }
   crash(r: Racer) {
     const heavy = this.rng.next() < 0.7
@@ -1041,6 +1062,7 @@ export class RaceSim {
         this.ctrl.lapDone(r, T, valid)
       } else r.laps = Math.max(r.laps, lapNow)
       r.lapT0 = this.t; r.secT0 = this.t; r.sector = 0; r.sectors = []; r.lapValid = true
+      this.intelligence.atLine(this, r)
       if (!r.player) this.lapPlan(r)
       ;(r as Racer & { _hot?: boolean })._hot = r.player || this.kind === 'race' || r.mode === 'push'
     }

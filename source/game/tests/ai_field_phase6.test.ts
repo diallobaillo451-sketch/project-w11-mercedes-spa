@@ -51,6 +51,7 @@ async function run() {
   if (process.env.PLAYER_TYRE === 'W' || process.env.PLAYER_TYRE === 'I') g.car.fitTyres(process.env.PLAYER_TYRE)
   const F = g.startField({ kind: 'race', laps: LAPS, player: process.env.P ?? 'ham', seed: +(process.env.SEED ?? 7), posts, exclude: process.env.EXCL ? process.env.EXCL.split(',') : undefined })
   F.difficulty = DIFF
+  F.intelligence.enabled = process.env.ML !== '0'
   F.planRace()   // comme main.ts : gommes de départ et plan d'arrêts
   const msgs: string[] = []
   F.onMsg = m => { msgs.push(m.text); if (process.env.V) console.log(m.t.toFixed(1), m.text) }
@@ -180,6 +181,7 @@ async function run() {
   if (process.env.LAPT) for (const r of ai) console.log('  tours', r.code, F.drives(r) ? 'phys' : '1D', (r.lapTimes ?? []).map((x: number) => x.toFixed(1)).join(' '))
   if (PROF) { const lines: string[] = []; for (const [k2, v2] of prof) lines.push(k2 + ' ' + v2.toFixed(3)); console.log('PROF ' + lines.join(';')) }
   console.log('RESULT ' + JSON.stringify(res))
+  console.log('ML ' + JSON.stringify(F.intelligence.stats))
   if(corridor){
     if(!observed)throw new Error('Aucun passage observé')
     console.log('CORRIDOR '+JSON.stringify({circuit:CIRCUIT.id,corridor,drivers:seen.size,observed,outside,nearEdge,physical,fourOut,kmh:+(speedSum/observed).toFixed(1)}))
