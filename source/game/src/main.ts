@@ -35,6 +35,7 @@ import { applyCarPhysics, CARS2020 } from './physics/cars2020.ts'
 import { Weekend, WK_LABEL, WK_SHORT, WK_ORDER, newTelemetry, sampleTelemetry, sessionKind, sessionMinutes, type SessionResult, type Telemetry, type WkSessionId, type WeekendPlan } from './core/weekend.ts'
 import { fmtClock } from './ui/kit.ts'
 import { FieldView } from './render/fieldView.ts'
+import { AiDebugView } from './render/aiDebug.ts'
 import { loadSpaPits, openGarageDoors, updateGarageAnims } from './render/pitYard.ts'
 import { readPitAnchors } from './render/anchors.ts'
 import { PitScreens } from './render/pitScreens.ts'
@@ -52,6 +53,7 @@ const settings = loadSettings()
 document.title = 'PROJECT W11 — ' + CIRCUIT.name
 const brandSub = document.getElementById('brandSub'); if (brandSub) brandSub.textContent = 'Mercedes-AMG F1 W11 EQ Performance · ' + CIRCUIT.name
 let game: Game, ren: Renderer
+let aiDebug: AiDebugView | null = null
 const input = new Input(settings.input)
 const audio = new AudioEngine()
 const menuMusic = new MenuMusic()
@@ -128,6 +130,7 @@ function applySettings() {
   document.body.classList.toggle('autogear', settings.setup.autoGear)
   show('bDas', settings.setup.dasEnabled)
   show('perf', settings.perf)
+  aiDebug?.setVisible(!!settings.aiDebug)
   adapt.enabled = settings.adaptive
   if (!settings.adaptive && adapt.step !== 0) { adapt.reset(); ren.setScale(1); ren.setFx(0) }
   audio.setVolume(settings.volume)
@@ -319,6 +322,7 @@ function wireUi() {
     if (e.code === 'Escape' || e.code === 'KeyP') setScreen(screen === 'pause' ? 'drive' : screen === 'drive' ? 'pause' : screen)
     if (e.code === 'KeyC' && screen === 'drive') $('bCam').click()
     if (e.code === 'KeyR' && screen === 'drive') game.resetCar()
+    if (e.code === 'KeyL') { settings.aiDebug = !settings.aiDebug; aiDebug?.setVisible(settings.aiDebug); saveSettings(settings) }
     if (e.code === 'KeyX') input.st.das = true
   })
   addEventListener('keyup', e => { if (e.code === 'KeyX') input.st.das = false })
@@ -823,6 +827,11 @@ async function main() {
     diag.preset = (diag.safe ? 'sans échec (' + ren.q.name + ')' : ren.q.label) + ' · ' + detectDevice().model + ' · DPR max ' + ren.q.dprMax + (ktx ? ' · KTX2' : ' · WebP')
     dlog('préréglage ' + diag.preset)
     await ren.load(game, track, bootProgress)
+    aiDebug = new AiDebugView()
+    aiDebug.build(game.track, game.line)
+    ren.scene.add(aiDebug.group)
+    if (params.get('aidebug') === '1') settings.aiDebug = true
+    aiDebug.setVisible(!!settings.aiDebug)
     void ren.streamTiles(game) // reste de la piste en arrière-plan (tuiles proches d'abord)
     fview = new FieldView(ren)
     if (ren.track) { bindPit(ren.track); fview.adoptScene(ren.track) }

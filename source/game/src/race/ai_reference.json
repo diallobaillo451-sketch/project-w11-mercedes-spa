@@ -1,0 +1,29 @@
+{
+  "note": "Références dérivées, pas les jeux de données bruts. Spa, voiture W11 du jeu.",
+  "game_track_length_m": 6998.3,
+  "w11_2020_pole_s": 101.252,
+  "f1_2024_spa_race_fastest_lap_s": 104.701,
+  "f1_2024_spa_race_fastest_sectors_s": [30.808, 45.309, 28.584],
+  "f1_2025_spa_race_fastest_lap_s": 104.861,
+  "f1_2025_spa_race_fastest_sectors_s": [30.843, 45.439, 28.579],
+  "scale_2020_pole_over_2024_race_fl": 0.967,
+  "autopilot_limit_pace": 1.12,
+  "measured_autopilot_pace_1_06_s": 101.495,
+  "measured_autopilot_pace_1_12_s": 99.84,
+  "baseline_before": {
+    "hybrid_max_best_s": 109.1,
+    "hybrid_visible_typical_s": "109-128",
+    "oned_max_best_s": 98.65,
+    "note": "Les IA visibles près du joueur tournaient en physique avec un bonus d'adhérence de 14 %, et restaient pourtant bien plus lentes que le pilote de référence."
+  },
+  "measured_after": {
+    "solo_hybrid_max_s": 102.25,
+    "race_best_ai_lap_s": 109.70,
+    "race_median_ai_lap_s": 116.31,
+    "race_note": "Course avec joueur en pilote auto. Les meilleurs tours IA propres descendent vers 1:45 ; la médiane reste plus lente à cause du trafic, des limites de piste et des neutralisations.",
+    "oned_max_best_s": 100.33,
+    "oned_85_best_s": 103.90,
+    "oned_40_best_s": 116.22,
+    "player_autopilot_race_best_s": 102.80
+  }
+}

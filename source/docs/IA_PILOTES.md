@@ -57,6 +57,15 @@ Retour du joueur : les IA doivent respecter les drapeaux jaunes et rouges, les r
 - Arrêts sous SC / VSC : l'arrêt doit rapporter plus qu'un seuil (4 s sous SC, 6 s sous VSC) plus la valeur de la place en piste (8 s pour le leader, décroissante : les voitures de tête restent dehors sauf pneus très usés), plus un biais propre à chaque voiture ; au plus 6 voitures à la fois dans la voie des stands. L'ancienne règle VSC (toute voiture à plus de 72 % de la falaise rentre) est supprimée.
 - Drapeau rouge : tout le monde rentre et change de pneus (service normal au box) ; la gomme est maintenant choisie par le calcul de relais (la moins chère sur la distance restante, règle des 2 gommes comprise) au lieu de H / M selon le nombre de tours.
 
+## Limite réelle, difficulté, vue debug (2026-12-31)
+Les voitures que le joueur voit près de lui passent en physique complète. Elles étaient lentes pour trois raisons mesurées : le pilote physique suivait mal la ligne (environ 1:44 seul, 1:49 et plus en course), il coupait les gaz dès que deux roues touchaient un vibreur (Raidillon), et un bonus d'adhérence de 14 % masquait le problème sans le corriger. Les IA lointaines, elles, restaient en 1D et plus rapides.
+
+- Plus de bonus d'adhérence (`AI_GRIP = 1`). À 100 / 110, l'IA utilise 100 % de la limite que le modèle physique tient (pilote de référence ≈ 1:39,8 à Spa).
+- Difficulté = fraction d'adhérence et de rythme : 40 prudent, 85 rapide, 100 limite, 110 légende (même limite, moins d'erreurs).
+- Le pilote physique reprend les lois du pilote de référence, garde le DRS en qualif, et ne ralentit que pour une vraie sortie de piste.
+- Vue debug : Options → Ligne IA, touche L, ou `?aidebug=1`. Trait coloré = ligne de course, points rouges = freinages.
+- Mesure : `npx tsx tests/ai_pace.test.ts`.
+
 ## Retour arrière / comparaison
 - ?hybrid=0 : toutes les IA en 1D (aucune physique, aucun accident), pour comparer.
 - Annuler la fusion de la demande de fusion de claude/ia-pilotes dans main.
