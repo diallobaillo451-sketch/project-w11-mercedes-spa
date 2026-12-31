@@ -26,7 +26,7 @@ export function pavement57(mobile:boolean,scanned=false) {
     float seal = grit.b*smoothstep(.22,.63,bed.r)*(1.-smoothstep(12.,38.,metres));
     // The line comes from the current rubber grid. The shoulders of the
     // racing line hold fine residue well beyond a single tyre footprint.
-    vec3 lane58 = ${mobile ? 'stop52.rgb' : 'texture2D(uABrk,vec2(.5,loc.x*uATP.z)).rgb'};
+    vec3 lane58 = ${mobile ? 'stop52.rgb' : 'braking.rgb'};
     float offset58 = loc.y-(lane58.g-.5)*20.;
     float swath58 = abs(offset58+.19*(bed.r-.5));
     float dust58 = smoothstep(2.1,4.6,swath58+.45*rock)*(1.-water)*amount;
@@ -59,6 +59,7 @@ export function pavement57(mobile:boolean,scanned=false) {
     diffuseColor.rgb *= mix(vec3(1.),vec3(1.115,1.043,.95),dust58);
     relief58 = amount*(1.-water*.91)*(rock*.0037-seal*.0027-binder*.0012-joint61*.004+ridge61*.0015)
        *(1.-.52*polished)*(1.-smoothstep(8.,34.,metres));
+    ${scanned?`relief58+=bed90.x*amount*.00165*(1.-.56*polished);`:''}
     diffuseSpread58 = (1.-.84*water)*(.94-.57*polished);
     diffuseColor.rgb *= mix(1.,value,amount*(1.-.78*water));
     float dryR = mix(roughnessFactor,uFinishScale57.z,.44)+.21*rock+.15*binder;
@@ -71,7 +72,9 @@ export function pavement57(mobile:boolean,scanned=false) {
     // submerges the aggregate and uses the existing water normal alone.
     float pool57 = ${mobile ? 'pool' : 'aPud'};
     float film57 = amount*water*(1.-pool57);
-    roughnessFactor = clamp(roughnessFactor+film57*(rock*.18+binder*.12),.04,1.);
+    float exposed90=smoothstep(.42,1.18,${mobile?'waterMm':'aWmm'});
+    roughnessFactor = clamp(roughnessFactor+film57*(rock*.18+binder*.12+
+      exposed90*(.19+.23*rock)*(1.-.58*polished)),.04,1.);
     metalnessFactor *= 1.-amount;
   }
   `

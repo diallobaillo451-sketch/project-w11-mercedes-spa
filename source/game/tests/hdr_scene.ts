@@ -68,20 +68,41 @@ export function testOutput(renderer:T.WebGLRenderer){
   }
   // Same air path for direct and HDR output. Above one exercises
   // conversion of the sky radiance provided in the renderer output space.
-  scene.fog=new T.FogExp2(new T.Color(.7,.82,1.3),.00052)
+  const airFog=new T.FogExp2(new T.Color(.7,.82,1.3),.00052)
+  scene.fog=airFog
   cam.far=2000
   cam.updateProjectionMatrix()
   const fog=[2,80,240,1000].map(distance=>{
     cam.position.z=distance
     return both([.022,.028,.031])
   })
+  // Compare identical ray lengths (300/400/500 m triangle). A dark
+  // standard surface isolates the radiance scattered along each ray.
+  const hill=new T.Mesh(new T.PlaneGeometry(2000,2000),new T.MeshStandardMaterial({color:0}))
+  scene.remove(mesh);scene.add(hill)
+  const eye=new T.PerspectiveCamera(90,1,1,2000)
+  const skyRay=(offsetX:number,offsetY:number,depth:number,density:number)=>{
+    // Sample (16.5, 16.5) from bottom left. View offsets use top left.
+    eye.setViewOffset(32,32,offsetX-.5,offsetY+.5,32,32)
+    hill.position.z=-depth
+    airFog.density=density
+    renderer.setRenderTarget(input)
+    renderer.render(scene,eye)
+    const sample=new Uint16Array(4)
+    renderer.readRenderTargetPixels(input,16,16,1,1,sample)
+    return T.DataUtils.fromHalfFloat(sample[1])
+  }
+  const aerial=[skyRay(0,0,500,.00052),skyRay(12,0,400,.00052),
+    skyRay(0,-12,400,.00052),skyRay(0,0,400,.003),skyRay(0,-12,400,.003)]
+  renderer.setRenderTarget(null)
+  hill.geometry.dispose();hill.material.dispose()
   T.ShaderChunk.fog_fragment=oldFog
   T.ShaderChunk.tonemapping_fragment=oldMap
   T.ShaderChunk.tonemapping_pars_fragment=oldTone
   T.ShaderChunk.colorspace_fragment=oldOut
   renderer.toneMapping=T.NoToneMapping
   for(const t of [input,filtered,resolve,output,mesh.material,mesh.geometry,check,lut])t.dispose()
-  return {identity,lutPixel,results,fog}
+  return {identity,lutPixel,results,fog,aerial}
 }
 
 // Periodic sign moving at a known number of pixels per frame.

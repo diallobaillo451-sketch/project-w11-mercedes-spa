@@ -497,7 +497,7 @@ export class Renderer {
       C.colorspace_fragment = BASE_OUTPUT + (P.get('lut') === '0' ? '' : directGrade(!!NT))
       C.tonemapping_fragment = patchChunk(BASE_TONEMAPPING,'gl_FragColor.rgb = toneMapping( gl_FragColor.rgb );',
         `${linearGrade('gl_FragColor.rgb',f(this.look.sat),f(this.look.con))}\n\tgl_FragColor.rgb = toneMapping( gl_FragColor.rgb );`,dlog) }
-    const air=airTransfer(THREE.ShaderChunk.tonemapping_fragment,BASE_FOG)
+    const air=airTransfer(THREE.ShaderChunk.tonemapping_fragment,BASE_FOG,!NT && P.get('aerial')!=='0')
     THREE.ShaderChunk.fog_fragment=air.fog
     THREE.ShaderChunk.tonemapping_fragment=air.tone
     // ?curve=57 : ancienne courbe de tons « GT » (Uchimura, Gran Turismo Sport / GT7) à la place d'ACES : section linéaire autour du gris moyen,

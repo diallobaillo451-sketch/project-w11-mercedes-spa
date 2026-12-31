@@ -60,6 +60,29 @@ export async function loadPavement(id:string,low:boolean,anisotropy:number) {
 }
 export type Pavement = Awaited<ReturnType<typeof loadPavement>>
 
+// For the packed scans only. Both renderers decode the same (linear)
+// displacement/albedo and roughness signals. Resolve exposed tips and
+// cavities together so the diffuse, normal and GGX responses stay registered.
+export const mineralBed = /* glsl */ `
+vec3 bed90;
+vec3 mineralBed90(float albedo,float rough,float pores,float footprint,float wear,float dry){
+  float micro=1.-smoothstep(.007,.067,footprint);
+  float meso=1.-smoothstep(.035,.21,footprint);
+  float height=clamp((albedo-.62*rough)*micro+.47*pores*meso,-.42,.42);
+  float pore=smoothstep(.012,.31,-height)*dry*(1.-.53*wear);
+  float peak=smoothstep(.028,.28,height)*dry;
+  return vec3(height*dry,pore,peak);
+}
+vec3 mineralDiffuse90(vec3 c,vec3 bed){
+  return c*(1.+bed.x*.32-.21*bed.y+.05*bed.z);
+}
+float mineralGloss90(float r,vec3 bed,float wear){
+  // Keep the unresolved binder lobe. A polished tip is a dielectric
+  // rough surface, never a mirror. A full water film uses its own BRDF.
+  float tips=mix(.45,.32,wear);
+  return mix(mix(r,max(r,.87),bed.y*.74),min(r,tips),bed.z*(.57+.32*wear));
+}`
+
 /** Only blended road decals surveyed in the source glTFs. Opaque meshes
  * with a similar name can actually carry the base road. */
 export function finishTyreDecal(m:T.MeshStandardMaterial,id:string) {

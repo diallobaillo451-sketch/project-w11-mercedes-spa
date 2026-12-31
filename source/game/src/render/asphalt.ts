@@ -22,7 +22,7 @@ import { TRACK_GRID, type TrackEnv } from '../physics/env.ts'
 import { roadFinish, waterRoughness } from './roadFinish.ts'
 import { wetU } from './weatherfx.ts'
 import { groundRole, GROUND_KEEP } from './groundRoles.ts'
-import { binder67, surveyedRoad, type Pavement } from './pavement.ts'
+import { binder67, mineralBed, surveyedRoad, type Pavement } from './pavement.ts'
 
 export type AsphaltKind = 'track' | 'pit' | 'kerb' | 'paint'
 const KIND: [RegExp, AsphaltKind][] = [
@@ -286,13 +286,20 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       col *= 1.0 - 0.5 * aMb;
       // traces de freinage (phase 9) : stries fines et longues sur la trajectoire, dans les zones de freinage
       ${kind === 'track' ? `
-      vec4 braking = texture2D(uABrk, vec2(0.5, sd.x * uATP.z));
+      braking = texture2D(uABrk, vec2(0.5, sd.x * uATP.z));
       float offset = sd.y - (braking.g - 0.5) * 20.0;
       vec3 film81=roadPass81(uAMic,sd.xy,offset,braking,inC,aWetM);
       float deposit77=film81.x;
+      aPud=filledBed90(aPud,aWmm,.64*(big-.5)+fines,film81.z);
       aPud=brokenFilm(aPud,aWmm,offset,deposit77,aMic.a-.5);
+      filmSlope90=shallowSlope90(secondary.rg-.5,aWetM,aPud,aWmm);
       col = rubber77(col,deposit77,aMic.a-.5,aDist,aWetM,film81.z,film81.y);
       aPolish=clamp(.41*max(0.,deposit77)+film81.y*(.98-.48*film81.z),0.,1.);
+      ${base ? `
+      vec2 span90=fwidth(p);
+      bed90=mineralBed90(aMic.a-.5,aMic.b-.5,film81.z,max(span90.x,span90.y),
+        aPolish,up*(1.-aWetM)*(1.-max(aDirt,aMb)));
+      col=mineralDiffuse90(col,bed90);` : ''}
       ` : ''}
       // terre / herbe ramenées en piste
       col = mix(col, vec3(0.21, 0.16, 0.10), aDirt * (0.35 + 0.5 * aN(p * 1.7)));` : ''
@@ -316,7 +323,10 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         float age = smoothstep(0.55, 0.85, aN(p * 0.05 + 17.0)) * (1.0 - aRub) * (1.0 - smoothstep(6.0, 22.0, aDist));
         col *= 1.0 - 0.28 * smoothstep(.975-crackPx,1.+crackPx,ridge)*(.025/(.025+crackPx))*age;
       }` : ''
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${FRAG_COMMON(trk)}\nconst float A_KN = ${KN.toFixed(3)}, A_KA = ${KA.toFixed(3)};`)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${FRAG_COMMON(trk)}
+      ${kind==='track'?'vec4 braking; vec2 filmSlope90;':''}
+      ${base?mineralBed:''}
+      const float A_KN = ${KN.toFixed(3)}, A_KA = ${KA.toFixed(3)};`)
       .replace('#include <map_fragment>', `#include <map_fragment>
       {
         aDist = length(vAW - cameraPosition);
@@ -426,9 +436,14 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         ` : ''}
         vec2 tn = aMic.rg * 2.0 - 1.0;
         vec2 dGrain = fwidth(vAW.xz);
+        ${base ? `
+        roughnessFactor=mineralGloss90(roughnessFactor,bed90,aPolish);
+        k*=1.+.34*bed90.y+.19*bed90.z;` : ''}
         k *= 1.-smoothstep(.035,.18,max(dGrain.x,dGrain.y));
         vec3 grit52 = mat3(viewMatrix) * vec3(tn.x,0.,tn.y);
-        normal = normalize(normal + (grit52-normal*dot(grit52,normal))*k*(1.-.26*aBinder52-.5*aSeal52));
+        grit52*=k*(1.-.26*aBinder52-.5*aSeal52);
+        ${kind==='track'?`grit52+=mat3(viewMatrix)*vec3(filmSlope90.x,0.,filmSlope90.y)*aFade;`:''}
+        normal = normalize(normal + (grit52-normal*dot(grit52,normal)));
         if (uAR.x > 0.02 && uAR.z > 0.5 && aWetM > 0.2 && aDist < 45.0) {
           vec2 rr = aRip(vAW.xz * 3.1, uAR.y) + 0.7 * aRip(vAW.xz * 5.3 + 7.7, uAR.y * 1.3 + 3.0);
           normal = normalize(normal + (viewMatrix * vec4(rr.x, 0.0, rr.y, 0.0)).xyz * 0.16 * uAR.x * aWetM * (0.35 + 0.65 * aPud) * (1.0 - smoothstep(12.0, 45.0, aDist)));

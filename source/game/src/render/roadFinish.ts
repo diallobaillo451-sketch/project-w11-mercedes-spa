@@ -84,6 +84,19 @@ float brokenFilm(float pool,float mm,float line,float rubber,float grain){
   float clear=clamp(rubber,0.,1.)*(1.-smoothstep(1.25,2.8,mm));
   return pool*(1.-clear*(.13+.56*tread));
 }
+// Resolve sub-cell high spots in a partially flooded lane. Heights are
+// relative to the simulated water level, never an independent wetness map.
+// The same sheet covers everything once the local water exceeds 2.2 mm.
+float filledBed90(float pool,float mm,float bed,float pores){
+  float crown=clamp(bed*1.65+pores*1.18,-.5,.5);
+  float cover=smoothstep(.57,1.72,mm-.91*crown);
+  return mix(pool,cover,.88*smoothstep(.52,1.06,mm));
+}
+// Slope of a thin film draped over the bed. The surface smooths out
+// with depth. Reuse the existing coarse sample instead of new ripple maps.
+vec2 shallowSlope90(vec2 grit,float wet,float pool,float mm){
+  return grit*(wet*(.32-.26*pool)*(1.-smoothstep(1.48,2.52,mm)));
+}
 vec3 rubber77(vec3 asphalt,float deposit,float aggregate,float distanceM,float wetness,float pores,float polish){
   float rubber=max(0.,deposit),dust=max(0.,-deposit);
   float stone=aggregate*(1.-smoothstep(6.,48.,distanceM));

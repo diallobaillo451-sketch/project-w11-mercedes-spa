@@ -10,7 +10,25 @@ import {venues} from '../src/render/flora/venues.ts'
 import {CIRCUITS} from '../src/core/circuit.ts'
 import {species,specimen} from '../src/render/flora/botany.ts'
 import {alpineGeometry,selectAlpineFaces} from '../src/render/flora/strips.ts'
-import {canopyShade} from '../src/render/flora/terrain.ts'
+import {canopyShade,terrainFinish} from '../src/render/flora/terrain.ts'
+
+// The distant photo and the foreground strips must not share a cached
+// program. Only the folded panorama needs a canopy normal on both rows.
+{
+  const mask=canopyShade([{x:0,z:0,w:4,h:12}],32)
+  const atlas=new T.Texture(),keys=new Set<string>()
+  for(const [suffix,strip,correct] of [['93',false,true],['30',false,false],['',true,false]] as const){
+    const m=new T.MeshStandardMaterial({name:'Acuredbullring1051Mtl.003_'+suffix})
+    terrainFinish(m,venues.redbull,mask,new T.Vector4(),true,atlas,strip)
+    const shader={...T.ShaderLib.standard,uniforms:{}}
+    m.onBeforeCompile(shader as never,null as never)
+    assert.equal(shader.fragmentShader.includes('normal=normalize(viewMatrix[1].xyz)'),correct)
+    keys.add(m.customProgramCacheKey())
+    m.dispose()
+  }
+  assert.equal(keys.size,3)
+  atlas.dispose();mask.map.dispose()
+}
 
 // An isolated crown must not occlude itself. A ring of neighbours should
 // shade the same root on both the compact and the full-size density maps.

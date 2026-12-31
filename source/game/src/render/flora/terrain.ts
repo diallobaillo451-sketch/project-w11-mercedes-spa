@@ -88,10 +88,11 @@ export function terrainFinish(m:T.MeshStandardMaterial,habitat:Habitat,shade:Ret
   if(m.userData.verge66||m.transparent)return
   m.userData.verge66=true
   const prev=m.onBeforeCompile,key=m.customProgramCacheKey()
+  const skyline=ridge&&!treeLine&&m.name==='Acuredbullring1051Mtl.003_93'
   const green=new T.Color(habitat.ground)
   green.multiplyScalar(1/(.213*green.r+.715*green.g+.072*green.b))
   const floor=habitat.season>=.16?7:habitat.grove>70?5:6
-  m.customProgramCacheKey=()=>key+(treeLine?'|alpine66':ridge?'|ridge66':'|verge66'+floor)+(soil?'|soil67':'')
+  m.customProgramCacheKey=()=>key+(treeLine?'|alpine66':skyline?'|skyline90':ridge?'|ridge66':'|verge66'+floor)+(soil?'|soil67':'')
   m.onBeforeCompile=(sh,r)=>{
     prev.call(m,sh,r)
     sh.uniforms.uVerge66={value:green}
@@ -99,6 +100,13 @@ export function terrainFinish(m:T.MeshStandardMaterial,habitat:Habitat,shade:Ret
     sh.uniforms.uShade66={value:shade.map}
     sh.uniforms.uRegion66={value:shade.uv}
     sh.uniforms.uForestSky66={value:weather}
+    // Spielberg's far panorama folds at the top of the original mesh.
+    // Its upper faces point down, creating a straight dark band across
+    // a continuous photo. Light both rows as a single canopy.
+    if(skyline)sh.fragmentShader=sh.fragmentShader.replace('#include <normal_fragment_begin>',`
+      #include <normal_fragment_begin>
+      normal=normalize(viewMatrix[1].xyz);
+      nonPerturbedNormal=normal;`)
     if(treeLine){
       sh.fragmentShader=sh.fragmentShader.replace('#include <normal_fragment_begin>',
         T.ShaderChunk.normal_fragment_begin.replace(/normal \*= faceDirection;/g,''))
@@ -120,7 +128,7 @@ export function terrainFinish(m:T.MeshStandardMaterial,habitat:Habitat,shade:Ret
     // Reduce its second atmospheric pass only under clear skies.
     if(ridge)sh.vertexShader=sh.vertexShader.replace('#include <fog_vertex>',`#include <fog_vertex>
       #ifdef USE_FOG
-        vFogDepth*=mix(.96,.43,clamp(uForestSky66.w*1.6,0.,1.));
+        vFogDepth*=mix(.96,${skyline?'.49':'.43'},clamp(uForestSky66.w*1.6,0.,1.));
       #endif`)
     sh.fragmentShader=sh.fragmentShader.replace('#include <common>',`#include <common>
       varying vec3 vLand66;uniform vec3 uVerge66;

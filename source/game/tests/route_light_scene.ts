@@ -5,6 +5,7 @@ import { testOutput,testTemporal,testCarMotion,testDirect,testMovingDetail } fro
 import { RouteLighting,routeLayout } from '../src/render/routeLighting.ts'
 import { applyMobileGround,mobileGrain } from '../src/render/mobileGround.ts'
 import { applyAsphalt,asphaltU } from '../src/render/asphalt.ts'
+import { preparePavement } from '../src/render/pavement.ts'
 import { filterBloom } from '../src/render/bloomFilter.ts'
 import { finishArchitecture } from '../src/render/architecture.ts'
 import { applyWet,applyWetGeneric } from '../src/render/weatherfx.ts'
@@ -99,6 +100,47 @@ for(const name of ['walls','grails','glass','box-door','grandstand','tentrail_48
   structures.push([name,m.userData.route57,...read()])
   scene.remove(obj)
   m.dispose()
+}
+// Read the actual material inputs, without a display curve or sun highlight.
+// For both packed scan paths, high and low points should separate on dry
+// pavement and under shallow water, then converge when fully flooded.
+const mineral=[]
+for(const low of [true,false]){
+  const texel=new Uint8Array([128,128,128,128])
+  const road=new T.DataTexture(texel,1,1)
+  const maps={road,gravel:null,dispose:()=>road.dispose()}
+  const m=new T.MeshPhysicalMaterial({name:'asph_new.001',map:grain})
+  preparePavement(m,'spa')
+  if(low)applyMobileGround(m,'spa',grain,maps)
+  else applyAsphalt(m,'spa',maps)
+  field.patch(m,true)
+  field.setStudio(false)
+  const old=m.onBeforeCompile
+  m.onBeforeCompile=(sh,r)=>{
+    old.call(m,sh,r)
+    sh.fragmentShader=sh.fragmentShader.replace('#include <opaque_fragment>',
+      `gl_FragColor=vec4(roughnessFactor,${low?'pool':'aPud'},bed90.x+.5,1.);`)
+  }
+  const obj=new T.Mesh(g,m)
+  const eye=new T.OrthographicCamera(-.02,.02,.02,-.02,.1,3)
+  eye.position.set(0,1,.001)
+  eye.lookAt(0,0,0)
+  scene.add(obj)
+  const samples=[]
+  for(const mm of [0,1.5,3]){
+    state.image.data[2]=Math.round(255*mm/4)
+    state.needsUpdate=true
+    for(const level of [48,208]){
+      texel[2]=256-level;texel[3]=level;road.needsUpdate=true
+      renderer.render(scene,eye)
+      const rgba=new Uint8Array(4)
+      renderer.readRenderTargetPixels(target,16,16,1,1,rgba)
+      samples.push([...rgba])
+    }
+  }
+  mineral.push(samples)
+  state.image.data[2]=0;state.needsUpdate=true
+  scene.remove(obj);m.dispose();maps.dispose()
 }
 // Reflection of a rival on a smooth vertical panel. Changing its colour
 // must change the lobe, and an adaptive quality cut must clear the effect.
@@ -227,5 +269,5 @@ for(const id of ['marina','yas']){
   plane.geometry.dispose()
   bulb.dispose()
 }
-Object.assign(window,{probeResult:{fixtures,receivers,reflected,direct:testDirect(renderer),colors:testOutput(renderer),temporal:testTemporal(renderer),motion:testCarMotion(renderer),detail:testMovingDetail(renderer),fast:testMovingDetail(renderer,6.6,3.8),materials,structures,seam,bloom,error:renderer.getContext().getError()}})
+Object.assign(window,{probeResult:{mineral,fixtures,receivers,reflected,direct:testDirect(renderer),colors:testOutput(renderer),temporal:testTemporal(renderer),motion:testCarMotion(renderer),detail:testMovingDetail(renderer),fast:testMovingDetail(renderer,6.6,3.8),materials,structures,seam,bloom,error:renderer.getContext().getError()}})
 for(const item of [g,field,grain,state,target,env,pm,renderer])item.dispose()

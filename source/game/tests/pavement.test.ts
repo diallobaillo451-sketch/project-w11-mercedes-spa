@@ -43,6 +43,10 @@ for(const [id,names] of Object.entries({
     const {fragmentShader:frag,uniforms}=shader(m)
     assert.equal(uniforms[low?'uGrain47':'uAMic'].value,maps.road)
     assert.equal(frag.match(/const float ref67=/g)?.length,1)
+    assert.equal(frag.match(/bed90=mineralBed90\(/g)?.length,1)
+    assert.equal(frag.match(/roughnessFactor=mineralGloss90\(/g)?.length,1)
+    assert.equal(frag.match(/texture2D\(uABrk,/g)?.length,1)
+    assert.equal(frag.match(/=filledBed90\(/g)?.length,1)
     assert(frag.includes('roadWaterRoughness('))
     assert(m.customProgramCacheKey().includes('surface67'))
     m.map!.dispose();m.dispose()
@@ -62,6 +66,7 @@ assert.equal(applyAsphalt(groove,'barcelona',maps),null)
 const gravel=new MeshPhysicalMaterial({name:'GravelMat'})
 applyMobileGround(gravel,'monza',original,maps)
 assert.equal(shader(gravel).uniforms.uGrain47.value,maps.gravel)
+assert(!shader(gravel).fragmentShader.includes('mineralBed90'))
 for(const [id,name,src,match] of [
   ['redbull','sand_new','Acuredbullring1051Mtl.003_26','flint71'],
   ['spa','construction_dirt.001','construction_dirt.001','cover71'],

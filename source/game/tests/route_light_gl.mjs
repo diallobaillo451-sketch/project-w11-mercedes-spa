@@ -18,6 +18,14 @@ try {
   await page.addScriptTag({content:output.find(x=>x.type==='chunk').code})
   assert.deepEqual(errors,[])
   const data=await page.evaluate(()=>window.probeResult)
+  assert.equal(data.mineral.length,2)
+  for(const samples of data.mineral){
+    const [pit,tip,wetPit,wetTip,deepPit,deepTip]=samples
+    assert.ok(pit[0]>tip[0]+45 && pit[2]<tip[2]-40,JSON.stringify(samples))
+    assert.ok(wetPit[1]>wetTip[1]+35 && wetTip[0]>wetPit[0],JSON.stringify(samples))
+    assert.deepEqual(deepPit,deepTip)
+    assert.ok(deepTip[1]===255 && deepTip[0]>12 && deepTip[0]<32,JSON.stringify(samples))
+  }
   for(const id of ['marina','yas']){
     const [darkGreen,pitRed,housing,pitGreen,darkRed,unchanged]=data.fixtures[id]
     assert.ok(pitRed[0]>200 && pitRed[1]<40 && darkRed[0]<10,id)
@@ -41,6 +49,10 @@ try {
   assert.ok(changed>12 && flat<=1 && line<=1,JSON.stringify(data.direct))
   assert.deepEqual(bytes,[4096,0,4224,0])
   const fog=data.colors.fog
+  const [centre,edge,hill,storm,stormHill]=data.colors.aerial
+  assert.ok(centre>.03 && Math.abs(centre-edge)<.00025,JSON.stringify(data.colors.aerial))
+  assert.ok(hill>0 && hill<centre*.85 && storm>centre,JSON.stringify(data.colors.aerial))
+  assert.ok(Math.abs(storm-stormHill)<.002,JSON.stringify(data.colors.aerial))
   for(const [a,b] of fog)for(let k=0;k<3;k++)assert.ok(Math.abs(a[k]-b[k])<=2,JSON.stringify(fog))
   assert.ok(fog[0][0][1]+12<fog[2][0][1] && fog[2][0][1]<fog[3][0][1],JSON.stringify(fog))
   const samples=data.temporal

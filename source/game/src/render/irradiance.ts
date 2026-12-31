@@ -57,6 +57,16 @@ function shade(car:boolean,night:boolean,lightmap:boolean,ground:boolean) {
       if(field58.a>=0.) {
         vec3 energy58 = field58.rgb;
         float lux58 = dot(energy58,vec3(.2126,.7152,.0722));
+        ${night||ground?'':`
+        // The volume contains the incident sky plus one coloured bounce.
+        // Subtract a bounded sky component using the bake's daylight colour.
+        // Retain local chroma on vertical and downward-facing surfaces.
+        vec3 dome90=vec3(.84,.94,1.08);
+        vec3 return90=clamp(energy58-dome90*(lux58*1.065),vec3(-.11),vec3(.21));
+        float wall90=1.-smoothstep(-.4,.85,n58.y);
+        float sun90=(1.-uState58.y)*(.36+.64*field58.a);
+        vec3 bounce90=return90*(.44*sun90*wall90);
+        `}
         ${car ? `
         // Light on an upward-facing nose and on the sidewalls comes from
         // different parts of the sky. Reflection direction is in world space.
@@ -72,6 +82,8 @@ function shade(car:boolean,night:boolean,lightmap:boolean,ground:boolean) {
         float cloud58 = smoothstep(.28,.99,uState58.y);
         vec3 fill58 = energy58*vec3(.89,.94,1.)*(.14+.82*cloud58);
         vec3 light58 = fill58*(.14+.59*sky58);
+        fill58=max(vec3(0.),fill58+bounce90);
+        light58=max(vec3(0.),light58+bounce90*(1.-sky58)*.44);
         `}
         reflectedLight.indirectDiffuse += weight58*material.diffuseContribution*fill58*(.08+.31*up58);
         #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
@@ -96,6 +108,9 @@ function shade(car:boolean,night:boolean,lightmap:boolean,ground:boolean) {
         reflectedLight.directDiffuse *= direct58;
         reflectedLight.directSpecular *= direct58;
         `:''}
+        ${ground?'':`
+        energy58=max(vec3(0.),energy58+bounce90);
+        energy58*=1.-.27*max(0.,-n58.y)*sun90;`}
         vec3 relative58 = clamp(energy58*vec3(1.12,1.,.90),vec3(.25),vec3(1.24));
         vec3 tint58 = mix(vec3(1.),relative58,weight58*${lightmap?'.18':'.78'});
         reflectedLight.indirectDiffuse *= tint58;

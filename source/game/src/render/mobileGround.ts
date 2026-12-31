@@ -4,7 +4,7 @@ import { wetU } from './weatherfx.ts'
 import { landscape } from './finish.ts'
 import { asphaltKind, asphaltU } from './asphalt.ts'
 import { detailKind, mineralLayer } from './detail.ts'
-import { binder67, type Pavement } from './pavement.ts'
+import { binder67, mineralBed, type Pavement } from './pavement.ts'
 
 /** One shared tile for Performance. RG = gradient, B = fine aggregate, A = low frequency mottling.
  * Reuses the projection of road vertices, with no external image or extra draw pass. */
@@ -69,7 +69,7 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
       sh.uniforms.uATrk = asphaltU.uATrk
       sh.uniforms.uATP = asphaltU.uATP
       sh.uniforms.uABrk = asphaltU.uABrk
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uATrk, uABrk; uniform vec4 uATP; uniform float uWet; varying float vRoadUp;\n' + waterRoughness)
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uATrk, uABrk; uniform vec4 uATP; uniform float uWet; varying float vRoadUp;\n' + waterRoughness + (base?mineralBed:''))
     }
     sh.uniforms.uGrain47 = { value: packed ?? tex }
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vGrain47;')
@@ -110,10 +110,19 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
         `}
         vec3 film81=roadPass81(uGrain47,st52,lateral52,stop52,valid52,wetM);
         float deposit77=film81.x;
+        pool=filledBed90(pool,waterMm,bed52.a,film81.z);
         pool=brokenFilm(pool,waterMm,lateral52,deposit77,micro47.b);
         diffuseColor.rgb = rubber77(diffuseColor.rgb,deposit77,micro47.b,length(vViewPosition),wetM,film81.z,film81.y);
         diffuseColor.rgb *= (1.+.18*age52)*(1.-wear52*.09);
         wear52 = clamp(wear52*.62+.24*max(0.,deposit77)+film81.y*(.82-.36*film81.z),0.,1.);
+        ${base ? `
+        // micro47 was swizzled to slope, albedo, negative roughness above.
+        vec2 span90=fwidth(vGrain47)/${scale.toFixed(5)};
+        float width90=max(span90.x,span90.y);
+        bed90=mineralBed90(micro47.b,-micro47.a,film81.z,width90,wear52,
+          up*(1.-wetM)*(1.-max(fragments52,surface52.a*valid52)));
+        diffuseColor.rgb=mineralDiffuse90(diffuseColor.rgb,bed90);
+        filteredGrit=1.-smoothstep(.035,.18,width90);` : ''}
         diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.17,.125,.076),surface52.a*valid52*.42);
         diffuseColor.rgb *= 1.-fragments52*close47*(.18+.42*smoothstep(.22,.485,micro47.b));
         ` : kerb ? `
@@ -162,8 +171,15 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
         float j52 = dot(dx52,rx52), shape52 = joint52 - 3.2*rib52;
         vec3 g52 = dFdx(shape52)*rx52 + dFdy(shape52)*ry52;
         normal = normalize(normal + g52 * (.005/max(abs(j52),1.e-8))*sign(j52));` : ''}
-        vec3 grit = mat3(viewMatrix) * vec3(micro47.r,0.,micro47.g);
-        normal = normalize(normal + (grit-normal*dot(normal,grit)) * close47 * filteredGrit * ${track ? '(1.-.82*wetM-.17*pool)*(1.-.37*wear52)*' : ''} ${gravel ? '1.1' : '.54'});`)
+        ${base?`
+        roughnessFactor=mineralGloss90(roughnessFactor,bed90,wear52);
+        // Restore signed slope scale on dry scans only. Keep the existing
+        // wet response and the cheaper procedural fallback unchanged.
+        micro47.rg*=1.+(1.-wetM)*(1.02+.46*bed90.y+.21*bed90.z);`:''}
+        vec2 slope90 = micro47.rg * filteredGrit * ${track ? '(1.-.82*wetM-.17*pool)*(1.-.37*wear52)*' : ''} ${gravel ? '1.1' : '.54'};
+        ${track?`slope90+=mat2(.8,-.6,.6,.8)*shallowSlope90(bed52.rg,wetM,pool,waterMm);`:''}
+        vec3 grit = mat3(viewMatrix) * vec3(slope90.x,0.,slope90.y);
+        normal = normalize(normal + (grit-normal*dot(normal,grit))*close47);`)
   }
   m.customProgramCacheKey = () => key + '|mobile47-' + (silver?'gb':'') + kind + '-' + id + (packed?'|surface67':'') + (mineral?'|soil71':'')
   m.needsUpdate = true

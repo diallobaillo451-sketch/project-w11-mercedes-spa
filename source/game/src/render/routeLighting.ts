@@ -98,6 +98,14 @@ function lighting(road:boolean, mobile:boolean, lm:boolean, gain:number, night:b
       // into a film of water. Local occluders and planar pools take precedence.
       float film57 = smoothstep(.08,1.35,${mobile ? 'waterMm' : 'aWmm'});
       float cloud57 = 1.-smoothstep(.52,.77,uRoute57.z);
+      // Occluded sky is partly replaced by diffuse trackside return.
+      // A sunlit bank facing the road is warmer than the open sky in
+      // its shadow. Keep the existing contact channel and baked lightmaps.
+      float shelter90=(1.-vis57.r)*vis57.b;
+      float skyShade90=(1.-vis57.g)*vis57.r;
+      float clear90=(1.-cloud57)*(1.-film57)*${lm?'.26':'1.'};
+      iblIrradiance*=1.+clear90*(vec3(.17,.072,-.015)*shelter90+
+        vec3(-.092,.003,.138)*skyShade90);
       float open57 = valid57*vis57.r*cloud57*film57;
       vec3 overcast57 = vec3(.34,.385,.43)*(.65+.35*film57);
       radiance = mix(radiance,max(radiance,overcast57),open57);
