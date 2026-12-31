@@ -1,11 +1,13 @@
 import { Vector3, type PerspectiveCamera } from 'three'
 import type { RaceSim } from '../race/sim.ts'
+import { CornerTrace } from './cornerTrace.ts'
 
 /** Optional DOM layer. No additional WebGL pass or readback. */
 const query=new URLSearchParams(location.search).get('aiDebug')
 let enabled=!!query && query!=='0'
 let root:HTMLDivElement|undefined, line:SVGLineElement, target:SVGCircleElement, stats:HTMLElement
 const from=new Vector3(), to=new Vector3(), candidate=new Vector3()
+let trace:CornerTrace
 
 export function debugToggle(button:HTMLButtonElement){
   const label=()=>{
@@ -29,6 +31,8 @@ export function showAiDebug(sim:RaceSim|null,camera?:PerspectiveCamera){
     line=root.querySelector('line')!
     target=root.querySelector('circle')!
     stats=root.querySelector('div')!
+    trace=new CornerTrace()
+    root.appendChild(trace.canvas)
     document.body.appendChild(root)
   }
   let best=Infinity,driver=null
@@ -45,6 +49,7 @@ export function showAiDebug(sim:RaceSim|null,camera?:PerspectiveCamera){
   const d=driver && sim.driverTelemetry(driver)
   if(!driver || !d || !d.look){root.hidden=true;return}
   root.hidden=false
+  trace.draw(sim,driver)
   const height=sim.track.centre(sim.wrapS(driver.s+d.look)).y
   to.set(d.x,height+.12,d.z).project(camera)
   const inView=best<1e8 && Math.abs(to.z)<=1 && Math.abs(from.z)<=1

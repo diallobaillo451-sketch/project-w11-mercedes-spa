@@ -427,6 +427,7 @@ export class FieldView {
     { const A = measureRear(l0 ?? g1.scene), pm = this.protoRL ??= makeRearLightMats()
       for (const [root, lite] of [[l0, false], [g1.scene, false], [g2.scene, true]] as [THREE.Object3D | null, boolean][]) { if (!root) continue
         root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && ([m.material].flat() as THREE.Material[]).some(x => x?.name === '2020_light')) m.visible = false })
+        root.userData.rear91=A
         root.add(buildRearLights(A, pm, lite)) }
       dlog(`feux ${team} : centre z ${A.cz.toFixed(2)} y ${A.cy.toFixed(2)} · dérives x ±${A.ex.toFixed(2)} y ${A.ey.toFixed(2)} z ${A.ez.toFixed(2)} h ${A.eh.toFixed(2)}`) }
     const tri = (o: THREE.Object3D) => { let n = 0; o.traverse(x => { const m = x as THREE.Mesh; if (m.isMesh) n += (m.geometry.index?.count ?? m.geometry.attributes.position.count) / 3 }); return n }
@@ -436,6 +437,13 @@ export class FieldView {
       const st = [l0, g1.scene, g2.scene].map((r, k) => r ? mergeStatic(r, k === 2 && this.ren.mobile && urlQ().get('lod2merge') !== '0') : null)
       dlog(`fusion ${team} : ` + st.map(x => x ? x.before + '→' + x.after : '-').join(' · ') + ' maillages fixes')
     }
+    // The merge above creates new meshes. Opt the two near levels back
+    // into the existing track shadow map, without adding any casters.
+    for(const root of [l0,g1.scene])root?.traverse(o=>{
+      const m=o as THREE.Mesh
+      if(m.isMesh && !Array.isArray(m.material) && !m.material.transparent &&
+          (m.material as THREE.MeshStandardMaterial).isMeshStandardMaterial)m.receiveShadow=true
+    })
     this.protos.set(team, { l0, l1: g1.scene, l2: g2.scene })
   }
   /** En arrière-plan : toutes les équipes, avant les feux */
@@ -563,6 +571,7 @@ export class FieldView {
       // Single LOD decision per frame, shared by main view and mirror passes.
       lod.autoUpdate = false
       lod.matrixAutoUpdate = false; lod.name = 'ai_' + r.id; lod.userData.team60=r.team
+      lod.userData.rear91=a.userData.rear91
       const parts = h ? [h, a, b] : [a, b]
       for (const part of parts) {
         if (part.updateMatrixWorld === THREE.Object3D.prototype.updateMatrixWorld)
@@ -581,7 +590,7 @@ export class FieldView {
       const team=this.ren.footprintData?r.team:'fallback'
       let bm=shadows.get(team)
       if(!bm){
-        bm=gridShadow(this.ren.sunDir,this.ren.sun,!!this.ren.circuit.night,footprint(this.ren.footprintData,team)??undefined)
+        bm=gridShadow(this.ren.sunDir,this.ren.sun,!!this.ren.circuit.night,footprint(this.ren.footprintData,team)??undefined,this.ren.routeLight)
         shadows.set(team,bm)
       }
       const blob = new THREE.Mesh(bg, bm); blob.matrixAutoUpdate = false; blob.renderOrder = 1
@@ -709,7 +718,7 @@ export class FieldView {
       v.blob.visible = v.obj.visible
       if (!v.obj.visible) continue
       { const k = (r.dmg.fw > 0.6 ? 1 : 0) + (r.dmg.rw > 0.6 ? 2 : 0)   // aileron arraché : la pièce disparaît (les débris tombent sur la piste)
-        if (k !== v.dmgK) { v.dmgK = k; for (const o of v.fw) o.visible = !(k & 1); for (const o of v.rw) o.visible = !(k & 2) } }
+        if (k !== v.dmgK) { v.dmgK = k; v.obj.userData.noWing91=!!(k&2); for (const o of v.fw) o.visible = !(k & 1); for (const o of v.rw) o.visible = !(k & 2) } }
       const phase = (r as Racer & { pitPhase?: string }).pitPhase ?? ''
       const jacked = phase === 'jack' || phase === 'guns' || phase === 'off' || phase === 'on' || phase === 'drop'
       if (r.q) {

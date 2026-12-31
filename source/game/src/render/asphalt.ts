@@ -410,17 +410,19 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         'outgoingLight=dryRoad77(outgoingLight,aWetM,smoothstep(.70,.95,vAUp));\noutgoingLight=cloudFilm(outgoingLight,aWetM*smoothstep(.70,.95,vAUp),aPud,roughnessFactor,dot(normal,geometryViewDir),aMic.a-.5);\n#include <opaque_fragment>' : '#include <opaque_fragment>')
       .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
       #if defined( RE_IndirectSpecular )
+      #define ROAD_PLANE_COVERAGE
+      float planeCoverage=0.;
       if (uPlW > 0.001 && aPud > 0.01 && aDist < 160.0) {
         // reflet plan : projection de la position monde dans la vue miroir, légère distorsion par la normale (ondulations, grain)
         vec4 pc = uPlM * vec4(vAW, 1.0); vec3 nW = inverseTransformDirection(normal, viewMatrix);
         vec3 slope = nW-uRoadPlane.xyz;
         vec2 puv = pc.xy / max(pc.w, .0001) + (mat3(viewMatrix)*slope).xy * (.018+.033*(1.-aPud));
-        vec3 refl = textureLod(uPlR, puv, 0.).rgb;
         float deviation = abs(dot(uRoadPlane,vec4(vAW,1.)));
         float agreement = dot(inverseTransformDirection(nonPerturbedNormal,viewMatrix),uRoadPlane.xyz);
         float wk = uPlW*aPud*smoothstep(.991,.9995,agreement)*(1.-smoothstep(.08,.38,deviation))*(1.-smoothstep(42.,116.,aDist));
         vec2 edge = min(puv, 1.0 - puv);
-        radiance = mix(radiance, refl, wk * smoothstep(0.0, 0.045, min(edge.x, edge.y)) * step(0.001, pc.w));
+        planeCoverage=wk*smoothstep(0.,.045,min(edge.x,edge.y))*step(.001,pc.w);
+        if(planeCoverage>.001)radiance=mix(radiance,textureLod(uPlR,puv,0.).rgb,planeCoverage);
       }
       #endif`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>

@@ -53,6 +53,25 @@ const read=()=>{
   renderer.readRenderTargetPixels(target,16,16,1,1,pix)
   return pix
 }
+import { gridShadow } from '../src/render/contactShadow.ts'
+// A covered road should keep the footprint without the three sun slices.
+const foot=new T.DataTexture(new Uint8Array([255,255,255,48]),1,1)
+foot.needsUpdate=true
+const contact=gridShadow(new T.Vector3(0,1,0),light,false,foot,field)
+const shadow=new T.Mesh(g,contact)
+scene.background=new T.Color(1,1,1)
+scene.add(shadow)
+const covered=read()[0]
+field.uniforms.uRoute57.value.w=0
+const open=read()[0]
+light.intensity=0
+const night=read()[0]
+light.intensity=1.7
+field.uniforms.uRoute57.value.w=1
+scene.remove(shadow)
+scene.background=null
+foot.dispose();contact.dispose()
+Object.assign(window,{shadowResult:{covered,open,night}})
 const materials=[]
 const structures=[]
 const seam=[]
@@ -205,11 +224,19 @@ for(const surface of ['window','compact','road'] as const){
   const red=[...read()]
   rgb.set([0,0,255,255]);tex.needsUpdate=true
   const blue=[...read()]
+  camera.setViewOffset(32,32,-.5,.5,32,32)
+  const dark=read()[0]
+  car.userData.rain75=1
+  mirror.update(scene,car,'ferrari',camera,0)
+  const lit=read()[0]
+  camera.clearViewOffset()
+  car.userData.rain75=0
+  mirror.update(scene,car,'ferrari',camera,0)
   wet.value=0
   const dry=[...read()]
   mirror.update(scene,car,'ferrari',camera,2)
   const off=[...read()]
-  receivers.push({surface,red,blue,dry,off})
+  receivers.push({surface,red,blue,dry,off,dark,lit})
   scene.remove(receiver)
   plane.dispose();m.dispose();mirror.dispose()
 }

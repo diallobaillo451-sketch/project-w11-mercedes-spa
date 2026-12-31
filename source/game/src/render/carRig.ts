@@ -289,6 +289,7 @@ export class CarRig {
   /** dégâts visibles : aileron AV qui s'affaisse puis se détache, aileron AR arraché, roue au carrossage faussé.
    *  Rien ne se répare tant que la physique ne remet pas les dégâts à zéro (arrêt aux stands / nouvelle session). */
   applyDamage(D: { frontWing: number; rearWing: number; suspension: number[]; wheelOff?: boolean[] }) {
+    this.root.userData.noWing91=D.rearWing>.65
     if (D.wheelOff) for (let i = 0; i < 4; i++) this.hubs[i].visible = !D.wheelOff[i]
     const f = this.dmgFront, r = this.dmgRear
     if (f) { const lost = D.frontWing > 0.7; f.visible = !lost; f.rotation.set(Math.min(0.5, D.frontWing) * 0.35, D.frontWing * 0.12, D.frontWing * 0.08); f.position.y = -D.frontWing * 0.04
@@ -361,7 +362,8 @@ export class CarRig {
     if (!this.rlInit) { this.rlInit = true
       // feux arrière modélisés, la même unité que sur les IA (rearLightUnit.ts) ; l'ancien maillage « 2020_light » est masqué
       this.root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && ([m.material].flat() as THREE.Material[]).some(x => x?.name === '2020_light')) m.visible = false })
-      this.root.add(buildRearLights(measureRear(this.root), this.rl)) }
+      this.root.userData.rear91=measureRear(this.root)
+      this.root.add(buildRearLights(this.root.userData.rear91, this.rl)) }
     { const wet = (car.env?.rainRate ?? 0) > 0.4 || (car.env?.wetness ?? 0) > 0.15
       const harvest = car.speed > 15 && (car.brakeApplied > 0.02 || car.throttleApplied < 0.02)
       this.root.userData.rain75 = rainLightState(wet, harvest, !!(car as unknown as { pitLimiter?: boolean }).pitLimiter, performance.now() / 1000)

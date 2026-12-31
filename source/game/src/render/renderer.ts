@@ -1877,6 +1877,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     this.compactReflections?.update(this.car.position,game.env.cloud)
     this.irradiance?.update(game.env.cloud,this.fxLevel,this.show.active)
     this.car.userData.rain75=this.rig.root.userData.rain75
+    this.car.userData.rear91=this.rig.root.userData.rear91
+    this.car.userData.noWing91=this.rig.root.userData.noWing91
     this.reflections.update(this.scene,this.car,this.carId,this.cams.cam,this.show.active?3:this.fxLevel)
     this.night?.update(this.car.position, this.cams.cam, this.canvas.height, dt, this.irradiance?.uniforms.uBanks58.value)
     if (this.flare) this.flare.update(this.cams.cam.position, this.sunDir, 1 - Math.min(1, Math.max(0, (game.env.cloud - 0.5) / 0.4)))

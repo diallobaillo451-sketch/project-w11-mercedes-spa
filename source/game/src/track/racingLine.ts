@@ -22,6 +22,25 @@ export function buildRacingLine(t: TrackSurface, iters = 1600, mu = 0.92, edgeMa
     return o
   }
   const L = lim(t.wlR ?? t.wl, t.wl), Rr = lim(t.wrR ?? t.wr, t.wr)
+  // An inside offset subtracts from the radius of a constant-radius turn.
+  // Bound it before smoothing. A grid station is a metre along the *centre*
+  // line, not a metre on the inside of a hairpin. Without this constraint
+  // adjacent points can almost coincide, then demand impossible steering.
+  const radius = W11.wheelbase / Math.tan(W11.steerLock)
+  const span = Math.max(1, Math.round(7 / t.ds))
+  for(let i=0;i<N;i++){
+    const a=(i+N-span)%N,b=(i+span)%N
+    const angle=Math.atan2(t.tx[a]*t.tz[b]-t.tx[b]*t.tz[a],t.tx[a]*t.tx[b]+t.tz[a]*t.tz[b])
+    const inside=angle>0?Rr:L, outside=angle>0?L:Rr
+    const limit=2*span*t.ds/Math.abs(angle)-radius
+    if(limit>=inside[i])continue
+    // Spread the constraint around the apex. Preserve enough room to
+    // follow a changing radius through the second leg of a chicane.
+    for(let d=-2*span;d<=2*span;d++){
+      const j=(i+d+N)%N
+      inside[j]=Math.min(inside[j],Math.max(-outside[j]+.5,limit+.029*(d*t.ds)**2))
+    }
+  }
   // Constrain the solver *before* deriving curvature and braking. On these
   // bakes the old pit exit and escape roads are contiguous with the tarmac.
   for(let i=0;i<N;i++){
@@ -38,6 +57,16 @@ export function buildRacingLine(t: TrackSurface, iters = 1600, mu = 0.92, edgeMa
     }else if(venue==='monza' && s>=555 && s<=735){
       L[i]=Math.min(L[i],Math.max(.3,t.wl[i]-1.38))
       Rr[i]=Math.min(Rr[i],Math.max(.3,t.wr[i]-1.38))
+    }else if(venue==='barcelona' && s>=3420 && s<=3476){
+      // The outside narrows by several metres on the exit of La Caixa.
+      if(s>=3440)L[i]=Math.max(L[i],-1)
+      else L[i]=Math.min(L[i],-Math.min(Rr[i],3.65))
+      Rr[i]=Math.max(-L[i],Math.min(Rr[i],-2+.023*Math.max(0,3464-s)**2))
+    }else if(venue==='imola' && s>=2710 && s<=2840){
+      // The kerb ahead of Acque Minerali is narrower than its baked apron.
+      L[i]=Math.min(L[i],Math.max(.3,t.wl[i]-1.85))
+    }else if(venue==='redbull' && s>=1100 && s<=1215){
+      Rr[i]=Math.min(Rr[i],Math.max(.3,t.wr[i]-1.55))
     }
   }
   const e = new Float64Array(N)

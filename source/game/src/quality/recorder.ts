@@ -26,7 +26,7 @@ function decode(value:string|null):Trace|null{
   return null
 }
 function fresh(device:Fields):Trace{
-  return {schema:1,build:'V90',device,stage:'boot',bootMs:null,samples:[],events:[],marks:[],
+  return {schema:1,build:'V91',device,stage:'boot',bootMs:null,samples:[],events:[],marks:[],
     transfer:{resources:0,bytes:0,slow:0,longestMs:0}}
 }
 function noteworthy(r:Trace){

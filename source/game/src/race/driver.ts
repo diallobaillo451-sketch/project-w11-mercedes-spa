@@ -1,5 +1,6 @@
 import { aiDifficultyTuning } from './ai-difficulty.ts'
 import { Pedals } from './pedals.ts'
+import { DRIVING } from './data.ts'
 import { GRID_END, LAUNCH_SECONDS, mixedGridTracking, trafficLimit } from './pursuit.ts'
 /** Pilote des voitures physiques (IA « hybrides » : modèle Vehicle complet, physique de LEUR équipe).
  *  Base : l'autopilote de calibrage (physics/autopilot.ts, tour de référence validé à Spa) : mêmes lois de direction
@@ -122,6 +123,16 @@ export class AiDriver {
       const corrected=mixed ? dAbs-(pressure*.5+drift)*(grid?mixedGridTracking(age):1)
                             : dAbs-pressure*.5-drift
       dAbs=clamp(corrected,-left,right)
+    }else if(!grid && skill>.5 && r.mode==='race' && !r.err && r.off===null && !r.wantPit &&
+        alongV>1e8 && leadG>45 && (car.env?.wetness??0)<.04 && car.wheelsOut===0){
+      // Compensate for front tyre slip before reaching the outer edge.
+      // Only correct drift away from the turn, so we never straighten a
+      // deliberate late apex or steer across the next part of a chicane.
+      const drift=car.d-L.e[i]-this.dev
+      if(drift*L.k[j]<0 && L.k[i]*L.k[j]>0){
+        const weight=skill*clamp((v-34)/19,0,1)*clamp((curveAhead*v*v-10)/20,0,1)
+        dAbs=clamp(dAbs-clamp(drift*.34,-.88,.88)*weight,-left,right)
+      }
     }
     // Pure pursuit uses the actual chord to the constrained target. The
     // preview measured along the track overestimates this chord in bends.
@@ -203,10 +214,23 @@ export class AiDriver {
       this.gS>.985 && r.mode==='race' && !sim.ctrl.vsc && !sim.ctrl.sc.active && !sim.ctrl.yellowAt(r.s)
     // Keep power through shallow bends only when the future profile is
     // level or rising. The driver still lifts if the tyres approach the limit.
-    const headroom=cleanFast && vCmd>=cmd.vt-.05 ? precision*.62 : 0
+    const style=DRIVING[r.id]
+    const exit=sim.corners.release[i]
+    const pro=clamp((sim.difficulty-100)*.1,0,1)
+    const headroom=cleanFast && vCmd>=cmd.vt-.05 && !r.wantPit && !r.manage ?
+      precision*(.62+pro*clamp((v-48)/15,0,1)*clamp((23-curveAhead*v*v)/14,0,1)) : 0
     vt+=headroom
     const err = vt - v
-    const u=this.pedals.demand(v,err,dt,+(XP.BKG ?? (.16+(film<.04 ? .026*precision : 0))),
+    // Anticipate throttle response as steering unwinds. Only feed forward
+    // a rising target in clean air, never a braking or neutralised sector.
+    const recover=exit>0 && skill>0 && v>15 && film<.04 && car.wheelsOut===0 &&
+      latErr<.82 && slipF<.8 && slipR<.66 && leadG>Math.max(28,v*.64) && alongV>1e8 &&
+      !r.err && !r.manage && !r.wantPit && !grid && this.gS>.985 && corner>.98 &&
+      (r.mode==='race'||r.mode==='push') && !sim.ctrl.vsc && !sim.ctrl.sc.active &&
+      !sim.ctrl.yellowAt(r.s) && vCmd>=cmd.vt-.05 && err>=-.12
+    const acceleration=recover?clamp(r.prof.v[(i+Math.max(1,Math.round(v*.19/ds)))%N]-r.prof.v[i],0,1.3):0
+    const feed=acceleration*exit*skill*(style?.pickup??r.sk.craft)
+    const u=this.pedals.demand(v,err+feed,dt,+(XP.BKG ?? (.16+(film<.04 ? .026*precision : 0))),
       this.bScale<.97 || this.hardB>0 || slipR>1 || launch || Math.max(rl.kappa,rr.kappa)>W11.tyre.kPeak)
     let throttle = Math.max(0,u), brake = Math.max(0,-u)
     if (r.mode === 'spun' || r.err?.kind === 'launch') {throttle=0;brake=1}

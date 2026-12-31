@@ -26,6 +26,10 @@ assert.ok(expert.pace <= 1.03 && expert.mistakeMultiplier >= 0.5, 'expert tuning
 console.log('AI difficulty tests passed: pace, tactics, strategy, mistakes, and bounds')
 import { DRIVING, SPA_GRID } from '../src/race/data.ts'
 assert.deepEqual(Object.keys(DRIVING).sort(),[...SPA_GRID].sort())
+assert.equal(new Set(Object.values(DRIVING).map(d=>d.apex)).size,20)
+for(const style of Object.values(DRIVING)){
+  assert.ok(Math.abs(style.apex)<=.6 && style.pickup>0 && style.pickup<=1)
+}
 assert.ok(aiDifficultyTuning(110).attackDuration > expert.attackDuration)
 assert.ok(aiDifficultyTuning(110).overtakeMargin < expert.overtakeMargin)
 assert.equal(aiDifficultyTuning(110).pace,expert.pace)

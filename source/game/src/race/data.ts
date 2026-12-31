@@ -49,11 +49,19 @@ export const CODE = (id: string) => id.toUpperCase()
 
 // Réglages de jeu estimés, modifiables indépendamment des caractéristiques des monoplaces.
 // Temps de réaction minimal (s), confiance au freinage, engagement en duel.
-const style = (reaction: number, braking: number, commitment: number) => ({ reaction, braking, commitment })
+// apex en mètres (+ = corde tardive, − = trajectoire arrondie), pickup
+// de 0 à 1 (anticipation de la remise de gaz). Profils de jeu estimés.
+const style = (reaction: number, braking: number, commitment: number, apex:number, pickup:number) =>
+  ({ reaction, braking, commitment, apex, pickup })
 export const DRIVING: Record<string, ReturnType<typeof style>> = {
-  ham: style(.155,.96,.85), bot: style(.179,.88,.68), ver: style(.151,.98,.99), alb: style(.178,.84,.83),
-  lec: style(.163,.94,.93), vet: style(.159,.87,.79), nor: style(.168,.89,.82), sai: style(.156,.9,.81),
-  ric: style(.161,.99,.96), oco: style(.173,.86,.89), per: style(.162,.91,.84), str: style(.152,.81,.76),
-  gas: style(.16,.88,.87), kvy: style(.18,.84,.9), rai: style(.153,.9,.72), gio: style(.15,.83,.77),
-  gro: style(.185,.8,.86), mag: style(.158,.85,.98), rus: style(.17,.91,.78), lat: style(.196,.76,.7),
+  ham: style(.155,.96,.85,-.22,.93), bot: style(.179,.88,.68,-.46,.72),
+  ver: style(.151,.98,.99,.36,.98), alb: style(.178,.84,.83,.08,.71),
+  lec: style(.163,.94,.93,.43,.95), vet: style(.159,.87,.79,-.34,.83),
+  nor: style(.168,.89,.82,-.15,.88), sai: style(.156,.9,.81,.27,.85),
+  ric: style(.161,.99,.96,.55,.91), oco: style(.173,.86,.89,.14,.76),
+  per: style(.162,.91,.84,-.12,.8), str: style(.152,.81,.76,.29,.69),
+  gas: style(.16,.88,.87,.18,.84), kvy: style(.18,.84,.9,.38,.78),
+  rai: style(.153,.9,.72,-.53,.81), gio: style(.15,.83,.77,-.18,.68),
+  gro: style(.185,.8,.86,-.05,.7), mag: style(.158,.85,.98,.47,.86),
+  rus: style(.17,.91,.78,.22,.89), lat: style(.196,.76,.7,-.31,.61),
 }

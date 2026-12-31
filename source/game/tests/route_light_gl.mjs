@@ -37,10 +37,15 @@ try {
   assert.ok(data.fast.contrast>.92 && data.fast.contrast<1.07,JSON.stringify(data.fast))
   assert.ok(data.fast.rmse<.006,JSON.stringify(data.fast))
   assert.equal(data.error,0)
+  const cover=await page.evaluate(()=>window.shadowResult)
+  assert.ok(cover.open<cover.covered && cover.covered===cover.night && cover.night<255,JSON.stringify(cover))
   for(const sample of data.receivers) {
     const {surface,red,blue,dry,off}=sample
     assert.ok(red[0]>red[2] && blue[2]>blue[0],JSON.stringify(sample))
-    if(surface!=='window')assert.deepEqual(dry,off)
+    if(surface!=='window'){
+      assert.deepEqual(dry,off)
+      assert.ok(sample.lit>sample.dark,JSON.stringify(sample))
+    }
     else assert.deepEqual(dry,blue)
   }
   const [red,blue,off]=data.reflected

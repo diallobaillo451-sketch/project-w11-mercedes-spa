@@ -1,6 +1,6 @@
 // Phase 6 : plateau IA 100 % physique par difficulté (DIFF), pluie (RAIN_AT s) : npx tsx tests/ai_field_phase6.test.ts
 // CIRCUIT_ID choisit la piste ; W11_PUBLIC_ASSETS peut pointer vers l’arbre statique gh-pages pour réutiliser ses assets.
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -65,6 +65,12 @@ async function run() {
     Object.assign(r,{mode:'race',laps:0,v:68,s:0,d:F.line.e[0],idx:0,dist:0,lastS:0,lapT0:F.t,sector:0,err:null})
     F.focus=r
     const start=F.t
+    // Optional lap trace for comparing the measured pass with the line.
+    // Keep every physical step for the boundary checks, sample the chart
+    // every three metres (including the real XZ position in a slide).
+    const trace=process.env.SOLO_TRACE
+    const samples:number[][]=[]
+    let nextS=0
     let outside=0,fourOut=0,nearEdge=0,minimum=Infinity,locking=0
     for(let n=0;n<60*200 && r.laps<1 && !r.out;n++){
       F.step(1/60)
@@ -78,11 +84,22 @@ async function run() {
         !(aim.throttle>=0 && aim.throttle<=1 && aim.brake>=0 && aim.brake<=1) || aim.throttle*aim.brake>0)
         throw new Error('Pilotage physique ou télémétrie invalide')
       if(car.wheelsOut===4)fourOut++
+      if(trace && r.s>=nextS){
+        const l=F.line
+        samples.push([r.s,car.pos[0],car.pos[2],l.x[i],l.z[i],t.cx[i]+t.tz[i]*t.wl[i],
+          t.cz[i]-t.tx[i]*t.wl[i],t.cx[i]-t.tz[i]*t.wr[i],t.cz[i]+t.tx[i]*t.wr[i],
+          r.v*3.6,aim.target*3.6,aim.brake,aim.throttle,margin,r.d-l.e[i]].map(x=>+x.toFixed(2)))
+        nextS+=3
+      }
       if(car?.wheels.some(w=>w.contact && w.kappa<-.3))locking++
     }
     console.log('SOLO '+JSON.stringify({circuit:CIRCUIT.id,id:r.id,lap:+(F.t-start).toFixed(3),
       outside,fourOut,nearEdge,minimum,locking}))
     if(r.laps!==1 || r.out || !Number.isFinite(minimum))throw new Error('Tour de référence incomplet')
+    if(trace)writeFileSync(trace,JSON.stringify({name:CIRCUIT.name,id:CIRCUIT.id,driver:r.id,difficulty:DIFF,
+      lap:F.t-start,length:t.length,ds:t.ds,turns:F.corners.turns,columns:['metres','x','z','lineX','lineZ',
+        'leftX','leftZ','rightX','rightZ','kmh','targetKmh','brake','throttle','margin','offset'],samples}))
+    if(process.env.CLEAN_SOLO==='1' && (outside || fourOut))throw new Error('Sortie de piste en tour lancé')
     return
   }
   F.ctrl.startFormation(); F.ctrl.skipFormation()

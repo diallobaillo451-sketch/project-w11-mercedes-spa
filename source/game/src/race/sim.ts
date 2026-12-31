@@ -29,6 +29,7 @@ import { HybridBank, COMP, type DriveCmd } from './hybrid.ts'
 import { tempFactor, effTemp } from '../physics/tyre.ts'
 import { AI_SPREAD, AI_BOOST_T, AI_TEAM_SPREAD, physKFor } from './tuning.ts'
 import { aiDifficultyTuning } from './ai-difficulty.ts'
+import { readCorners } from './corners.ts'
 import { type Scenarios, type ScnPlan, planScenarios, scenariosFromEnv } from './scenarios.ts'
 
 /** adhérence relative au sec d'un composé sur piste mouillée (film d'eau moyen w, mm) : reprise de Env.grip */
@@ -87,6 +88,7 @@ const PHYS_BASE = 1
 const aiTime = (t: number, pole: number, _circuit = '') => (pole + (t - pole) * AI_SPREAD) / AI_BOOST_T
 
 export class RaceSim {
+  readonly corners:ReturnType<typeof readCorners>
   track: TrackSurface; line: RacingLine; L: number; N: number; ds: number
   kind: SessionKind; circuit: string; laps: number; rng: Rng
   cars: Racer[] = []; player: Racer; t = 0; started = false
@@ -147,6 +149,7 @@ export class RaceSim {
   constructor(o: { track: TrackSurface; line: RacingLine; pit: Pitlane | null; kind: SessionKind; circuit?: string; laps?: number; player: string; seed?: number; sessionLen?: number; grid?: string[]; playerAi?: boolean; exclude?: string[]; gates?: [number, number]; physBase?: number; scenarios?: Scenarios }) {
     this.scn = o.scenarios ?? scenariosFromEnv()
     this.track = o.track; this.line = o.line; this.L = o.track.length; this.N = o.line.N; this.ds = o.track.ds
+    this.corners=readCorners(o.line)
     this.kind = o.kind; this.circuit = o.circuit ?? 'bel'; this.laps = o.laps ?? 10; this.rng = new Rng(o.seed ?? (Date.now() & 0xffffff))
     this.pit = o.pit; this.sessionLen = o.sessionLen ?? 0
     this.gates = o.gates ?? [2050 * this.L / 7004, 5000 * this.L / 7004]
@@ -525,6 +528,14 @@ export class RaceSim {
     if (r.off !== null && r.off !== rk._offP) rk._offE = e0
     rk._offP = r.off
     let dT = r.off === null ? e0 : (XP_SIM.ABSOFF ? r.off : e0 + (r.off - (rk._offE ?? e0)))
+    // Keep room for the second half of a chicane. In traffic the passing
+    // corridor, flags and start boxes take priority over driving style.
+    const styleK=DRIVING[r.id]
+    if(styleK && r.off===null && !opening && !r.err && !C.sc.active && !C.vsc &&
+        (r.mode==='race'||r.mode==='push') && !r.wantPit && film<.35){
+      const space=ramp(Math.min(gA,gB),8,26)*(1-ramp(film,.035,.35))*(1-ramp(r.v,37,62))
+      dT+=styleK.apex*this.corners.bias[i]*space
+    }
     if(opening && r.off===null) {
       // A driver who has cleared the pack can use the whole width again.
       // Commit once, otherwise a pursuing car can make the target oscillate.
@@ -558,7 +569,7 @@ export class RaceSim {
     if (ghost) {
       // Physical driver receives current and previewed speed limits and a smoothed lateral target.
       const NN = this.N
-      const precision = ability * (DRIVING[r.id]?.braking ?? r.sk.craft)
+      const precision = ability * (styleK?.braking ?? r.sk.craft)
       const inPack=ahead && r.laps===0 && gA<22 && elapsed<24 && r.v-ahead.v>4
       const free = !inPack && gA > Math.max(18,r.v*.34) && r.mode === 'race' && film < .08 && r.tyre.flat < .2 && !r.err
       const pro = Math.max(0, Math.min(1, (this.difficulty-100)/10))
@@ -567,7 +578,12 @@ export class RaceSim {
       // Freinage dans le sillage. Moins de traînée, moins d'appui à l'avant.
       // Anticiper la décélération sans réduire la consigne en ligne droite.
       const wake = flow.wash
+      // La Caixa closes while the front tyres are still braking. Reserve
+      // up to five metres on initial application, taper before the apex.
+      const shortExit=ln.venue==='barcelona' && r.s>3300 && r.s<3450
+        ? .065*ramp(3450-r.s,0,30) : 0
       const anticipation = (rainProfile ? Math.min(.25, film * .42) : 0)
+        + shortExit
         + wake * Math.min(.20, Math.max(0, (r.v - 25) * .004))
         + braking * ramp(r.v, 35, 75) * (.5 * flow.tow + Math.min(.15, Math.max(0, r.v - P[i]) / 36))
       // Resolve the braking point continuously between profile samples.
@@ -699,19 +715,29 @@ export class RaceSim {
       if (pot > ahead.v + difficulty.overtakeMargin + .45 * (1 - (DRIVING[r.id]?.commitment ?? r.sk.craft)) || C.isBlue(ahead, r) || ahead.mode === 'out' || ahead.mode === 'cool' || ahead.mode === 'in' || ahead.err) {
         let room=true
         if (r.attackT === 0) {
-          // côté : intérieur du prochain virage (point de corde de la trajectoire)
-          let apex = i, vmin = 1e9; for (let j = 0; j < 300 / this.ds; j += 4) { const q = (i + j) % this.N; if (ln.v[q] < vmin) { vmin = ln.v[q]; apex = q } }
-          let side = Math.sign(ln.e[apex]) || 1
+          // La courbe suivante peut commencer de l'autre côté de l'axe,
+          // notamment si sa sortie prépare le deuxième volet d'un S.
+          const turn=this.corners.turns[this.corners.next[i]]
+          const distance=turn?(turn.apex-i+this.N)%this.N*this.ds:Infinity
+          let side=distance<300?turn.direction:(laneD>0?-1:1)
           if (Math.abs(ahead.d - (side < 0 ? -edgeL : edgeR)) < 2.4) side = -side
-          if (ahead.off !== null && (C.isBlue(ahead, r) || ahead.mode !== 'push')) side = ahead.off > ahead.d - 0.01 + (ln.e[i] - ahead.d) * 0 && ahead.off > 0 ? -1 : 1
+          if (ahead.off !== null && (C.isBlue(ahead, r) || ahead.mode !== 'push')) side = ahead.off > ahead.d - 0.01 && ahead.off > 0 ? -1 : 1
           // A move needs a car width at the apex AND space along the
           // approach. A rapidly closing third car owns its existing lane.
           const space=(sign:number)=>{
             const target=laneD+sign*2.65
             if(target < -edgeL+.35 || target > edgeR-.35)return false
-            const later=(i+Math.round(.7*r.v/this.ds))%this.N
-            const shifted=target+ln.e[later]-ln.e[i]
-            if(shifted<1.17-this.track.wlR[later] || shifted>this.track.wrR[later]-1.17)return false
+            // Reserve a legal lane on the approach and through the apex
+            // if it falls in the manoeuvre. A paved escape road is not room.
+            const reach=Math.max(15,r.v*(.7+.3*difficulty.racecraft))
+            for(let step=1;step<=3;step++){
+              const s=step===3 && distance<reach?distance:reach*step/3
+              const j=(i+Math.round(s/this.ds))%this.N
+              const shifted=target+ln.e[j]-ln.e[i]
+              const left=Math.min(this.track.wlR[j],this.track.wl[j]+.15)
+              const right=Math.min(this.track.wrR[j],this.track.wr[j]+.15)
+              if(shifted<1.17-left || shifted>right-1.17)return false
+            }
             for(const other of this.cars) {
               if(other===r || other===ahead || !this.onTrack(other))continue
               const gap=this.road(r.s,other.s), predicted=gap+.7*(other.v-r.v)

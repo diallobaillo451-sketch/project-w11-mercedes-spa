@@ -78,3 +78,28 @@ grid.update(s,player,'ferrari',cam,2)
 assert.equal(u.uReceivers75.value,0)
 grid.dispose()
 assert.equal(u.uAtlasReady63.value,false)
+
+// Two mobile receiver slots, three candidates plus the camera car. Keep
+// the nearby sidepod in paint and the two cars ahead in the wet road.
+field.visible=true
+const [behind,first,farther,second]=field.children
+behind.position.set(0,0,9)
+first.visible=second.visible=true
+first.position.set(0,0,-10)
+second.position.set(0,0,-15)
+farther.position.set(0,0,-15.1)
+first.userData.rear91={cx:.02,cy:.47,cz:2.55,ex:.49,ey:.89}
+grid.update(s,player,'w11',cam,0)
+assert.equal(u.uPose60.value[0].z,0)
+assert.equal(u.uPose60.value[1].z,-10)
+assert.deepEqual(grid.road.uPose60.value.map(p=>p.z),[-10,-15])
+assert.deepEqual(grid.road.uRear91.value[0].toArray(),[.02,.47,.49,.89])
+first.userData.noWing91=true
+grid.update(s,player,'w11',cam,0)
+assert.equal(grid.road.uRear91.value[0].z,-1)
+cam.rotation.y=Math.PI
+grid.update(s,player,'w11',cam,1)
+assert.equal(grid.road.uPose60.value[0].z,9)
+cam.position.z=-4
+grid.update(s,player,'w11',cam,1)
+assert.deepEqual(grid.road.uPose60.value.map(p=>p.z),u.uPose60.value.map(p=>p.z))

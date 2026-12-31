@@ -12,6 +12,7 @@ export class PlanarWet {
   private w = 0
   private inv = new THREE.Matrix4()
   private sample = newSample()
+  private readonly visible:boolean[]=[]
   private axis = new THREE.Vector3(0,0,1)
   private n = new THREE.Vector3(0,1,0)
   private target = new THREE.Vector3()
@@ -43,7 +44,10 @@ export class PlanarWet {
     this.refl.quaternion.setFromUnitVectors(this.axis,this.n)
     this.refl.updateMatrixWorld(true)
     asphaltU.uRoadPlane.value.set(this.n.x,this.n.y,this.n.z,-this.n.dot(plane))
-    const vis = hide.map(o => o.visible); hide.forEach(o => { o.visible = false })
+    for(let i=0;i<hide.length;i++){
+      this.visible[i]=hide[i].visible
+      hide[i].visible=false
+    }
     // The mirror view itself draws road materials. Unbind its colour attachment
     // while drawing to avoid a WebGL feedback loop on the second wet frame.
     asphaltU.uPlR.value = null
@@ -52,13 +56,16 @@ export class PlanarWet {
     const face=r.getActiveCubeFace(),mip=r.getActiveMipmapLevel()
     const previousXR=r.xr.enabled,dirty=r.shadowMap.needsUpdate
     const au = r.shadowMap.autoUpdate; r.shadowMap.autoUpdate = false
+    // A pending main-view update otherwise forces a second shadow pass.
+    r.shadowMap.needsUpdate=false
     try {
       this.refl.onBeforeRender(r, scene, cam, this.refl.geometry, this.refl.material as THREE.Material, null as unknown as THREE.Group)
     } finally {
       r.setRenderTarget(prev,face,mip)
       r.xr.enabled=previousXR
       r.shadowMap.needsUpdate=dirty
-      r.shadowMap.autoUpdate = au; hide.forEach((o, i) => { o.visible = vis[i] })
+      r.shadowMap.autoUpdate = au
+      for(let i=hide.length-1;i>=0;i--)hide[i].visible=this.visible[i]
     }
     asphaltU.uPlW.value = this.w
     asphaltU.uPlR.value = this.refl.getRenderTarget().texture

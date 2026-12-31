@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import type { RouteLighting } from './routeLighting.ts'
 
 /** Same dimensions for the player and grid. The plane's +V is the nose (-Z). */
 export const CONTACT_WIDTH = 2.3, CONTACT_LENGTH = 5.6
@@ -117,25 +118,44 @@ export function blobTex() {
 /** Project three heights along the sun onto the vehicle's tangent plane.
  * No extra geometry, shadow maps or per-car uniform updates. Alpha remains
  * local contact occlusion, including at night or under cloud cover. */
-export function gridShadow(sun:THREE.Vector3, light:THREE.DirectionalLight, night:boolean,map=blobTex()) {
+export function gridShadow(sun:THREE.Vector3, light:THREE.DirectionalLight, night:boolean,map=blobTex(),route?:RouteLighting|null) {
   const m=new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false,
     polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1,toneMapped:false})
   const power={value:0}
+  const shelter=!night && route?.uniforms
   m.onBeforeRender=()=>{
     power.value=night?0:THREE.MathUtils.smoothstep(light.intensity,.26,2.7)*.53
   }
   m.onBeforeCompile=sh=>{
     sh.uniforms.uSun61={value:sun}
     sh.uniforms.uPower61=power
+    if(shelter){
+      const {uAnchor57,uCarSD57,uRoute57,uVisibility57}=shelter
+      Object.assign(sh.uniforms,{uAnchor57,uCarSD57,uRoute57,uVisibility57})
+    }
     sh.vertexShader=sh.vertexShader.replace('#include <common>',`#include <common>
       uniform vec3 uSun61;
       uniform float uPower61;
+      ${shelter?`uniform vec4 uAnchor57,uRoute57;
+      uniform vec2 uCarSD57;
+      uniform sampler2D uVisibility57;`:''}
       varying vec3 vCaster61;`)
       .replace('#include <begin_vertex>',`#include <begin_vertex>
       vec3 local61=uSun61*mat3(modelMatrix);
       vec2 ray61=-local61.xz/max(.36,local61.y);
       ray61*=min(1.,1.95/max(length(ray61),.001));
       float cast61=uPower61*smoothstep(.04,.31,local61.y);
+      ${shelter?`
+      // Sample the sun mask at the four footprint corners. The tangent
+      // approximation is only local, so fade it out past the next cars.
+      vec2 rel91=(modelMatrix*vec4(position,1.)).xz-uAnchor57.xy;
+      float s91=dot(rel91,uAnchor57.zw);
+      float d91=uCarSD57.y+dot(rel91,vec2(-uAnchor57.w,uAnchor57.z));
+      float valid91=(1.-smoothstep(10.,24.,abs(s91)))*(1.-smoothstep(9.,11.8,abs(d91)))*uRoute57.w;
+      if(valid91>.001 && cast61>.001){
+        float visibility=textureLod(uVisibility57,vec2(.5+d91/24.,(uCarSD57.x+s91)*uRoute57.x),.5).g;
+        cast61*=mix(1.,visibility,valid91);
+      }`:''}
       // Expand only the down-sun edge. Update UV in metres to keep each
       // contact exactly under its tyre as the car changes direction.
       transformed.xz+=step(vec2(0.),position.xz*ray61)*ray61*smoothstep(0.,.07,cast61);
@@ -151,15 +171,19 @@ export function gridShadow(sun:THREE.Vector3, light:THREE.DirectionalLight, nigh
         return smoothstep(.0,.095,min(rim.x,rim.y));
       }`)
       .replace('#include <map_fragment>',`
+      vec2 dx91=dFdx(vMapUv),dy91=dFdy(vMapUv);
       float ao61=texture2D(map,vMapUv).a*footprint88(vMapUv);
-      ao61+=.36*ao61*(1.-ao61);
+      ao61+=.46*ao61*(1.-ao61);
+      float shade61=0.;
+      if(vCaster61.z>.001){
       vec2 d61=vCaster61.xy;
       vec2 floor88=vMapUv-d61*.16, mid88=vMapUv-d61*.46, top88=vMapUv-d61*.87;
-      float shade61=texture2D(map,floor88).r*footprint88(floor88);
-      shade61=max(shade61,texture2D(map,mid88).g*footprint88(mid88));
-      shade61=max(shade61,texture2D(map,top88).b*footprint88(top88));
+      shade61=textureGrad(map,floor88,dx91,dy91).r*footprint88(floor88);
+      shade61=max(shade61,textureGrad(map,mid88,dx91,dy91).g*footprint88(mid88));
+      shade61=max(shade61,textureGrad(map,top88,dx91,dy91).b*footprint88(top88));
+      }
       diffuseColor=vec4(.003,.005,.009,1.-(1.-ao61)*(1.-shade61*vCaster61.z));`)
   }
-  m.customProgramCacheKey=()=>'gridShadow88'
+  m.customProgramCacheKey=()=>shelter?'gridShadow91-local':'gridShadow91'
   return m
 }
