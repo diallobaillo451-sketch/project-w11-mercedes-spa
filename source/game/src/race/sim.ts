@@ -20,7 +20,7 @@ import { drsZones, type SessionKind } from '../core/session.ts'
 import { SPA_Q, POLE_2020, SKILL, PIT_CREW, RELIAB, GARAGE_ORDER, TYRE, type Comp, type Skill } from './data.ts'
 import { RaceControl } from './control.ts'
 import { HybridBank, type DriveCmd } from './hybrid.ts'
-import { AI_GRIP, AI_SPREAD, AI_BOOST_T, physKFor } from './tuning.ts'
+import { AI_GRIP, AI_SPREAD, AI_BOOST_T, physKFor, paceScale, mistakeScale, LIMIT_PACE } from './tuning.ts'
 
 export class Rng {
   s: number
@@ -62,9 +62,9 @@ export const PIT_LIMIT = 80 / 3.6
 /** facteur de puissance effective par équipe (C : calé sur l'I1 de Spa 2020, voir tests/race_sim.test.ts CALPOW=1) */
 export const AI_POW: Record<string, number> = {}
 const CALIB_POW = true
-/** marge « physique » : ce que le pilote physique tient sans sortir de piste (l'autopilote de calibrage, W11, fait le tour de référence à 1,06 × profil μ = 1 ; avec le bonus d'adhérence des IA : × √AI_GRIP, voir tuning.ts) */
-const PHYS_BASE = 1.06 // marge de l'autopilote de calibrage (Spa, Monza) ; RaceSim.physK = base × √AI_GRIP
-/** temps de tour cible des IA : temps réels 2020 → écarts resserrés (AI_SPREAD) et plateau plus rapide (AI_BOOST_T), voir tuning.ts */
+/** marge « physique » : multiple du profil μ = 1 que le pilote tient sans bonus d'adhérence (voir tuning.ts LIMIT_PACE) */
+const PHYS_BASE = 1.06
+/** temps de tour cible indicatif (qualif / carrière) : écarts 2020 resserrés, sans boost au-delà de la limite physique */
 const aiTime = (t: number, pole: number) => (pole + (t - pole) * AI_SPREAD) / AI_BOOST_T
 
 export class RaceSim {
@@ -79,7 +79,7 @@ export class RaceSim {
   leaderT: Float64Array; binW = 25
   msgs: Msg[] = []; onMsg: ((m: Msg) => void) | null = null
   vehicle: Vehicle | null = null
-  /** 0–100. 85 = rythme de référence (Spa 2020). Plus bas : IA plus lentes, plus d'erreurs, stratégie moins agressive. */
+  /** 40–110. 100/110 = 100 % de la limite réelle de la voiture. Plus bas : moins d'adhérence utilisée, plus d'erreurs. */
   difficulty = 85
   /** les 3–4 IA autour du joueur passent sur Vehicle (activé par le jeu, pas par les tests) */
   hybridOn = false
@@ -122,7 +122,7 @@ export class RaceSim {
   defaultOrder(_p: string) { return Object.keys(SPA_Q).sort((a, b) => SPA_Q[a] - SPA_Q[b]) }
   private makeRacer(id: string, player: boolean): Racer {
     const d = DRIVERS.find(x => x.id === id)!, team = d.team, prof = this.profs.get(team)!
-    const tq = this.targetQ(id), kq = Math.min(1.015, prof.T / tq * 1.0065) // C : compense la gomme qui vieillit et le suivi discret du profil
+    const tq = this.targetQ(id), kq = Math.min(1.01, Math.max(0.97, prof.T / Math.max(tq, prof.T) * 1.002))
     const fuel = this.kind === 'race' ? Math.min(110, 2.45 * this.laps * this.L / 7004 + 2) : 30
     return { i: this.cars.length, id, code: id.toUpperCase(), num: d.num, team, car: carOfTeam(team), player, sk: SKILL[id] ?? SKILL.lat,
       dist: 0, s: 0, d: 0, v: 0, lat: 0, idx: 0, lastS: 0, laps: 0, lapT0: NaN, secT0: NaN, sector: 0, sectors: [], last: NaN, best: NaN, lapValid: true, lapTimes: [], bestBy: {},
@@ -156,13 +156,11 @@ export class RaceSim {
       if (this.circuit === 'bel' && CALIB_POW) { const a = Math.floor(1380 / this.ds), b = Math.floor(2230 / this.ds); let lo = 0.5, hi = 1.2
         for (let k = 0; k < 14; k++) { pk = (lo + hi) / 2; const v = speedProfile(this.track, this.line, P, 1, drs); let m = 0; for (let i = a; i < b; i++) m = Math.max(m, v[i]); if (m * 3.6 > cp.spaI1) hi = pk; else lo = pk }
         AI_POW[team] = pk }
-      let lo = 0.6, hi = 1.4, v = speedProfile(this.track, this.line, P, 1, drs)
-      for (let k = 0; k < 16; k++) { const mu = (lo + hi) / 2; v = speedProfile(this.track, this.line, P, mu, drs); if (profileLapTime(v, this.ds) > tgt) lo = mu; else hi = mu }
-      const mu = (lo + hi) / 2, vN = speedProfile(this.track, this.line, P, mu), vD = speedProfile(this.track, this.line, P, mu, drs)
       const aMax = 735000 * cp.ice / (W11.massMin + 60)
-      // plafond « physique » (voitures hybrides) : profil à μ = 1 × PHYS_K, sans et avec DRS
+      // profil physique réel de l'équipe (μ = 1) × marge pilote : c'est la limite, plus un calage sur des temps 2020 accélérés
       const vP = speedProfile(this.track, this.line, P, 1), vPD = speedProfile(this.track, this.line, P, 1, drs)
       for (let q = 0; q < this.N; q++) { vP[q] *= this.physK; vPD[q] *= this.physK }
+      const mu = 1, vN = Float64Array.from(vP), vD = Float64Array.from(vPD)
       this.profs.set(team, { v: vN, vD, vP, vPD, T: profileLapTime(vD, this.ds), mu, aMax })
     }
     applyCarPhysics(keep)
@@ -272,8 +270,7 @@ export class RaceSim {
     const wet = this.wetness()
     if (wet > 0.15) { const slick = r.tyre.c === 'S' || r.tyre.c === 'M' || r.tyre.c === 'H'; dl += slick ? wet * 28 : r.tyre.c === 'W' && wet < 0.6 ? (0.6 - wet) * 10 : 0; dl += wet * (1.1 - r.sk.wet) * 8 - (r.tyre.c === 'I' || r.tyre.c === 'W' ? ty.delta * Math.min(1, wet * 1.6) : 0) }
     if (this.kind === 'race') dl += r.fuel * 0.008 * this.L / 7004 // IA : même rythme en course qu'en qualif (plus de pénalité mode moteur / gestion de pneus, carburant ÷ 4) ; ancien réglage : // mode moteur course + gestion pneus (≈2 s vs Q, Spa 2020 : tours de course 1:47,5–1:49 vs pole 1:41,25), carburant (E : 0,035 s/kg)
-    const diff = 0.9 + 0.13 * (this.difficulty / 100)
-    return r.kq * T / (T + dl) * diff
+    return r.kq * T / (T + dl)
   }
   /** vraie physique (Vehicle) pour cette IA ce pas-ci */
   drives(r: Racer) {
@@ -295,10 +292,13 @@ export class RaceSim {
     const useD = r.drs && this.inZone(r.s)
     const P = useD ? r.prof.vD : r.prof.v
     const nx = Math.ceil(r.v / 60 / this.ds) + 1
-    let vt = Math.min(P[(i + this.N - late) % this.N], P[(i + nx + this.N - late) % this.N]) * (this.paceKCache(r))
-    // plafond « physique » : personne ne roule au-delà de ce que le modèle physique de sa voiture sait tenir (même rythme pour les voitures 1D et physiques)
+    const teamK = Math.min(1.02, Math.max(0.93, (this.profs.get('mercedes')?.T ?? r.prof.T) / Math.max(60, r.prof.T)))
+    const skill = paceScale(this.difficulty) * this.paceKCache(r)
+    // même cible que le pilote physique : profil de ligne × limite × difficulté × état pneus / dégâts
+    let vt = this.line.v[i] * LIMIT_PACE * 0.992 * teamK * skill
     const cap = useD ? r.prof.vPD : r.prof.vP
-    vt = Math.min(vt, cap[i])
+    vt = Math.min(vt, cap[i] * paceScale(this.difficulty) * 1.02)
+    if (late) vt = Math.min(vt, this.line.v[(i + this.N - late) % this.N] * LIMIT_PACE * teamK * skill)
     const modeK = r.mode === 'out' ? 0.86 : r.mode === 'cool' ? 0.78 : r.mode === 'in' ? 0.8 : 1
     vt *= modeK
     if (r.mode === 'spun') vt = 0
@@ -310,7 +310,7 @@ export class RaceSim {
       const g = this.road(r.s, o.s)
       // « devant dans ma voie » : chevauchement latéral maintenant, ou sur la trajectoire que je vais reprendre
       const lane = Math.abs(o.d - r.d) < CW + 0.2 || (r.off === null && o.mode !== 'grid' && r.mode !== 'formation' && g > CL && Math.abs(o.d - ln.e[(i + Math.round(g / this.ds)) % this.N]) < CW + 0.1 && Math.abs(o.d - r.d) < 4.5)
-      if (g > 0 && g < 160 && lane && g < gA) { gA = g; ahead = o }
+      if (g > 0 && g < 160 && lane && g < gA && !(r.mode === 'formation' && (o.mode === 'grid' || o.mode === 'formation'))) { gA = g; ahead = o }
       if (g < 0 && g > -120 && -g < gB) { gB = -g; behind = o }
     }
     // aspiration / air sale (E : +1,2 % en ligne droite à 10 m, −1,5 % en courbe)
@@ -357,10 +357,11 @@ export class RaceSim {
     if (ghost) {
       // consigne au pilote physique : vitesse plafonnée à ce que la voiture sait tenir, vitesse 0,25 s plus loin (freinage anticipé), trajectoire voulue (lissée par le pilote)
       const NN = this.N
-      const iL = (i + Math.ceil((r.v * (0.22 + Math.max(0, this.physK - 1.06) * 6) + 3) / this.ds)) % NN
-      const bH = Math.max(1, Math.min(P[i], P[(i + nx) % NN])), bL = P[iL]
-      const vH = Math.min(vt, cap[i] * 1.03), vL = Math.min(vH, vt * Math.min(1, bL / bH), cap[iL] * 1.03)
-      this.cmd.set(r.i, { vt: vH, vtLook: vL, dT })
+      const iL = (i + Math.ceil((r.v * 0.22 + 3) / this.ds)) % NN
+      const vH = vt
+      const look = this.line.v[iL] * LIMIT_PACE * 0.992 * paceScale(this.difficulty)
+      const vL = Math.min(vH, Math.max(look, vt * 0.98))
+      this.cmd.set(r.i, { vt: vH, vtLook: vL, dT, cap: cap[i] * 1.04 })
     }
     else { r.lat = (ndc - r.d) / dt * 0.3 + r.lat * 0.7; r.d = ndc }
     ;(r as Racer & { _dr?: number })._dr = dl / dt
@@ -450,7 +451,8 @@ export class RaceSim {
     }
     if (ahead && gA < 1.2 * Math.max(20, r.v) && C.mayOvertake(r, ahead)) {
       const qi = (i + Math.round(gA / this.ds)) % this.N, pot = Math.min(r.prof.v[qi] * this.paceKCache(r), r.prof.vP[qi]) * (r.drs ? 1.03 : 1)
-      if (pot > ahead.v + 0.4 || C.isBlue(ahead, r) || ahead.mode === 'out' || ahead.mode === 'cool' || ahead.mode === 'in' || ahead.err) {
+      const brakingNow = r.prof.v[(i + Math.round(45 / this.ds)) % this.N] < r.v - 5
+      if (!brakingNow && (pot > ahead.v + 0.4 || C.isBlue(ahead, r) || ahead.mode === 'out' || ahead.mode === 'cool' || ahead.mode === 'in' || ahead.err)) {
         if (r.attackT === 0) {
           // côté : intérieur du prochain virage (point de corde de la trajectoire)
           let apex = i, vmin = 1e9; for (let j = 0; j < 300 / this.ds; j += 4) { const q = (i + j) % this.N; if (ln.v[q] < vmin) { vmin = ln.v[q]; apex = q } }
@@ -467,7 +469,8 @@ export class RaceSim {
     // défense : la voiture derrière attaque d'un côté → on couvre l'intérieur une seule fois, hors freinage
     if (behind && this.kind === 'race' && behind.attackT > 0 && gB < 30 && !r.defMoved && C.mayOvertake(behind, r)) {
       const braking = r.prof.v[(i + Math.round(60 / this.ds)) % this.N] < r.v - 6
-      if (!braking && this.rng.next() < r.sk.craft * 0.04) { r.off = Math.max(-edgeL, Math.min(edgeR, r.d + behind.side * 1.6)); r.defMoved = true }
+      const defendP = r.sk.craft * (0.025 + 0.03 * Math.min(1, this.difficulty / 100))
+      if (!braking && this.rng.next() < defendP) { r.off = Math.max(-edgeL, Math.min(edgeR, r.d + behind.side * 1.6)); r.defMoved = true }
     }
     if (!behind || gB > 60) r.defMoved = false
     // ordre d'équipe : en fin de course, l'équipier le plus lent laisse passer une fois
@@ -509,7 +512,7 @@ export class RaceSim {
     if (r.dmg.fw > 0.3) M *= 1.5
     const late = r.attackT > 0 ? 2.5 : 1, push = r.mode === 'push' ? 1.4 : 1
     if (r.mode === 'sc' || this.ctrl.sc.active || this.ctrl.vsc) M *= 0.15
-    const diffM = 1.5 - 0.95 * (this.difficulty / 100)
+    const diffM = mistakeScale(this.difficulty)
     const p = (x: number) => this.rng.next() < x * w * M * f * diffM
     const phys = this.drives(r) // voiture physique : ses vrais accidents viennent de la physique (driver.ts), pas de tirages au sort
     if (!phys && p(0.0003 * (wet > 0.3 ? 2 : 1))) { this.crash(r); return }

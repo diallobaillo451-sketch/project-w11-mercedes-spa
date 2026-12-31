@@ -9,7 +9,7 @@ import { Vehicle } from '../physics/vehicle.ts'
 import { applyCarPhysics, currentCar } from '../physics/cars2020.ts'
 import { W11, type Compound } from '../physics/params.ts'
 import { AiDriver, type DriveCmd } from './driver.ts'
-import { AI_GRIP } from './tuning.ts'
+import { AI_GRIP, skillOf } from './tuning.ts'
 export type { DriveCmd } from './driver.ts'
 
 const MAX = 6 // emplacements alloués ; sim.hybridMax (4 en jeu, 6 en mode TV) borne le nombre réellement actif
@@ -26,7 +26,10 @@ export class HybridBank {
       const v = new Vehicle(sim.track)
       v.damageMode = 'real'
       v.env = sim.vehicle?.env ?? null
-      v.setup.stability = 0.5 // aide au lacet (n'agit qu'en survirage) : les IA ne sont pas censées finir dans le décor
+      v.setup.stability = 0.05
+      v.setup.steerAssist = 0
+      v.setup.tc = 1
+      v.setup.abs = true
       this.slots.push({ v, r: null, d: new AiDriver() })
     }
   }
@@ -72,6 +75,10 @@ export class HybridBank {
     s.r = r
     v.env = sim.vehicle?.env ?? v.env
     v.setup.engineMode = 'quali' // IA : pleine puissance en course comme en qualif
+    v.setup.steerAssist = 0
+    v.setup.tc = 1
+    v.setup.abs = true
+    v.setup.stability = sim.difficulty >= 100 ? 0.05 : 0.28
     const comp = COMP[r.tyre.c] ?? 'C3'
     const t = W11.tyre.window[comp][0] + (Math.max(0.3, Math.min(1.05, r.tyre.temp)) - 1) * 40 // 1 = bas de la fenêtre de température
     v.fitTyres(comp, t, t)
@@ -101,7 +108,7 @@ export class HybridBank {
       v.damage.frontWing = Math.max(v.damage.frontWing, r.dmg.fw)
       v.damage.rearWing = Math.max(v.damage.rearWing, r.dmg.rw)
       v.damage.floor = Math.max(v.damage.floor, r.dmg.floor)
-      v.drsAvailable = !!(r.drs && sim.inZone(r.s))
+      v.drsAvailable = !!(sim.inZone(r.s) && sim.ctrl.drsGlobal() && (sim.kind !== 'race' || r.drs))
       this.syncWear(sim, v, r)
       // aspiration : voiture devant la plus proche (même logique que pour le joueur)
       let lead: { gap: number; lat: number } | null = null
@@ -113,9 +120,12 @@ export class HybridBank {
       v.lead = lead
       const cmd = sim.cmd.get(r.i) ?? { vt: r.v, dT: r.d }
       applyCarPhysics(r.car)
-      const ctl = s.d.control(sim, r, v, cmd, dt)
-      W11.tyre.mu0 = mu0 * AI_GRIP // bonus d'adhérence des IA (tuning.ts), rendu juste après le pas physique
-      for (let k = 0; k < n; k++) v.step(h, ctl)
+      W11.tyre.mu0 = mu0 * AI_GRIP // 1 par défaut : même adhérence que le joueur
+      let ctl = s.d.control(sim, r, v, cmd, h)
+      for (let k = 0; k < n; k++) {
+        ctl = s.d.control(sim, r, v, cmd, h)
+        v.step(h, ctl)
+      }
       W11.tyre.mu0 = mu0
       // physique en vrac (NaN) : voiture détruite plutôt que de contaminer la simulation
       if (!Number.isFinite(v.s) || !Number.isFinite(v.d) || !Number.isFinite(v.pos[0]) || !Number.isFinite(v.pos[2]) || !Number.isFinite(v.vel[0])) { sim.physIncident(r, 'wreck', 0); r.q = null; s.r = null; continue }
