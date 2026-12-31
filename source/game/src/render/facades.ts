@@ -9,6 +9,7 @@ export function interior(m:T.MeshStandardMaterial, kind:string){
   const solid = kind==='concrete' || kind==='stone'
   const pit = (m.userData.w11_src || m.name)==='11001Mtl_7' && kind==='suite'
   const pitGlass=kind==='suite' && /^rmbla\.004 M(11|76)$/.test(m.userData.w11_src??'')
+  const hospitality=kind==='suite' && m.userData.w11_src==='rmbla.004 M4'
   const prior=m.onBeforeCompile,key=m.customProgramCacheKey()
   const vary=pane?'varying vec4 vCell75;':'varying float vBase74;'
   m.onBeforeCompile=(sh,r)=>{
@@ -38,6 +39,21 @@ export function interior(m:T.MeshStandardMaterial, kind:string){
         vec3 tangent74=normalize(vec3(n74.z,0.,-n74.x)+vec3(1.e-6,0.,0.));
         vec2 size75=${pit?'vec2(3.35,3.54)':'vec2(3.8,3.25)'};
         vec2 cell74=vec2(dot(tangent74,world74),world74.y${pit?'-10.75':''})/size75;
+        ${hospitality?`
+        float glazing89=0.;
+        roughnessFactor=.72;
+        #ifdef USE_MAP
+          // Interlagos pit straight. The source packs 16 panes across
+          // rows 81..113 of a 256px atlas. Four panes share each suite.
+          float band89=fract(vMapUv.y)*256.;
+          float edge89=clamp(fwidth(vMapUv.y)*128.,.55,5.);
+          glazing89=smoothstep(81.-edge89,81.+edge89,band89)
+            *(1.-smoothstep(113.-edge89,113.+edge89,band89));
+          size75=vec2(3.56,3.21);
+          cell74=vec2(vMapUv.x*4.,(113.-band89)/32.);
+          // Independent strips share a texture origin, separate their seeds.
+          cell74.y+=floor((world74.y-7.9)/5.7);
+        #endif`:''}
         ${pane?`
         if(vCell75.z>.1){
           cell74=vCell75.xy;
@@ -47,7 +63,13 @@ export function interior(m:T.MeshStandardMaterial, kind:string){
         vec2 fp74=fwidth(cell74);
         float fade74=vertical74*close74*(1.-smoothstep(.065,.34,max(fp74.x,fp74.y)));
         float grey74=dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
-        ${pitGlass?`
+        ${hospitality?`
+        float window74=glazing89*fade74*(1.-smoothstep(.056,.18,grey74));
+        // Retain a continuous tinted reflection after parallax fades out.
+        float ribbon89=glazing89*vertical74*(1.-smoothstep(.055,.20,grey74));
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.018,.035,.052),.71*ribbon89);
+        roughnessFactor=mix(roughnessFactor,.21,ribbon89);
+        `:pitGlass?`
         // Black panes in the pit atlas have no blue or diffuse energy.
         // Match the source frame, keep the solid sill and retain alpha.
         float window74=fade74*(1.-smoothstep(.064,.22,grey74));
@@ -70,7 +92,7 @@ export function interior(m:T.MeshStandardMaterial, kind:string){
           vec3 hit74=clamp(origin74+rd74*t74,0.,1.);
           float seed74=fract(52.982*fract(dot(floor(cell74),vec2(.06711,.005837))));
           vec3 room74=mix(vec3(.021,.032,.042),vec3(.096,.085,.064),seed74);
-          float ceiling74=step(.997,hit74.y);
+          float ceiling74=smoothstep(.985-min(.16,fp74.y*.55),1.,hit74.y);
           room74*=mix(.45,1.3,hit74.y)*(.74+.26*hit74.z);
           vec2 edge74=min(origin74.xy,1.-origin74.xy);
           vec2 mask74=smoothstep(vec2(.006),vec2(.019)+fp74*.55,edge74);
@@ -86,7 +108,14 @@ export function interior(m:T.MeshStandardMaterial, kind:string){
           float trim75=smoothstep(.04,.04+fw75,abs(hit74.x-.5));
           float lamp75=ceiling74*stripe75*trim75;
           float divider75=1.-smoothstep(.014,.02+fw75,abs(hit74.z-.62));
+          // Inner transom and the return of the side partitions, evaluated
+          // at the ray hit. Filter narrow edges before they can flicker.
+          float corner89=min(min(hit74.x,1.-hit74.x),min(hit74.y,1.-hit74.y));
+          float rear89=smoothstep(.96-fw75,1.,hit74.z);
+          float base89=1.-smoothstep(.07,.105+fw75,hit74.y);
           room74*=1.-.54*divider75;
+          room74*=1.-.32*max(base89,rear89*(1.-smoothstep(.014,.09+fw75,corner89)));
+          room74+=vec3(.024,.033,.040)*rear89*hit74.y;
           room74+=lamp75*vec3(.44,.40,.31);
           room74=mix(room74,vec3(.155,.144,.123),blind75);
           vec3 lampTint75=mix(vec3(1.,.65,.36),vec3(.64,.83,1.),smoothstep(.34,.83,seed74));
@@ -112,7 +141,7 @@ export function interior(m:T.MeshStandardMaterial, kind:string){
         }`}
       }`)
   }
-  m.customProgramCacheKey=()=>key+'|rooms75:'+kind+':'+Number(pit)+':'+Number(pitGlass)
+  m.customProgramCacheKey=()=>key+'|rooms89:'+kind+':'+Number(pit)+':'+Number(pitGlass)+':'+Number(hospitality)
   m.userData.foot74=true
 }
 

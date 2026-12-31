@@ -78,6 +78,29 @@ export function applyLumaCutout(mt: THREE.MeshStandardMaterial, circuitId: strin
   return true
 }
 
+/** Keep the authored UVs, uprights and rails. A binary cutoff makes the
+ * fence jump between solid and absent as wire crossings shrink into a mip.
+ * The coverage ramp is centred on the glTF cutoff. Discard empty samples
+ * explicitly because the mirror and probe targets have no multisampling. */
+export function wireCoverage(m:THREE.MeshStandardMaterial,msaa:boolean){
+  if(!msaa || !m.map || m.transparent || m.alphaTest<=0 || m.alphaToCoverage ||
+    m.userData.w11_class!=='fence' || m.userData.luma || m.userData.catchFence)return
+  const prior=m.onBeforeCompile,key=m.customProgramCacheKey()
+  m.alphaToCoverage=true
+  m.onBeforeCompile=(sh,r)=>{
+    prior.call(m,sh,r)
+    sh.fragmentShader=sh.fragmentShader.replace('#include <alphatest_fragment>',`
+      #ifdef USE_ALPHATEST
+        float width89=clamp(.65*fwidth(diffuseColor.a),.14,.32);
+        float coverage89=smoothstep(alphaTest-width89,alphaTest+width89,diffuseColor.a);
+        if(coverage89<.12)discard;
+        diffuseColor.a=coverage89;
+      #endif`)
+  }
+  m.customProgramCacheKey=()=>key+'|wire89'
+  m.needsUpdate=true
+}
+
 /** M82 : partie haute (v < -1 dans les UV du modèle) = panneau opaque de 4,5 m → grillage ; partie basse (v ∈ [-1,06 ; -1]) = muret */
 const CATCH_FENCE: Record<string, Set<string>> = { interlagos: new Set(['rmbla.004 M82']) }
 export function applyCatchFence(mt: THREE.MeshStandardMaterial, circuitId: string, msaa: boolean): boolean {

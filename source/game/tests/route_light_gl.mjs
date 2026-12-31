@@ -26,6 +26,8 @@ try {
   }
   assert.ok(data.detail.contrast>.86 && data.detail.contrast<1.07,JSON.stringify(data.detail))
   assert.ok(data.detail.rmse<.009,JSON.stringify(data.detail))
+  assert.ok(data.fast.contrast>.92 && data.fast.contrast<1.07,JSON.stringify(data.fast))
+  assert.ok(data.fast.rmse<.006,JSON.stringify(data.fast))
   assert.equal(data.error,0)
   for(const sample of data.receivers) {
     const {surface,red,blue,dry,off}=sample
@@ -63,7 +65,7 @@ try {
   const [dim,spark,lamp,dayDim,,dayLamp]=data.bloom
   assert.ok(dim===0 && spark>0 && spark<lamp && dayDim===0 && dayLamp===255,JSON.stringify(data.bloom))
   assert.equal(data.materials.length,40)
-  assert.deepEqual(data.structures.map(x=>x[1]),['concrete','steel','glass','garage','cladding','suite'])
+  assert.deepEqual(data.structures.map(x=>x[1]),['concrete','steel','glass','garage','cladding','suite','suite','cladding'])
   for(const [name,,r,g,b] of data.structures) assert.ok(r+g+b>0,name)
   for(const [tier,mat,on,off] of data.materials) {
     assert.ok(on>0 && off>0 && on<off,tier+' '+mat+' '+on+' '+off)

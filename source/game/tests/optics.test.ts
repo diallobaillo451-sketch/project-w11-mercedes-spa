@@ -4,6 +4,7 @@ import { linearMaps,roadLight,roadSampler,roadTextureRole } from '../src/render/
 import { blobTex,playerShadow } from '../src/render/contactShadow.ts'
 import { hdrResolve,linearGrade } from '../src/render/hdrResolve.ts'
 import { finishArchitecture } from '../src/render/architecture.ts'
+import { wireCoverage } from '../src/render/trackFixes.ts'
 import { facadeBase,windowFrames } from '../src/render/facades.ts'
 import { bindRimExposure } from '../src/render/wheelExposure.ts'
 import { resolveLook } from '../src/render/circuitFinish.ts'
@@ -52,6 +53,26 @@ function compile(m:T.Material){
   const shader={...T.ShaderLib.physical,uniforms:{}}
   m.onBeforeCompile(shader as never,null as never)
   return shader
+}
+const meshWire=new T.MeshStandardMaterial({map:albedo,alphaTest:.5})
+wireCoverage(meshWire,true)
+assert.equal(meshWire.alphaToCoverage,false)
+meshWire.userData.w11_class='fence'
+wireCoverage(meshWire,false)
+assert.equal(meshWire.alphaToCoverage,false)
+wireCoverage(meshWire,true)
+wireCoverage(meshWire,true)
+assert.equal(meshWire.alphaToCoverage,true)
+assert.equal(compile(meshWire).fragmentShader.match(/float coverage89=/g)?.length,1)
+assert.equal(meshWire.alphaTest,.5)
+for(const name of ['M4','M44']){
+  const shell=new T.MeshPhysicalMaterial({map:albedo})
+  shell.userData={w11_src:'rmbla.004 '+name,w11_class:'building'}
+  finishArchitecture(shell,'interlagos')
+  assert.equal(shell.userData.finish52,name==='M4'?'suite':'cladding')
+  const code=compile(shell).fragmentShader
+  assert.equal(code.includes('glazing89'),name==='M4')
+  assert.equal(code.includes('sheet89'),name==='M44')
 }
 roadLight(road,.605,false)
 roadLight(road,.605,false)

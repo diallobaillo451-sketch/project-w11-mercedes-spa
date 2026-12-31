@@ -9,7 +9,7 @@ export function finishOf(id: string, name: string, cls: string): Finish | null {
   // Surveyed Interlagos pit atlases. M11 has black glazing and white
   // mullions, M76 also includes the concrete sill. Preserve cutouts.
   if(id==='interlagos' && cls==='building'){
-    if(/^rmbla\.004 M(11|76)$/.test(name))return 'suite'
+    if(/^rmbla\.004 M(4|11|76)$/.test(name))return 'suite'
     if(/^rmbla\.004 M(20|32|37|78)$/.test(name))return 'concrete'
   }
   if (id === 'yas') {
@@ -73,6 +73,7 @@ export function finishArchitecture(m: MeshStandardMaterial, id: string) {
     // cool, vertical texels get a glass-like response. Wash out subpixel seams.
     const old = m.onBeforeCompile, key = m.customProgramCacheKey()
     const door = /door/i.test(m.name)
+    const fascia = id==='interlagos' && m.userData.w11_src==='rmbla.004 M44'
     m.onBeforeCompile = (sh,r) => {
       old.call(m,sh,r)
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec4 vFacade;')
@@ -103,6 +104,21 @@ export function finishArchitecture(m: MeshStandardMaterial, id: string) {
         roughnessFactor = mix(roughnessFactor+.038*clouding,.15+.034*clouding,pane);
         roughnessFactor=mix(roughnessFactor,.64,border77);
         metalnessFactor *= 1.-pane;
+        // Pressure-folded seams in the metal siding. Separate the footprint
+        // of each axis so a receding wall loses vertical joints first.
+        ${fascia?`
+        vec2 sheet89=vec2((vFacade.z+17.45)/3.14,(vFacade.y-6.39)/.99);
+        vec2 width89=max(fwidth(sheet89),vec2(.0001));
+        vec2 folded89=fract(sheet89+.5)-.5;
+        vec2 joint89=(1.-smoothstep(vec2(.003,.009),vec2(.009,.027)+width89*.59,abs(folded89)))
+          *(1.-smoothstep(vec2(.12),vec2(.5),width89));
+        float enamel89=upright*(1.-pane)*smoothstep(.15,.43,value);
+        float seam89=max(joint89.x,joint89.y)*enamel89;
+        float lip89=joint89.y*clamp(folded89.y/max(.012,width89.y),-1.,1.);
+        float weather89=smoothstep(6.4,8.35,vFacade.y)*(1.-smoothstep(8.35,8.58,vFacade.y));
+        diffuseColor.rgb*=1.-.40*seam89+enamel89*(.18*lip89-.14*weather89-.075);
+        roughnessFactor=mix(roughnessFactor,.43+.19*seam89,enamel89);
+        metalnessFactor=mix(metalnessFactor,.12,enamel89);` : ''}
         ${door ? `
         float panel = vFacade.y*5.2;
         float footprint = max(fwidth(panel),.001);
@@ -112,7 +128,7 @@ export function finishArchitecture(m: MeshStandardMaterial, id: string) {
         roughnessFactor += .15*joint;` : ''}
       }`)
     }
-    m.customProgramCacheKey = () => key + (door ? '|pit-door' : '|facade')
+    m.customProgramCacheKey = () => key + (door ? '|pit-door' : fascia ? '|pit-fascia89' : '|facade')
   }
   if (['glass','suite','tower','cladding','stone','concrete'].includes(finish) ||
       (finish==='garage' && !/door|metals/i.test(m.name))) interior(m,finish)

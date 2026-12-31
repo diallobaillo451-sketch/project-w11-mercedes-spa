@@ -86,9 +86,11 @@ for(const tier of ['low','medium','high','ultra']) for(const name of ['asph_new'
   scene.remove(obj)
   m.dispose()
 }
-for(const name of ['walls','grails','glass','box-door','grandstand','tentrail_48']){
+for(const name of ['walls','grails','glass','box-door','grandstand','tentrail_48','rmbla.004 M4','rmbla.004 M44']){
   const m=new T.MeshStandardMaterial({name,map:grain})
-  finishArchitecture(m,name==='tentrail_48'?'yas':'spa')
+  const pits=name.startsWith('rmbla.')
+  if(pits)m.userData={w11_src:name,w11_class:'building'}
+  finishArchitecture(m,pits?'interlagos':name==='tentrail_48'?'yas':'spa')
   applyWetGeneric(m)
   field.patchStructure(m)
   field.setStudio(false)
@@ -225,5 +227,5 @@ for(const id of ['marina','yas']){
   plane.geometry.dispose()
   bulb.dispose()
 }
-Object.assign(window,{probeResult:{fixtures,receivers,reflected,direct:testDirect(renderer),colors:testOutput(renderer),temporal:testTemporal(renderer),motion:testCarMotion(renderer),detail:testMovingDetail(renderer),materials,structures,seam,bloom,error:renderer.getContext().getError()}})
+Object.assign(window,{probeResult:{fixtures,receivers,reflected,direct:testDirect(renderer),colors:testOutput(renderer),temporal:testTemporal(renderer),motion:testCarMotion(renderer),detail:testMovingDetail(renderer),fast:testMovingDetail(renderer,6.6,3.8),materials,structures,seam,bloom,error:renderer.getContext().getError()}})
 for(const item of [g,field,grain,state,target,env,pm,renderer])item.dispose()

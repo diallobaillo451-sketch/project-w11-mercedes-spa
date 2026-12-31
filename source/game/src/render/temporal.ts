@@ -43,7 +43,10 @@ vec3 resolve64(vec3 c,float depth,float eye,vec2 px){
   if(old.w<=0.)return c;
   vec2 uv=old.xy*(.5/old.w)+.5;
   float motion=length((uv-vUv)/px);
-  float limit=car?64.:mix(12.,36.,smoothstep(3.,35.,eye));
+  // Allow the same angular displacement at 720p and 1440p. A close
+  // guardrail can cross a dozen pixels with perfectly valid reprojection.
+  float scale89=clamp(1./(px.y*900.),1.,1.65);
+  float limit=(car?64.:mix(22.,44.,smoothstep(3.,35.,eye)))*scale89;
   if(motion>=limit||any(lessThan(uv,px*.5))||any(greaterThan(uv,1.-px*.5)))return c;
   vec4 raw=textureLod(uHistory,uv,0.);
   float predicted=old.w*eye;
@@ -71,8 +74,8 @@ vec3 resolve64(vec3 c,float depth,float eye,vec2 px){
   // Reject out-of-family colours (a reveal or a signal switching on).
   // Do not feed disoccluded paint, moving tyre decals or old lights back.
   float reactive=length(prev-clipped)+.43*length(clipped-mid);
-  float confidence=(1.-smoothstep(.032,.19,reactive))*(1.-smoothstep(.004,tol,diff));
-  confidence*=1.-smoothstep(1.,limit,motion);
+  float match89=(1.-smoothstep(.032,.19,reactive))*(1.-smoothstep(.004,tol,diff));
+  float confidence=match89*(1.-smoothstep(1.,limit,motion));
   float weight=uFeedback*confidence;
   vec3 resolved=mix(mid,clipped,weight);
   // Reprojection and the jitter resolve each apply a bilinear footprint.
@@ -81,8 +84,10 @@ vec3 resolve64(vec3 c,float depth,float eye,vec2 px){
   vec2 f=fract(uv/px-.5),j=abs(uOffset);
   vec2 variance=mix(j*(1.-j),f*(1.-f),weight);
   vec2 curvature=2.*mid.xx-vec2(w.x+e.x,n.x+s.x);
-  float detail=.50*dot(variance,curvature);
-  float strength=confidence*(1.-smoothstep(.105,.27,hi.x-lo.x));
+  // Motion attenuates history, not the current bilinear footprint. Keep
+  // that compensation on weak, coherent lines even during a fast pan.
+  float detail=mix(.607,.67,smoothstep(1.,6.,motion))*dot(variance,curvature);
+  float strength=match89*(1.-smoothstep(.085,.245,hi.x-lo.x));
   float cap=min(.014,.075*min(mid.x,1.-mid.x));
   resolved.x+=clamp(detail*strength,-cap,cap);
   return decode64(resolved);

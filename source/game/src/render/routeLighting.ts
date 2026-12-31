@@ -21,6 +21,9 @@ uniform vec4 uAnchor57;
 uniform vec4 uRoute57; // inverse length, probes, weather brightness, enabled
 uniform vec2 uCarSD57;
 uniform vec2 uAtlasStep57;
+#ifdef SHELL89
+  uniform float uPaintHeight89;
+#endif
 
 vec4 hit57(vec2 uv, float k) {
   vec2 origin = vec2(mod(k,16.)*98., floor(k/16.)*76.);
@@ -32,6 +35,20 @@ vec4 sector57(vec2 coord, vec3 w) {
 }
 vec3 local57(vec3 sky, vec3 n, vec3 v, float rough, float along, float power, float strength) {
   vec3 d = inverseTransformDirection(reflect(-v,n),viewMatrix);
+  #ifdef SHELL89
+    // The survey panoramas sit on the centre line 0.97 m above the road.
+    // Interpolate at the actual nose/sidepod/wing station. Project the
+    // horizon onto a local track-side plane, not onto the distant sky.
+    vec3 at89=cameraPosition-vViewPosition*mat3(viewMatrix);
+    vec2 delta89=at89.xz-uAnchor57.xy;
+    vec2 across89=vec2(-uAnchor57.w,uAnchor57.z);
+    float lateral89=clamp(uCarSD57.y+dot(delta89,across89),-9.,9.);
+    float height89=clamp(at89.y-uPaintHeight89,-.97,.85);
+    float side89=dot(d.xz,across89);
+    float horizon89=(1.-smoothstep(.26,.65,abs(d.y)))*(1.-smoothstep(.12,.43,rough));
+    float invDist89=abs(side89)/max(5.,15.-sign(side89)*lateral89);
+    d=normalize(d+vec3(across89.x*lateral89,height89,across89.y*lateral89)*horizon89*invDist89);
+  #endif
   vec2 uv = vec2(.5+atan(d.z,d.x+1.e-7)*.15915494,.5+asin(clamp(d.y,-1.,1.))*.31830989);
   float s = fract(along*uRoute57.x)*uRoute57.y;
   vec3 w = vec3(floor(s),mod(floor(s)+1.,uRoute57.y),smoothstep(0.,1.,fract(s)));
@@ -43,7 +60,8 @@ vec3 local57(vec3 sky, vec3 n, vec3 v, float rough, float along, float power, fl
     // One prefiltered band, still interpolate continuously along the lap.
     p = sector57(rough>.44 ? broadUV : rough>.205 ? midUV : sharpUV,w);
   #else
-  if (rough >= .47) p = sector57(broadUV,w);
+  if (rough <= .08) p = sector57(sharpUV,w);
+  else if (rough >= .47) p = sector57(broadUV,w);
   else if (rough > .265) p = mix(sector57(midUV,w),sector57(broadUV,w),smoothstep(.265,.47,rough));
   else p = mix(sector57(sharpUV,w),sector57(midUV,w),smoothstep(.08,.265,rough));
   #endif
@@ -56,8 +74,9 @@ vec3 local57(vec3 sky, vec3 n, vec3 v, float rough, float along, float power, fl
 
 // A single sample shared by direct visibility, ambient sky and short-range contact.
 // Track UVs remain unwrapped when computing gradients across the start line.
-function lighting(road:boolean, mobile:boolean, lm:boolean, gain:number, night:boolean, track:boolean) {
-  const sd = road ? mobile ? 'vRoad52' : 'vASD' : 'vec3(uCarSD57,1.)'
+function lighting(road:boolean, mobile:boolean, lm:boolean, gain:number, night:boolean, track:boolean, paint:boolean) {
+  const sd = road ? mobile ? 'vRoad52' : 'vASD' : paint ?
+    'vec3(uCarSD57.x+dot(cameraPosition.xz-(vViewPosition*mat3(viewMatrix)).xz-uAnchor57.xy,uAnchor57.zw),uCarSD57.y,1.)' : 'vec3(uCarSD57,1.)'
   const coverage = road ? 'smoothstep(.66,.93,inverseTransformDirection(nonPerturbedNormal,viewMatrix).y)' : '1.'
   return /* glsl */ `
   {
@@ -229,6 +248,7 @@ export class RouteLighting {
     const cycles=frequency*surface.length/24
     this.uniforms = {
       uQuality57:{value:0},
+      uPaintHeight89:{value:.97},
       uSides58:{value:null as THREE.Texture|null},
       uSideBlend58:{value:0},
       uAnchor57:{value:new THREE.Vector4()},
@@ -288,6 +308,7 @@ export class RouteLighting {
     this.uniforms.uQuality57.value=fxLevel
     const sm=this.surface.sample(position.x,position.z,this.sample.i,this.sample)
     this.uniforms.uCarSD57.value.set(sm.s,sm.d)
+    this.uniforms.uPaintHeight89.value=sm.h+.97
     this.uniforms.uAnchor57.value.set(position.x,position.z,this.surface.tx[sm.i],this.surface.tz[sm.i])
     this.uniforms.uRoute57.value.z = this.night ? .82 : 1-.56*THREE.MathUtils.clamp(cloud,0,1)
   }
@@ -306,7 +327,7 @@ export class RouteLighting {
     const gain=road ? .85 : probeGain(m.name)*.83
     const surface=road && role==='track' ? pavement57(mobile,!!m.userData.pavement67) : ''
     const extra=surface?'\nuniform sampler2D uSides58; uniform float uSideBlend58;':''
-    const body=lighting(road,mobile,lm,gain,this.night,role==='track')
+    const body=lighting(road,mobile,lm,gain,this.night,role==='track',role==='paint')
     m.onBeforeCompile=(sh,r)=>{
       prev.call(m,sh,r)
       if (surface) sh.fragmentShader=sh.fragmentShader
@@ -317,7 +338,7 @@ export class RouteLighting {
             material.diffuseRoughness *= diffuseSpread58;
           #endif`)
       Object.assign(sh.uniforms,this.uniforms)
-      sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\n'+common+extra)
+      sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\n'+(role==='paint'?'#define SHELL89\n':'')+common+extra)
         .replace('#include <lights_fragment_maps>','#include <lights_fragment_maps>\n'+body)
     }
     m.customProgramCacheKey=()=>key+'|route57:'+role+':'+Number(mobile)+':'+Number(lm)+':'+Number(this.night)+':'+gain
@@ -335,7 +356,7 @@ export class RouteLighting {
     m.onBeforeCompile=(sh,r)=>{
       prev.call(m,sh,r)
       Object.assign(sh.uniforms,this.uniforms)
-      sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\n'+(compact?'#define COMPACT_RIVAL60\n':'')+common)
+      sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\n'+(compact?'#define COMPACT_RIVAL60\n':'')+(role==='paint'?'#define SHELL89\n':'')+common)
         .replace('#include <lights_fragment_maps>',`#include <lights_fragment_maps>
           #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
           {

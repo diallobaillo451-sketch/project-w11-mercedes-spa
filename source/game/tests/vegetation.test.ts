@@ -10,6 +10,18 @@ import {venues} from '../src/render/flora/venues.ts'
 import {CIRCUITS} from '../src/core/circuit.ts'
 import {species,specimen} from '../src/render/flora/botany.ts'
 import {alpineGeometry,selectAlpineFaces} from '../src/render/flora/strips.ts'
+import {canopyShade} from '../src/render/flora/terrain.ts'
+
+// An isolated crown must not occlude itself. A ring of neighbours should
+// shade the same root on both the compact and the full-size density maps.
+for(const resolution of [512,1024]){
+  const tree={x:0,z:0,w:8,h:15}
+  const ring=Array.from({length:8},(_,i)=>({...tree,x:6*Math.cos(i*Math.PI/4),z:6*Math.sin(i*Math.PI/4)}))
+  const lone=canopyShade([tree],resolution),wood=canopyShade([tree,...ring],resolution)
+  assert.equal(lone.shelter(0,0,8),0)
+  assert.ok(wood.shelter(0,0,8)>.9)
+  lone.map.dispose();wood.map.dispose()
+}
 
 const camera=new T.PerspectiveCamera(62,2.1,.12,9000)
 const sun=new T.Vector3(.2,.8,.42).normalize()

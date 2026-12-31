@@ -84,9 +84,9 @@ export function testOutput(renderer:T.WebGLRenderer){
   return {identity,lutPixel,results,fog}
 }
 
-// A sign with a five-pixel line pair moving 1.5 pixels per frame.
+// Periodic sign moving at a known number of pixels per frame.
 // Compare the settled output to its known signal in linear space.
-export function testMovingDetail(renderer:T.WebGLRenderer){
+export function testMovingDetail(renderer:T.WebGLRenderer,speed=1.5,period=5){
   const N=40,cam=new T.PerspectiveCamera(60,1,.1,100)
   const depth=252/255,z=cam.near*cam.far/(cam.far*(1-depth)+cam.near*depth)
   const proj=cam.projectionMatrix.elements[0]
@@ -100,10 +100,10 @@ export function testMovingDetail(renderer:T.WebGLRenderer){
   map.needsUpdate=true
   const pass=hdrResolve(1,1,0,new T.Vector4())
   const history=attachHistory(pass,cam,{depthTexture:map,enabled:true} as unknown as GTAOPass)
-  const row=new Uint8Array(20*4),signal=(x:number)=>.35+.068*Math.cos(2*Math.PI*x/5)
+  const row=new Uint8Array(20*4),signal=(x:number)=>.35+.068*Math.cos(2*Math.PI*x/period)
   let energy=0,ideal=0,error=0,samples=0
   for(let i=0;i<16;i++){
-    const pan=i*1.5
+    const pan=i*speed
     cam.position.x=pan*2*z/(N*proj)
     cam.updateMatrixWorld()
     history.begin(N,N,1/60)

@@ -30,7 +30,7 @@ export function groveMaterials(atlas:T.Texture,surface:T.Texture|undefined,site:
         vec2 axis66(){
           ${billboard?`vec2 d = cameraPosition.xz-aSite66.xz;
           return normalize(vec2(d.y,-d.x)+vec2(.0001));`:
-          `float a = aTrait66.z * 96.731; return vec2(cos(a),sin(a));`}
+          `float a = floor(aTrait66.z)*(96.731/255.); return vec2(cos(a),sin(a));`}
         }
         vec3 orient66(vec3 v){
           vec2 dir=axis66();
@@ -40,9 +40,15 @@ export function groveMaterials(atlas:T.Texture,surface:T.Texture|undefined,site:
          ${billboard?`float cell66=aTrait66.y;
           vMapUv=(vec2(mod(cell66,8.),2.+floor(cell66/8.))+.025+.95*uv)/vec2(8.,4.);`:''}`)
       .replace('#include <beginnormal_vertex>',`#include <beginnormal_vertex>
-        objectNormal=orient66(objectNormal);`)
+        objectNormal=orient66(objectNormal);
+        ${billboard?`// Billboard orientation follows the eye, illumination belongs
+        // to the crown. Constrain the camera-facing lobe and favour skylight.
+        float lean89=fract(floor(aTrait66.z)*.618034)-.5;
+        objectNormal=normalize(vec3(objectNormal.x*.52+lean89*.34,
+          objectNormal.y*.78+.43,objectNormal.z*.52-lean89*.26));`:''}`)
       .replace('#include <begin_vertex>',`#include <begin_vertex>
-        float seed66=aTrait66.z;
+        float seed66=floor(aTrait66.z)/255.;
+        float shelter89=2.*fract(aTrait66.z);
         transformed=orient66(transformed * vec3(aTrait66.x,aSite66.w,aTrait66.x));
         float bend66 = 1.-smoothstep(42.,225.,distance(cameraPosition,aSite66.xyz));
         float phase66=dot(aSite66.xz,vec2(.043,.061))+seed66*3.1;
@@ -61,7 +67,9 @@ export function groveMaterials(atlas:T.Texture,surface:T.Texture|undefined,site:
         // Blue-green spruce needles and sunny pine crowns retain separate hues.
         float hue66=(seed66-.5)*.24+.078*patch66+summer66*uSeason66*.53;
         hue66+=species66==0.?-.065:species66==2.?.018:species66==6.?-.052:.033;
-        vStem66=vec4(canopy.x,hue66,aTrait66.w,anchor66);`)
+        float opening89=smoothstep(.22,.96,anchor66);
+        float cover89=mix(.94,1.02,opening89)-shelter89*mix(.44,.07,opening89);
+        vStem66=vec4(canopy.x*cover89,hue66-.047*shelter89,aTrait66.w,anchor66);`)
       sh.fragmentShader=sh.fragmentShader.replace('#include <common>',`#include <common>
         varying vec4 vStem66; uniform vec4 uSky66,uGust66;
         uniform vec3 uTone66,uUpper66,uLower66,uGrey66;

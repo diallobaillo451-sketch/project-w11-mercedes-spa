@@ -209,7 +209,13 @@ export function glossPaint(mt: Pbr) {
     p.clearcoat = lacquer ? 1 : finish.coat
     p.clearcoatRoughness = lacquer ? (graphite ? .049 : finish === finishes.satin ? .060 : finish === finishes.pearl ? .043 : .035) : finish.blur
     p.specularIntensity = finish.spec
-    if (rich() && !p.clearcoatNormalMap) { p.clearcoatNormalMap = peelTex(); p.clearcoatNormalScale = new THREE.Vector2(0.06, 0.06); coatWeather(p) }
+    if (rich() && !p.clearcoatNormalMap) {
+      // Sub-degree orange peel. Large tilts scatter the reflected roofline
+      // into isolated patches across the nose. Rain beads have their own slope.
+      p.clearcoatNormalMap = peelTex()
+      p.clearcoatNormalScale = new THREE.Vector2(.023,.023)
+      coatWeather(p)
+    }
   }
   mt.userData.w11Paint = { r: mt.roughness, cr: p.clearcoatRoughness ?? 0, coat: p.clearcoat ?? 0 }
 }

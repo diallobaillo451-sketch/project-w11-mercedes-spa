@@ -66,7 +66,21 @@ export function canopyShade(trees:{x:number,z:number,w:number,h:number}[],size:n
   const map=new T.DataTexture(pixels,size,size,T.RGFormat)
   map.magFilter=T.LinearFilter;map.minFilter=T.LinearMipmapLinearFilter
   map.generateMipmaps=true;map.needsUpdate=true
-  return {map,uv:new T.Vector4(x,z,sx,sz)}
+  // Sample the perimeter outside this tree's own footprint, once at load.
+  // In a dense stand the adjacent crowns intercept oblique skylight. Use
+  // the existing red channel so no neighbour search or extra texture is needed.
+  function shelter(px:number,pz:number,width:number){
+    const u=(px-x)*sx*size,v=(pz-z)*sz*size
+    const a=Math.max(2,width*.76*sx*size),b=Math.max(2,width*.76*sz*size)
+    function at(i:number,j:number){
+      if(i<0||j<0||i>=size||j>=size)return 0
+      return pixels[2*(Math.floor(j)*size+Math.floor(i))]
+    }
+    const surround=at(u-a,v)+at(u+a,v)+at(u,v-b)+at(u,v+b)
+      +at(u-.71*a,v-.71*b)+at(u+.71*a,v+.71*b)+at(u-.71*a,v+.71*b)+at(u+.71*a,v-.71*b)
+    return Math.min(1,surround/(8*142))
+  }
+  return {map,uv:new T.Vector4(x,z,sx,sz),shelter}
 }
 
 export function terrainFinish(m:T.MeshStandardMaterial,habitat:Habitat,shade:ReturnType<typeof canopyShade>,
@@ -89,7 +103,13 @@ export function terrainFinish(m:T.MeshStandardMaterial,habitat:Habitat,shade:Ret
       sh.fragmentShader=sh.fragmentShader.replace('#include <normal_fragment_begin>',
         T.ShaderChunk.normal_fragment_begin.replace(/normal \*= faceDirection;/g,''))
         .replace('#include <opaque_fragment>',`
-          outgoingLight += diffuseColor.rgb*vec3(.12,.17,.22);
+          // Separate the foot of the wooded slope from the lit ridge. Use
+          // world elevation so adjoining strips cannot repeat a UV gradient.
+          float ridge89=smoothstep(30.,465.,vLand66.y);
+          float open89=clamp(uForestSky66.w*1.6,0.,1.);
+          outgoingLight*=mix(vec3(.74,.80,.85),vec3(.98,1.,1.02),ridge89);
+          outgoingLight+=diffuseColor.rgb*mix(vec3(.055,.078,.115),vec3(.18,.22,.27),ridge89);
+          outgoingLight+=vec3(.011,.019,.032)*ridge89*open89;
           #include <opaque_fragment>`)
     }
     sh.vertexShader=sh.vertexShader.replace('#include <common>',`#include <common>

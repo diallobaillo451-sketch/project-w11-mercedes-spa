@@ -120,7 +120,7 @@ export class Grove {
       this.tiles.add(tile)
       for(let k=first;k<first+count;k++){
         const o=k*12,x=rows.getInt16(o,true)/10,y=rows.getInt16(o+2,true)/40,z=rows.getInt16(o+4,true)/10
-        const h=rows.getUint16(o+6,true)/100,w=rows.getUint16(o+8,true)/100,model=rows.getUint8(o+10),seed=rows.getUint8(o+11)/255
+        const h=rows.getUint16(o+6,true)/100,w=rows.getUint16(o+8,true)/100,model=rows.getUint8(o+10),seed=rows.getUint8(o+11)
         if(model>=species.length*2||h<=0||w<=0)throw Error('Invalid tree record')
         const key=Math.floor(x/52)*65536+Math.floor(z/52)
         let cell=cells.get(key)
@@ -136,9 +136,13 @@ export class Grove {
     }
     if(offset*12!==rows.byteLength||!this.stats.sites)throw Error('Incomplete forest sector')
     this.cells=[...cells.values()]
+    this.shade=canopyShade(this.cells.flatMap(c=>c.trees),quality==='low'?512:1024)
     for(const c of this.cells){
       c.pos=new Float32Array(c.trees.length*4);c.traits=new Float32Array(c.pos.length)
       c.trees.forEach((t,i)=>{
+        // Integer byte = original seed. Fraction = half the shelter, leaving
+        // room for rounding. Both draw paths now send the same packed float.
+        t.seed+=.5*this.shade.shelter(t.x,t.z,t.w)
         c.pos.set([t.x,t.y,t.z,t.h],4*i);c.traits.set([t.w,t.model,t.seed,1],4*i)
       })
     }
@@ -147,7 +151,6 @@ export class Grove {
     this.maxDetail=Math.ceil(this.profile.extra*this.venue.render)
     this.soil=surface
     this.textures=surface?[atlas,surface]:[atlas]
-    this.shade=canopyShade(this.cells.flatMap(c=>c.trees),quality==='low'?512:1024)
     this.auxiliaryBytes=Math.ceil((2*this.shade.map.image.width**2+(surface?2048*1024*4:0))*4/3)
     this.group.name='forest66'
     this.materials=groveMaterials(atlas,surface,this.venue,msaa,night)
