@@ -14,6 +14,7 @@ import { gridSlot } from './grid.ts'
  *  trop lourd pour l'iPhone) ; leur dynamique est longitudinale + latérale dans le repère de la piste. */
 import type { TrackSurface } from '../track/surface.ts'
 import { type RacingLine, speedProfile, profileLapTime } from '../track/racingLine.ts'
+import { referenceLine, brakingTargets, brakeReserve } from './reference.ts'
 import { CARS2020, applyCarPhysics, currentCar } from '../physics/cars2020.ts'
 import { W11 } from '../physics/params.ts'
 import { icePower, ramp } from '../physics/powertrain.ts'
@@ -63,6 +64,7 @@ export interface Racer {
   boxD?: number; column?: number; mergeAt?: number
   kq: number; prof: TeamProf
   off: number | null; side: number; attackT: number; defMoved: boolean; yieldT: number; weave: number
+  defended?: boolean
   err: { kind: string; t: number } | null; stopT: number
   drs: boolean; drsArmed: number
   pitP: number; pitT: number; pitWhy: string; wantPit: string | null; plan: { lap: number; c: Comp }[]; boxP: number; stops: number
@@ -91,6 +93,7 @@ const aiTime = (t: number, pole: number, _circuit = '') => (pole + (t - pole) * 
 export class RaceSim {
   readonly intelligence = new RaceIntelligence()
   readonly corners:ReturnType<typeof readCorners>
+  private readonly brakeTargets:number[]
   track: TrackSurface; line: RacingLine; L: number; N: number; ds: number
   kind: SessionKind; circuit: string; laps: number; rng: Rng
   cars: Racer[] = []; player: Racer; t = 0; started = false
@@ -150,8 +153,8 @@ export class RaceSim {
   playerOnHot = false; hotK = 0; private tk = 1; gates: [number, number] = [2050, 5000]; physK = PHYS_BASE
   constructor(o: { track: TrackSurface; line: RacingLine; pit: Pitlane | null; kind: SessionKind; circuit?: string; laps?: number; player: string; seed?: number; sessionLen?: number; grid?: string[]; playerAi?: boolean; exclude?: string[]; gates?: [number, number]; physBase?: number; scenarios?: Scenarios }) {
     this.scn = o.scenarios ?? scenariosFromEnv()
-    this.track = o.track; this.line = o.line; this.L = o.track.length; this.N = o.line.N; this.ds = o.track.ds
-    this.corners=readCorners(o.line)
+    this.track = o.track; this.line = referenceLine(o.track,o.line); this.L = o.track.length; this.N = o.line.N; this.ds = o.track.ds
+    this.corners=readCorners(this.line)
     this.kind = o.kind; this.circuit = o.circuit ?? 'bel'; this.laps = o.laps ?? 10; this.rng = new Rng(o.seed ?? (Date.now() & 0xffffff))
     this.pit = o.pit; this.sessionLen = o.sessionLen ?? 0
     this.gates = o.gates ?? [2050 * this.L / 7004, 5000 * this.L / 7004]
@@ -160,6 +163,7 @@ export class RaceSim {
     this.zones = drsZones(this.L); this.drsDet = this.zones.filter(z => z[0] > 1).map(z => (z[0] - 120 + this.L) % this.L)
     this.leaderT = new Float64Array(Math.ceil((this.laps + 3) * this.L / this.binW) + 8).fill(NaN)
     this.buildProfiles()
+    this.brakeTargets=brakingTargets(this.line,this.corners.turns,this.profs.get('mercedes')!.v)
     this.crit = this.buildCrit()
     if (this.pit) this.rebindPit()
     const order = o.grid ?? this.defaultOrder(o.player)
@@ -203,7 +207,8 @@ export class RaceSim {
    *  DRS : traînée × 0,84 dans les zones. */
   static profCache = new Map<string, Map<string, TeamProf>>()
   private buildProfiles() {
-    const ck = this.circuit + ':' + this.N + ':' + this.physK + ':' + this.track.length; const hit = RaceSim.profCache.get(ck); if (hit) { this.profs = hit; return }
+    const ck = [this.circuit,this.N,this.physK,this.track.length,this.line.road && this.line.venue].join(':')
+    const hit = RaceSim.profCache.get(ck); if (hit) { this.profs = hit; return }
     this.buildProfilesRaw(); RaceSim.profCache.set(ck, this.profs)
   }
   private buildProfilesRaw() {
@@ -427,11 +432,10 @@ export class RaceSim {
     const ability=aiDifficultyTuning(this.difficulty).racecraft
     const elapsed=C.goT<0 ? Infinity : this.t-C.goT
     const opening=this.kind==='race' && r.mode==='race' && r.laps===0 && elapsed<GRID_END && !C.sc.active && !C.vsc && !C.red
-    const late = !phys && r.attackT > 0 ? Math.round((3 + r.sk.craft * 7) / this.ds) : 0
     const useD = r.drs && this.inZone(r.s)
     const P = useD ? r.prof.vD : r.prof.v
     const nx = Math.ceil(r.v / 60 / this.ds) + 1
-    let vt = Math.min(P[(i + this.N - late) % this.N], P[(i + nx + this.N - late) % this.N]) * (this.paceKCache(r))
+    let vt = Math.min(P[i], P[(i + nx) % this.N]) * this.paceKCache(r)
     // plafond « physique » : personne ne roule au-delà de ce que le modèle physique de sa voiture sait tenir (même rythme pour les voitures 1D et physiques)
     const cap = useD ? r.prof.vPD : r.prof.vP
     vt = Math.min(vt, cap[i])
@@ -600,7 +604,13 @@ export class RaceSim {
         + wake * Math.min(.20, Math.max(0, (r.v - 25) * .004))
         + braking * ramp(r.v, 35, 75) * (.5 * flow.tow + Math.min(.15, Math.max(0, r.v - P[i]) / 36))
       // Resolve the braking point continuously between profile samples.
-      const offset=(r.s/this.ds-i)+(r.v*(leadTime+anticipation)+3-(free?1.8*precision:0))/this.ds
+      // Shorten only the preview on an established, clear lane. Preserve
+      // current speed, following and yellow-flag caps and emergency braking.
+      const reserve=combat && !opening && free && !rainProfile && film<.04 && !r.manage && !r.wantPit &&
+        r.off!==null && !C.yellowAt(r.s) && !C.red && r.tyre.punct===0 && Math.abs(r.d-dT)<.8
+        ? brakeReserve(ln,this.brakeTargets[this.corners.next[i]],r,precision,this.wearOf(r),wake) : 0
+      const previewM=r.v*(leadTime+anticipation)+3-(free?1.8*precision:0)
+      const offset=(r.s/this.ds-i)+Math.max(1,previewM-reserve)/this.ds
       const steps=Math.floor(offset), blend=offset-steps
       const iL=(i+steps+NN)%NN, iNext=(iL+1)%NN
       const bL=P[iL]+(P[iNext]-P[iL])*blend
@@ -790,11 +800,26 @@ export class RaceSim {
       }
     }
     // défense : la voiture derrière attaque d'un côté → on couvre l'intérieur une seule fois, hors freinage
-    if (behind && this.kind === 'race' && behind.attackT > 0 && gB < 30 && !r.defMoved && C.mayOvertake(behind, r)) {
-      const braking = r.prof.v[(i + Math.round(60 / this.ds)) % this.N] < r.v - 6
-      if (!braking && gB>CL+2 && this.rng.next() < 1-Math.pow(1-r.sk.craft*.04,60*dt)) { r.off = Math.max(-edgeL, Math.min(edgeR, r.d + behind.side * 1.6)); r.defMoved = true }
+    if (!behind || gB > 60) {r.defMoved = false; r.defended=false}
+    if (behind && this.kind==='race' && gB<30 && !r.defended && !r.attackT && !brakeAhead &&
+        !r.err && !r.wantPit && !C.yellowAt(r.s) && C.mayOvertake(behind,r)) {
+      const turn=this.corners.turns[this.corners.next[i]]
+      const distance=turn?(turn.apex-i+this.N)%this.N*this.ds:Infinity
+      // A manual player has no AI attack timer. Require actual closing
+      // speed and a declared lane, never react to the player's controls.
+      const playerMove=behind.player && behind.v>r.v+1 && Math.abs(behind.d-r.d)>.65 && distance<300
+      const braking=r.prof.v[(i+Math.round(60/this.ds))%this.N]<r.v-6
+      if ((behind.attackT>0 || playerMove) && !braking && gB>CL+2+Math.max(0,behind.v-r.v)*.7 &&
+          Math.abs(ln.k[i])*r.v*r.v<6 && this.rng.next()<1-Math.pow(1-r.sk.craft*.04,60*dt)) {
+        const side=playerMove?turn.direction:behind.side
+        const target=Math.max(-edgeL,Math.min(edgeR,r.d+side*1.6))
+        const j=(i+Math.round(.7*r.v/this.ds))%this.N, d=target+ln.e[j]-ln.e[i]
+        const clear=d>1.2-Math.min(this.track.wl[j],this.track.wlR[j]) &&
+          d<Math.min(this.track.wr[j],this.track.wrR[j])-1.2 &&
+          !this.cars.some(o=>o!==r && this.onTrack(o) && Math.abs(this.road(r.s,o.s))<CL+2 && Math.abs(o.d-target)<2.5)
+        if(clear && Math.abs(target-r.d)>.4){r.off=target;r.defMoved=true;r.defended=true}
+      }
     }
-    if (!behind || gB > 60) r.defMoved = false
     // ordre d'équipe : en fin de course, l'équipier le plus lent laisse passer une fois
     if (behind && this.kind === 'race' && behind.team === r.team && gB < Math.max(18, behind.v * 0.7) && r.laps > this.laps * 0.65 && behind.sk.craft > r.sk.craft + 0.015 && !(r as Racer & { _ord?: boolean })._ord) {
       ;(r as Racer & { _ord?: boolean })._ord = true

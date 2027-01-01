@@ -3,7 +3,9 @@ import type { TrackSurface } from './surface.ts'
 import { W11 } from '../physics/params.ts'
 import { profilePower } from '../physics/powertrain.ts'
 
-export interface RacingLine { x: Float64Array; z: Float64Array; e: Float64Array; k: Float64Array; v: Float64Array; N: number; ds: number; venue?:string }
+export interface RoadGuide { grade:Float32Array; roll:Float32Array; pace:Float32Array; pedal:Uint8Array }
+export const Pedal = { brake:66, flat:70, lift:76, partial:80 } as const
+export interface RacingLine { x: Float64Array; z: Float64Array; e: Float64Array; k: Float64Array; v: Float64Array; N: number; ds: number; venue?:string; road?:RoadGuide }
 
 const O2MIN = Number((globalThis as any).process?.env?.O2MIN ?? 99)
 export function buildRacingLine(t: TrackSurface, iters = 1600, mu = 0.92, edgeMargin = 0.95, venue=''): RacingLine {
@@ -155,7 +157,16 @@ export function speedProfile(t: TrackSurface, Ln: RacingLine, P: ProfileCar, mu 
   const tf = P.tracFrac ?? 0.55, bk = P.brakeK ?? 0.93, cap = P.vCap ?? 100, ks = Ln.k
   const cd = (i: number) => drs && drs[i] ? P.CdA * drsCd : P.CdA
   const v = new Float64Array(N)
-  for (let i = 0; i < N; i++) { const kk = Math.abs(ks[i]), den = m * kk - mu * muA * 0.5 * rho * ClA; v[i] = den <= 0 ? cap : Math.min(cap, Math.sqrt(mu * muM * g * m / den)) }
+  const road=Ln.road
+  for (let i = 0; i < N; i++) {
+    const kk = Math.abs(ks[i]), den = m * kk - mu * muA * 0.5 * rho * ClA
+    const lateral = g*(mu*muM+(road?.roll[i]??0))
+    v[i] = den <= 0 ? cap : Math.min(cap, Math.sqrt(Math.max(0,lateral) * m / den))
+    // Measured corner envelope is a guardrail, not a prescribed lap time.
+    // Never force qualifying speed through traffic or in the rain.
+    if(road && road.pace[i]>0 && road.pedal[i]!==Pedal.flat && kk>.004)
+      v[i]=Math.min(v[i],road.pace[i]*1.09+2)
+  }
   const ds = t.ds
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < N * 1.2; i++) {
@@ -163,14 +174,15 @@ export function speedProfile(t: TrackSurface, Ln: RacingLine, P: ProfileCar, mu 
       const grip = kx * mu * (muM * m * g * tf + muA * q * ClA * 0.6)
       const latA = va * va * Math.abs(ks[a]), latMax = mu * (muM * g + muA * q * ClA / m)
       const ell = Math.sqrt(Math.max(0.05, 1 - (latA / latMax) ** 2))
-      const acc = (Math.min(P.power(va) / Math.max(va, 5), grip * ell) - q * cd(a)) / m
+      const acc = (Math.min(P.power(va) / Math.max(va, 5), grip * ell) - q * cd(a)) / m - g*(road?.grade[a]??0)
       v[b] = Math.min(v[b], Math.sqrt(Math.max(0, va * va + 2 * acc * ds)))
     }
     for (let i = Math.floor(N * 1.2); i > 0; i--) {
       const b = i % N, a = (i - 1) % N, vb = v[b], q = 0.5 * rho * vb * vb
       const latB = vb * vb * Math.abs(ks[b]), latMaxB = mu * (muM * g + muA * q * ClA / m)
       const ellB = Math.sqrt(Math.max(0.03, 1 - (latB / latMaxB) ** 2))
-      v[a] = Math.min(v[a], Math.sqrt(vb * vb + 2 * (kx * mu * bk * (muM * m * g + muA * q * ClA) * ellB + q * cd(b)) / m * ds))
+      const dec=(kx * mu * bk * (muM * m * g + muA * q * ClA) * ellB + q * cd(b)) / m + g*(road?.grade[b]??0)
+      v[a] = Math.min(v[a], Math.sqrt(Math.max(0,vb * vb + 2 * dec * ds)))
     }
   }
   return v

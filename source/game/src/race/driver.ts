@@ -1,5 +1,6 @@
 import { aiDifficultyTuning } from './ai-difficulty.ts'
 import { Pedals } from './pedals.ts'
+import { Pedal } from '../track/racingLine.ts'
 import { bitePedal } from './launch.ts'
 import { dryKerb, slipWeight } from '../physics/kerb.ts'
 import { DRIVING } from './data.ts'
@@ -263,6 +264,11 @@ export class AiDriver {
     if (r.mode === 'spun' || r.err?.kind === 'launch') {throttle=0;brake=1}
     else if (launch && film<.04 && err>1 && slipR<.55 && v<47) throttle = 1
     else if (cleanFast && err>.1 && headroom>0) throttle=1
+    // Small corrections in a measured lift / flat section need only drag.
+    // Never suppress an approaching braking zone, traffic or emergency input.
+    if(cleanFast && L.road && brake>0 && brake<.11 && err>-.7 && vCmd>=cmd.vt-.05 &&
+       L.road.pace[i]>=v-.7 && (L.road.pedal[i]===Pedal.lift || L.road.pedal[i]===Pedal.flat) &&
+       r.prof.v[(i+Math.round(v*.35/ds))%N]>=v-.7) brake=0
     if(throttle>0)brake=0
     if (this.hardB > 0) { throttle = 0; brake = Math.max(brake, this.hardB); this.hardB = 0 }   // freinage d'urgence derrière une voiture
     // modulation pilote : pas de blocage et budget d'adhérence combiné en courbe

@@ -31,7 +31,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { matRole } from './livery.ts'
 
 type Mat = THREE.MeshStandardMaterial
-interface CarView { tw: FieldTyre[]; brk: boolean; r: Racer; obj: THREE.LOD; wheels: WheelRef[]; tyreMaterials: THREE.MeshStandardMaterial[]; tyreCompound: Racer['tyre']['c']; blob: THREE.Mesh; pitch: number; roll: number; spin: number; steerVis: number; hasHi: boolean; drsPivots: THREE.Object3D[]; drsPos: number ; fw: THREE.Object3D[]; rw: THREE.Object3D[]; dmgK: number; rl: RearLightMats; harv: number }
+interface CarView { tw: FieldTyre[]; brk: boolean; r: Racer; obj: THREE.LOD; wheels: WheelRef[]; tyreMaterials: THREE.MeshStandardMaterial[]; tyreCompound: Racer['tyre']['c']; blob: THREE.Mesh | null; pitch: number; roll: number; spin: number; steerVis: number; hasHi: boolean; drsPivots: THREE.Object3D[]; drsPos: number ; fw: THREE.Object3D[]; rw: THREE.Object3D[]; dmgK: number; rl: RearLightMats; harv: number }
 const TEAMS = fieldTeams
 /** Distances (m). Les voitures les plus proches de la caméra utilisent le modèle HD (≈ 47 k tris, UV et textures d'origine,
  *  livrée complète) ; ensuite LOD1 (≈ 21 k) puis LOD2 (≈ 6 k). Le LOD1/LOD2 n'a pas d'UV propres : sa livrée est approximée,
@@ -527,10 +527,12 @@ export class FieldView {
     const instances = new Set<THREE.Object3D>()
     for (const v of this.views) {
       mats.add(v.rl.glow);mats.add(v.rl.lensC);mats.add(v.rl.lensE)
-      instances.add(v.obj); instances.add(v.blob)
-      v.obj.removeFromParent(); v.blob.removeFromParent(); geos.add(v.blob.geometry)
+      instances.add(v.obj)
+      v.obj.removeFromParent()
       for (const m of v.tyreMaterials) mats.add(m)
       for(const wheel of v.tw)for(const m of wheel.rims??[])mats.add(m)
+      if (!v.blob) continue
+      instances.add(v.blob); v.blob.removeFromParent(); geos.add(v.blob.geometry)
       for (const m of [v.blob.material].flat()) { mats.add(m); for (const val of Object.values(m)) if ((val as THREE.Texture)?.isTexture) tx.add(val as THREE.Texture) }
     }
     for (const m of mats) m.dispose(); for (const g of geos) g.dispose(); for (const t of tx) t.dispose()
@@ -543,13 +545,13 @@ export class FieldView {
   private buildViews(sim: RaceSim) {
     this.reveal = this.ren.mobile && lite() && urlQ().get('reveal') !== '0' ? 2 : 99; this.revealT = 0
     // All blobs share a plane, with one contact texture per team.
-    this.views[0]?.blob.geometry.dispose()
-    for (const mat of new Set(this.views.map(v=>v.blob.material as THREE.MeshBasicMaterial))) {
+    this.views[0]?.blob?.geometry.dispose()
+    for (const mat of new Set(this.views.flatMap(v=>v.blob ? [v.blob.material as THREE.MeshBasicMaterial] : []))) {
       mat.map?.dispose()
       mat.dispose()
     }
     for (const v of this.views) {
-      v.obj.removeFromParent(); v.blob.removeFromParent()
+      v.obj.removeFromParent(); v.blob?.removeFromParent()
       v.rl.glow.dispose(); v.rl.lensC.dispose(); v.rl.lensE.dispose()
       for(const wheel of v.tw)for(const m of wheel.rims??[])m.dispose()
       for (const m of v.tyreMaterials) m.dispose()
@@ -557,7 +559,7 @@ export class FieldView {
     this.rank.length = 0; this.hidden.clear(); this.denseGrid = false
     this.views = []
     const shadows=new Map<string,THREE.MeshBasicMaterial>()
-    const bg = new THREE.PlaneGeometry(CONTACT_WIDTH, CONTACT_LENGTH).rotateX(-Math.PI / 2)
+    const bg = this.ren.mobile ? null : new THREE.PlaneGeometry(CONTACT_WIDTH, CONTACT_LENGTH).rotateX(-Math.PI / 2)
     for (const r of sim.cars) {
       if (r.player) continue
       // équipe dont le modèle n'a pas pu se charger : on prend le modèle d'une autre équipe plutôt qu'une voiture invisible
@@ -587,15 +589,19 @@ export class FieldView {
       setTyreCompoundColor(tyreMaterials, r.tyre.c)
       for(const m of tyreMaterials)this.ren.lightRival(m)
       for (const t of tw) { t.u.uPaintC.value.set(tyreCompoundColor(r.tyre.c)); t.u.uPattern.value = treadPattern(r.tyre.c) }
-      const team=this.ren.footprintData?r.team:'fallback'
-      let bm=shadows.get(team)
-      if(!bm){
-        bm=gridShadow(this.ren.sunDir,this.ren.sun,!!this.ren.circuit.night,footprint(this.ren.footprintData,team)??undefined,this.ren.routeLight)
-        shadows.set(team,bm)
+      let blob: THREE.Mesh | null = null
+      if (bg) {
+        const team=this.ren.footprintData?r.team:'fallback'
+        let bm=shadows.get(team)
+        if(!bm){
+          bm=gridShadow(this.ren.sunDir,this.ren.sun,!!this.ren.circuit.night,footprint(this.ren.footprintData,team)??undefined,this.ren.routeLight)
+          shadows.set(team,bm)
+        }
+        blob = new THREE.Mesh(bg, bm); blob.matrixAutoUpdate = false; blob.renderOrder = 1
+        this.root.add(blob)
       }
-      const blob = new THREE.Mesh(bg, bm); blob.matrixAutoUpdate = false; blob.renderOrder = 1
       this.attachHelmet(top, r)
-      this.root.add(lod, blob); this.views.push({ tw, brk: false, r, obj: lod, wheels, tyreMaterials, tyreCompound: r.tyre.c, blob, pitch: 0, roll: 0, spin: 0, steerVis: 0, hasHi: !!h, drsPivots, drsPos: 0, fw, rw, dmgK: -1, rl, harv: 0 })
+      this.root.add(lod); this.views.push({ tw, brk: false, r, obj: lod, wheels, tyreMaterials, tyreCompound: r.tyre.c, blob, pitch: 0, roll: 0, spin: 0, steerVis: 0, hasHi: !!h, drsPivots, drsPos: 0, fw, rw, dmgK: -1, rl, harv: 0 })
     }
     for (const v of this.views) this.rank.push({ v, d:0, score:0, onScreen:false, promoted:false })
   }
@@ -715,7 +721,7 @@ export class FieldView {
         v.obj.userData.rain75 = rainLightState(this.wet > 0.15, v.harv > 0, lim && r.v > 1, t, (r.i % 7) * 0.13)
         setRearLights(v.rl,v.obj.userData.rain75,this.nightK) }
       v.obj.visible = !absent(r, sim.t) && !this.hidden.has(v)
-      v.blob.visible = v.obj.visible
+      if (v.blob) v.blob.visible = v.obj.visible
       if (!v.obj.visible) continue
       { const k = (r.dmg.fw > 0.6 ? 1 : 0) + (r.dmg.rw > 0.6 ? 2 : 0)   // aileron arraché : la pièce disparaît (les débris tombent sur la piste)
         if (k !== v.dmgK) { v.dmgK = k; v.obj.userData.noWing91=!!(k&2); for (const o of v.fw) o.visible = !(k & 1); for (const o of v.rw) o.visible = !(k & 2) } }
@@ -737,21 +743,24 @@ export class FieldView {
       }
       m4.setPosition(r.wx, r.wy + (jacked ? 0.09 : 0), r.wz)
       v.obj.matrix.copy(m4); v.obj.matrixWorldNeedsUpdate = true
-      // Keep projected contact on the banked road when the body pitches,
-      // rolls or rises on the jacks. Preserve yaw from the actual pose.
-      vy.set(r.nx,r.ny,r.nz)
-      if (vy.lengthSq() > .5) {
-        vy.normalize()
-        vz.setFromMatrixColumn(m4,2)
-        vx.crossVectors(vy,vz).normalize()
-        vz.crossVectors(vx,vy)
-        v.blob.matrix.makeBasis(vx,vy,vz)
-      } else v.blob.matrix.copy(m4)
-      v.blob.matrix.setPosition(r.wx,r.wy+.021,r.wz)
-      v.blob.matrixWorldNeedsUpdate=true
       v.obj.updateWorldMatrix(true, false)
       v.obj.update(cam)
-      v.blob.visible = v.obj.getCurrentLevel() < v.obj.levels.length - 1
+      const detailed = v.obj.getCurrentLevel() < v.obj.levels.length - 1
+      if (v.blob) v.blob.visible = detailed
+      if (v.blob && detailed) {
+        // Keep projected contact on the banked road when the body pitches,
+        // rolls or rises on the jacks. Preserve yaw from the actual pose.
+        vy.set(r.nx,r.ny,r.nz)
+        if (vy.lengthSq() > .5) {
+          vy.normalize()
+          vz.setFromMatrixColumn(m4,2)
+          vx.crossVectors(vy,vz).normalize()
+          vz.crossVectors(vx,vy)
+          v.blob.matrix.makeBasis(vx,vy,vz)
+        } else v.blob.matrix.copy(m4)
+        v.blob.matrix.setPosition(r.wx,r.wy+.021,r.wz)
+        v.blob.matrixWorldNeedsUpdate=true
+      }
       v.spin -= r.v / 0.33 * dt
       if (v.tw.length && v.obj.getCurrentLevel() <= (v.hasHi ? 1 : 0)) {
         const car = sim.hybridOn && sim.drives(r) ? sim.vehicleOf(r) : null
@@ -759,7 +768,7 @@ export class FieldView {
         updateFieldTyres(v.tw, car, sim.wearOf(r), r.tyre.flat, r.v, v.spin, jacked, dt,heat)
       }
       v.steerVis += (wheelSteerAngle(r) - v.steerVis) * Math.min(1, dt * 14)
-      if (!v.blob.visible) continue
+      if (!detailed) continue
       const steer = v.steerVis
       const wheelsOff = phase === 'off'
       for (const w of v.wheels) { w.spin.visible = !wheelsOff; w.spin.rotation.x = w.spin0 + v.spin; if (w.steer) w.steer.rotation.y = w.steer0 + steer }

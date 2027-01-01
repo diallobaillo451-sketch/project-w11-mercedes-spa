@@ -609,7 +609,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     }))
     const reliefOn=!diag.safe && P0.get('relief')!=='0'
     const relief=reliefOn ? readRelief(this.circuit.id,signal).then(parseRelief) : null
-    const formation=reliefOn ? readRelief('formation',signal) : null
+    const formation=reliefOn && !this.mobile ? readRelief('formation',signal) : null
     // Shared by both drivers of each team and the selectable player cars.
     if(this.routeAllowed && this.reflections.limit)
       void this.reflections.load(signal).catch(()=>dlog('Reflets du plateau en mode simplifié'))
@@ -714,7 +714,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     const use66=!urlQ().has('trees')&&!urlQ().has('trees3d')&&!diag.safe &&
       (mode66==='on'||mode66==='sector'&&this.circuit.id==='spa'||
        mode66===null && Object.hasOwn(venues,this.circuit.id))
-    const forest=use66?Grove.load(this.circuit.id,q.name,q.msaa,!!this.circuit.night,mode66==='sector'?'t00':undefined)
+    const forest=use66?Grove.load(this.circuit.id,q.name,q.msaa,!!this.circuit.night,mode66==='sector'?'t00':undefined,!this.mobile)
       .catch(e=>{dlog('Végétation d’origine · '+String(e));return null}):null
     // détail gravier / herbe de près (CC0) : chargé avant les tuiles pour être appliqué dès la première ; ?det=0 pour comparer
     if (q.name !== 'low' && urlQ().get('det') !== '0') {
@@ -722,7 +722,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     }
     // arbres 3D (Blender) : chargés avant les tuiles ; ?trees3d=0 pour garder les cartes d'origine
     if (q.name !== 'low' && urlQ().get('trees3d') === '1' && TREE_MIX[this.circuit.id] !== undefined) {
-      try { this.treeKit = await loadTreeKit('./assets/trees/trees_w11.glb', this.q.msaa, u => loadGLB(u, () => {})); dlog('arbres 3D actifs') } catch (e) { dlog('arbres 3D indisponibles : ' + (e as Error).message) }
+      try { this.treeKit = await loadTreeKit('./assets/trees/trees_w11.glb', this.q.msaa, u => loadGLB(u, () => {}), !this.mobile); dlog('arbres 3D actifs') } catch (e) { dlog('arbres 3D indisponibles : ' + (e as Error).message) }
     }
     // asphalte 2.0 : grain PBR + état de piste de la physique envoyé au GPU ; chargé avant les tuiles pour être appliqué dès la première
     this.surf = track
@@ -808,8 +808,10 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       }
     })
     this.car.add(this.rig.root)
-    this.contactPatch=playerShadow(footprint(contactData,'w11')??blobTex())
-    this.car.add(this.contactPatch)
+    if (!this.mobile) {
+      this.contactPatch=playerShadow(footprint(contactData,'w11')??blobTex())
+      this.car.add(this.contactPatch)
+    }
     // reflets réels de l'environnement sur la voiture (sonde cube dynamique), sinon IBL du ciel seul
     const P = urlQ()
     // WebKit (Safari, donc tout navigateur iPhone) : la sonde cube filtrée PMREM rend la carrosserie NOIRE (vu dans
@@ -1021,8 +1023,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     if (ORIGtrees()) root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || !m.visible) return
       const nm = (m.name || '') + ' ' + (o.parent?.name || ''), mt = m.material as THREE.MeshStandardMaterial
       if (!TreesOrig.TREE_RE.test(mt.name || '') && !TreesOrig.TREE_RE.test(nm)) return
-      TreesOrig.prepTreeGeometry(m.geometry, /bush/i.test(mt.name)); TreesOrig.prepTreeMaterial(mt, this.q.msaa); mt.userData.treeOrig = true
-      if (m.castShadow) { m.customDepthMaterial = this.treeShadows.depth; m.customDistanceMaterial = this.treeShadows.distance }
+      TreesOrig.prepTreeGeometry(m.geometry, /bush/i.test(mt.name)); TreesOrig.prepTreeMaterial(mt, this.q.msaa, !this.mobile); mt.userData.treeOrig = true
+      if (!this.mobile && m.castShadow) { m.customDepthMaterial = this.treeShadows.depth; m.customDistanceMaterial = this.treeShadows.distance }
     })
     if (P0trees()) root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return
       const nm = (m.name || '') + ' ' + (o.parent?.name || ''), mt = m.material as THREE.MeshStandardMaterial
@@ -1035,7 +1037,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       if (!TREE_RE.test(mt.name || '') && !TREE_RE.test(nm)) {
         if (this.treeKit && isClassTree(mt, this.circuit.id)) { prepTreeGeometry(m.geometry, false, true); treesToPlant.push(m); strictT.add(m) }
         return }
-      prepTreeGeometry(m.geometry, /bush/i.test(mt.name)); prepTreeMaterial(mt, this.q.msaa)
+      prepTreeGeometry(m.geometry, /bush/i.test(mt.name)); prepTreeMaterial(mt, this.q.msaa, !this.mobile)
       if (this.treeKit && !/bush/i.test(mt.name)) treesToPlant.push(m) })
     // tuiles proches : 3D < 150 m puis imposteurs ; tuiles LOD lointaines : imposteurs seuls (plus aucune ancienne carte d'arbre)
     const allow = P0trees() && urlQ().get('tclear') === '1' ? this.treeAllow() : undefined
@@ -1828,7 +1830,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       else if (w.type >= 4 && w.type <= 5 && c.speed > 4) this.fx.offroad(w.px, w.py, w.pz, c.vel, c.speed, w.type)
     }
     this.weatherFrame(game, dt)
-    if (this.surf && !game.paused) { // étincelles des patins + tourbillons d'aileron (toutes les voitures proches)
+    if (!this.mobile && this.surf && !game.paused) { // étincelles des patins + tourbillons d'aileron (toutes les voitures proches)
       this.fxPlus ??= new CarFxPlus(this.fx, this.surf)
       const L = this.fxCars; let n = 0
       const put = (x: number, y: number, z: number, fx: number, fz: number, v: number, s: number, id: number) => { const o = L[n] ??= { x: 0, y: 0, z: 0, fx: 0, fz: -1, v: 0, s: 0, id: 0 }; o.x = x; o.y = y; o.z = z; o.fx = fx; o.fz = fz; o.v = v; o.s = s; o.id = id; o.off = false; n++ }
@@ -1841,7 +1843,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       this.fxPlus.update(L, this.cams.cam.position.x, this.cams.cam.position.z, dt, humid, this.fxLevel < 3)
     }
     this.fx.update(dt)
-    treeUniforms.uTime.value = performance.now() / 1000; TreesOrig.treeUniforms.uTime.value = treeUniforms.uTime.value
+    if (!this.mobile) treeUniforms.uTime.value = TreesOrig.treeUniforms.uTime.value = performance.now() / 1000
     updateTreeBatches(this.cams.cam.position)
     this.cams.shake = shake
     const follow = this.camFollow ?? this.car

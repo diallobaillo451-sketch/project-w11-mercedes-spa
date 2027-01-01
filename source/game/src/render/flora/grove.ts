@@ -103,7 +103,7 @@ export class Grove {
   private maxDetail:number
   private venue:typeof venues[CircuitId]
   stats={sites:0,submitted:0,l0:0,l1:0,l2:0,l3:0,triangles:0,draws:0,casting:0,selected:0,transitions:0,ms:0,overlap:0,pressure:1}
-  constructor(data:ArrayBuffer,id:CircuitId,quality:QualityName,atlas:T.Texture,surface:T.Texture|undefined,msaa:boolean,night:boolean,sector?:string){
+  constructor(data:ArrayBuffer,id:CircuitId,quality:QualityName,atlas:T.Texture,surface:T.Texture|undefined,msaa:boolean,night:boolean,sector?:string,animate=true){
     const raw=new Uint8Array(data),end=raw.indexOf(10)
     if(end<0||end>16384)throw Error('Unknown forest format')
     const header:Header=JSON.parse(new TextDecoder().decode(raw.subarray(0,end)))
@@ -153,7 +153,7 @@ export class Grove {
     this.textures=surface?[atlas,surface]:[atlas]
     this.auxiliaryBytes=Math.ceil((2*this.shade.map.image.width**2+(surface?2048*1024*4:0))*4/3)
     this.group.name='forest66'
-    this.materials=groveMaterials(atlas,surface,this.venue,msaa,night)
+    this.materials=groveMaterials(atlas,surface,this.venue,msaa,night,animate)
     for(const model of kinds)for(const level of [0,1]){
       const b=batch(specimen(model>>1,model%2,level),this.materials.near,2*this.amounts[level],level)
       b.mesh.customDepthMaterial=this.materials.depth
@@ -168,7 +168,7 @@ export class Grove {
   }
   // Existing CORS / network / decoding fallback is atomic. Until every
   // resource is ready the renderer keeps the complete original vegetation.
-  static async load(id:CircuitId,q:QualityName,msaa:boolean,night:boolean,sector?:string){
+  static async load(id:CircuitId,q:QualityName,msaa:boolean,night:boolean,sector?:string,animate=true){
     const base='./assets/flora66/',loader=new T.TextureLoader()
     const files=[loader.loadAsync(base+(q==='low'?'compact.webp':'crown.webp'))]
     if(q!=='low')files.push(loader.loadAsync(base+'surface.webp'))
@@ -198,7 +198,7 @@ export class Grove {
         return t
       })
       const geometry=line.value?alpineGeometry(line.value):undefined
-      const grove=new Grove(data.value,id,q,tex[0],q==='low'?undefined:tex[1],msaa,night,sector)
+      const grove=new Grove(data.value,id,q,tex[0],q==='low'?undefined:tex[1],msaa,night,sector,animate)
       if(geometry){
         const material=new T.MeshStandardMaterial({map:tex[alpine],roughness:1,side:T.DoubleSide,alphaTest:.39,alphaToCoverage:msaa})
         terrainFinish(material,grove.venue,grove.shade,grove.materials.sunlight,true,tex[0],true)
@@ -304,7 +304,8 @@ export class Grove {
     const start=performance.now(),s=this.stats
     const {wind,sunlight}=this.materials
     const amount=.00125*(1+env.wetness*.28)
-    wind.set(T.MathUtils.clamp(env.wind[0],-8,8)*amount,T.MathUtils.clamp(env.wind[2],-8,8)*amount,env.wetness,wind.w+dt)
+    if (this.materials.animate) wind.set(T.MathUtils.clamp(env.wind[0],-8,8)*amount,T.MathUtils.clamp(env.wind[2],-8,8)*amount,env.wetness,wind.w+dt)
+    else wind.z=env.wetness
     sunlight.set(sun.x,sun.y,sun.z,Math.max(0,1-env.cloud)*Math.max(0,sun.y*2))
     this.elapsed+=dt
     const movement=cam.position.distanceToSquared(this.eye),angle=Math.abs(cam.quaternion.dot(this.orientation))
