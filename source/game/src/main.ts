@@ -142,12 +142,13 @@ function applyMirrors() {
 function makeWheel() {
   wheel?.dispose()
   wheel = ren.rig ? new WheelDisplay(ren.rig.root) : null
+  document.body.classList.toggle('gt296', !!wheel?.gt)
   ren.mirrors.monitor = wheel?.gt
   applyMirrors()
   if (!wheel) return
   wheel.life = tyreLife
   wheel.mountMirror($('hud'), () => { if (!wheel) return; wheel.page = (wheel.page + 1) % wheel.pages; wheel.say(['COURSE', 'PNEUS', 'ÉNERGIE', 'CHÂSSIS'][wheel.page], 0.8); audio.beep(1100) })
-  wheel.setMirror(settings.wheelMirror)
+  wheel.setMirror(wheel.gt ? !!settings.gtMagnifier : settings.wheelMirror)
 }
 const ws = { pitLim: false, ot: false, otT: 0 }
 type Screen = 'boot' | 'menu' | 'drive' | 'pause' | 'garage' | 'results'
@@ -343,7 +344,7 @@ function applySettings(install=false) {
   const prevC = game.car.setup.compound
   if(driving) applyCockpitSettings(game.car.setup,settings.setup)
   else Object.assign(game.car.setup, settings.setup)
-  wheel?.setMirror(settings.wheelMirror)
+  wheel?.setMirror(wheel.gt ? !!settings.gtMagnifier : settings.wheelMirror)
   // météo : la piste se mouille / s'assèche ; pneus : un changement de composé ou de couvertures monte un train neuf
   if (!driving && game.env.weather !== settings.weather) game.setWeather(settings.weather)
   const tk = [settings.setup.compound,settings.blanketF,settings.blanketR,settings.setup.pressF,settings.setup.pressR].join('/')

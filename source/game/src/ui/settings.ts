@@ -15,6 +15,7 @@ export interface Settings {
   volume: number; muted: boolean; music: boolean; musicVol: number; weather: 'dry' | 'damp' | 'wet' | 'rain' | 'deluge'; weatherMode?: 'dynamic' | 'fixed'; blanketF: number; blanketR: number; damage: 'off' | 'visual' | 'real'; mirrors: 'off' | 'low' | 'high'; radio: boolean; radioVol: number; camera: CamMode; perf: boolean; autoDrs: boolean; haptics: boolean; hapticGain: number; hapticMotor: number; tcamFx: number
   /** loupe 2D de l'écran du volant en vue cockpit */
   wheelMirror: boolean
+  gtMagnifier?: boolean
   /** lot 7 : choix du menu (pilote, circuit, voiture, mode, tours, durées du week-end) */
   profile: Profile
 }

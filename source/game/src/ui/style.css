@@ -184,6 +184,18 @@ body.ck .tcard{top:calc(48px + var(--safe-t))}
   border:2px solid rgba(255,255,255,.16);box-shadow:0 8px 30px rgba(0,0,0,.5);pointer-events:auto;z-index:6;image-rendering:auto}
 body.ck .swmirror.on{display:block}
 body.ck.swm .dash{display:none}
+/* The GT instruments sit much higher than an F1 wheel. Keep the optional
+   magnifier below the lenses and clear of the pit and look-back controls. */
+body.gt296.ck .dash,body.gt296 #bOt,body.gt296 #wOt,body.gt296 #wheelPad [data-w="drs"]{display:none}
+body.gt296.ck .swmirror{
+  --gt-width:min(18vw,220px,calc((26dvh - var(--safe-b) - 10px) * 1.6));
+  width:var(--gt-width);aspect-ratio:8/5;border-radius:7px;
+  left:min(50%,calc(100% - var(--safe-r) - 304px - var(--gt-width) / 2))
+}
+body.gt296.ck.gyro .swmirror{left:50%}
+@media(max-height:400px){
+  body.gt296.ck:not(.gyro) .swmirror{left:min(50%,calc(100% - var(--safe-r) - 288px - var(--gt-width) / 2))}
+}
 body.ck.swm #bSkipF{bottom:calc(158px + var(--safe-b))}
 
 /* DOK-6 : vignette réelle du circuit dans les listes */

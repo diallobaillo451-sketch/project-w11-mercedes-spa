@@ -134,7 +134,9 @@ export function optionsPanel(body: HTMLElement, s: Settings, onChange: () => voi
     { kind: 'seg', label: 'Mode allégé (v41)', hint: 'Recommandé si la course plante sur iPhone : moins de mémoire graphique (voitures IA simplifiées, textures réduites). Le jeu redémarre.', opts: yesNo, get: () => leger() ? '1' : '0', set: v => { if ((v === '1') !== leger()) { setLeger(v === '1'); setTimeout(() => location.reload(), 300) } } },
     { kind: 'seg', label: 'Qualité automatique', hint: 'Si le jeu ralentit, les effets baissent un peu pour rester fluide.', opts: yesNo, get: () => s.adaptive ? '1' : '0', set: v => { s.adaptive = v === '1' } },
     { kind: 'seg', label: 'Afficher les i/s', opts: yesNo, get: () => s.perf ? '1' : '0', set: v => { s.perf = v === '1' } },
-    { kind: 'seg', label: 'Grand écran du volant', hint: 'L’écran du volant en grand, en bas. Touche-le pour changer de page.', opts: yesNo, get: () => s.wheelMirror ? '1' : '0', set: v => { s.wheelMirror = v === '1' } },
+    s.profile.car === 'gt296'
+      ? { kind: 'seg', label: 'Loupe des instruments GT3', hint: 'Ajoute une copie lisible sous le tableau de bord. Pour afficher les pneus, touche la loupe ou utilise Volant → PAGE.', opts: yesNo, get: () => s.gtMagnifier ? '1' : '0', set: v => { s.gtMagnifier = v === '1' } }
+      : { kind: 'seg', label: 'Grand écran du volant', hint: 'L’écran du volant en grand, en bas. Touche-le pour changer de page.', opts: yesNo, get: () => s.wheelMirror ? '1' : '0', set: v => { s.wheelMirror = v === '1' } },
     ...(s.profile.car === 'gt296' ? [{
       kind: 'seg', label: 'Écran gauche GT3', full: true,
       hint: 'En cockpit, choisis les températures de frein ou la caméra arrière. La caméra + actualise l’image à chaque trame et demande davantage de puissance.',

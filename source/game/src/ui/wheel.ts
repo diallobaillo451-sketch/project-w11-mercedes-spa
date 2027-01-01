@@ -56,7 +56,11 @@ export class WheelDisplay {
   }
   constructor(root: THREE.Object3D) {
     const gt = !!root.getObjectByName('gt296_body')
-    this.cv.width = gt ? 512 : W; this.cv.height = gt ? 320 : H; this.g = this.cv.getContext('2d', { alpha: false })!
+    this.cv.width = gt ? 512 : W; this.cv.height = gt ? 320 : H
+    // Both displays paint the entire background. Keep the compositor's
+    // alpha channel: an opaque canvas uploaded with UNPACK_FLIP_Y can
+    // leave a reflected black rectangle above the cockpit in Chromium.
+    this.g = this.cv.getContext('2d', { alpha: true })!
     this.lcv.width = 512; this.lcv.height = gt ? 144 : 48; this.lg = this.lcv.getContext('2d')!
     this.tex = new THREE.CanvasTexture(this.cv); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 8
     this.tex.generateMipmaps = true; this.tex.minFilter = THREE.LinearMipmapLinearFilter; this.tex.magFilter = THREE.LinearFilter

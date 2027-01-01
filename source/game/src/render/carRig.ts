@@ -89,7 +89,13 @@ export class CarRig {
     }
   }
   headMeshes: THREE.Object3D[] = []
-  setCockpit(on: boolean) { for (const o of this.headMeshes) o.visible = !on }
+  private gtGlazing: { material: THREE.Material; exterior: number }[] = []
+  setCockpit(on: boolean) {
+    for (const o of this.headMeshes) o.visible = !on
+    // The cockpit ray traverses two windscreen skins (Object_8, Object_11).
+    // Aim for ~85% combined transmission, retaining the exterior tint outside.
+    for (const pane of this.gtGlazing) pane.material.opacity = on ? 1 - Math.sqrt(.85) : pane.exterior
+  }
   constructor(gltf: { scene: THREE.Object3D; animations: THREE.AnimationClip[] }, anisotropy: number, opt: { tcam?: number[]; eye?: number[]; noDriver?: boolean } = {}) {
     this.root = gltf.scene
     if (opt.noDriver) orientGT(this.root)
@@ -171,7 +177,11 @@ export class CarRig {
           // plan PBR 15 : les points noirs venaient des atlas WebP ; les textures KTX2 (ASTC sur iPhone) gardent l'anisotropie 4 sur Safari
           for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap'] as const) { const t = s[k]; if (t) t.anisotropy = wk && !P.has('caran') && (t as THREE.CompressedTexture).isCompressedTexture ? Math.min(4, anisotropy) : an } }
         if (s.isMeshStandardMaterial) glossPaint(s)
-        if (s.isMeshStandardMaterial && opt.noDriver) gtFinish(s)
+        if (s.isMeshStandardMaterial && opt.noDriver) {
+          gtFinish(s)
+          if (s.name === 'gt296_glass' && s.transparent)
+            this.gtGlazing.push({ material: s, exterior: s.opacity })
+        }
         if (s.isMeshStandardMaterial && this.tyreMaterials.includes(s)) tyreSamplers(s)
         if (/carbon/i.test(s.name)) {
           // anisotropie du carbone (point 8) seulement avec de vraies tangentes (sans elles : lucioles blanches) — Haute/Ultra, hors WebKit
