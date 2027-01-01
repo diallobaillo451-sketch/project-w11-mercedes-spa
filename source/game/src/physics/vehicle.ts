@@ -12,6 +12,7 @@ import { collectRubber, combinedForce, relaxationLength, muPeak, newTyre, tyreTh
 import { TrackEnv, type GripSample } from './env.ts'
 import { ERS, GEAR_RATIOS, REVERSE_RATIO, ramp, type EngineMode } from './powertrain.ts'
 import { Mechanics } from './mechanics.ts'
+import { dryKerb, slipWeight } from './kerb.ts'
 import { Slipstream } from './slipstream.ts'
 import { newSample, type Surface, type SurfaceSample } from '../track/surface.ts'
 import { BARRIER_KIND, type Barriers } from '../track/barriers.ts'
@@ -328,9 +329,15 @@ export class Vehicle {
     if (S.tc > 0) {
       // patinage combiné (long. + lat.) des roues AR motrices
       let rho = 0
+      const rearKerb = !W11.isGT && vF > 10 &&
+        (this.wheels[2].type === 2 || this.wheels[3].type === 2) &&
+        dryKerb(this.wheels, this.wheelsOut, this.env?.wetness ?? 0)
       for (let i = 2; i < 4; i++) {
         const w = this.wheels[i]
-        if (w.kappa > 0) rho = Math.max(rho, Math.hypot(w.kappa / W11.tyre.kPeak, w.alpha / W11.tyre.aPeak * .7))
+        if (w.kappa > 0) {
+          const support = rearKerb ? slipWeight(w.fz, this.wheels[5-i].fz) : 1
+          rho = Math.max(rho, Math.hypot(support * w.kappa / W11.tyre.kPeak, w.alpha / W11.tyre.aPeak * .7))
+        }
       }
       const lim = S.tc >= 2 ? 0.95 : W11.tcSlip
       const loose = !W11.isGT && (this.wheels[2].type >= 4 || this.wheels[3].type >= 4)

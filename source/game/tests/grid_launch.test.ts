@@ -63,6 +63,10 @@ async function run() {
   const incident=F.physIncident.bind(F)
   F.physIncident=(r,k,y)=>{incidents++;if(process.env.V)console.error(r.id,k,Math.round(r.dist),Math.round(F.t-green));return incident(r,k,y)}
   const hz=Number(process.env.HZ??60)
+  const startMode=process.env.START_MODE
+  if(startMode && startMode!=='pinned' && startMode!=='clutch')throw Error('Use START_MODE=clutch or pinned')
+  // Frame zero records lights-out after the last red physics step.
+  const releaseFrame=1+Math.round(hz*.2)
   for(let n=0;n<hz*(SEC+16);n++){
     if(F.ctrl.placePlayerRequest){
       F.ctrl.placePlayerRequest=false
@@ -72,7 +76,13 @@ async function run() {
     }
     // Same deterministic inputs policy on both builds. Drive without
     // the demonstration autopilot's 0.85 s traffic gap.
-    if(green>=0 && !process.env.SOLO){
+    if(startMode && (green<0 || frames<releaseFrame)) {
+      g.ctl.throttle=1
+      g.ctl.brake=startMode==='clutch'?1:0
+    } else if (startMode==='pinned' && frames===releaseFrame) {
+      if (g.car.speed>.5 || g.launch.state!=='lift') throw Error('Held throttle launched at green')
+      g.ctl.throttle=0
+    } else if(green>=0 && !process.env.SOLO){
       const input=g.auto.control(g.car)
       if(!process.env.STRESS) {
         for(const other of F.cars) {
@@ -94,6 +104,10 @@ async function run() {
     if(F.ctrl.phase==='racing'&&green<0)green=F.t
     if(green<0)continue
     const elapsed=F.t-green
+    if(startMode && frames===releaseFrame+3) {
+      const expected=(releaseFrame-1+(startMode==='pinned'?1:0))*1000/hz
+      if(Math.abs(g.launch.reactionMs-expected)>5)throw Error('Incorrect launch time: '+g.launch.reactionMs)
+    }
     if(elapsed>SEC)break
     for(const r of F.cars){
       const o=log[r.i],v=r.v*3.6

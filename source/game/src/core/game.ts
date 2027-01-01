@@ -1,6 +1,8 @@
 /** Boucle de simulation : pas fixe 240 Hz découplé de l'affichage, état précédent/courant pour interpolation,
  *  session (chrono, DRS, limites de piste), remise en piste, meilleur tour persistant (localStorage). */
 import { Vehicle, type Controls } from '../physics/vehicle.ts'
+import { W11 } from '../physics/params.ts'
+import { GridLaunch } from '../race/launch.ts'
 import { TrackEnv, type Weather } from '../physics/env.ts'
 import { TrackSurface } from '../track/surface.ts'
 import { buildRacingLine, type RacingLine } from '../track/racingLine.ts'
@@ -28,6 +30,7 @@ export class Game {
   readonly circuit: Circuit
   auto: Autopilot; autopilot = false
   private racePilot=new AutoRace()
+  readonly launch = new GridLaunch()
   private lineMu = 1; private apPace = 1.06
   /** Recalcule la trajectoire et le pilote automatique pour la classe de voiture active (F1 ↔ GT). */
   rebuildLine() { this.line = buildRacingLine(this.track, 1600, this.lineMu, this.circuit.id === 'yas' ? 2.0 : 0.95,this.circuit.id); this.auto = new Autopilot(this.line, this.apPace) }
@@ -190,6 +193,7 @@ export class Game {
   /** Départ lancé (contre-la-montre : tour de sortie court avant la ligne) ou arrêté aux stands. */
   sessionId = 0
   start(kind: SessionKind = this.session.kind) {
+    this.launch.reset()
     this.racePilot.reset()
     this.stuckT=0
     this.sessionId++; this.garageExit = null
@@ -219,6 +223,10 @@ export class Game {
   lineOffset(s: number) { const i = Math.floor(((s % this.track.length) + this.track.length) % this.track.length / this.line.ds) % this.line.N; return this.line.e[i] }
   /** Remise en piste à l'abscisse courante, sur la trajectoire, à vitesse réduite. */
   resetCar() {
+    // A respawn normally supplies 8 m/s. Do not let it bypass the start.
+    if (this.field?.ctrl.phase === 'lights' ||
+        (this.launch.state !== 'off' && this.launch.state !== 'driving')) return
+    this.launch.reset()
     this.racePilot.reset()
     const s = this.car.s
     this.car.placeAt(s, this.lineOffset(s), 8)
@@ -280,10 +288,14 @@ export class Game {
       if (this.garageExit) { this.stepGarageExit(); this.time += DT; this.acc -= DT; n++; continue }
       const race=this.autopilot && this.field?.kind==='race' && !this.inPit &&
         (this.field.ctrl.phase==='racing'||this.field.ctrl.phase==='chequered') ? this.field : null
-      const ctl = race ? this.racePilot.control(race,this.car,DT) : this.autopilot ? this.auto.control(this.car) : this.ctl
+      let ctl = race ? this.racePilot.control(race,this.car,DT) : this.autopilot ? this.auto.control(this.car) : this.ctl
       if (this.autopilot && this.field && !race) this.followFieldTraffic(ctl)
       if (this.inPit) ctl.pitLim = true
       ctl.noReverse = !!race
+      if (!this.autopilot && !W11.isGT && this.field?.kind === 'race' &&
+          (this.field.ctrl.phase === 'lights' || this.launch.state !== 'off')) {
+        ctl = this.launch.apply(ctl, this.field.ctrl.phase, this.car.forwardSpeed(), this.env.wetness, DT)
+      } else if (this.launch.state !== 'off') this.launch.reset()
       if (this.holdT > 0 && this.inPit && this.pitStopT > 0) { ctl.throttle = 0; ctl.brake = 1; ctl.noReverse = true }
       if (this.field && (this.field.ctrl.phase === 'lights' || this.field.ctrl.phase === 'gridding') && this.car.speed < 3) {
         if (this.field.ctrl.phase === 'lights') ctl.brake = 1

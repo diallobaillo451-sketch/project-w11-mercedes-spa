@@ -1,5 +1,7 @@
 import { aiDifficultyTuning } from './ai-difficulty.ts'
 import { Pedals } from './pedals.ts'
+import { bitePedal } from './launch.ts'
+import { dryKerb, slipWeight } from '../physics/kerb.ts'
 import { DRIVING } from './data.ts'
 import { GRID_END, LAUNCH_SECONDS, mixedGridTracking, trafficLimit } from './pursuit.ts'
 /** Pilote des voitures physiques (IA « hybrides » : modèle Vehicle complet, physique de LEUR équipe).
@@ -65,6 +67,7 @@ export class AiDriver {
 
     // 1 b. trafic : voiture la plus proche devant dans mon couloir (freinage de suivi) et voisine roue dans roue (on s'écarte)
     let leadG = 1e9, leadV = 0, push = 0, alongV = 1e9
+    let merging = 0
     for (const o of sim.cars) {
       if (o === r || !sim.onTrack(o) || o.mode === 'pit' || o.mode === 'garage') continue
       const g = sim.road(r.s, o.s); if (g < -6 || g > (XP.LOOK90 ? 90 : Math.max(90, (v - o.v) * 3.2 + 40))) continue   // voiture lente loin devant (sortie de piste, tête-à-queue) : vue assez tôt pour freiner
@@ -80,6 +83,16 @@ export class AiDriver {
       // de près, dans les virages lents (épingle), l'écart latéral (s, d) trompe : test géométrique dans MON repère (capot vers l'avant)
       if (!XP.NOGEO && Math.abs(g) < 22) {
         const wx = o.wx - car.pos[0], wz = o.wz - car.pos[2], fwd = -(wx * R[6] + wz * R[8]), lat = wx * R[0] + wz * R[2]
+        // Watch a staggered rival crossing into our column. Ease the gas
+        // before they reach our nose instead of waiting for a full overlap.
+        if (launch && fwd>4 && fwd<12 && v>o.v+.25 && Math.abs(lat)>2.25) {
+          const across = Math.sign(lat) * ((car.vel[0]-o.hx*o.v)*R[0] + (car.vel[2]-o.hz*o.v)*R[2])
+          const space = fwd - .42*(v-o.v)
+          if (across>.6 && space<8.5) {
+            const overlap = clamp((2.5+.42*across-Math.abs(lat))/1.2,0,1)
+            merging = Math.max(merging, overlap * clamp((8.5-space)/2,0,1))
+          }
+        }
         if (fwd > 2 && Math.abs(lat) < +(XP.GLAT ?? 2.3) && fwd < leadG) { leadG = fwd; const dp = -(o.hx * R[6] + o.hz * R[8]); leadV = o.v * (o.hx || o.hz ? clamp(dp, 0, 1) : 1) }
       }
       if (g > 0 && g < 5.5 && ad >= 1.5 && ad < 3.8 && o.v > 5) alongV = Math.min(alongV, o.v)   // voisin à peine devant, à côté
@@ -152,7 +165,14 @@ export class AiDriver {
     if (v > 8) delta += Math.atan2(vr, Math.max(vf, 3)) * 0.9
     // pas de braquage au-delà du pic de dérive avant (sinon sous-virage pur)
     const fl = car.wheels[0], fr = car.wheels[1], rl = car.wheels[2], rr = car.wheels[3]
-    const aPk = W11.tyre.aPeak, aF = (fl.alpha + fr.alpha) / 2, aR = (rl.alpha + rr.alpha) / 2
+    const aPk = W11.tyre.aPeak, aF = (fl.alpha + fr.alpha) / 2
+    const film = car.env?.wetness ?? 0
+    const kerb = v > 10 && dryKerb(car.wheels, car.wheelsOut, film)
+    const paved = car.wheelsOut === 0 || kerb
+    const wl = kerb ? slipWeight(rl.fz, rr.fz) : 1
+    const wr = kerb ? slipWeight(rr.fz, rl.fz) : 1
+    const aR = (wl * rl.alpha + wr * rr.alpha) / (wl + wr)
+    const spinR = Math.max(wl * rl.kappa, wr * rr.kappa)
     const kin = (fl.steer + fr.steer) / 2 + aF
     const aT = aPk * 1.1
     if (v > 12 && Math.sign(delta) === Math.sign(kin + Math.sign(delta) * aT)) {
@@ -165,14 +185,20 @@ export class AiDriver {
     const vCmd = cmd.vtLook ?? cmd.vt
     const latErr = Math.abs(car.d - clamp(L.e[i] + this.dev, -60, 60))
     const slipF = Math.abs(aF) / aPk, slipR = Math.abs(aR) / aPk
-    const trouble = Math.max(0, slipF - 1.3) * 0.8 + Math.max(0, slipR - 1.2) * 1.2 + Math.max(0, latErr - 1.8) * 0.25
+    // Missing a geometric apex on a rising profile is not a loss of grip.
+    // At expert level keep driving out while the car is stable and has
+    // asphalt in reserve. The slip governor and track limits stay active.
+    const openingExit = !grid && skill>.5 && paved && film<.04 && vCmd>=cmd.vt-.05 &&
+      r.mode==='race' && !r.err && !r.wantPit && leadG>45 && alongV>1e8 &&
+      slipF<1 && slipR<.82 && Math.min(T.wl[i]+car.d,T.wr[i]-car.d)>1.4
+    const driftLimit = 1.8 + (openingExit ? .8 * skill : 0)
+    const trouble = Math.max(0, slipF - 1.3) * 0.8 + Math.max(0, slipR - 1.2) * 1.2 + Math.max(0, latErr - driftLimit) * 0.25
     if (trouble > 0 && v > 15) { const clean = leadG > 60 && alongV > 1e8; this.gS = Math.max(clean ? +(XP.GSF ?? 0.8) : 0.8, this.gS - trouble * dt * 1.5 * (clean ? +(XP.GSK ?? 1) : 1)) }
     // retour du gouverneur : lent en courbe (là où l'on a décroché), rapide en ligne droite où il n'y a rien à perdre
     else this.gS = Math.min(1, this.gS + dt * (XP.GSLOW ? 0.05 : curveAhead < 0.0025 ? 0.5 : +(XP.GSR ?? (.05+.18*skill))))
     const corner=this.pedals.cornerLimit(Math.max(slipF,slipR),curveAhead*v*v,dt)
     let vt = vCmd * Math.min(this.gS,corner)
     vt *= 1 - .04 * reserve
-    const film = car.env?.wetness ?? 0
     if (film > .55 && vCmd > 45) {
       const wetSpeed = clamp((film - .55) / .85, 0, 1) * clamp((vCmd - 45) / 20, 0, 1)
       const corner = clamp((vCmd * vCmd * curveAhead - 4) / 14, 0, 1)
@@ -200,7 +226,7 @@ export class AiDriver {
     // file du 1er tour dans une épingle : sans voisin à côté et sans chevauchement, la voiture qui suit garde au moins la vitesse
     // de celle de devant (bornée à la vitesse de virage) au lieu de freiner un peu plus qu'elle → la file roule au lieu de s'arrêter
     if (r.laps === 0 && alongV > 1e8 && leadG < 24 && leadG > 8.5 && v < 22 && leadV > v && car.wheelsOut === 0) vt = Math.max(vt, Math.min(vCmd, leadV * +(XP.CF ?? .94)))
-    if (car.wheelsOut >= 2 && vCmd < v - 3 && !XP.NOOUTB) vt *= 0.9   // freinage avec des roues dans l'herbe : adhérence moindre, on freine plus tôt
+    if (car.wheelsOut >= 2 && !kerb && vCmd < v - 3 && !XP.NOOUTB) vt *= 0.9
     // 3-4 roues hors piste : on ralentit jusqu'à ~90 km/h puis on rejoint (avant : min(45, v − 3) recalculé à chaque pas → spirale jusqu'à 50 km/h)
     // roues hors piste : passage bref (vibreur extérieur, dégagement en haut du Raidillon) ≠ vraie sortie → plafond seulement après OFFT s
     this.offT = car.wheelsOut >= 3 ? this.offT + dt : 0
@@ -209,7 +235,7 @@ export class AiDriver {
     // Correct on measured wheel slip, not an increase in grip. Experienced
     // drivers can release brakes sooner when the front wheels recover.
     const precision = skill * r.sk.craft
-    const cleanFast=skill>.5 && v>48 && film<.04 && car.wheelsOut===0 && latErr<.85 &&
+    const cleanFast=skill>.5 && v>48 && film<.04 && paved && latErr<.85 &&
       slipF<.87 && slipR<.72 && leadG>Math.max(28,v*.64) && alongV>1e8 && !r.err &&
       this.gS>.985 && r.mode==='race' && !sim.ctrl.vsc && !sim.ctrl.sc.active && !sim.ctrl.yellowAt(r.s)
     // Keep power through shallow bends only when the future profile is
@@ -217,21 +243,22 @@ export class AiDriver {
     const style=DRIVING[r.id]
     const exit=sim.corners.release[i]
     const pro=clamp((sim.difficulty-100)*.1,0,1)
-    const headroom=cleanFast && vCmd>=cmd.vt-.05 && !r.wantPit && !r.manage ?
-      precision*(.62+pro*clamp((v-48)/15,0,1)*clamp((23-curveAhead*v*v)/14,0,1)) : 0
+    const headroom=cleanFast && vCmd>=cmd.vt-.05 && !r.wantPit && !r.manage && corner>.98 ?
+      precision*(.62+pro*clamp((v-48)/15,0,1)*clamp((34-curveAhead*v*v)/20,0,1)*
+        (1+1.25*clamp((.85-Math.max(slipF,slipR))/.35,0,1))) : 0
     vt+=headroom
     const err = vt - v
     // Anticipate throttle response as steering unwinds. Only feed forward
     // a rising target in clean air, never a braking or neutralised sector.
-    const recover=exit>0 && skill>0 && v>15 && film<.04 && car.wheelsOut===0 &&
+    const recover=(exit>0 || pro>0) && skill>0 && v>15 && film<.04 && paved &&
       latErr<.82 && slipF<.8 && slipR<.66 && leadG>Math.max(28,v*.64) && alongV>1e8 &&
       !r.err && !r.manage && !r.wantPit && !grid && this.gS>.985 && corner>.98 &&
       (r.mode==='race'||r.mode==='push') && !sim.ctrl.vsc && !sim.ctrl.sc.active &&
       !sim.ctrl.yellowAt(r.s) && vCmd>=cmd.vt-.05 && err>=-.12
-    const acceleration=recover?clamp(r.prof.v[(i+Math.max(1,Math.round(v*.19/ds)))%N]-r.prof.v[i],0,1.3):0
-    const feed=acceleration*exit*skill*(style?.pickup??r.sk.craft)
+    const acceleration=recover?clamp(r.prof.v[(i+Math.max(1,Math.round(v*(.19+.13*pro)/ds)))%N]-r.prof.v[i],0,1.3+.85*pro):0
+    const feed=acceleration*Math.max(exit,pro*.85)*skill*(style?.pickup??r.sk.craft)
     const u=this.pedals.demand(v,err+feed,dt,+(XP.BKG ?? (.16+(film<.04 ? .026*precision : 0))),
-      this.bScale<.97 || this.hardB>0 || slipR>1 || launch || Math.max(rl.kappa,rr.kappa)>W11.tyre.kPeak)
+      this.bScale<.97 || this.hardB>0 || slipR>1 || launch || spinR>W11.tyre.kPeak)
     let throttle = Math.max(0,u), brake = Math.max(0,-u)
     if (r.mode === 'spun' || r.err?.kind === 'launch') {throttle=0;brake=1}
     else if (launch && film<.04 && err>1 && slipR<.55 && v<47) throttle = 1
@@ -248,7 +275,14 @@ export class AiDriver {
     if (brake > 0 && kF > W11.tyre.kPeak * 0.85) this.bScale = Math.max(0.35, this.bScale - 0.01 * k240 * (kF / (W11.tyre.kPeak * 0.85)))
     else this.bScale = Math.min(1, this.bScale + (.015 + precision*.007) * k240)
     const lat = Math.min(1, slipF)
-    brake *= this.bScale * Math.sqrt(Math.max(0.08, 1 - lat * lat * 0.9))
+    // A heavily loaded front wheel can trip both the pedal governor
+    // and the per-wheel ABS. When the queue is compressing, let the ABS
+    // work rather than carrying a stale global release into the next car.
+    const closingPack = car.setup.abs && film<.04 && paved && leadG<Math.max(28,v*.72) &&
+      v-leadV>3 && err < -4 && brake>.5
+    const urgency = closingPack ? clamp((-err-4)/5,0,1) : 0
+    brake *= Math.max(this.bScale,.78*urgency) *
+      Math.sqrt(Math.max(.08+.42*urgency, 1 - lat * lat * 0.9))
     const latR = Math.min(1, slipR)
     // hors trajectoire : on ne réaccélère pas tant que l'écart n'est pas résorbé
     if (latErr > 1.2 && lat > 0.8) {
@@ -262,7 +296,7 @@ export class AiDriver {
     // The vehicle already cuts wheelspin. Avoid a second torque cut on a
     // straight dry launch, and recover sooner from a clean high-speed bend.
     if (v > 6 && throttle > 0 && !(launch && film<.04 && latR<.55 && car.setup.tc>0)) {
-      const slip = Math.max(rl.kappa, rr.kappa) / W11.tyre.kPeak
+      const slip = spinR / W11.tyre.kPeak
       const reserve = Math.sqrt(Math.max(.12, 1-latR*latR))
       const excess = Math.max(0, slip - reserve*(.95+.12*precision))
       throttle *= 1 - Math.min(.72, excess*(.19+.13*precision))
@@ -277,6 +311,16 @@ export class AiDriver {
     }
     if (r.mode === 'out' || r.mode === 'cool' || r.mode === 'in') throttle = Math.min(throttle, 0.6)
     throttle=this.pedals.apply(throttle,dt,!launch && v>9 && (latR>.45 || lat>.55 || film>.04),film)
+    if (launch && !W11.isGT && v < 29) {
+      // Meter the torque before the first spin. Poorer starts overshoot
+      // the bite point, which costs time through the ordinary vehicle TC.
+      const bite = bitePedal(v, film) + (1-skill)*.12
+      if (r.err?.kind === 'launch') {
+        throttle = r.err.t < 1 ? bite : 0
+        brake = 1
+      } else throttle = Math.min(throttle, bite)
+    }
+    if (merging>0) throttle *= 1 - .86*merging
     const dbg=this.debug
     dbg.x=car.pos[0]+tx;dbg.z=car.pos[2]+tz;dbg.look=dist
     dbg.target=vt;dbg.actual=v;dbg.throttle=throttle;dbg.brake=brake

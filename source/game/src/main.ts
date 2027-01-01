@@ -1,5 +1,6 @@
 /** Point d'entrée : chargement, menus, boucle de jeu (physique 240 Hz → rendu interpolé → audio). */
 import { PitBoard } from './render/pitBoard.ts'
+import type { StartState } from './race/launch.ts'
 import './ui/style.css'
 import './ui/apple.css'
 import './ui/apple8.css'
@@ -532,6 +533,7 @@ function startSession(k: SessionKind | 'demo', keepRun = false) {
   else if (k === 'qualifying') { radio.say('script_qualifying_start', 0); hud.toast((run?.id ? WK_LABEL[run.id] : 'Qualifications') + ' · départ des stands') }
   else hud.toast(k === 'timetrial' ? 'Contre-la-montre · tour lancé' : k === 'practice' ? (run?.id ? WK_LABEL[run.id] : 'Essais libres') + ' · départ des stands' : 'Démo : pilote automatique')
 }
+let lastBite: StartState = 'off'
 function setScreen(s: Screen) {
   if(rebuilding && s!=='pause')return
   if(s!==screen)recorder.stage(s,activeCircuit.id)
@@ -556,6 +558,7 @@ function setScreen(s: Screen) {
   const wkDrive = !!run && run.kind === 'weekend' && run.id !== 'RACE'
   show('pGarage', wkDrive); show('pRestart', !run || run.kind === 'quick'); $('pMenu').textContent = run?.kind === 'weekend' ? 'Quitter' : 'Menu'
   show('hud', s === 'drive' || s === 'pause')
+  if (s !== 'drive') showGridBite('off')
   show('controls', s === 'drive' && !game?.autopilot && !run?.testRace)
   show('panel', false)
   if (s === 'menu') {
@@ -850,6 +853,7 @@ function frame(now: number) {
   const measuring=screen==='drive' && recorder.enabled && !sessionCover
   const simStart=measuring?performance.now():0
   game.advance(screen === 'drive' ? dt : 0)
+  if (screen === 'drive' && !run?.testRace) showGridBite(game.launch.prompt)
   const simMs=measuring?performance.now()-simStart:0
   const ev = game.events
   // tours sur le train : chrono de la séance, ou compteur de tours de la course (le chrono ne tourne pas en course)
@@ -1590,6 +1594,27 @@ function presentResults() {
   }
   setScreen('results'); ren.show.setShot('hero')
 }
+function showGridBite(state: StartState) {
+  if (state === lastBite) return
+  lastBite = state
+  const el = $('gridBite')
+  el.hidden = state === 'off'
+  if (el.hidden) return
+  const [title, hint] = {
+    waiting: ['Départ', 'Maintiens frein + gaz ou attends l’extinction'],
+    early: ['Gaz seuls', 'Ajoute le frein ou relâche les gaz'],
+    staged: ['Embrayage prêt', 'À l’extinction, relâche le frein et garde les gaz'],
+    release: ['Départ', 'Relâche le frein'],
+    lift: ['Départ anticipé', 'Relâche les gaz puis réaccélère'],
+    go: ['Départ', 'Lâche le frein et accélère'],
+    driving: [`Réaction · ${game.launch.reactionMs} ms`, ''],
+    off: ['', ''],
+  }[state]
+  el.dataset.stage = state
+  el.firstElementChild!.textContent = title
+  el.lastElementChild!.textContent = hint
+}
+
 /** avant la physique : feux de départ (frein tenu jusqu'à l'extinction) */
 function runPre(dt: number) {
   const r = run!
@@ -1604,7 +1629,8 @@ function runPre(dt: number) {
     if (C.phase === 'lights' && C.lightsN !== r.lightsN) { r.lightsN = C.lightsN; document.querySelectorAll('#lights i').forEach((e, i) => e.classList.toggle('on', i < C.lightsN)); if (C.lightsN > 0) audio.beep(660); if (C.lightsN === 1 && ren.cams.mode === 'cine') setCam(settings.camera) }
     if (C.phase === 'racing') {
       if(r.testRace)game.autopilot=true
-      r.lightsDone = true; document.querySelectorAll('#lights i').forEach(e => e.classList.remove('on')); $('lights').hidden = true; show('bSkipF', false); hud.toast('Extinction des feux !', 1600)
+      r.lightsDone = true; document.querySelectorAll('#lights i').forEach(e => e.classList.remove('on')); $('lights').hidden = true; show('bSkipF', false)
+      if (game.autopilot || game.launch.state === 'off') hud.toast('Extinction des feux !', 1600)
       r.raceT = 0; r.goT = game.time
       // chronométrage du joueur remis à zéro à l'extinction des feux (le tour de formation ne compte pas)
       const fl = game.session.flag; game.session = new Session(game.track.length, 'race', game.circuit); game.session.setFlag(fl === 'none' ? 'green' : fl, 2)

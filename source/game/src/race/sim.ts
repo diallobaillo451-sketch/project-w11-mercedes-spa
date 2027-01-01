@@ -575,7 +575,13 @@ export class RaceSim {
       const inPack=ahead && r.laps===0 && gA<22 && elapsed<24 && r.v-ahead.v>4
       const free = !inPack && gA > Math.max(18,r.v*.34) && r.mode === 'race' && film < .08 && r.tyre.flat < .2 && !r.err
       const pro = Math.max(0, Math.min(1, (this.difficulty-100)/10))
-      const leadTime = free ? .205 - (.095 + .038 * pro) * precision + .065 * this.wearOf(r)
+      // Shorten the preview for a committed driver in clear air. Keep the
+      // extra braking distance for a wake, tyre wear and closing traffic.
+      const commit = free && pro>0 && !opening && !r.manage && !r.wantPit && film<.04 &&
+        !C.sc.active && !C.vsc && !C.yellowAt(r.s) && r.off===null
+        ? pro * (styleK?.commitment ?? r.sk.craft) * (1-turn) * ramp(r.v,45,65) *
+          (1-ramp(Math.abs(r.d-ln.e[i]),.35,1.3)) : 0
+      const leadTime = free ? .205 - (.095 + .038 * pro + .026 * commit) * precision + .065 * this.wearOf(r)
         : .22 - (!inPack && film<.08 && r.mode==='race' ? .062*precision : 0)
       // Freinage dans le sillage. Moins de traînée, moins d'appui à l'avant.
       // Anticiper la décélération sans réduire la consigne en ligne droite.

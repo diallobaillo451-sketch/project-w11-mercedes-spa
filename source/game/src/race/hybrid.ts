@@ -1,3 +1,4 @@
+import { bitePedal } from './launch.ts'
 /** Physique complète des IA : tout le plateau (19 IA) tourne le même modèle Vehicle que le joueur, avec la physique de
  *  LEUR équipe. Niveau de détail : les FINE voitures les plus proches de la voiture suivie intègrent à 240 Hz, les autres à
  *  120 Hz (même modèle, pas plus long). Les voitures aux stands / sur la grille / arrêtées restent en 1D.
@@ -127,7 +128,12 @@ export class HybridBank {
     const comp = COMP[r.tyre.c] ?? 'C3'
     const previous = this.sets.get(r.tyre)
     const wear = sim.wearOf(r)
-    v.fitTyres(comp)
+    // On a skipped formation lap these tyres have a modelled temperature
+    // but no wear yet. Reverting to cold blankets penalised harder compounds
+    // only on cars close enough to switch to full physics at lights-out.
+    const staged = sim.kind === 'race' && r.err?.kind === 'launch' && !previous
+    const gridTemp = staged ? W11.tyre.window[comp][0] + 40*(r.tyre.temp-1) : undefined
+    v.fitTyres(comp, gridTemp, gridTemp)
     v.wearMul = sim.wearScale
     const heat = this.thermal.get(r)
     v.consumeFuel = sim.kind === 'race'
@@ -159,6 +165,13 @@ export class HybridBank {
     // cap affiché en 1D (tangente + dérive) : promotion sans saut visible ; dérive extrême → direction de la ligne.
     const yaw1D = Math.atan2(r.lat, Math.max(3, r.v)), yaw = r.v > 5 ? (Math.abs(r.lat) < r.v * 0.4 ? yaw1D : Math.atan2(T.tx[i] * lz - T.tz[i] * lx, T.tx[i] * lx + T.tz[i] * lz)) : 0
     v.placeAt(r.s, r.d, Math.max(0, r.v), yaw)
+    // Cars are promoted at lights-out and have not simulated the red phase.
+    // Restore only the free-running engine state, never wheel speed or momentum.
+    if (!W11.isGT && r.err?.kind === 'launch' && r.err.t < 1 && r.v < 1) {
+      const gas = bitePedal(0, sim.wetness())
+      v.rpmVis = v.rpm = W11.clutchRpm0 + W11.clutchRpmK * gas
+      v.mechanics.boost = gas * (.65 + .35 * Math.min(1, (v.rpm - 4000) / 5000))
+    }
     v.fuel = sim.kind === 'race' ? r.fuel : W11.fuelQuali
     let battery = this.batteries.get(r)
     if (!battery) {
