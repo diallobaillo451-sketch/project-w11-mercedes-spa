@@ -115,6 +115,16 @@ export class RaceSim {
       const c = pf.car ?? { m: W11.massMin + 12, ClA: W11.ClA, CdA: W11.CdA }
       v = speedProfile(this.track, this.line, { ...c, power: () => pf.aMax * c.m }, level * .02, drs ? this.drsMask() : undefined)
       for (let k = 0; k < this.N; k++) v[k] *= this.physK
+      // The playable strip at the exit of Mercedes Arena T2 narrows to
+      // five metres. Allow for wet front-tyre slip before opening the wheel.
+      // Taper in distance and grip so a drying track releases the reserve.
+      if(this.line.venue==='nurburgring' && this.line.road) {
+        const margin=.19*(1-ramp(level*.02,.60,.97))
+        for(let i=Math.floor(1050/this.ds);i*this.ds<1250;i++){
+          const s=i*this.ds
+          v[i]*=1-margin*ramp(s,1050,1120)*(1-ramp(s,1175,1250))
+        }
+      }
       // Deux pilotes par équipe, avec leurs gommes et paliers récents.
       if (cache.size >= 8) cache.delete(cache.keys().next().value!)
       cache.set(key, v)

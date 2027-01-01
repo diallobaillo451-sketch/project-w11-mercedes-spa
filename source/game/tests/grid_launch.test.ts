@@ -67,6 +67,10 @@ async function run() {
   if(startMode && startMode!=='pinned' && startMode!=='clutch')throw Error('Use START_MODE=clutch or pinned')
   // CIRCUIT_ID=redbull SOLO=1 CHECK_T9=1 SEC=202 node tests/grid_launch.test.ts
   const checkT9=process.env.CHECK_T9==='1'
+  // CIRCUIT_ID=nurburgring SOLO=1 START_W=rain CHECK_T2=1 SEC=30 node tests/grid_launch.test.ts
+  const checkT2=process.env.CHECK_T2==='1'
+  if(checkT2 && (!process.env.SOLO || selectedId!=='nurburgring' || !['rain','wet'].includes(process.env.START_W??'')))
+    throw Error('T2 requires a wet solo run at the Nürburgring')
   const exits=new Set<number>()
   if(checkT9 && (!process.env.SOLO || selectedId!=='redbull'))throw Error('T9 requires a solo Red Bull Ring run')
   // Frame zero records lights-out after the last red physics step.
@@ -124,6 +128,10 @@ async function run() {
     if(process.env.SOLO && frames%(hz/20)===0){
       const car=F.cars.find(r=>r.id==='ham')!
       const v=F.vehicleOf(car)
+      if(checkT2 && car.s>=1050 && car.s<=1250){
+        if(!v || v.wheelsOut>=4)throw Error('Wet T2 exit failed at '+car.s)
+        if(car.s>1235)exits.add(car.laps)
+      }
       if(checkT9 && car.s>=3370 && car.s<=3540 && car.laps<3){
         if(!v || v.wheelsOut>=4)throw Error('T9 exit failed on lap '+(car.laps+1))
         if(car.s>3525)exits.add(car.laps)
@@ -136,6 +144,7 @@ async function run() {
     }
   }
   if(checkT9 && exits.size!==3)throw Error('Expected three measured T9 exits')
+  if(checkT2 && !exits.has(0))throw Error('Missing first wet T2 exit')
   if(green<0||p.slot!==15||F.cars.length!==20||log.some(x=>!Number.isFinite(x.vmax)))throw Error('Invalid start')
   if (costs?.length) {
     costs.sort((a,b)=>a-b)
