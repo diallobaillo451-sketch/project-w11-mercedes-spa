@@ -65,6 +65,10 @@ async function run() {
   const hz=Number(process.env.HZ??60)
   const startMode=process.env.START_MODE
   if(startMode && startMode!=='pinned' && startMode!=='clutch')throw Error('Use START_MODE=clutch or pinned')
+  // CIRCUIT_ID=redbull SOLO=1 CHECK_T9=1 SEC=202 node tests/grid_launch.test.ts
+  const checkT9=process.env.CHECK_T9==='1'
+  const exits=new Set<number>()
+  if(checkT9 && (!process.env.SOLO || selectedId!=='redbull'))throw Error('T9 requires a solo Red Bull Ring run')
   // Frame zero records lights-out after the last red physics step.
   const releaseFrame=1+Math.round(hz*.2)
   for(let n=0;n<hz*(SEC+16);n++){
@@ -120,6 +124,10 @@ async function run() {
     if(process.env.SOLO && frames%(hz/20)===0){
       const car=F.cars.find(r=>r.id==='ham')!
       const v=F.vehicleOf(car)
+      if(checkT9 && car.s>=3370 && car.s<=3540 && car.laps<3){
+        if(!v || v.wheelsOut>=4)throw Error('T9 exit failed on lap '+(car.laps+1))
+        if(car.s>3525)exits.add(car.laps)
+      }
       if(v)checkpoints.push([+elapsed.toFixed(2),car.laps,+car.dist.toFixed(1),+(car.v*3.6).toFixed(2),+v.throttleApplied.toFixed(3),+v.brakeApplied.toFixed(3),+F.line.k[car.idx].toFixed(4),v.wheelsOut])
     }
     if(frames++%(hz/2)===0 && !process.env.SOLO){
@@ -127,6 +135,7 @@ async function run() {
       checkpoints.push([+elapsed.toFixed(1),p.pos,Math.round(p.dist),...[p,field[0],field[9],field[18]].map(r=>Math.round(r.v*3.6))])
     }
   }
+  if(checkT9 && exits.size!==3)throw Error('Expected three measured T9 exits')
   if(green<0||p.slot!==15||F.cars.length!==20||log.some(x=>!Number.isFinite(x.vmax)))throw Error('Invalid start')
   if (costs?.length) {
     costs.sort((a,b)=>a-b)

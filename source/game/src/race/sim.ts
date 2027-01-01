@@ -590,8 +590,13 @@ export class RaceSim {
       // up to five metres on initial application, taper before the apex.
       const shortExit=ln.venue==='barcelona' && r.s>3300 && r.s<3450
         ? .065*ramp(3450-r.s,0,30) : 0
+      // Red Bull Ring T9 drops away on entry. Finish the initial braking
+      // before turn-in so the front tyres can hold the downhill right and
+      // the driver can accelerate through the exit instead of running wide.
+      const downhill = ln.venue==='redbull'
+        ? .18*ramp(r.s,3230,3300)*(1-ramp(r.s,3375,3410)) : 0
       const anticipation = (rainProfile ? Math.min(.25, film * .42) : 0)
-        + shortExit
+        + shortExit + downhill
         + wake * Math.min(.20, Math.max(0, (r.v - 25) * .004))
         + braking * ramp(r.v, 35, 75) * (.5 * flow.tow + Math.min(.15, Math.max(0, r.v - P[i]) / 36))
       // Resolve the braking point continuously between profile samples.
