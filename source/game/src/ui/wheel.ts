@@ -6,6 +6,7 @@
  *  Le même canevas peut s'afficher en 2D (loupe tactile en cockpit, cf. mountMirror) : zéro coût de rendu en plus.
  *  Pages : 0 COURSE (rapport, delta, chrono, position, mini-pneus), 1 PNEUS (usure, températures 3 zones, pression, état,
  *  tours sur le train, falaise prévue), 2 ÉNERGIE / RÉGLAGES. Mise à jour 20 Hz, seulement si le volant est visible. */
+import { GtDash } from './gtDash.ts'
 import * as THREE from 'three'
 import type { Game } from '../core/game.ts'
 import { FLAG_LABEL, type Flag } from '../core/session.ts'
@@ -31,6 +32,7 @@ export function tyreWin(cmp: string): [number, number] { const w = (W11.tyre.win
 import { layouts } from '../render/steering.ts'
 
 export class WheelDisplay {
+  readonly gt?: GtDash
   page = 0; pages = 4
   private cv = document.createElement('canvas'); private g: CanvasRenderingContext2D; tex: THREE.CanvasTexture
   private lcv = document.createElement('canvas'); private lg: CanvasRenderingContext2D; ltex: THREE.CanvasTexture
@@ -53,13 +55,20 @@ export class WheelDisplay {
     this.ok=false
   }
   constructor(root: THREE.Object3D) {
-    this.cv.width = W; this.cv.height = H; this.g = this.cv.getContext('2d', { alpha: false })!
-    this.lcv.width = 512; this.lcv.height = 48; this.lg = this.lcv.getContext('2d')!
+    const gt = !!root.getObjectByName('gt296_body')
+    this.cv.width = gt ? 512 : W; this.cv.height = gt ? 320 : H; this.g = this.cv.getContext('2d', { alpha: false })!
+    this.lcv.width = 512; this.lcv.height = gt ? 144 : 48; this.lg = this.lcv.getContext('2d')!
     this.tex = new THREE.CanvasTexture(this.cv); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 8
     this.tex.generateMipmaps = true; this.tex.minFilter = THREE.LinearMipmapLinearFilter; this.tex.magFilter = THREE.LinearFilter
     this.ltex = new THREE.CanvasTexture(this.lcv); this.ltex.colorSpace = THREE.SRGBColorSpace
     this.cv.className = 'swmirror'
-    const sw = root.getObjectByName('STEERING_WHEEL'); if (!sw || W11.isGT) return // GT : volant du modèle sans l'écran LCD de la W11
+    if (gt) {
+      this.gt = new GtDash(root, this.tex, this.ltex)
+      this.panels.push(...this.gt.panels)
+      this.pages = 2; this.ok = true
+      return
+    }
+    const sw = root.getObjectByName('STEERING_WHEEL'); if (!sw || W11.isGT) return
     const layout=layouts[sw.userData.team]
     if(layout&&!layout.lcd){this.ok=true;return}
     const [x,y,z,width,height,lights]=layout?.lcd??[0,0,47.8,100,58.6,36.7]
@@ -99,7 +108,13 @@ export class WheelDisplay {
   update(gm: Game, dt: number, visible: boolean) {
     if (!this.ok) return
     this.acc += dt; this.msgT = Math.max(0, this.msgT - dt)
-    if ((!visible && !this.mirrorOn) || this.acc < 1 / 20) return
+    const initialGT = this.gt && !this.panels[0].visible
+    if ((!visible && !this.mirrorOn && !initialGT) || this.acc < 1 / 20) return
+    if (this.gt) {
+      this.gt.draw(gm,this.page,this.msgT > 0 ? this.msg : '',this.g,this.lg,this.acc)
+      this.acc = 0
+      return
+    }
     this.acc = 0
     for(const panel of this.panels)panel.visible=true
     const c = gm.car, se = gm.session, tm = se.timing, g = this.g

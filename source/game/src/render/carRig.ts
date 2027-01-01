@@ -2,6 +2,7 @@
  *  bras du pilote (clip « steer » échantillonné), tête (forces G, regard vers la corde), DAS (volant tiré), volet DRS,
  *  disques incandescents (température de frein), matériaux (vernis carrosserie, carbone anisotrope). */
 import { urlQ } from '../urlq.ts'
+import { gtFinish, orientGT } from './gtFinish.ts'
 import * as THREE from 'three'
 import { measureRear, buildRearLights, makeRearLightMats, setRearLights, rainLightState } from './rearLightUnit.ts'
 const IDENT = new THREE.Matrix4()
@@ -91,6 +92,7 @@ export class CarRig {
   setCockpit(on: boolean) { for (const o of this.headMeshes) o.visible = !on }
   constructor(gltf: { scene: THREE.Object3D; animations: THREE.AnimationClip[] }, anisotropy: number, opt: { tcam?: number[]; eye?: number[]; noDriver?: boolean } = {}) {
     this.root = gltf.scene
+    if (opt.noDriver) orientGT(this.root)
     this.tyreMaterials = cloneTyreMaterials([this.root]); if (!opt.noDriver) applyCarDirt(this.root) // usure visible : grain, cloques, gravillons (état de la physique)
     const byName = (n: string) => this.root.getObjectByName(n) ?? null
     WN.forEach((n, i) => {
@@ -143,7 +145,7 @@ export class CarRig {
     // vraie vue pilote (caméras « yeux du pilote » F1 depuis 2021) : l'œil est SOUS la barre supérieure du halo — on voit
     // son dessous en haut de l'image et le montant central au milieu, jamais le dessus. La pupille du modèle était 3,6 cm trop haute
     // par rapport à son halo (on regardait par-dessus) : on descend l'œil d'autant (mesuré : barre en haut du cadre, montant visible).
-    this.eye.y -= 0.036
+    this.eye.y -= this.noDriver ? .018 : .036
     if (opt.tcam) this.tcam.fromArray(opt.tcam)
     const tv = byName('tvcam'); if (tv && !opt.tcam) { const b = new THREE.Box3().setFromObject(tv); b.getCenter(this.tcam); this.tcam.y = b.max.y + 0.06 }
     // matériaux : vernis carrosserie, carbone anisotrope, ombres
@@ -152,6 +154,12 @@ export class CarRig {
       const m = o as THREE.Mesh
       if (!m.isMesh) return
       m.castShadow = true; m.receiveShadow = true
+      // The GT export shares one material between roll cage padding and
+      // the wing mirrors. Keep the outside mirror surfaces untouched.
+      if (opt.noDriver && m.name === 'Object_125' && !Array.isArray(m.material) && m.material.name === 'mat_221') {
+        m.material = m.material.clone()
+        m.material.name = 'gt296_padding'
+      }
       const mats = Array.isArray(m.material) ? m.material : [m.material]
       for (const mt of mats) {
         if (seen.has(mt)) continue; seen.add(mt)
@@ -163,6 +171,7 @@ export class CarRig {
           // plan PBR 15 : les points noirs venaient des atlas WebP ; les textures KTX2 (ASTC sur iPhone) gardent l'anisotropie 4 sur Safari
           for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap'] as const) { const t = s[k]; if (t) t.anisotropy = wk && !P.has('caran') && (t as THREE.CompressedTexture).isCompressedTexture ? Math.min(4, anisotropy) : an } }
         if (s.isMeshStandardMaterial) glossPaint(s)
+        if (s.isMeshStandardMaterial && opt.noDriver) gtFinish(s)
         if (s.isMeshStandardMaterial && this.tyreMaterials.includes(s)) tyreSamplers(s)
         if (/carbon/i.test(s.name)) {
           // anisotropie du carbone (point 8) seulement avec de vraies tangentes (sans elles : lucioles blanches) — Haute/Ultra, hors WebKit

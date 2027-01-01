@@ -6,6 +6,10 @@ import type { Vehicle, Wheel } from './vehicle.ts'
 // températures en °C. Les constantes transitoires sont des estimations.
 export class Mechanics {
   boost = 0
+  // GT: normalised shaft speed and air recirculated on a real pedal lift.
+  turboSpeed = 0
+  bypass = 0
+  private lastPedal = 0
   iceW = 0
   fuelKgS = 0
   clutch = 0
@@ -23,6 +27,8 @@ export class Mechanics {
 
   place(speed: number) {
     this.boost = .75 * ramp(speed, 5, 50)
+    this.turboSpeed = this.boost
+    this.bypass = this.lastPedal = 0
     this.clutch = ramp(speed, 0, 20)
     this.iceW = this.fuelKgS = this.diffTorque = this.regenTorque = 0
     this.frontLoad = this.rearLoad = this.wake = this.tow = 0
@@ -35,28 +41,45 @@ export class Mechanics {
    * débit et du déploiement. Le patinage dissipe la différence de puissance. */
   crank(v: Vehicle, dt: number, gas: number, brake: number, speed: number,
         rpm: number, wheelRpm: number, cut: number) {
-    const gt = W11.isGT, load = v.limiter || gas <= .01 || (!gt && v.fuel <= 0) ? 0 : gas
-    const target = load * (.65 + .35 * ramp(rpm, 4000, 9000)) * (v.gear === 0 ? .25 : 1)
-    const tau = target > this.boost ? W11.spoolTime : .32
-    this.boost += (target - this.boost) * (1 - Math.exp(-dt / tau))
+    const gt = W11.isGT, load = v.limiter || gas <= .01 || (v.fuel <= 0 && (!gt || v.consumeFuel)) ? 0 : gas
+    const unloaded = v.gear === 0 || (brake > .7 && Math.abs(speed) < 1 && v.gear === 1)
+    let fill: number
+    if (gt) {
+      // The dyno curve already includes both turbos. Only subtract the
+      // temporarily missing charge. A shift cuts combustion, not the pedal.
+      const flow = ramp(rpm, 1550, 4150)
+      const target = load * (.12 + .88 * flow) * (unloaded ? .18 : 1)
+      const drive = target * (.55 + .45 * cut)
+      const tau = drive > this.turboSpeed ? W11.spoolTime * (1.55 - .8 * flow) : .43
+      this.turboSpeed += (drive - this.turboSpeed) * (1 - Math.exp(-dt / tau))
+      const pressure = Math.min(target, this.turboSpeed)
+      const release = Math.max(0, this.lastPedal - gas) * this.boost
+      this.bypass = Math.min(1, this.bypass * Math.exp(-dt / .085) + release)
+      this.lastPedal = gas
+      this.boost += (pressure - this.boost) * (1 - Math.exp(-dt / (pressure > this.boost ? .049 : .033)))
+      fill = 1 - .34 * Math.max(0, target - this.boost)
+    } else {
+      const target = load * (.65 + .35 * ramp(rpm, 4000, 9000)) * (v.gear === 0 ? .25 : 1)
+      const tau = target > this.boost ? W11.spoolTime : .32
+      this.boost += (target - this.boost) * (1 - Math.exp(-dt / tau))
+      fill = 1 - .29 * Math.max(0, target - this.boost)
+    }
     // Régulation de l'embrayage au départ. La capacité remonte une fois
     // les arbres synchronisés. Pas de couple entre la boîte et le point mort.
     const bite = 1 - .36 * ramp(this.clutchT, 360, 600)
-    const held = brake > .7 && Math.abs(speed) < 1 && v.gear === 1
-    const targetClutch = held || v.gear === 0 || (gas <= .02 && wheelRpm < W11.rpmIdle * 1.15)
+    const targetClutch = unloaded || (gas <= .02 && wheelRpm < W11.rpmIdle * 1.15)
       ? 0 : v.clutchSlip ? Math.min(1, .53 + .47 * wheelRpm / rpm) * bite : 1
-    this.clutch = gt ? 1 : Math.min(targetClutch, this.clutch + dt * 10)
+    this.clutch = gt ? (unloaded ? 0 : Math.min(bite, this.clutch + dt * 16)) : Math.min(targetClutch, this.clutch + dt * 10)
     const coupling = cut * this.clutch
     const omega = rpm * Math.PI / 30
     const air = v.env ? Math.pow(v.env.rho / W11.rho, W11.airExp) : 1
-    const fill = gt ? 1 : 1 - .29 * Math.max(0, target - this.boost)
     const requested = icePower(rpm, load, v.setup.engineMode) * air * (1 - .12 * v.heatDerate) * fill
     // Moteur débrayé aux feux ou au point mort. Le maintien du régime
     // consomme du carburant sans échauffer les disques ni débiter la batterie.
-    const unloaded = v.gear === 0 || held
-    const flow = gt ? Math.min(requested / (W11.fuelLHV * W11.fuelEff), W11.fuelFlowCap)
-      : unloaded ? .00036 + .0021 * load : fuelFlowMax(rpm) / 3600 * throttleMap(load) * fill * coupling * (v.setup.engineMode === 'save' ? .93 : 1)
-    const supply = gt || flow === 0 ? 1 : Math.min(1, Math.max(0, v.fuel) / (dt * flow))
+    const flow = unloaded ? .00036 + .0021 * load
+      : gt ? Math.min(requested * cut / (W11.fuelLHV * W11.fuelEff), W11.fuelFlowCap)
+      : fuelFlowMax(rpm) / 3600 * throttleMap(load) * fill * coupling * (v.setup.engineMode === 'save' ? .93 : 1)
+    const supply = (gt && !v.consumeFuel) || flow === 0 ? 1 : Math.min(1, Math.max(0, v.fuel) / (dt * flow))
     this.fuelKgS = flow * supply
     if (v.consumeFuel) v.fuel = supply < 1 ? 0 : Math.max(0, v.fuel - this.fuelKgS * dt)
     this.iceW = requested * coupling * supply
@@ -64,7 +87,7 @@ export class Mechanics {
       v.gear > 0 && brake <= .02 && !v.pitLim ? coupling * supply : 0, this.boost * coupling * supply)
     let tq = (this.iceW + motorW) / omega
     if (!v.limiter && wheelRpm >= W11.rpmIdle * 1.15) {
-      const overrun = gt ? (load === 0 ? 1 : 0) : 1 - ramp(load, .005, .125)
+      const overrun = gt ? 1 - ramp(load, .005, .085) : 1 - ramp(load, .005, .125)
       tq += engineBrakeTorque(rpm) * coupling * overrun * (gt ? 1 : v.setup.coast*.01)
     }
     const heat = Math.max(0, tq * (rpm - wheelRpm) * Math.PI / 30)

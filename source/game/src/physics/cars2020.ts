@@ -41,7 +41,7 @@ const BASE_ICE = W11.iceEff
 let cur = 'w11', kind: 'f1' | 'gt' = 'f1'
 export const currentCar = () => cur
 
-/** Classe GT (voitures de course à moteur atmosphérique, voir gt3.ts) : registre à part, pour ne pas toucher aux calibrations F1 de CARS2020. */
+/** Classe GT : registre à part pour préserver les calibrations F1 de CARS2020. */
 export interface GtCar { id: string; name: string; chassis: string; sound: 'v6tt' }
 export const GT_CARS: Record<string, GtCar> = {
   gt296: { id: 'gt296', name: 'Ferrari 296 GT3', chassis: 'Ferrari 296 GT3 · V6 3,0 L twin-turbo · propulsion', sound: 'v6tt' },

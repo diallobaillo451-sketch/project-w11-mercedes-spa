@@ -33,6 +33,7 @@ export class CameraRig {
   private lastChassis = new THREE.Vector3()
   private hp = [0, 0]; private hv = [0, 0]
   cockpitFov = 52
+  cockpitPitch = .02
   dbgPose: { p: THREE.Vector3; l: THREE.Vector3; fov: number } | null = null
   /** intensité de l'effet de vitesse T-cam (réglage « Effet de vitesse T-cam », 0 = coupé) : micro-vibrations selon vitesse et revêtement,
    *  à-coups aux vibreurs, champ +3° à haute vitesse, flou radial des bords au-delà de ~250 km/h, retard de caméra sous les G */
@@ -132,7 +133,7 @@ export class CameraRig {
         c.position.copy(this.pos)
         c.quaternion.copy(q)
         // regard conducteur : ~1,1° sous l'horizon, afin de le garder au niveau des yeux tout en laissant le cockpit bas visible
-        if (ck) { c.rotateY(THREE.MathUtils.clamp(gLat * 0.008, -0.05, 0.05)); c.rotateZ(THREE.MathUtils.clamp(-gLat * 0.01, -0.05, 0.05)); c.rotateX(THREE.MathUtils.clamp(gLong * 0.004, -0.03, 0.03) - 0.02) }
+        if (ck) { c.rotateY(THREE.MathUtils.clamp(gLat * 0.008, -0.05, 0.05)); c.rotateZ(THREE.MathUtils.clamp(-gLat * 0.01, -0.05, 0.05)); c.rotateX(THREE.MathUtils.clamp(gLong * 0.004, -0.03, 0.03) - this.cockpitPitch) }
         else c.rotateX(-.164 + this.tg[1]*fx)
         if (e > 0) c.rotateY(Math.PI * e)
         // Keep the halo and both front wheels in frame with a modest speed ramp.

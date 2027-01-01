@@ -1437,6 +1437,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       this.show.workshop?.switchCar(rig!)
     }
     this.carId = id
+    this.cams.cockpitPitch = id === 'gt296' ? .112 : .02
     dlog('voiture : ' + id); this.onCarChanged?.()
   }
   private stash(id: string, rig: CarRig, seat: number[]) {
@@ -1933,7 +1934,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     const mirrorWater = this.fxLevel<2 && game.env.wetness>.68 ? wetU.uWet.value : 0
     if (!diag.safe && (this.q.name === 'ultra' || (this.q.name === 'high' && !this.mobile)) && this.asph && !this.planar && mirrorWater > .2 && urlQ().get('planar') !== '0') this.planar = new PlanarWet(this.canvas.width, this.canvas.height)
     if (this.planar && this.surf) this.planar.update(this.r, this.scene, this.cams.cam, this.car.position, this.surf, mirrorWater, this.planarHide(), dt)
-    this.mirrors.update(this.scene, follow, this.cams.cam, this.cams.mode === 'cockpit' && !this.show.active, this.cams.rear, this.mirrorHide(), this.mirrorPass)
+    this.mirrors.update(this.scene, follow, this.cams.cam, (this.cams.mode === 'cockpit' || (this.carId === 'gt296' && this.cams.mode === 'helmet')) && !this.show.active, this.cams.rear, this.mirrorHide(), this.mirrorPass)
     if (DBG_OVR === 'nomap' && !this.dbgDone) { this.dbgDone = true; this.rig.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) { for (const k of Object.keys(mt)) if ((mt[k] as THREE.Texture)?.isTexture) mt[k] = null; (mt as unknown as THREE.Material).needsUpdate = true } }) }
     if ((DBG_OVR === 'an1' || DBG_OVR === 'nomip') && !this.dbgDone) { this.dbgDone = true; this.rig.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) { for (const k of Object.keys(mt)) { const t = mt[k] as THREE.Texture; if (t?.isTexture) { t.anisotropy = 1; if (DBG_OVR === 'nomip') t.minFilter = THREE.LinearFilter; t.needsUpdate = true } } } }) }
     if (DBG_OVR === 'fs' && !this.dbgDone) { this.dbgDone = true; this.rig.root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) { mt.side = THREE.FrontSide; mt.needsUpdate = true } }) }

@@ -26,8 +26,8 @@ export interface AudioFrame {
   shift: number; gear: number; limiter: boolean; ers: number; inside: boolean; pan: number; dist: number; radialV: number
   /** v2 (facultatifs) : herbe séparée du gravier, caméra, positions monde (spatialisation HRTF) */
   grass?: number; cam?: AudioCam
-  /** GT : frein et vitesse angulaire moyenne des roues arrière (rad/s) */
   brake?: number; wheelW?: number
+  boost?: number; turboSpeed?: number; bypass?: number
   /** pluie (mm/h), film d'eau sous les roues (mm), blocage de roue 0..1 */
   rain?: number; wet?: number; lock?: number
   /** aquaplaning des roues avant (0–1) : sifflement d'eau plus fort, plus aigu */
@@ -60,14 +60,25 @@ export class AudioEngine {
   setCrowdTrack(dir: string) { this.crowdDir = dir; if (this.crowd) void this.crowd.load(dir) }
   radioIn: GainNode | null = null
   ctx: BaseAudioContext | null = null; ready = false; volume = 0.8; muted = false
-  /** Moteur GT : synthèse Engine_Sim à la place des boucles F1. */
-  private gtEng: GtEngine | null = null; private wantSim = false; private simLoading = false
-  wantGT(on: boolean) { this.wantSim = on }
-  private async loadSim() {
-    this.simLoading = true
-    try { const g = new GtEngine(); await g.start(this.ctx!, this.engBus); if (this.wantSim) this.gtEng = g; else g.dispose() }
-    catch (e) { console.warn('moteur GT : ' + (e as Error).message); this.wantSim = false }
-    finally { this.simLoading = false }
+  private gtEng: GtEngine | null = null
+  private wantSim = false
+  wantGT(on: boolean) {
+    if (this.wantSim === on) return
+    this.wantSim = on
+    this.cut = this.blip = this.spool = this.lastThr = 0
+    if (on) {
+      this.bankRequest?.abort.abort()
+      this.bankRequest = null
+      if (this.activeBank) this.clearBank()
+      if (this.ready && this.ctx) {
+        for (const g of [this.idleG, this.intakeG, this.transG, this.turboG, this.mguhG, this.mgukG])
+          g.gain.setTargetAtTime(0, this.ctx.currentTime, .012)
+      }
+    } else {
+      this.gtEng?.dispose()
+      this.gtEng = null
+      if (this.engBus) void this.selectBank(this.bankBase).catch(e => console.warn('Audio F1', e))
+    }
   }
   private master!: GainNode; private engBus!: GainNode; private engLP!: BiquadFilterNode; private engLow!: BiquadFilterNode
   private engP!: PannerNode | StereoPannerNode; private wheelP!: PannerNode | StereoPannerNode; private air!: BiquadFilterNode
@@ -92,7 +103,7 @@ export class AudioEngine {
   private lastCam?: AudioCam
   get health(){
     return {audioState:this.ctx?.state ?? 'off',audioReady:this.ready,audioMuted:this.muted,
-      audioHz:this.ctx?.sampleRate ?? 0,audioPU:this.pu,audioLoops:this.on.length+this.off.length,
+      audioHz:this.ctx?.sampleRate ?? 0,audioPU:this.wantSim?'v6tt':this.pu,audioLoops:this.on.length+this.off.length,
       audioFallback:!this.wantSim && this.activeBank!==this.bankBase,audioFailures:this.failures,
       audioVoices:this.aiEng?.active.length ?? 0}
   }
@@ -146,7 +157,7 @@ export class AudioEngine {
     this.engBus = ctx.createGain(); this.engBus.gain.value = 0.9; this.engBus.connect(this.engLow)
     // Start the non-sample paths immediately. A slow or broken bank must
     // not block the rest of the mixer or radio.
-    const bank = this.selectBank(this.bankBase).catch(e => console.warn('Échantillons moteur indisponibles', e))
+    const bank = this.wantSim ? null : this.selectBank(this.bankBase).catch(e => console.warn('Échantillons moteur indisponibles', e))
     // corps du moteur à bas régime : harmoniques d'allumage V6 (sous la boucle, jamais seules)
     this.idleLP = ctx.createBiquadFilter(); this.idleLP.type = 'lowpass'; this.idleLP.frequency.value = 700; this.idleLP.Q.value = 0.8
     this.idleG = ctx.createGain(); this.idleG.gain.value = 0; this.idleLP.connect(this.idleG); this.idleG.connect(this.engBus)
@@ -252,7 +263,7 @@ export class AudioEngine {
   async usePU(pu: AudioEngine['pu']) {
     this.pu = pu
     this.bankBase = pu === 'mercedes' ? './audio/engine/' : `./audio/engine/${pu}/`
-    if (this.engBus) await this.selectBank(this.bankBase)
+    if (this.engBus && !this.wantSim) await this.selectBank(this.bankBase)
   }
   /** moteurs des IA (aiEngines.ts) : banques multi-régimes de LEUR unité de puissance, régime réel, stéréo, Doppler */
   aiEng: AiEngines | null = null
@@ -344,7 +355,8 @@ export class AudioEngine {
   update(a: AudioFrame, dt: number) {
     if (!this.ready || !this.ctx) return
     const t = this.ctx.currentTime
-    const e = this.gtEng ? 0 : 1 // Keep the sampled engine until the GT worklet is ready.
+    if (this.wantSim && !this.gtEng) this.gtEng = new GtEngine(this.ctx, this.engBus)
+    const f1 = !this.gtEng
     const cam: AudioCam = a.cam ?? (a.inside ? 'cockpit' : 'chase'), P = PROFILE[cam]
     // Give the shift a full attack even on a 30 Hz or late frame.
     this.cut = a.shift > 0 ? W11.shiftCut : Math.max(0, this.cut - dt)
@@ -359,9 +371,11 @@ export class AudioEngine {
     const dTarget = changed || a.inside ? 1 : clamp(343 / (343 - clamp(a.radialV, -120, 120)), 0.7, 1.4)
     this.dop += (dTarget - this.dop) * Math.min(1, dt * 6)
     const rpm = Math.max(3800, a.rpm)
-    if (this.wantSim && !this.gtEng && !this.simLoading) void this.loadSim()
-    else if (!this.wantSim && this.gtEng) { this.gtEng.dispose(); this.gtEng = null }
-    if (this.gtEng) this.gtEng.update({ throttle: load, brake: clamp(a.brake ?? 0, 0, 1), gear: a.gear, wheelW: a.wheelW ?? 0 }, dt)
+    if (this.gtEng) this.gtEng.update({
+      rpm: a.rpm, throttle: load, gear: a.gear, wheelW: a.wheelW ?? 0,
+      boost: a.boost ?? 0, turboSpeed: a.turboSpeed ?? 0, bypass: a.bypass ?? 0,
+      cockpit: cam === 'cockpit', doppler: this.dop,
+    })
     // spatialisation : moteur ~1,2 m derrière le CdG, roues/sol au CdG ; sinon distance/pan simplifiés (tests hors ligne)
     const spatial = this.spatial && !!a.src && !!a.lis
     let dist = a.inside ? 1 : clamp(18 / Math.max(6, a.dist), 0.04, 1)
@@ -376,34 +390,36 @@ export class AudioEngine {
     const far = a.inside ? 0 : clamp(a.dist, 0, 800)
     this.air.frequency.setTargetAtTime(clamp(16000 / (1 + far / 60), 1800, 16000), t, 0.08)
     this.wet.gain.setTargetAtTime(P.wet * (1 + clamp(far / 150, 0, 1)), t, 0.2)
-    // boucles : à bas régime la décharge (dont la plus basse est 7 500) est remplacée progressivement par la charge
-    const lowOff = clamp((7600 - rpm) / 1500, 0, 1)
-    this.xfade(this.on, rpm, (0.25 + 0.75 * load + (1 - load) * 0.4 * lowOff) * P.gain * e, t, this.dop)
-    this.xfade(this.off, rpm, (1 - load) * 0.55 * (1 - lowOff) * P.gain * e, t, this.dop)
-    const fire = rpm / 60 * 3 * this.dop // fréquence d'allumage V6
-    this.idle.frequency.setTargetAtTime(fire, t, 0.02); this.idle2.frequency.setTargetAtTime(fire * 0.5, t, 0.02)
-    const lowR = this.on.length ? clamp((8500-rpm)/3500,0,1) : 1
-    this.idleG.gain.setTargetAtTime(lowR * (0.05 + 0.05 * load) * e, t, 0.04)
-    this.idleLP.frequency.setTargetAtTime(500 + rpm * 0.08, t, 0.05)
     // Matched on a fixed acceleration / coast / wet kerb run. Leave room
     // for the radio and the attack of a close car.
     const trim=this.gtEng ? 1 : this.activeBank.endsWith('/renault/') ? .79 : this.activeBank.endsWith('/honda/') ? 1.11 : 1
     this.engBus.gain.setTargetAtTime(.9*trim*dist, t, .05)
     this.engLP.frequency.setTargetAtTime(spatial ? P.lp : (a.inside ? 5200 : 2500 + 9000 * dist), t, 0.08)
     this.engLow.gain.setTargetAtTime(P.low, t, 0.1)
-    this.intakeF.frequency.setTargetAtTime(clamp(fire * 2, 300, 4000), t, 0.03)
-    this.intakeG.gain.setTargetAtTime(P.intake * 0.05 * (0.3 + load) * clamp(rpm / 12000, 0.3, 1) * e, t, 0.05)
-    this.transO.frequency.setTargetAtTime(40 + a.speed * 21, t, 0.05)
-    this.transG.gain.setTargetAtTime(P.trans * 0.008 * clamp(a.speed / 40, 0, 1) * (1.2 - load * 0.6) * e, t, 0.08)
-    // turbo : inertie de l'arbre (montée ≈ 0,25 s, descente ≈ 0,8 s) ; au lever de pied le MGU-H garde le turbo lancé (anti-lag 2020)
-    const spT = clamp(load * rpm / 11500, 0, 1.1) * 0.85 + (load < 0.2 && rpm > 8000 ? 0.35 : 0)
-    this.spool += (spT - this.spool) * Math.min(1, dt / (spT > this.spool ? 0.25 : 0.8))
-    this.turbo.frequency.setTargetAtTime(2600 + this.spool * 6200, t, 0.03)
-    this.turboG.gain.setTargetAtTime(0.014 * this.spool * this.spool * dist * (cam === 'cockpit' || cam === 'tcam' ? 1.4 : 0.8) * e, t, 0.05)
-    this.mguh.frequency.setTargetAtTime(700 + this.spool * 2400, t, 0.03); this.mguhF.frequency.setTargetAtTime(1400 + this.spool * 4800, t, 0.03)
-    this.mguhG.gain.setTargetAtTime(0.006 * this.spool * (load < 0.2 ? 1.4 : 0.7) * dist * e, t, 0.08)
-    this.mguk.frequency.setTargetAtTime(260 + a.speed * 9, t, 0.05)
-    this.mgukG.gain.setTargetAtTime(clamp(Math.abs(a.ers), 0, 1) * 0.012 * dist * e, t, 0.1)
+    if (f1) {
+      // boucles : à bas régime la décharge (dont la plus basse est 7 500) est remplacée progressivement par la charge
+      const lowOff = clamp((7600 - rpm) / 1500, 0, 1)
+      this.xfade(this.on, rpm, (0.25 + 0.75 * load + (1 - load) * 0.4 * lowOff) * P.gain, t, this.dop)
+      this.xfade(this.off, rpm, (1 - load) * 0.55 * (1 - lowOff) * P.gain, t, this.dop)
+      const fire = rpm / 60 * 3 * this.dop // fréquence d'allumage V6
+      this.idle.frequency.setTargetAtTime(fire, t, 0.02); this.idle2.frequency.setTargetAtTime(fire * 0.5, t, 0.02)
+      const lowR = this.on.length ? clamp((8500-rpm)/3500,0,1) : 1
+      this.idleG.gain.setTargetAtTime(lowR * (0.05 + 0.05 * load), t, 0.04)
+      this.idleLP.frequency.setTargetAtTime(500 + rpm * 0.08, t, 0.05)
+      this.intakeF.frequency.setTargetAtTime(clamp(fire * 2, 300, 4000), t, 0.03)
+      this.intakeG.gain.setTargetAtTime(P.intake * 0.05 * (0.3 + load) * clamp(rpm / 12000, 0.3, 1), t, 0.05)
+      this.transO.frequency.setTargetAtTime(40 + a.speed * 21, t, 0.05)
+      this.transG.gain.setTargetAtTime(P.trans * 0.008 * clamp(a.speed / 40, 0, 1) * (1.2 - load * 0.6), t, 0.08)
+      // turbo : inertie de l'arbre (montée ≈ 0,25 s, descente ≈ 0,8 s) ; au lever de pied le MGU-H garde le turbo lancé (anti-lag 2020)
+      const spT = clamp(load * rpm / 11500, 0, 1.1) * 0.85 + (load < 0.2 && rpm > 8000 ? 0.35 : 0)
+      this.spool += (spT - this.spool) * Math.min(1, dt / (spT > this.spool ? 0.25 : 0.8))
+      this.turbo.frequency.setTargetAtTime(2600 + this.spool * 6200, t, 0.03)
+      this.turboG.gain.setTargetAtTime(0.014 * this.spool * this.spool * dist * (cam === 'cockpit' || cam === 'tcam' ? 1.4 : 0.8), t, 0.05)
+      this.mguh.frequency.setTargetAtTime(700 + this.spool * 2400, t, 0.03); this.mguhF.frequency.setTargetAtTime(1400 + this.spool * 4800, t, 0.03)
+      this.mguhG.gain.setTargetAtTime(0.006 * this.spool * (load < 0.2 ? 1.4 : 0.7) * dist, t, 0.08)
+      this.mguk.frequency.setTargetAtTime(260 + a.speed * 9, t, 0.05)
+      this.mgukG.gain.setTargetAtTime(clamp(Math.abs(a.ers), 0, 1) * 0.012 * dist, t, 0.1)
+    }
     const v = a.speed
     this.windG.gain.setTargetAtTime(clamp((v / 90) ** 2, 0, 1.3) * 0.1 * P.wind, t, 0.1)
     this.windF.frequency.setTargetAtTime(400 + v * 9, t, 0.1)
@@ -432,10 +448,10 @@ export class AudioEngine {
     if (gv > 0.1 && this.pebT <= 0) { this.pebT = 0.03 + Math.random() * 0.12 / gv; this.burst(0.02, 3500 + Math.random() * 3000, 'bandpass', 0.06 * gv * (a.inside ? 1.5 : 0.6) * dist, this.wheelP) }
     // retour de flamme léger au lever de pied à haut régime (rare sur les V6 hybrides 2020)
     this.popT -= dt
-    if (e && this.lastThr > 0.7 && a.throttle < 0.2 && rpm > 10000 && this.popT <= 0) { this.popT = 0.4; for (let k = 0; k < 3; k++) this.burst(.03, 700, 'lowpass', .12 * dist, this.engP, k*.055+Math.random()*.03) }
+    if (f1 && this.lastThr > 0.7 && a.throttle < 0.2 && rpm > 10000 && this.popT <= 0) { this.popT = 0.4; for (let k = 0; k < 3; k++) this.burst(.03, 700, 'lowpass', .12 * dist, this.engP, k*.055+Math.random()*.03) }
     // décélération : crépitements d'échappement en frein moteur à haut régime (irréguliers)
     this.crackT -= dt
-    if (e && a.throttle < 0.08 && rpm > 8500 && a.speed > 25 && this.crackT <= 0) { this.crackT = 0.08 + Math.random() * 0.35; this.burst(0.018 + Math.random() * 0.02, 500 + Math.random() * 900, 'bandpass', (0.04 + Math.random() * 0.05) * dist * (cam === 'cockpit' ? 0.6 : 1), this.engP) }
+    if (f1 && a.throttle < 0.08 && rpm > 8500 && a.speed > 25 && this.crackT <= 0) { this.crackT = 0.08 + Math.random() * 0.35; this.burst(0.018 + Math.random() * 0.02, 500 + Math.random() * 900, 'bandpass', (0.04 + Math.random() * 0.05) * dist * (cam === 'cockpit' ? 0.6 : 1), this.engP) }
     this.lastThr = a.throttle
     if (a.impact > 0) this.crash(Math.min(1, a.impact), dist, a.hitKind ?? 0)
     if (a.shift) this.gearEngagement(a, dist)
@@ -456,7 +472,7 @@ export class AudioEngine {
   radio() { if (!this.ready) return; this.burst(0.25, 2000, 'bandpass', 0.05); this.beep(1500); this.beep(1900,.14) }
   private gearEngagement(a: AudioFrame, dist: number) {
     const down = a.shift < 0
-    const level = (a.inside ? 1 : .65 * dist) * (.8 + .2 * (down ? a.brake ?? 0 : a.throttle))
+    const level = (a.inside ? 1 : .65 * dist) * (.8 + .2 * (down ? a.brake ?? 0 : a.throttle)) * (this.gtEng ? .48 : 1)
     const bus = a.inside ? this.master : this.engP
     this.burst(.034, down ? 1650 : 2780, 'bandpass', .17 * level, bus)
     this.burst(down ? .095 : .067, down ? 270 : 360, 'bandpass', .28 * level, bus, .008)

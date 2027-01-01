@@ -359,7 +359,7 @@ export class Vehicle {
     // artificiellement le moteur lorsque les roues imposent déjà son régime.
     const freeTarget = this.gear === 0 ? W11.rpmIdle + throttle * (W11.rpmMax - W11.rpmIdle) : clutchRpm
     let rpm = this.clutchSlip ? clutchRpm : Math.max(wheelRpm, W11.rpmIdle)
-    if (!W11.isGT && free) {
+    if (free) {
       const freeRate = (freeTarget > this.rpm ? 375 : 160) * 30 / (Math.PI * W11.engineInertia)
       const freeRpm = this.rpm + Math.max(-dt * freeRate, Math.min(dt * freeRate, freeTarget - this.rpm))
       rpm = Math.max(freeRpm, wheelRpm)

@@ -22,7 +22,11 @@ const SCREEN = { w: 0.19, edge: 0.014, cy: -0.24, dist: 0.6 }
 /** hooks du renderer : les particules en « points » dépendent de la hauteur d'image, à adapter pendant ces rendus */
 export interface MirrorPass { begin(rtHeight: number, fov: number): void; end(): void }
 
+const GT_CAMERA = new THREE.Vector3(0, .87, 2.27)
+const GT_BACK = new THREE.Quaternion().setFromEuler(new THREE.Euler(-.065, Math.PI, 0, 'YXZ'))
+
 export class Mirrors {
+  monitor?: { rearCamera(texture: THREE.Texture | null): void }
   readonly group = new THREE.Group()
   quality: MirrorQuality = 'low'
   /** vrai quand les rétroviseurs sont affichés à cette image (diagnostic / tests) */
@@ -62,11 +66,12 @@ export class Mirrors {
 
   /** (re)crée les cibles et les formes si la taille de l'option change */
   private ensure(w: number, h: number) {
-    const key = w + 'x' + h; if (key === this.size) return
+    const count = this.monitor ? 1 : 2
+    const key = w + 'x' + h + ':' + count; if (key === this.size) return
     this.size = key
     for (const t of this.rts) t.dispose(); this.rts = []
     const half = this.r.extensions.has('EXT_color_buffer_half_float') || this.r.extensions.has('EXT_color_buffer_float')
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < count; i++) {
       const t = new THREE.WebGLRenderTarget(w, h, { type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, depthBuffer: true, samples: 0, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
       t.texture.colorSpace = THREE.LinearSRGBColorSpace
       t.texture.repeat.x = -1; t.texture.offset.x = 1 // un miroir inverse gauche et droite
@@ -94,17 +99,22 @@ export class Mirrors {
     this.lastRenders = 0
     const on = this.quality !== 'off' && cockpit && rear < 0.02
     if (on !== this.shown) { this.shown = on; if (on) this.fresh = true }
-    this.group.visible = on
-    if (!on || this.quality === 'off') return
+    const monitor = this.monitor
+    this.group.visible = on && !monitor
+    if (!on || this.quality === 'off') { monitor?.rearCamera(null); return }
     const P = PRESET[this.quality]
-    this.ensure(P.w, P.h)
-    this.layout(cam)
+    // A single real rear feed replaces the two floating F1 mirrors.
+    this.ensure(monitor ? Math.round(P.h * 1.78) : P.w, P.h)
+    if (monitor) monitor.rearCamera(this.rts[0].texture)
+    else this.layout(cam)
     const idx: number[] = []
-    for (let i = 0; i < 2; i++) if (this.fresh || P.every === 1 || (this.n + i) % P.every === 0) idx.push(i)
+    for (let i = 0; i < this.rts.length; i++) if (this.fresh || P.every === 1 || (this.n + i) % P.every === 0) idx.push(i)
     this.n++; this.fresh = false
     if (!idx.length) return
     const r = this.r, prevRT = r.getRenderTarget(), prevShadow = r.shadowMap.autoUpdate, prevMat = scene.matrixWorldAutoUpdate
+    const wasVisible = follow.visible
     const vis = hide.map(o => o.visible)
+    if (monitor) follow.visible = false
     hide.forEach(o => { o.visible = false })
     this.group.visible = false
     follow.updateMatrixWorld(true)
@@ -114,8 +124,8 @@ export class Mirrors {
       for (const i of idx) {
         const mc = this.cams[i]
         mc.far = P.far; mc.updateProjectionMatrix()
-        this.p.copy(GLASS[i]).applyMatrix4(follow.matrixWorld); mc.position.copy(this.p)
-        follow.getWorldQuaternion(this.q); mc.quaternion.copy(this.q).multiply(this.qL[i])
+        this.p.copy(monitor ? GT_CAMERA : GLASS[i]).applyMatrix4(follow.matrixWorld); mc.position.copy(this.p)
+        follow.getWorldQuaternion(this.q); mc.quaternion.copy(this.q).multiply(monitor ? GT_BACK : this.qL[i])
         let begun = false
         try {
           pass?.begin(P.h, FOV); begun = !!pass
@@ -129,7 +139,8 @@ export class Mirrors {
       r.setRenderTarget(prevRT)
       r.shadowMap.autoUpdate = prevShadow
       hide.forEach((o, k) => { o.visible = vis[k] })
-      this.group.visible = on
+      if (monitor) follow.visible = wasVisible
+      this.group.visible = on && !monitor
     }
   }
 

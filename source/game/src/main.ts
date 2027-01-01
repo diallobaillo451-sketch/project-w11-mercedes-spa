@@ -133,9 +133,17 @@ let wheel: WheelDisplay | null = null
 /** suivi du train de pneus du joueur, partagé HUD / volant / ingénieur */
 const tyreLife = new TyreLife()
 let lifeLapSeen = -1
+function applyMirrors() {
+  const override = params.get('mirrors')
+  const normal = ren.q.name === 'ultra' ? 'low' : 'off'
+  const gt = settings.mirrors === 'high' || settings.mirrors === 'low' ? settings.mirrors : 'off'
+  ren.mirrors.setQuality(override === '0' ? 'off' : override === '1' ? 'low' : wheel?.gt ? gt : normal)
+}
 function makeWheel() {
   wheel?.dispose()
   wheel = ren.rig ? new WheelDisplay(ren.rig.root) : null
+  ren.mirrors.monitor = wheel?.gt
+  applyMirrors()
   if (!wheel) return
   wheel.life = tyreLife
   wheel.mountMirror($('hud'), () => { if (!wheel) return; wheel.page = (wheel.page + 1) % wheel.pages; wheel.say(['COURSE', 'PNEUS', 'ÉNERGIE', 'CHÂSSIS'][wheel.page], 0.8); audio.beep(1100) })
@@ -356,9 +364,7 @@ function applySettings(install=false) {
   }
   audio.setVolume(settings.volume)
   if(screen==='drive')audio.setMuted(settings.muted)
-  // rétroviseurs rendus en direct retirés (phase 8) : deux rendus de scène en plus par image, trop chers sur iPhone ; ?mirrors=1 pour les essais
-  // plan PBR 18 : rétroviseurs réels 256 × 112, un miroir par image (30 Hz chacun), en Haute qualité 30 seulement (vue cockpit) ; ?mirrors=0/1
-  ren?.mirrors?.setQuality(params.get('mirrors') === '1' || (ren?.q.name === 'ultra' && params.get('mirrors') !== '0') ? 'low' : 'off')
+  applyMirrors()
   radio.enabled = settings.radio; radio.setVolume(settings.radioVol)
   menuMusic.setEnabled(settings.music)
   menuMusic.setVolume(settings.musicVol)
@@ -449,8 +455,31 @@ function setupWeather(k: SessionKind | 'demo') {
   game.setDynamicWeather(mode === 'dynamic', dur, { scenario: W.scenario ?? (game.weatherTarget ? 'shower' : settings.weather !== 'dry' ? 'drying' : null), seed: W.seed, speed: W.speed, dbg: W.dbg, t0: W.t0 })
   if (game.wx) dlog(`météo dynamique : ${game.wx.scenario} (${game.wx.phases.map(p => p.name).join(' → ')}), ${Math.round(dur)} s, ×${game.wx.speed}`)
 }
+let loadingGT = false
 function startSession(k: SessionKind | 'demo', keepRun = false) {
   if (isGT(settings.profile.car) && k !== 'timetrial' && k !== 'practice' && k !== 'demo') { dlog('mode indisponible pour la GT : pas de plateau GT'); return }
+  // A direct launch can beat the asynchronous showroom switch. Join its
+  // existing request before advancing the simulation or rendering the grid.
+  const id = settings.profile.car
+  if (loadingGT) return
+  if (id !== ren.carId && (isGT(id) || isGT(ren.carId))) {
+    const renderer = ren, origin = screen
+    loadingGT = true
+    showSessionCover(k === 'demo' ? 'timetrial' : k)
+    $('gridCount').textContent = 'Préparation de la voiture…'
+    void renderer.setCar(id).then(() => {
+      if (renderer === ren && id === settings.profile.car && renderer.carId !== id)
+        throw new Error('Modèle indisponible')
+    }).catch(e => dlog('voiture ' + id + ' : ' + String(e))).finally(() => {
+      loadingGT = false
+      sessionCover = false
+      $('gridWait').hidden = true
+      if (renderer !== ren || id !== settings.profile.car || screen !== origin || transitioning) return
+      if (ren.carId === id) startSession(k, keepRun)
+      else window.alert('Chargement de la voiture impossible. Réessaie ou choisis une autre voiture.')
+    })
+    return
+  }
   if (!keepRun) run = null
   sessionStart=performance.now()
   recorder.stage('session',activeCircuit.id,k)
@@ -775,7 +804,7 @@ function frame(now: number) {
     return
   }
   requestAnimationFrame(frame)
-  if (document.hidden || transitioning || waitingField || screen==='boot' || document.getElementById('championship')) { last = now; return }
+  if (document.hidden || transitioning || waitingField || loadingGT || screen==='boot' || document.getElementById('championship')) { last = now; return }
   // tests : pas d'image imposé (rendu logiciel lent → simulation en temps « image par image »)
   const fixed = (window as unknown as { __w11?: { fixedDt?: number } }).__w11?.fixedDt
   const menuScr = screen === 'menu' || screen === 'garage' || screen === 'results'
@@ -882,6 +911,7 @@ function frame(now: number) {
   for (const w of c.wheels) { if (!w.contact) continue; if (w.type === 4) grassA += 0.25; else if (w.type === 5) gravelA += 0.25 }
   camF.set(0, 0, -1).applyQuaternion(cam.quaternion); camU.set(0, 1, 0).applyQuaternion(cam.quaternion); carF.set(0, 0, -1).applyQuaternion(ren.car.quaternion)
   aFrame.rpm = c.rpmVis; aFrame.throttle = c.throttleApplied ?? st.throttle; aFrame.speed = spd; aFrame.slip = slip; aFrame.kerb = kerb; aFrame.gravel = gravelA; aFrame.grass = grassA
+  aFrame.boost = c.mechanics.boost; aFrame.turboSpeed = c.mechanics.turboSpeed; aFrame.bypass = c.mechanics.bypass
   aFrame.scrape = game.maxScrape; aFrame.impact = game.impactEvent; aFrame.hitKind = game.impactKind; aFrame.shift = game.shifts ? c.lastShiftDir : 0; aFrame.gear = c.gear; aFrame.limiter = c.limiter; aFrame.brake = c.brakeApplied; aFrame.wheelW = (c.wheels[2].omega + c.wheels[3].omega) / 2; aFrame.ers = (c.ers.kPower ?? 0) / 120_000
   aFrame.inside = inside; aFrame.pan = inside ? 0 : THREE.MathUtils.clamp(tmp.dot(right), -1, 1); aFrame.dist = inside ? 1 : dist; aFrame.radialV = inside ? 0 : radialV; aFrame.cam = ren.cams.mode === 'garage' ? 'chase' : ren.cams.mode === 'helmet' ? 'cockpit' : ren.cams.mode === 'heli' || ren.cams.mode === 'trackside' ? 'tv' : ren.cams.mode
   aFrame.src![0] = carW.x; aFrame.src![1] = carW.y + 0.5; aFrame.src![2] = carW.z; aFrame.fwd![0] = carF.x; aFrame.fwd![1] = carF.y; aFrame.fwd![2] = carF.z
@@ -960,7 +990,7 @@ function frame(now: number) {
   if (ckMode !== document.body.classList.contains('ck')) document.body.classList.toggle('ck', ckMode)
   const tcMode = ren.cams.mode === 'tcam'
   if (tcMode !== document.body.classList.contains('tc')) document.body.classList.toggle('tc', tcMode)
-  wheel?.update(game, dt, ckMode || ren.cams.mode === 'free')
+  wheel?.update(game, dt, ckMode || ren.cams.mode === 'free' || ren.cams.mode === 'helmet')
   const fl = game.session.flag, fe = $('hFlag')
   if (fe.dataset.f !== fl) { fe.dataset.f = fl; fe.hidden = fl === 'none' || fl === 'green' && game.autopilot; fe.className = 'flagban ' + fl; fe.textContent = FLAG_LABEL[fl]; document.body.classList.toggle('flagOn', !fe.hidden) }
   const dl = game.session.timing.delta, de = $('hDelta'), dtxt = isNaN(dl) || game.autopilot ? '' : (dl >= 0 ? '+' : '−') + Math.abs(dl).toFixed(2)

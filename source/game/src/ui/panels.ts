@@ -135,6 +135,12 @@ export function optionsPanel(body: HTMLElement, s: Settings, onChange: () => voi
     { kind: 'seg', label: 'Qualité automatique', hint: 'Si le jeu ralentit, les effets baissent un peu pour rester fluide.', opts: yesNo, get: () => s.adaptive ? '1' : '0', set: v => { s.adaptive = v === '1' } },
     { kind: 'seg', label: 'Afficher les i/s', opts: yesNo, get: () => s.perf ? '1' : '0', set: v => { s.perf = v === '1' } },
     { kind: 'seg', label: 'Grand écran du volant', hint: 'L’écran du volant en grand, en bas. Touche-le pour changer de page.', opts: yesNo, get: () => s.wheelMirror ? '1' : '0', set: v => { s.wheelMirror = v === '1' } },
+    ...(s.profile.car === 'gt296' ? [{
+      kind: 'seg', label: 'Écran gauche GT3', full: true,
+      hint: 'En cockpit, choisis les températures de frein ou la caméra arrière. La caméra + actualise l’image à chaque trame et demande davantage de puissance.',
+      opts: [['off', 'Freins'], ['low', 'Caméra'], ['high', 'Caméra +']],
+      get: () => s.mirrors, set: v => { s.mirrors = v as Settings['mirrors'] },
+    } satisfies Field] : []),
     { kind: 'seg', label: 'Boîte', opts: [['1', 'Automatique'], ['0', 'Manuelle']], get: () => S.autoGear ? '1' : '0', set: v => { S.autoGear = v === '1' } },
     { kind: 'seg', label: 'Antipatinage', opts: [['0', 'Off'], ['1', 'Moyen'], ['2', 'Fort']], get: () => String(S.tc), set: v => { S.tc = Number(v) } },
     { kind: 'seg', label: 'ABS', opts: [['1', 'Oui'], ['0', 'Non']], get: () => S.abs ? '1' : '0', set: v => { S.abs = v === '1' } },
@@ -161,6 +167,6 @@ export function aboutPanel(body: HTMLElement) {
 <b>Éclairage</b> : lumière en temps réel et lumière précalculée.<br>
 <b>Son</b> : boucles moteur et musique de menu dérivées d’enregistrements fournis par l’utilisateur — <u>droits d’auteur à confirmer</u>. Les autres sons sont synthétisés. La musique ne se lance qu’après le premier toucher, et se tait en piste.<br>
 <b>GT3</b> : Ferrari 296 GT3 (essais libres, contre-la-montre, démonstration). Modèle 3D « Ferrari 296 GT3 | www.vecarz.com » par vecarz (Sketchfab), licence <u>CC BY-NC 4.0</u> — attribution obligatoire, <u>usage non commercial uniquement</u> ; livrée et marques appartiennent à leurs propriétaires. Physique : classe GT du même modèle (moteur V6 twin-turbo à courbe de couple, boîte séquentielle 6 rapports, sans DRS ni ERS) — valeurs estimées (E), dimensions mesurées sur le modèle.<br>
-<b>Son GT</b> : synthèse moteur « Engine_Sim » (V6 twin-turbo) de YigitSalihEmecen, licence MIT — github.com/YigitSalihEmecen/Engine_Sim.<br>
+<b>Son GT</b> : synthèse Web Audio du V6 biturbo, pilotée par la simulation. Ancien moteur « Engine_Sim » de YigitSalihEmecen, licence MIT — github.com/YigitSalihEmecen/Engine_Sim.<br>
 <b>iPhone</b> : Safari ne permet pas de verrouiller l’orientation ; pour le plein écran, « Partager → Sur l’écran d’accueil ». Le bouton silencieux de l’iPhone coupe le son Web Audio. Le gyroscope demande une autorisation.` }], () => {})
 }
