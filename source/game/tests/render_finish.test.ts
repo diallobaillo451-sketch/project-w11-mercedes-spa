@@ -106,10 +106,12 @@ for(const mid of [68,82]){
   const flat={sample(x,z,hint,to){to.h=0;to.i=0;return to}} as Surface
   assert.equal(clipTall(mesh,'spa',flat),false)
   assert.equal(clipTall(mesh,'interlagos',flat),mid===68)
-  assert.equal(m.alphaTest,mid===68?0:.5)
+  assert.equal(m.alphaTest,.5)
   const program={...ShaderLib.standard}
   m.onBeforeCompile(program as never,null as never)
   assert.equal(program.fragmentShader.includes('vW11h > 2.00'),mid===68)
   assert.equal(program.fragmentShader.includes('crust98'),mid===68)
+  assert.equal(program.fragmentShader.includes('if(vW11h<.32)'),mid===68)
+  assert.ok(program.fragmentShader.includes('#include <alphatest_fragment>'))
   m.map!.dispose();m.dispose();mesh.geometry.dispose()
 }
