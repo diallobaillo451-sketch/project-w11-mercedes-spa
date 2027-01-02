@@ -159,6 +159,7 @@ export const TREE_MIX: Record<string, Record<string, number>> = {
   yas: { palm: 1 }, marina: { palm: 0.7, broad: 0.3 } }
 /** matériau d'arbres « anonyme » (classe extras.w11_class = trees), hors Imola où la classe englobe aussi grillages et tribunes */
 export const isClassTree = (mt: THREE.Material, cid: string) => {
+  if (cid === 'redbull' && mt.name === 'Acuredbullring1051Mtl.003_90') return false
   if (cid === 'imola') return /^(it_pines|trees_new2)/.test(mt.name)
   if (cid === 'shanghai') return /^advert_side_a_2[567]$/.test(mt.name)   // détourés d'arbres repérés par leur texture (feuillus photo, fond alpha)
   const c = (mt.userData as { w11_class?: string }).w11_class; return (c === 'trees' || c === 'tree') && !/bush|hedge/i.test(mt.name) }

@@ -6,6 +6,7 @@
  *  Le même canevas peut s'afficher en 2D (loupe tactile en cockpit, cf. mountMirror) : zéro coût de rendu en plus.
  *  Pages : 0 COURSE (rapport, delta, chrono, position, mini-pneus), 1 PNEUS (usure, températures 3 zones, pression, état,
  *  tours sur le train, falaise prévue), 2 ÉNERGIE / RÉGLAGES. Mise à jour 20 Hz, seulement si le volant est visible. */
+import { GtDash } from './gtDash.ts'
 import * as THREE from 'three'
 import type { Game } from '../core/game.ts'
 import { FLAG_LABEL, type Flag } from '../core/session.ts'
@@ -28,27 +29,61 @@ export function tyreTempColour(T: number, lo = 90, hi = 120) { return T < lo - 1
 export function tyreWearColour(w: number) { return w < 0.35 ? '#19e04f' : w < 0.55 ? '#ffd23f' : w < CLIFF ? '#ff9f0a' : '#ff3b30' }
 /** fenêtre de température du composé (source unique : params.ts ; GT ≈ 22 °C plus bas) */
 export function tyreWin(cmp: string): [number, number] { const w = (W11.tyre.window as Record<string, [number, number]>)[cmp] ?? [90, 112], o = W11.isGT ? 22 : 0; return [w[0] - o, w[1] - o] }
+import { layouts } from '../render/steering.ts'
+
 export class WheelDisplay {
-  page = 0; pages = 3
+  readonly gt?: GtDash
+  page = 0; pages = 4
   private cv = document.createElement('canvas'); private g: CanvasRenderingContext2D; tex: THREE.CanvasTexture
   private lcv = document.createElement('canvas'); private lg: CanvasRenderingContext2D; ltex: THREE.CanvasTexture
   private acc = 0; ok = false; msg = ''; msgT = 0
   /** suivi du train de pneus (tours, usure par tour, falaise) fourni par main.ts */
   life: TyreLife | null = null
   private mirrorOn = false
+  private panels: THREE.Mesh<THREE.PlaneGeometry,THREE.MeshBasicMaterial>[]=[]
+  dispose(){
+    this.cv.onpointerdown=null
+    this.cv.remove()
+    for(const p of this.panels){
+      p.removeFromParent()
+      p.geometry.dispose()
+      p.material.dispose()
+    }
+    this.panels.length=0
+    this.tex.dispose()
+    this.ltex.dispose()
+    this.ok=false
+  }
   constructor(root: THREE.Object3D) {
-    this.cv.width = W; this.cv.height = H; this.g = this.cv.getContext('2d', { alpha: false })!
-    this.lcv.width = 512; this.lcv.height = 48; this.lg = this.lcv.getContext('2d')!
+    const gt = !!root.getObjectByName('gt296_body')
+    this.cv.width = gt ? 512 : W; this.cv.height = gt ? 320 : H
+    // Both displays paint the entire background. Keep the compositor's
+    // alpha channel: an opaque canvas uploaded with UNPACK_FLIP_Y can
+    // leave a reflected black rectangle above the cockpit in Chromium.
+    this.g = this.cv.getContext('2d', { alpha: true })!
+    this.lcv.width = 512; this.lcv.height = gt ? 144 : 48; this.lg = this.lcv.getContext('2d')!
     this.tex = new THREE.CanvasTexture(this.cv); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 8
     this.tex.generateMipmaps = true; this.tex.minFilter = THREE.LinearMipmapLinearFilter; this.tex.magFilter = THREE.LinearFilter
     this.ltex = new THREE.CanvasTexture(this.lcv); this.ltex.colorSpace = THREE.SRGBColorSpace
     this.cv.className = 'swmirror'
-    const sw = root.getObjectByName('STEERING_WHEEL'); if (!sw || W11.isGT) return // GT : volant du modèle sans l'écran LCD de la W11
+    if (gt) {
+      this.gt = new GtDash(root, this.tex, this.ltex)
+      this.panels.push(...this.gt.panels)
+      this.pages = 2; this.ok = true
+      return
+    }
+    const sw = root.getObjectByName('STEERING_WHEEL'); if (!sw || W11.isGT) return
+    const layout=layouts[sw.userData.team]
+    if(layout&&!layout.lcd){this.ok=true;return}
+    const [x,y,z,width,height,lights]=layout?.lcd??[0,0,47.8,100,58.6,36.7]
     // écran : quad 0,10 × 0,0586 m face au pilote (z +0,0478 dans le repère du volant), proportions 1024 × 600
-    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.0586), new THREE.MeshBasicMaterial({ map: this.tex, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2 }))
-    scr.position.set(0, 0, 0.0478); scr.name = 'SW_LIVE_LCD'; sw.add(scr)
-    const led = new THREE.Mesh(new THREE.PlaneGeometry(0.118, 0.011), new THREE.MeshBasicMaterial({ map: this.ltex, toneMapped: false, transparent: true, polygonOffset: true, polygonOffsetFactor: -2 }))
-    led.position.set(0, 0.0367, 0.0482); led.name = 'SW_LIVE_LED'; sw.add(led)
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(width*.001,height*.001), new THREE.MeshBasicMaterial({ map: this.tex, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2 }))
+    scr.position.set(x*.001,y*.001,z*.001); scr.name = 'SW_LIVE_LCD'; sw.add(scr)
+    const led = new THREE.Mesh(new THREE.PlaneGeometry(width*.00118,layout?.007:.011), new THREE.MeshBasicMaterial({ map: this.ltex, toneMapped: false, transparent: true, polygonOffset: true, polygonOffsetFactor: -2 }))
+    led.position.set(x*.001,lights*.001,z*.001+.0004); led.name = 'SW_LIVE_LED'; sw.add(led)
+    this.panels.push(scr,led)
+    // Never draw an uninitialised black CanvasTexture in the cockpit.
+    scr.visible=led.visible=false
     sw.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || o === scr || o === led) return
       const mn = (Array.isArray(m.material) ? m.material[0] : m.material)?.name ?? ''
       if (/gp21_LCD|W11_DISPLAY|kers_/i.test(mn)) o.visible = false })
@@ -77,10 +112,22 @@ export class WheelDisplay {
   update(gm: Game, dt: number, visible: boolean) {
     if (!this.ok) return
     this.acc += dt; this.msgT = Math.max(0, this.msgT - dt)
-    if ((!visible && !this.mirrorOn) || this.acc < 1 / 20) return
+    const initialGT = this.gt && !this.panels[0].visible
+    if ((!visible && !this.mirrorOn && !initialGT) || this.acc < 1 / 20) return
+    if (this.gt) {
+      this.gt.draw(gm,this.page,this.msgT > 0 ? this.msg : '',this.g,this.lg,this.acc)
+      this.acc = 0
+      return
+    }
     this.acc = 0
+    for(const panel of this.panels)panel.visible=true
     const c = gm.car, se = gm.session, tm = se.timing, g = this.g
     const flag = se.flag
+    // Two venue exports have no separate exit lenses. Mirror race control
+    // in the existing wheel displays only during a committed pit visit.
+    const pitLight=gm.pitCommit && gm.field && (gm.circuit.id==='monza' || gm.circuit.id==='silverstone')
+      ? gm.field.ctrl.pitExitGreen() : null
+    const pitColor=pitLight===null?'#141414':pitLight?'#19e04f':'#ff2a1f'
     // ---- LEDs
     const L = this.lg; L.clearRect(0, 0, 512, 48)
     const r = c.rpmVis, n = Math.max(0, Math.min(15, Math.round((r - 10500) / 1500 * 15))), flash = c.limiter && (performance.now() % 160 < 80)
@@ -89,7 +136,10 @@ export class WheelDisplay {
       L.beginPath(); L.arc(96 + i * 22.5, 24, 8.5, 0, Math.PI * 2); L.fill()
     }
     const fc = FLAG_COL[flag], blink = flag !== 'none' && (performance.now() % 500 < 330)
-    for (let k = 0; k < 3; k++) for (const x of [16 + k * 22, 496 - k * 22]) { L.fillStyle = blink ? fc : '#141414'; L.beginPath(); L.arc(x, 24, 8.5, 0, Math.PI * 2); L.fill() }
+    for (let k = 0; k < 3; k++) for (const x of [16 + k * 22, 496 - k * 22]) {
+      L.fillStyle = flag==='none' ? pitColor : blink ? fc : '#141414'
+      L.beginPath(); L.arc(x, 24, 8.5, 0, Math.PI * 2); L.fill()
+    }
     this.ltex.needsUpdate = true
     // ---- écran
     g.fillStyle = '#000'; g.fillRect(0, 0, W, H)
@@ -132,7 +182,12 @@ export class WheelDisplay {
       g.fillStyle = '#12202a'; g.fillRect(8, by, W - 16, 68); g.fillStyle = c.ers.mode === 'overtake' ? '#ff9f0a' : '#ffd23f'; g.fillRect(8, by, (W - 16) * soc, 68)
       g.fillStyle = soc > 0.18 ? '#000' : '#fff'; this.font(800, 34); g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText('ERS ' + (ERS_L[c.ers.mode] ?? '') + '  ' + Math.round(soc * 100) + '%', 22, by + 35)
       const tag = c.drsOpen ? 'DRS OUVERT' : c.drsAvailable ? 'DRS DISPO' : c.pitLim ? 'PIT LIM' : ''
-      if (tag) { g.textAlign = 'right'; g.fillStyle = c.drsOpen ? '#19e04f' : '#fff'; g.fillText(tag, W - 22, by + 35) }
+      if(pitLight!==null){
+        const status=(c.pitLim?'LIM 80 · ':'')+(pitLight?'SORTIE VERTE':'SORTIE ROUGE')
+        g.fillStyle='#0c1217';g.fillRect(W-452,by+5,438,58)
+        this.fit(status,800,34,410)
+        g.textAlign='right';g.fillStyle=pitColor;g.fillText(status,W-28,by+35)
+      }else if (tag) { g.textAlign = 'right'; g.fillStyle = c.drsOpen ? '#19e04f' : '#fff'; g.fillText(tag, W - 22, by + 35) }
     } else if (this.page === 1) {
       // PNEUS : 4 cases ; usure en très grand, température 3 zones (int / mil / ext), carcasse, pression, état
       const hh = Math.floor((H - top - 70) / 2) - 6, ww = W / 2 - 12
@@ -160,11 +215,24 @@ export class WheelDisplay {
       const line = `${life ? life.laps : 0} T SUR LE TRAIN · ${life && life.laps ? '−' + dl.toFixed(1) + '%/T · ' : ''}${cliffS}`
       g.fillStyle = worst >= CLIFF ? '#ff3b30' : ltc < 3 ? '#ff9f0a' : '#d7f3ff'; this.fit(line, 800, 34, W - 32); g.textAlign = 'center'; g.textBaseline = 'middle'
       g.fillText(line, W / 2, by + 26)
+    } else if (this.page === 3) {
+      // CHÂSSIS • mesures instantanées de la plate-forme et des 4 roues.
+      const p=c.platform, bw=W/2-12, bh=Math.floor((H-top-80)/3)-8
+      const mm=(x:number)=>(x*1000).toFixed(1)
+      const load=(x:number)=>(x/1000).toFixed(2)
+      this.box(8, top, bw, bh, 'HAUTEUR AV · MM', mm(p.front),p.front<.003?'#ff9f0a':'#fff')
+      this.box(W/2+4, top, bw, bh, 'HAUTEUR AR · MM', mm(p.rear),p.rear<.03?'#ff9f0a':'#fff')
+      this.box(8, top+bh+8, bw, bh, 'CHARGE AV · %', (p.frontShare*100).toFixed(1))
+      this.box(W/2+4, top+bh+8, bw, bh, 'APPUI · kN', load(c.downforce),'#00f0d8')
+      this.box(8, top+2*(bh+8), bw, bh, 'TRANSFERT AV · kN', load(p.transferF))
+      this.box(W/2+4, top+2*(bh+8), bw, bh, 'TRANSFERT AR · kN', load(p.transferR))
+      g.fillStyle=p.separation>.2?'#ff9f0a':'#b8cad6'; this.font(800, 28);g.textAlign='center';g.textBaseline='middle'
+      g.fillText('− GAUCHE   /   + DROITE      ·      DÉCROCHAGE FOND '+Math.round(p.separation*100)+' %',W/2,H-34)
     } else {
       // ÉNERGIE / RÉGLAGES
       const bw = W / 2 - 12, bh = Math.floor((H - top - 80) / 3) - 8
-      this.box(8, top, bw, bh, 'BBAL %', (c.setup.brakeBias * 100).toFixed(1)); this.box(W / 2 + 4, top, bw, bh, 'MOTEUR', ENG_L[c.setup.engineMode] ?? c.setup.engineMode, '#fff', 50)
-      this.box(8, top + bh + 8, bw, bh, 'DIFF IN / OUT', Math.round(c.setup.diffOff * 10) + ' / ' + Math.round(c.setup.diffOn * 10)); this.box(W / 2 + 4, top + bh + 8, bw, bh, 'ERS', ERS_L[c.ers.mode] ?? '', '#ffd23f', 50)
+      this.box(8, top, bw, bh, 'BBAL %', (c.setup.brakeBias * 100).toFixed(2)); this.box(W / 2 + 4, top, bw, bh, 'MOTEUR', ENG_L[c.setup.engineMode] ?? c.setup.engineMode, '#fff', 50)
+      this.box(8, top + bh + 8, bw, bh, 'DIFF IN / OUT · %', Math.round(c.setup.diffOff * 100) + ' / ' + Math.round(c.setup.diffOn * 100)); this.box(W / 2 + 4, top + bh + 8, bw, bh, 'ERS', ERS_L[c.ers.mode] ?? '', '#ffd23f', 50)
       this.box(8, top + (bh + 8) * 2, bw, bh, 'FUEL KG', c.fuel.toFixed(1)); this.box(W / 2 + 4, top + (bh + 8) * 2, bw, bh, 'SOC MJ', (c.ers.soc / 1e6).toFixed(2), '#ffd23f')
       const dm = c.damage; g.fillStyle = dm.total > 0.05 ? '#ff9f0a' : '#5f7482'; this.font(800, 30); g.textAlign = 'center'; g.textBaseline = 'middle'
       g.fillText(dm.total > 0.05 ? `DÉGÂTS AV ${Math.round(dm.frontWing * 100)}% · AR ${Math.round(dm.rearWing * 100)}% · FOND ${Math.round(dm.floor * 100)}%` : `TC ${c.setup.tc} · PATIN ${c.plankWear.toFixed(1)} MM · EAU ${Math.round(c.waterT)}°`, W / 2, H - 34)

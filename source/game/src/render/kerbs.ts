@@ -29,7 +29,7 @@ export function kerbMaterial(ke = 0.55): THREE.MeshStandardMaterial {
     uKW: { value: Number.isFinite(stripe) && stripe > 0.1 ? stripe : 0.8 },
     uKA: { value: red }, uKB: { value: white }, uKE: { value: ke },
   }
-  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.58, metalness: 0 })
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.58, metalness: 0, side: THREE.DoubleSide })
   mat.polygonOffset = true; mat.polygonOffsetFactor = -2; mat.polygonOffsetUnits = -2
   mat.userData.w11_gen = true
   mat.onBeforeCompile = sh => {
@@ -39,10 +39,10 @@ export function kerbMaterial(ke = 0.55): THREE.MeshStandardMaterial {
       .replace('#include <project_vertex>', '#include <project_vertex>\n vKS = aKS;')
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vKS; uniform float uKW, uKE; uniform vec3 uKA, uKB;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\n float kb = mod(floor(vKS / uKW), 2.0); diffuseColor.rgb = mix(uKA, uKB, kb);')
+      .replace('#include <color_fragment>', '#include <color_fragment>\n float xK=vKS/uKW; float wK=max(.001,fwidth(xK)); float kb=mix(.5,1.-smoothstep(-wK,wK,sin(xK*3.141593)),1.-smoothstep(.38,1.1,wK)); diffuseColor.rgb = mix(uKA, uKB, kb);')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance = diffuseColor.rgb * uKE;')
   }
-  mat.customProgramCacheKey = () => 'generated-kerbs-v1'
+  mat.customProgramCacheKey = () => 'generated-kerbs-v2'
   return mat
 }
 
@@ -50,8 +50,7 @@ export function buildKerbs(kd: KerbData, surf: TrackSurface, ke = 0.55): THREE.M
   if (kd.N !== surf.N || Math.abs(kd.ds - surf.ds) > 1e-3) return null
   const L = surf.length, ds = kd.ds, tmp = newSample()
   const pos: number[] = [], ks: number[] = [], idx: number[] = []
-  let hint = -1
-  const ground = (x: number, z: number) => { const sm = surf.sample(x, z, hint, tmp); hint = sm.i; return sm.h }
+
   for (const sg of kd.seg) {
     if ((sg.side !== -1 && sg.side !== 1) || !Number.isInteger(sg.i0)) continue
     const n = Math.min(sg.e.length, sg.w.length); if (n < 2) continue
@@ -65,7 +64,7 @@ export function buildKerbs(kd: KerbData, surf: TrackSurface, ke = 0.55): THREE.M
       const row: { x: number; y: number; z: number }[] = []
       for (let r = 0; r < 4; r++) {
         const d = sg.side * lat[r], x = c.x + rx * d, z = c.z + rz * d
-        row.push({ x, y: ground(x, z) + dy[r], z })
+        row.push({ x, y: surf.sample(x,z,c.i,tmp).h + dy[r] + .009, z })
       }
       P.push(row)
     }

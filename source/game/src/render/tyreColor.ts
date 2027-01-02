@@ -1,15 +1,13 @@
 /** Couleurs de composés et recoloration de la bande Pirelli (peinture colorée) déjà présente sur les textures des voitures. */
 import * as THREE from 'three'
 import type { Compound } from '../physics/params.ts'
-import { COMP_COLOR, type Comp } from '../race/data.ts'
+import { PHYSICS_TO_RACE, COMP_COLOR, type Comp } from '../race/data.ts'
 import { matRole } from './livery.ts'
 
 type TyreCompound = Compound | Comp
 interface ShaderState { color: THREE.Color; uniform: THREE.IUniform<THREE.Color> | null }
 
-export const PHYSICS_TO_RACE: Record<Compound, Comp> = {
-  C1: 'H', C2: 'H', C3: 'M', C4: 'S', C5: 'S', I: 'I', W: 'W',
-}
+export { PHYSICS_TO_RACE } from '../race/data.ts'
 const TYRE_NAME = /tyre|tire|pneu/i
 const shaderStates = new WeakMap<THREE.MeshStandardMaterial, ShaderState>()
 
@@ -56,7 +54,9 @@ function installStripeShader(material: THREE.MeshStandardMaterial): ShaderState 
     if (shader.fragmentShader.includes(common)) {
       shader.fragmentShader = shader.fragmentShader.replace(common, `${common}\nuniform vec3 uTyreCompoundColor;`)
     }
-    const mapFragment = '#include <map_fragment>'
+    // Apply the compound once to the complete exposure. Tinting only the
+    // centre sample would let the yellow source ink leak through in motion.
+    const mapFragment = shader.fragmentShader.includes('/*tyreInk87*/') ? '/*tyreInk87*/' : '#include <map_fragment>'
     // Bande Pirelli : « peinture » = tout pixel coloré posé sur le caoutchouc neutre (jaune d'origine ; bleu chez AlphaTauri).
     // On pose la couleur du composé à la place de la peinture, sans mélange avec la couleur d'origine : l'ancien mélange laissait du jaune
     // (rouge orangé, blanc sale, vert citron, bleu gris) et ne voyait pas du tout la bande bleue d'AlphaTauri.
@@ -84,7 +84,7 @@ diffuseColor.rgb = mix(tyreBase, tyrePainted, smoothstep(0.0, 0.05, tyrePaint));
 export function setTyreCompoundColor(materials: readonly THREE.MeshStandardMaterial[], compound: TyreCompound) {
   const hex = tyreCompoundColor(compound)
   for (const material of materials) {
-    if (!material.map) { material.color.set(hex); continue }
+    if (!material.map) { material.color.set(0x222225); continue }
     const state = shaderStates.get(material) ?? installStripeShader(material)
     state.color.set(hex)
     if (state.uniform) state.uniform.value = state.color

@@ -33,7 +33,7 @@ export const GT3_PHYS: Partial<Params> = {
   ClA: 3.8, CdA: 1.05, aeroBalF: 0.40, drsCdA: 0, drsClA: 0, groundEffect: 0,
   // Moteur V6 3,0 L twin-turbo ≈ 410 kW (≈ 550 ch, plage GT3 sous BoP) : courbe de couple vilebrequin [tr/min, N·m] (E) ; suralimentation compensée
   engine: [[1000, 232], [1500, 305], [2000, 388], [2500, 460], [3000, 516], [3500, 553], [4000, 580], [5000, 600], [5500, 600], [6000, 590], [6500, 572], [7000, 543], [7500, 502], [8000, 451], [8300, 405]],
-  rpmMax: 8300, rpmIdle: 1300,
+  rpmMax: 8300, rpmIdle: 1300, spoolTime: .205, // s, estimation à régime intermédiaire
   fuelFlowCap: 0.036, fuelEff: 0.34, airExp: 0.35, // 130 kg/h max ; consommation ≈ 2,5–3 kg/tour à Spa
   engineBrake0: 40, engineBrakeK: 0.009,
   // pas d'hybride
@@ -46,7 +46,7 @@ export const GT3_PHYS: Partial<Params> = {
   downshiftBrake: 6800, downshiftLimit: 7900, manualDownLimit: 8400,
   // Freins acier ventilés (6 pistons AV) : couples par roue E ; fading au-delà de ≈ 780 °C
   brakeTorqueF: 3250, brakeTorqueR: 2250, brakeBias: 0.575,
-  brakeHeatCap: 4200, brakeCool: 25, brakeOptLo: 200, brakeOptHi: 750, brakeFadeT: 780, brakeRearHeat: 1,
+  brakeHeatCap: 4200, brakeCool: 25, brakeOptLo: 200, brakeOptHi: 750, brakeFadeT: 780,
   steerLock: 0.5,          // E : braquage roue max (rad), limité selon la vitesse par l'aide
   steeringWheelRatio: 13,  // E : ≈ 2,1 tours de butée à butée
   toeF: -0.0010, toeR: 0.0015,

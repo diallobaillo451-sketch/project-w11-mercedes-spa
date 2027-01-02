@@ -51,7 +51,25 @@ export interface Proposal { key: keyof Setup | 'fuel'; label: string; from: numb
 const WIN: Record<string, [number, number]> = { C1: [100, 130], C2: [95, 125], C3: [90, 120], C4: [85, 115], C5: [80, 110], I: [45, 80], W: [40, 70] }
 export const fmtWing = (v: number) => String(v)
 /** temps de travail des mécaniciens (min, valeurs d'ordre de grandeur des équipes) */
-export const WORK_MIN: Partial<Record<keyof Setup | 'fuel', number>> = { wingF: 2, wingR: 6, rideF: 12, rideR: 12, diffOn: 1, diffOff: 1, brakeBias: 0.5, pressF: 4, pressR: 4, compound: 3, fuel: 4 }
+export const WORK_MIN: Partial<Record<keyof Setup | 'fuel', number>> = {
+  wingF: 2, wingR: 6, rideF: 12, rideR: 12, diffOn: 1, diffOff: 1, brakeBias: 0.5, pressF: 4, pressR: 4, compound: 3, fuel: 4,
+  springF: 10, springR: 10, heaveF: 8, heaveR: 8, arbF: 4, arbR: 4,
+  bumpF: 2, bumpR: 2, reboundF: 2, reboundR: 2, camberF: 5, camberR: 5, toeF: 3, toeR: 3,
+  preload: 6, coast: 1, brakePower: 1, migration: 1, ductF: 5, ductR: 5,
+}
+
+// Travaux en parallèle sur les deux essieux et sur les trains de pneus.
+// Les deux voies d'un amortisseur se règlent pendant la même intervention.
+const stations = [
+  [['springF'],['heaveF'],['arbF'],['bumpF','reboundF'],['rideF'],['camberF'],['toeF'],['ductF'],['wingF']],
+  [['springR'],['heaveR'],['arbR'],['bumpR','reboundR'],['rideR'],['camberR'],['toeR'],['ductR'],['wingR']],
+  [['pressF','pressR'],['compound']], [['diffOn','diffOff','coast','brakePower','brakeBias','migration']],
+  [['preload']], [['fuel']],
+] as const
+export function preparationMinutes(changes: (keyof Setup | 'fuel')[]) {
+  return Math.max(...stations.map(tasks => tasks.reduce((t,group) =>
+    t + Math.max(...group.map(k => changes.includes(k) ? WORK_MIN[k]! : 0)), 0)))
+}
 /** propositions de réglage d'après la séance (règles d'ingénieur, E : seuils de bon sens, pas des données d'équipe) */
 export function engineerProposals(T: Telemetry, S: Setup, next: WkSessionId, weather: Weather, fuel: number, raceLaps: number): { text: string; list: Proposal[] } {
   const L: Proposal[] = [], cl = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
@@ -67,10 +85,10 @@ export function engineerProposals(T: Telemetry, S: Setup, next: WkSessionId, wea
     const notes: string[] = []
     if (T.snapRear > T.pushFront * 1.6 && T.snapRear > 4) {
       notes.push('l’arrière décroche en courbe'); add('wingR', 'Aileron AR', S.wingR, cl(S.wingR + 1, 1, 11), 'Survireur : plus d’appui AR pour stabiliser Pouhon et Blanchimont.')
-      add('diffOff', 'Diff. entrée', Math.round(S.diffOff * 10), Math.round(cl(S.diffOff + 0.1, 0, 1) * 10), 'Diff plus bloqué à l’entrée : arrière plus stable au freinage.')
+      add('diffOff', 'Diff. entrée (%)', Math.round(S.diffOff * 100), Math.round(cl(S.diffOff + 0.1, 0, 1) * 100), 'Davantage de verrouillage stabilise l’arrière au freinage.')
     } else if (T.pushFront > T.snapRear * 1.6 && T.pushFront > 4) {
       notes.push('la voiture sous-vire'); add('wingF', 'Aileron AV', S.wingF, cl(S.wingF + 1, 1, 11), 'Sous-vireur : un cran d’aileron AV pour la rotation à La Source et aux Combes.')
-      add('diffOn', 'Diff. sortie', Math.round(S.diffOn * 10), Math.round(cl(S.diffOn - 0.1, 0, 1) * 10), 'Diff plus ouvert en sortie : moins de poussée de l’AV à la remise des gaz.')
+      add('diffOn', 'Diff. sortie (%)', Math.round(S.diffOn * 100), Math.round(cl(S.diffOn - 0.1, 0, 1) * 100), 'Un différentiel plus ouvert limite le sous-virage à la remise des gaz.')
     } else notes.push('l’équilibre est bon')
     const vk = T.vmax * 3.6
     if (!wet && vk < 322 && T.snapRear < 6) { notes.push(`vitesse de pointe ${Math.round(vk)} km/h, un peu faible`); add('wingR', 'Aileron AR', S.wingR, cl(S.wingR - 1, 1, 11), 'Kemmel : on perd en ligne droite, un cran d’aileron AR en moins.') }
@@ -78,7 +96,7 @@ export function engineerProposals(T: Telemetry, S: Setup, next: WkSessionId, wea
     else if (T.scrapeT < 0.3 && T.n > 2000 && !wet) add('rideR', 'Hauteur AR', S.rideR, cl(S.rideR - 1, -4, 10), 'Le fond ne touche jamais : on peut descendre l’AR d’1 mm pour l’appui.')
     if (f > w[1] || r > w[1]) { notes.push('pneus trop chauds'); if (f > w[1]) add('pressF', 'Pression AV', S.pressF, cl(S.pressF + 0.5, 0, 3), 'AV au-dessus de la fenêtre : +0,5 psi refroidit la carcasse.'); if (r > w[1]) add('pressR', 'Pression AR', S.pressR, cl(S.pressR + 0.5, 0, 3), 'AR au-dessus de la fenêtre : +0,5 psi.') }
     else if ((f < w[0] || r < w[0]) && (S.pressF > 0 || S.pressR > 0)) { notes.push('pneus un peu froids'); add('pressF', 'Pression AV', S.pressF, cl(S.pressF - 0.5, 0, 3), 'Sous la fenêtre : on revient vers le minimum Pirelli.'); add('pressR', 'Pression AR', S.pressR, cl(S.pressR - 0.5, 0, 3), 'Idem à l’arrière.') }
-    if (T.lockups >= 3) { notes.push(`${T.lockups} blocages de roue`); add('brakeBias', 'Répartition', +(S.brakeBias * 100).toFixed(1), +(cl(S.brakeBias - 0.01, 0.5, 0.65) * 100).toFixed(1), 'Trop de blocages AV : répartition 1 % vers l’arrière.') }
+    if (T.lockups >= 3) { notes.push(`${T.lockups} blocages de roue`); add('brakeBias', 'Répartition', +(S.brakeBias * 100).toFixed(2), +(cl(S.brakeBias - 0.01, 0.5, 0.65) * 100).toFixed(2), 'Trop de blocages AV : répartition 1 % vers l’arrière.') }
     text = `Bon run. D’après la télémétrie : ${notes.join(', ')}. Pneus AV ${Math.round(f)} °C, AR ${Math.round(r)} °C (fenêtre ${w[0]}–${w[1]} °C).`
   }
   // programme de la séance suivante
@@ -93,7 +111,7 @@ function dedupe(L: Proposal[]) { const m = new Map<string, Proposal>(); for (con
 export function applyProposal(S: Setup, p: Proposal, setFuel: (kg: number) => void) {
   const v = p.to
   if (p.key === 'fuel') setFuel(Number(v))
-  else if (p.key === 'diffOn' || p.key === 'diffOff') (S as unknown as Record<string, number>)[p.key] = Number(v) / 10
+  else if (p.key === 'diffOn' || p.key === 'diffOff') S[p.key] = Number(v) / 100
   else if (p.key === 'brakeBias') S.brakeBias = Number(v) / 100
   else if (p.key === 'compound') S.compound = v as Compound
   else (S as unknown as Record<string, number | string>)[p.key] = v
@@ -125,6 +143,12 @@ export class Weekend {
   private skipForward() { while (this.st.idx < WK_ORDER.length && this.st.plan.skip.includes(WK_ORDER[this.st.idx])) this.st.idx++ }
   finish(r: SessionResult) { this.st.results = this.st.results.filter(x => x.id !== r.id); this.st.results.push(r); this.st.idx++; this.skipForward(); this.save() }
   result(id: WkSessionId) { return this.st.results.find(r => r.id === id) ?? null }
+  /** Règle de départ 2020. Les pénalités de grille ne changent pas le résultat de Q2. */
+  startCompound(weather:string):Compound|undefined {
+    if(this.cur!=='RACE' || weather==='rain' || weather==='wet' || weather==='deluge')return
+    const q=this.result('Q2')
+    if(q && q.pos>0 && q.pos<=10 && q.q2tyre && /^C[1-5]$/.test(q.q2tyre))return q.q2tyre as Compound
+  }
   /** meilleur temps de qualif (Q3 sinon Q2 sinon Q1) : place sur la grille = 1 tant qu'il n'y a pas d'IA */
   qualiBest(): number | null { for (const id of ['Q3', 'Q2', 'Q1'] as const) { const r = this.result(id); if (r?.best) return r.best } return null }
 }

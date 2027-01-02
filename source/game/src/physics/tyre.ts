@@ -1,3 +1,4 @@
+import { dryBlocks, skinCapacity } from './tread.ts'
 /**
  * Pneus Pirelli P Zero / Cinturato 2020 (13") : formule magique normalisée + modèle d'état complet.
  *  - 5 composés secs C1–C5 (fenêtres de température P : Pirelli 2020 via motorsport.com) + intermédiaire et pluie.
@@ -15,6 +16,72 @@ const T = W11.tyre
 let B = Math.tan(Math.PI / (2 * T.C)), BC = T.C // B dépend de C : recalculé si une autre classe de voiture (GT) change C
 /** Formule magique normalisée : pic = 1 à s = 1. */
 export function mf(s: number): number { if (T.C !== BC) { BC = T.C; B = Math.tan(Math.PI / (2 * T.C)) } return Math.sin(T.C * Math.atan(B * s)) }
+
+/** Force combinée et dérivée longitudinale analytique. Le solveur implicite
+ * utilise la pente au point de fonctionnement exact, aussi au passage de
+ * zéro. Le dernier appel de chaque roue n'a pas besoin de la dérivée. */
+export function combinedForce(out: Float64Array, omega: number, radius: number, vx: number,
+  v0: number, sy: number, limit: number, needSlope: boolean) {
+  if (T.C !== BC) { BC = T.C; B = Math.tan(Math.PI / (2 * T.C)) }
+  const kap = (omega * radius - vx) / v0
+  const sx = kap / T.kPeak, s2 = sx*sx + sy*sy
+  out[2] = kap
+  const scale = limit * T.muX
+  if (s2 < 1e-16) {
+    out[0] = scale * T.C * B * sx
+    out[1] = -limit * T.C * B * sy
+    return scale * T.C * B * radius / (v0 * T.kPeak)
+  }
+  const slip = Math.sqrt(s2), angle = T.C * Math.atan(B * slip)
+  const ratio = Math.sin(angle) / slip
+  out[0] = scale * ratio * sx
+  out[1] = -limit * ratio * sy
+  if (!needSlope) return 0
+  const radial = T.C * B * Math.cos(angle) / (1 + B * B * s2)
+  return scale * (radial * sx*sx + ratio * sy*sy) * radius / (s2 * v0 * T.kPeak)
+}
+
+/** Relative flexibility of the tread, distinct from the pressure-supported
+ * carcass. Estimated, bounded tuning values, not manufacturer data.
+ * A hot, deep soft tread shears further before building lateral force. */
+const compliance:Record<Compound,number>={C1:-.045,C2:-.026,C3:0,C4:.023,C5:.038,I:.052,W:.08}
+function treadFlex(ty:TyreState,c:Compound) {
+  const [lo,hi]=T.window[c]
+  const heat=Math.max(-1,Math.min(1,(ty.temp-(lo+hi)*.5)/48))
+  const worn=Math.min(1,Math.max(0,ty.wear))
+  return 1+(compliance[c]+.049*heat)*(1-.55*worn)-.057*worn
+}
+
+/** Vertical deformation as a fraction of free radius. Use the actual hot
+ * pressure and retain the same load ceiling on player and hybrid cars. */
+export function tyreDeflection(load:number,radius:number,front:boolean,ty:TyreState,c:Compound) {
+  if(!(load>0 && radius>0))return 0
+  const nominal=front ? T.pColdF : T.pColdR
+  const pressure=Math.min(1.35,Math.max(.7,ty.pressure/(1.12*nominal)))
+  const flex=W11.isGT?1:treadFlex(ty,c)
+  const stiffness=(front?260000:288000)*(.36+.64*pressure)
+  return Math.min(.085,load*(.58+.42*flex)/(stiffness*radius))
+}
+
+/** Pick up loose rubber only where the track simulation reports marbles.
+ * Integrate per travelled metre. A wet or cold tyre retains less debris. */
+export function collectRubber(ty:TyreState,c:Compound,density:number,water:number,speed:number,dt:number){
+  if(density<=0 || speed<=1 || dt<=0)return
+  const sticky=Math.min(1,Math.max(0,(ty.temp-T.window[c][0]+47)/61))
+  const dry=1-.86*Math.min(1,Math.max(0,water/.6))
+  const rate=Math.min(1,density)*Math.min(55,speed)*.0039*(.44+.78*sticky)*dry
+  ty.pickup+=(1-ty.pickup)*(-Math.expm1(-rate*dt))
+}
+
+/** Longueur de relaxation (m). Une empreinte chargée s'allonge, une
+ * carcasse plus gonflée réagit plus vite. Bornes estimées hors crevaison. */
+export function relaxationLength(load: number, pressure: number, front: boolean,ty?:TyreState,c?:Compound) {
+  const relativeLoad = load / (front ? T.fz0 : 1.25 * T.fz0)
+  const relativePressure = pressure / (front ? T.pColdF : T.pColdR)
+  const flex=ty && c?treadFlex(ty,c):1
+  return T.relax * Math.min(1.24, Math.max(.83,flex*(
+    1 + .115 * (relativeLoad - 1) / (1 + .4 * relativeLoad) + .36 * (1.08 - relativePressure))))
+}
 
 export interface TyreState {
   temp: number; core: number; wear: number; pressure: number; slipPower: number
@@ -90,19 +157,34 @@ export function tyreThermal(ty: TyreState, slipPower: number, speed: number, air
   ty.slipPower = slipPower
   const kind = ty.kind
   // l'eau refroidit fortement la bande de roulement (évaporation) : pneus pluie gardés au chaud par leur gomme tendre (E)
-  const wetCool = wet > 0.05 ? (2.5 + 6 * Math.min(1, wet)) * (kind === 'slick' ? 1.3 : kind === 'inter' ? 0.75 : 0.5) : 0
-  const heat = (slipPower * T.heatGain * 0.001 * TH.heat + rolling * TH.roll) * (front ? T.frontHeat : 1) * (kind === 'slick' ? 1 : 1.35) * (1 - 0.035 * (ty.pOff ?? 0))
+  const block = dryBlocks(kind, wet)
+  const film = Math.max(0, Math.min(1, wet))
+  const wetCool = (2.5 * Math.min(1, film / .12) + 6 * film) *
+    (kind === 'slick' ? 1.3 : kind === 'inter' ? .75 : .64)
+  // Tread blocks deform on a dry contact patch even in a straight line.
+  const flexWork = rolling * (1 + .68 * block)
+  const compoundHeat = c === 'C4' ? 1.025 : c === 'C2' ? .975 : c === 'C1' ? .95 : c === 'C5' ? 1.05 : 1
+  const heat = compoundHeat * (slipPower * T.heatGain * 0.001 * TH.heat + flexWork * TH.roll) *
+    (front ? T.frontHeat : 1) * (kind === 'slick' ? 1 : 1.16) * (1 - 0.035 * (ty.pOff ?? 0))
   const amb = airT * 0.55 + trackT * 0.45, v = Math.max(0, speed)
   const air = (TH.airBase + TH.airSpeed * Math.sqrt(v) + wetCool * 0.01) * (ty.temp - amb)
   // gomme amincie : moins de masse thermique → la surface chauffe plus vite (un pneu usé surchauffe, typique des fins de relais)
-  ty.temp += (heat * 6 - air - (ty.temp - ty.core) * TH.sc) * dt / (T.heatCap * (1 - 0.35 * Math.min(1, ty.wear)))
+  ty.temp += (heat * 6 - air - (ty.temp - ty.core) * TH.sc) * dt / (T.heatCap * skinCapacity[c] * (1 - 0.35 * Math.min(1, ty.wear)))
   const rim = wc.brakeT !== undefined && wc.brakeT > ty.core ? (wc.brakeT - ty.core) * TH.rim : 0
-  ty.core += ((ty.temp - ty.core) * TH.cs + rolling * TH.flex * (front ? T.frontHeat : 1) + rim - TH.coreAir * (1 + v / 90) * (ty.core - amb) - wetCool * 0.0008 * (ty.core - amb)) * dt
+  ty.core += ((ty.temp - ty.core) * TH.cs + flexWork * TH.flex * (front ? T.frontHeat : 1) + rim - TH.coreAir * (1 + v / 90) * (ty.core - amb) - wetCool * 0.0008 * (ty.core - amb)) * dt
   ty.temp = Math.max(amb - 5, Math.min(190, ty.temp)); ty.core = Math.max(amb - 5, Math.min(170, ty.core))
   // 3 zones : le carrossage négatif charge l'épaule intérieure en ligne droite ; l'appui latéral charge l'épaule extérieure
   const tilt = Math.max(-1, Math.min(1, -camber / 0.06 * 0.6 - lat / 9000))
-  const te = effTemp(ty), zt = [te + 7 * tilt, te + 2, te - 7 * tilt]
-  for (let i = 0; i < 3; i++) ty.zones[i] += (zt[i] - ty.zones[i]) * Math.min(1, dt * 2)
+  const te = effTemp(ty)
+  // Répartir la chaleur, pas en créer. Une pression plus élevée sollicite
+  // le centre. La dissymétrie disparaît à l'arrêt et diminue sous l'eau.
+  const activity = Math.min(1, (flexWork + .016 * slipPower) / 230)
+  const gradient = (6 + 4 * Math.min(1, slipPower / 50000)) * tilt * activity / (1 + wetCool * .09)
+  const crown = (.7 + .32 * (ty.pOff ?? 0)) * activity
+  for (let i = 0; i < 3; i++) {
+    const delta = W11.isGT ? (i === 1 ? 2 : (1-i)*7*tilt) : (i === 1 ? 2*crown : (1-i)*gradient-crown)
+    ty.zones[i] += (te + delta - ty.zones[i]) * Math.min(1, dt * 2)
+  }
   const [lo, hi] = T.window[c]
   // usure mécanique (abrasion) ; × usure du composé ; carcasse cloquée et surchauffe l'accélèrent
   // abrasion super-linéaire en puissance de glissement : (P · (1 + √(P/p0))) — une glissade appuyée, un blocage ou un patinage
@@ -114,7 +196,7 @@ export function tyreThermal(ty: TyreState, slipPower: number, speed: number, air
   // basse vitesse (départ arrêté, sortie de gravier) : la puissance de glissement est surtout de la rotation à vide sur une
   // empreinte peu chargée (pas d'appui aéro) → beaucoup moins d'arrachement par joule qu'un dérapage à 200 km/h
   const vk = 0.3 + 0.7 * Math.min(1, Math.max(0, (speed - 8) / 30))
-  ty.wear += abr * dt * WEAR.k * T.wearC[c] * (front ? 1.15 : 1) * (1 + ty.blister) * thermal * surf * wc.mul * vk
+  ty.wear += (abr + block * rolling * 3) * dt * WEAR.k * T.wearC[c] * (front ? 1.15 : 1) * (1 + ty.blister) * thermal * surf * wc.mul * vk
   // dégradation thermique : surface au-dessus de la fenêtre (irréversible, lente)
   if (te > hi + 5) ty.thermalDeg = Math.min(1, ty.thermalDeg + (te - hi - 5) * 4e-4 * dt)
   // grainage : glissement important sur une surface froide (sous la fenêtre) ; se résorbe (« clean up ») dans la fenêtre
@@ -126,13 +208,18 @@ export function tyreThermal(ty: TyreState, slipPower: number, speed: number, air
   // blocage franc ou glissement longitudinal > 55 % au freinage : la gomme s'arrache en un point (irréversible, vibrations)
   const lockK = locked ? 1 : wc.kappa < -WEAR.lockKappa ? Math.min(1, (-wc.kappa - WEAR.lockKappa) / 0.3) : 0
   if (lockK > 0 && speed > 8) { const f = speed * 9e-4 * dt * T.wearC[c] * lockK * Math.max(1, wc.mul * 0.5); ty.flatSpot = Math.min(1, ty.flatSpot + f); ty.wear += f * 0.04 }
+  ty.wear = Math.min(1.1, ty.wear)
   // pick-up et saleté se nettoient en roulant (plus vite si la gomme est chaude et glisse)
-  ty.pickup = Math.max(0, ty.pickup - dt * (0.004 + slipPower * 3e-8))
+  if(ty.pickup>0) {
+    const warm=Math.min(1,Math.max(0,(te-lo+20)/40))
+    const clean=W11.isGT ? .004+sp*3e-8 : Math.min(v,80)*(.000057+.000069*warm)+sp*3e-8
+    ty.pickup=Math.max(0,ty.pickup-dt*clean)
+  }
   ty.dirt = Math.max(0, ty.dirt - dt * speed * 0.0009)
   // crevaison : la pression tombe en quelques secondes
   const cold = (front ? T.pColdF : T.pColdR) + (ty.pOff ?? 0)
-  const tRef = front ? T.blanketF : T.blanketR
-  ty.pressure = cold * (ty.core + 273) / (tRef + 273) * (1 - ty.puncture)
+  const tRef = kind === 'slick' ? (front ? T.blanketF : T.blanketR) : 60
+  ty.pressure = Math.max(0, (cold + 14.7) * (ty.core + 273.15) / (tRef + 273.15) - 14.7) * (1 - ty.puncture)
   // jusqu'à la toile : la carcasse finit par céder (déterministe, pas d'aléa dans la physique)
   if (ty.wear > 1.05 && ty.puncture === 0) ty.puncture = 0.02
 }

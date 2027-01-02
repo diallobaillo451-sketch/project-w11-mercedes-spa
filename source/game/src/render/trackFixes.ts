@@ -78,6 +78,29 @@ export function applyLumaCutout(mt: THREE.MeshStandardMaterial, circuitId: strin
   return true
 }
 
+/** Keep the authored UVs, uprights and rails. A binary cutoff makes the
+ * fence jump between solid and absent as wire crossings shrink into a mip.
+ * The coverage ramp is centred on the glTF cutoff. Discard empty samples
+ * explicitly because the mirror and probe targets have no multisampling. */
+export function wireCoverage(m:THREE.MeshStandardMaterial,msaa:boolean){
+  if(!msaa || !m.map || m.transparent || m.alphaTest<=0 || m.alphaToCoverage ||
+    m.userData.w11_class!=='fence' || m.userData.luma || m.userData.catchFence)return
+  const prior=m.onBeforeCompile,key=m.customProgramCacheKey()
+  m.alphaToCoverage=true
+  m.onBeforeCompile=(sh,r)=>{
+    prior.call(m,sh,r)
+    sh.fragmentShader=sh.fragmentShader.replace('#include <alphatest_fragment>',`
+      #ifdef USE_ALPHATEST
+        float width89=clamp(.65*fwidth(diffuseColor.a),.14,.32);
+        float coverage89=smoothstep(alphaTest-width89,alphaTest+width89,diffuseColor.a);
+        if(coverage89<.12)discard;
+        diffuseColor.a=coverage89;
+      #endif`)
+  }
+  m.customProgramCacheKey=()=>key+'|wire89'
+  m.needsUpdate=true
+}
+
 /** M82 : partie haute (v < -1 dans les UV du modèle) = panneau opaque de 4,5 m → grillage ; partie basse (v ∈ [-1,06 ; -1]) = muret */
 const CATCH_FENCE: Record<string, Set<string>> = { interlagos: new Set(['rmbla.004 M82']) }
 export function applyCatchFence(mt: THREE.MeshStandardMaterial, circuitId: string, msaa: boolean): boolean {
@@ -133,15 +156,27 @@ export function clipTall(m: THREE.Mesh, circuitId: string, surf: Surface | null 
   m.castShadow = false
   if (!mt.userData.clipTall) {
     mt.userData.clipTall = true
-    const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey, maxH = cfg.maxH.toFixed(2)
+    // M68 shares a mask between several overlapping surfaces. Keep the
+    // original cutoff except at the foot where no backing mesh exists.
+    const concrete=!!mt.map && mt.alphaTest>0 && !mt.transparent
+    const prev = mt.onBeforeCompile, key = mt.customProgramCacheKey(), maxH = cfg.maxH.toFixed(2)
     mt.onBeforeCompile = (sh, r) => {
       prev.call(mt, sh, r)
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float w11h; varying float vW11h;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvW11h = w11h;')
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vW11h;')
         .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n  if (vW11h > ${maxH}) discard;`)
+      if(concrete)sh.fragmentShader=sh.fragmentShader.replace('#include <alphatest_fragment>',`
+        if(vW11h<.32){
+          float base98=smoothstep(.01,.32,vW11h);
+          float crust98=smoothstep(.14,.55,diffuseColor.a);
+          diffuseColor.rgb=mix(vec3(.13,.129,.117),diffuseColor.rgb,crust98);
+          diffuseColor.rgb*=mix(vec3(.49,.46,.43),vec3(1.),base98);
+          diffuseColor.a=1.;
+        }
+        #include <alphatest_fragment>`)
     }
-    mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|clipH'
+    mt.customProgramCacheKey = () => key + '|clipH' + maxH + (concrete?'|solid98':'')
     mt.needsUpdate = true
   }
   return tall > 0
@@ -185,4 +220,50 @@ export function clipWaterInTunnel(mt: THREE.MeshStandardMaterial, tunnel: import
   mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|tunW'
   mt.needsUpdate = true
   return true
+}
+
+/** One 50 cm authoring cube is welded to the painted lines of t03.
+ * Keep the rest of the line mesh and all its original texture coordinates. */
+export function removeSurveyCube(mesh: THREE.Mesh) {
+  const geo=mesh.geometry, pos=geo.getAttribute('position'), ix=geo.index
+  const keep:number[]=[], count=ix?.count??pos.count
+  const inside=(k:number)=>Math.abs(pos.getX(k)-470.714)<.253 &&
+    Math.abs(pos.getY(k)+30.031)<.253 && Math.abs(pos.getZ(k)+472.061)<.253
+  for(let i=0;i<count;i+=3){
+    const a=ix?ix.getX(i):i,b=ix?ix.getX(i+1):i+1,c=ix?ix.getX(i+2):i+2
+    if(!inside(a)||!inside(b)||!inside(c))keep.push(a,b,c)
+  }
+  if(keep.length<count)geo.setIndex(keep)
+  return (count-keep.length)/3
+}
+
+/** Preserve native UV paint, replacing the Austrian kerb atlas's black
+ * gutters with a concrete bed. Grass keeps its original high frequencies,
+ * with compressed contrast to remove the overexposed chalky patches. */
+export function restoreRoadside(m:THREE.MeshStandardMaterial,id:string) {
+  if(m.userData.restored65)return
+  const grass=(id==='monza'||id==='barcelona') && m.userData.w11_class==='grass'
+  const kerb=id==='redbull' && m.userData.w11_class==='kerb'
+  if(!grass&&!kerb)return
+  m.userData.restored65=true
+  m.userData.skipGroundBake=grass||kerb
+  const previous=m.onBeforeCompile,key=m.customProgramCacheKey()
+  if(kerb){m.polygonOffset=true;m.polygonOffsetFactor=-2;m.polygonOffsetUnits=-4}
+  m.onBeforeCompile=(sh,r)=>{
+    previous.call(m,sh,r)
+    sh.fragmentShader=sh.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+      {
+        vec3 base65=diffuseColor.rgb;
+        float lum65=dot(base65,vec3(.2126,.7152,.0722));
+        ${grass?`
+        float blade65=clamp(.65+lum65*3.4,.65,1.58);
+        vec3 turf65=${id==='monza'?'vec3(.063,.104,.032)':'vec3(.092,.116,.039)'};
+        diffuseColor.rgb=mix(base65,turf65*blade65,.68);
+        `:`
+        float gap65=1.-smoothstep(.005,.042,max(base65.r,max(base65.g,base65.b)));
+        diffuseColor.rgb=mix(base65,vec3(.176,.167,.155),gap65);
+        `}
+      }`)
+  }
+  m.customProgramCacheKey=()=>key+'|restore65'+id+Number(kerb)
 }

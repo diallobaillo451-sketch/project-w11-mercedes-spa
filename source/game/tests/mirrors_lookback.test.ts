@@ -67,4 +67,14 @@ assert.ok(passes.some(p => /^b112@30$|^b168@30$/.test(p)) && passes.filter(p => 
 const rt = (M as unknown as { rts: THREE.WebGLRenderTarget[] }).rts
 assert.equal(rt[0].width, 384); assert.equal(rt[0].texture.repeat.x, -1, 'image inversée comme un miroir')
 up('low'); assert.equal((M as unknown as { rts: THREE.WebGLRenderTarget[] }).rts[0].width, 256, 'Standard : cible 256 px')
+let feed: THREE.Texture | null = null
+M.monitor = { rearCamera(texture) { feed = texture } }
+assert.equal(up('high'), 1, 'GT : une seule caméra arrière')
+assert.equal(M.group.visible, false)
+assert.equal(follow.visible, true)
+assert.ok(feed)
+assert.equal(up('off'), 0)
+assert.equal(feed, null, 'GT : retour aux températures de frein')
+M.monitor = undefined
+assert.equal(up('high'), 2, 'retour aux deux rétroviseurs F1')
 console.log('ok : vue arrière et rétroviseurs')

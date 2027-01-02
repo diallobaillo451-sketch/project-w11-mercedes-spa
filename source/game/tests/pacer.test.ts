@@ -28,4 +28,16 @@ for (const hz of [60, 120]) for (const tg of [60, 50, 40, 30]) {
   ok(n <= 5, `après une pause : ${n} images sur 6 rafraîchissements (pas de rafale)`)
 }
 { const { p } = run(60, 40, 5); ok(p.dtMs > 15 && p.dtMs < 35, `dt de simulation = temps depuis la dernière image rendue (${p.dtMs.toFixed(1)} ms)`) }
-if (fails) { console.log(fails + ' échec(s)'); process.exit(1) } else console.log('pacer : tout est bon')
+{
+  const p = new FramePacer()
+  let t = 0
+  p.tick(t)
+  for (let i = 0; i < 60; i++) p.tick(t += 1000 / 60)
+  ok(p.raceTarget(120, 60, false) === 60, '120 refusé à 60 Hz')
+  for (let i = 0; i < 48; i++) p.tick(t += 1000 / 120)
+  ok(p.raceTarget(120, 60, false) === 120, '120 après confirmation')
+  ok(p.raceTarget(120, 60, true) === 30, 'sécurité prioritaire')
+  for (let i = 0; i < 16; i++) p.tick(t += 1000 / 60)
+  ok(p.raceTarget(120, 60, false) === 60, 'repli à 60')
+}
+if (fails) process.exit(1)

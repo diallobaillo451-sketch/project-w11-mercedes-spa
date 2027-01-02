@@ -22,7 +22,7 @@ const CLIP: Record<string, { clip: string; show: string[] }> = {
   double: { clip: 'flag_double_yellow', show: ['flag_R_yellow', 'flag_L_yellow', 'flagstick_R', 'flagstick_L'] },
   blue: { clip: 'flag_blue', show: ['flag_R_blue', 'flagstick_R'] },
   red: { clip: 'flag_red', show: ['flag_R_red', 'flagstick_R'] },
-  green: { clip: 'flag_idle', show: ['flag_R_green', 'flagstick_R'] },
+  green: { clip: 'flag_wave_yellow', show: ['flag_R_green', 'flagstick_R'] },
   clap: { clip: 'clap', show: [] },
 }
 const ALL_FLAGS = ['flag_R_yellow', 'flag_R_blue', 'flag_R_red', 'flag_R_green', 'flag_R_white', 'flag_L_yellow', 'flagstick_L', 'flagstick_R']
@@ -31,6 +31,7 @@ export class MarshalCrew {
   readonly group = new THREE.Group()
   private crew: M[] = []; private anims: THREE.AnimationClip[] = []; private scale = 1; private cheer = false
   private generation = 0
+  private posts?: Post[]
   nearD = 110; farD = 260
   /** debug / tests : impose un état de drapeau à tous les commissaires ('yellow', 'double', 'blue', 'red', 'green', 'off') */
   force: string | null = null
@@ -60,6 +61,7 @@ export class MarshalCrew {
   /** posts : sim.ctrl.posts ; scale de s : marshals.json est exprimé pour 6998,256 m, les postes sont mis à l'échelle du circuit */
   update(posts: Post[], dt: number, cam: THREE.Vector3, lapLength: number) {
     if (!this.crew.length) return
+    if(this.posts!==posts){this.posts=posts;for(const m of this.crew)m.post=null}
     this.scale = lapLength / 6998.256
     const far2 = this.farD * this.farD, near2 = this.nearD * this.nearD
     for (const m of this.crew) {
@@ -83,7 +85,7 @@ export class MarshalCrew {
         m.next = now + 7 + m.seed * 9
         const show = new Set(def?.show ?? []); for (const [n, o] of m.parts) o.visible = show.has(n)
       }
-      if (d2 < near2) m.mx.update(dt)
+      if (d2 < near2 || key!=='off') m.mx.update(dt)
     }
   }
   dispose() {

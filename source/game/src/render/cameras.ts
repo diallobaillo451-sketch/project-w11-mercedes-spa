@@ -30,8 +30,10 @@ export class CameraRig {
   /** caméras bord de piste : au ras du dégagement (1 m de haut, 1,2 m au-delà du bord), en deçà des murs */
   private sidePoints: THREE.Vector3[] = []
   private yawS = 0
+  private lastChassis = new THREE.Vector3()
   private hp = [0, 0]; private hv = [0, 0]
   cockpitFov = 52
+  cockpitPitch = .02
   dbgPose: { p: THREE.Vector3; l: THREE.Vector3; fov: number } | null = null
   /** intensité de l'effet de vitesse T-cam (réglage « Effet de vitesse T-cam », 0 = coupé) : micro-vibrations selon vitesse et revêtement,
    *  à-coups aux vibreurs, champ +3° à haute vitesse, flou radial des bords au-delà de ~250 km/h, retard de caméra sous les G */
@@ -48,6 +50,7 @@ export class CameraRig {
   private heliP = new THREE.Vector3()
   /** 0..1 : intensité de la sensation de vitesse (lue par le post-traitement) */
   speedFx = 0
+  private flow = 0
   /** cinématique en cours : 'intro' = survol de la grille qui descend derrière la voiture, 'finish' = orbite lente à l'arrivée (damier) */
   private cine: { shot: 'intro' | 'finish' | 'tv'; t: number; dur: number; back: CamMode } | null = null
   /** mode à restaurer, posé quand une cinématique se termine d'elle-même (lu et remis à null par main.ts) */
@@ -78,9 +81,12 @@ export class CameraRig {
     if (this.lb < 0.002) this.lb = 0; else if (this.lb > 0.998) this.lb = 1
     const e = this.lb * this.lb * (3 - 2 * this.lb)
     let fov = 60
-    // T-cam : flou radial des bords seulement au-delà de ~250 km/h (69 m/s), dosé par le réglage
-    const sfx = this.mode === 'tcam' ? THREE.MathUtils.clamp((speed - 69) / 22, 0, 1) * 0.55 * this.tcamFx : THREE.MathUtils.clamp((speed - 35) / 70, 0, 1) * (SPEED_FX[this.mode] ?? 0)
-    this.speedFx += (sfx - this.speedFx) * (this.first ? 1 : Math.min(1, dt * 3))
+    // Smooth optical flow independently of refresh rate. Keep the centre sharp.
+    const onboard = this.mode === 'tcam'
+    const flow = onboard ? THREE.MathUtils.smoothstep(speed, 23, 91) : 0
+    this.flow += (flow-this.flow) * (this.first ? 1 : 1-Math.exp(-dt*(flow<this.flow ? 8 : 4)))
+    const sfx = onboard ? this.flow * 1.08 * this.tcamFx * (1-e) : THREE.MathUtils.clamp((speed - 25) / 62, 0, 1) * (SPEED_FX[this.mode] ?? 0)
+    this.speedFx += (sfx - this.speedFx) * (this.first ? 1 : 1-Math.exp(-dt*5))
     const t = performance.now() * 0.001
     switch (this.mode) {
       case 'cockpit': case 'tcam': {
@@ -88,12 +94,19 @@ export class CameraRig {
         // tête du pilote = masse-ressort amortie (cou + HANS) : se décale sous les G avec un léger retard, sans à-coups
         if (ck) {
           const kH = 90, cH = 2 * Math.sqrt(kH) * 0.75, h = Math.min(dt, 0.05)
-          const tx = THREE.MathUtils.clamp(-gLat * 0.006, -0.03, 0.03), tz = THREE.MathUtils.clamp(-gLong * 0.005, -0.025, 0.025)
+          const tx = THREE.MathUtils.clamp(-gLat * 0.006, -0.03, 0.03), tz = THREE.MathUtils.clamp(gLong * 0.0035, -0.025, 0.025)
           this.hv[0] += ((tx - this.hp[0]) * kH - this.hv[0] * cH) * h; this.hp[0] += this.hv[0] * h
           this.hv[1] += ((tz - this.hp[1]) * kH - this.hv[1] * cH) * h; this.hp[1] += this.hv[1] * h
           if (this.first) { this.hp[0] = tx; this.hp[1] = tz; this.hv[0] = this.hv[1] = 0 }
         }
         this.tmp2.copy(ck ? eye : tcam); if (ck) { this.tmp2.x += this.hp[0]; this.tmp2.z += this.hp[1] }
+        // Dégager le bord du carénage au bas de la vue embarquée.
+        if (!ck) {
+          // Keep the lens above the airbox. Use the same TV framing relative
+          // to the axle on all single seaters despite different camera pods.
+          this.tmp2.z = THREE.MathUtils.clamp(tcam.z+.045,.135,.245)
+          this.tmp2.y += .105
+        }
         if (e > 0) this.tmp2.lerp(tcam, e)
         this.pos.copy(this.tmp2).applyMatrix4(car.matrixWorld)
         // vibrations : moteur (haute fréquence, très faible), revêtement (vitesse), vibreurs/herbe/chocs (this.shake)
@@ -120,11 +133,11 @@ export class CameraRig {
         c.position.copy(this.pos)
         c.quaternion.copy(q)
         // regard conducteur : ~1,1° sous l'horizon, afin de le garder au niveau des yeux tout en laissant le cockpit bas visible
-        if (ck) { c.rotateY(THREE.MathUtils.clamp(gLat * 0.008, -0.05, 0.05)); c.rotateZ(THREE.MathUtils.clamp(-gLat * 0.01, -0.05, 0.05)); c.rotateX(THREE.MathUtils.clamp(gLong * 0.004, -0.03, 0.03) - 0.02) }
-        else c.rotateX(-0.05 + this.tg[1] * fx)   // plongée au freinage, léger cabré à l'accélération (horizon toujours lisible : ±0,7°)
+        if (ck) { c.rotateY(THREE.MathUtils.clamp(gLat * 0.008, -0.05, 0.05)); c.rotateZ(THREE.MathUtils.clamp(-gLat * 0.01, -0.05, 0.05)); c.rotateX(THREE.MathUtils.clamp(gLong * 0.004, -0.03, 0.03) - this.cockpitPitch) }
+        else c.rotateX(-.164 + this.tg[1]*fx)
         if (e > 0) c.rotateY(Math.PI * e)
-        // FOV vertical de 52° (≈ 92° horizontal en paysage 19,5:9) : moins grand-angle, sans copier les curseurs propres à un autre jeu
-        fov = ck ? this.cockpitFov + 3 * sp ** 1.4 : 62 + 3.5 * fx * THREE.MathUtils.smoothstep(speed, 45, 88) // l’élargissement de la vitesse reste propre au cockpit ; T-cam revient à 62°
+        // Keep the halo and both front wheels in frame with a modest speed ramp.
+        fov = ck ? this.cockpitFov + 3.85 * sp ** 1.4 : 56 + 4.5 * fx * this.flow * (1-e)
         break
       }
       case 'cine': {
@@ -174,9 +187,9 @@ export class CameraRig {
         break
       }
       case 'close': case 'chase': {
-        // ultra #1 : poursuite basse et sportive façon F1 24 — 1,25 m de haut (2,1 avant), 6,1 m derrière, recul de 0,6 m à fond
-        const spk = Math.min(1, speed / 90)
-        const dist = this.mode === 'close' ? 4.4 + spk * 0.35 : 6.1 + spk * 0.6, h = this.mode === 'close' ? 1.05 : 1.25
+        const spk = THREE.MathUtils.clamp(speed/90,0,1)
+        const close = this.mode === 'close'
+        const dist = close ? 4.8 + spk * .22 : 5.84 + spk * .38, h = close ? 1.07 : 1.46
         // cap lissé (la caméra suit le vecteur vitesse/cap sans copier chaque oscillation)
         const yaw = Math.atan2(-fwd.x, -fwd.z)
         let dy = yaw - this.yawS; dy = Math.atan2(Math.sin(dy), Math.cos(dy))
@@ -184,16 +197,18 @@ export class CameraRig {
         const yawBack = this.yawS + Math.PI * e
         const bx = Math.sin(yawBack) * dist, bz = Math.cos(yawBack) * dist
         this.tmp2.set(car.position.x + bx, car.position.y + h, car.position.z + bz)
-        this.pos.lerp(this.tmp2, this.first ? 1 : 1 - Math.exp(-dt * 14))
-        if (this.first) this.pos.copy(this.tmp2)
+        // Dampen the boom relative to the chassis. Filtering world positions
+        // added nearly six metres of lag at 320 km/h and hid the car in motion.
+        if (this.first || this.lastChassis.distanceToSquared(car.position)>400) this.pos.copy(this.tmp2)
+        else this.pos.sub(this.lastChassis).add(car.position).lerp(this.tmp2,1-Math.exp(-dt*14))
+        this.lastChassis.copy(car.position)
         c.position.copy(this.pos)
-        this.look.set(car.position.x - Math.sin(yawBack) * 6, car.position.y + 0.7, car.position.z - Math.cos(yawBack) * 6)
-        this.look.set(car.position.x - Math.sin(yawBack) * 8, car.position.y + 0.55, car.position.z - Math.cos(yawBack) * 8)
+        this.look.set(car.position.x - Math.sin(yawBack) * 6, car.position.y + .49, car.position.z - Math.cos(yawBack) * 6)
         // vibration subtile : croît avec la vitesse² + à-coups (vibreurs / chocs via this.shake), amplitude ≤ 1,5 cm
         const sa = 0.0035 * spk * spk + this.shake * 0.012
         c.position.x += Math.sin(t * 47) * sa; c.position.y += Math.sin(t * 61 + 0.7) * sa * 0.8
         c.lookAt(this.look)
-        fov = 56 + 14 * spk ** 1.5   // champ qui s'ouvre avec la vitesse (56° arrêté → 70° à 325 km/h)
+        fov = (close?56:50) + 8 * spk ** 1.5
         break
       }
       case 'tv': {

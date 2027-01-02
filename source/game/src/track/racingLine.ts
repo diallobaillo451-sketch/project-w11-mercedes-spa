@@ -3,17 +3,74 @@ import type { TrackSurface } from './surface.ts'
 import { W11 } from '../physics/params.ts'
 import { profilePower } from '../physics/powertrain.ts'
 
-export interface RacingLine { x: Float64Array; z: Float64Array; e: Float64Array; k: Float64Array; v: Float64Array; N: number; ds: number }
+export interface RoadGuide { grade:Float32Array; roll:Float32Array; pace:Float32Array; pedal:Uint8Array }
+export const Pedal = { brake:66, flat:70, lift:76, partial:80 } as const
+export interface RacingLine { x: Float64Array; z: Float64Array; e: Float64Array; k: Float64Array; v: Float64Array; N: number; ds: number; venue?:string; road?:RoadGuide }
 
 const O2MIN = Number((globalThis as any).process?.env?.O2MIN ?? 99)
-export function buildRacingLine(t: TrackSurface, iters = 1600, mu = 0.92, edgeMargin = 0.95): RacingLine {
+export function buildRacingLine(t: TrackSurface, iters = 1600, mu = 0.92, edgeMargin = 0.95, venue=''): RacingLine {
   const N = t.N, MU_M = W11.profileMuM, MU_A = W11.profileMuA
-  const lim = (arr: Float32Array) => {
+  const lim = (arr: Float32Array, boundary: Float32Array) => {
     const o = new Float64Array(N)
-    for (let i = 0; i < N; i++) { let m = 99; for (let k = -4; k <= 4; k++) m = Math.min(m, arr[(i + k + N) % N]); o[i] = Math.max(0.3, Math.min(m, 9) - edgeMargin) }
+    // A driveable kerb can extend past the timing boundary. Keep the centre inside it.
+    for (let i = 0; i < N; i++) {
+      let m = 9
+      for (let k = -4; k <= 4; k++) {
+        const j = (i + k + N) % N
+        m = Math.min(m, arr[j], boundary[j] + Math.min(edgeMargin, W11.halfTrackR))
+      }
+      o[i] = Math.max(0.3, m - edgeMargin)
+    }
     return o
   }
-  const L = lim(t.wlR ?? t.wl), Rr = lim(t.wrR ?? t.wr)
+  const L = lim(t.wlR ?? t.wl, t.wl), Rr = lim(t.wrR ?? t.wr, t.wr)
+  // An inside offset subtracts from the radius of a constant-radius turn.
+  // Bound it before smoothing. A grid station is a metre along the *centre*
+  // line, not a metre on the inside of a hairpin. Without this constraint
+  // adjacent points can almost coincide, then demand impossible steering.
+  const radius = W11.wheelbase / Math.tan(W11.steerLock)
+  const span = Math.max(1, Math.round(7 / t.ds))
+  for(let i=0;i<N;i++){
+    const a=(i+N-span)%N,b=(i+span)%N
+    const angle=Math.atan2(t.tx[a]*t.tz[b]-t.tx[b]*t.tz[a],t.tx[a]*t.tx[b]+t.tz[a]*t.tz[b])
+    const inside=angle>0?Rr:L, outside=angle>0?L:Rr
+    const limit=2*span*t.ds/Math.abs(angle)-radius
+    if(limit>=inside[i])continue
+    // Spread the constraint around the apex. Preserve enough room to
+    // follow a changing radius through the second leg of a chicane.
+    for(let d=-2*span;d<=2*span;d++){
+      const j=(i+d+N)%N
+      inside[j]=Math.min(inside[j],Math.max(-outside[j]+.5,limit+.029*(d*t.ds)**2))
+    }
+  }
+  // Constrain the solver *before* deriving curvature and braking. On these
+  // bakes the old pit exit and escape roads are contiguous with the tarmac.
+  for(let i=0;i<N;i++){
+    const s=i*t.ds
+    if(venue==='spa' && s>845 && s<1240){
+      const clearance=1.18
+      L[i]=Math.min(L[i],Math.max(.3,Math.min(5.4,t.wl[i])-clearance))
+      Rr[i]=Math.min(Rr[i],Math.max(.3,Math.min(5.4,t.wr[i])-clearance))
+    }else if(venue==='monza' && (s>t.length-120 || s<475)){
+      // The centre spline shifts towards the grass after the timing line.
+      // Stay on the main carriageway until the braking approach.
+      L[i]=Math.min(L[i],Math.max(.3,Math.min(5.5,t.wl[i])-1.9))
+      Rr[i]=Math.min(Rr[i],Math.max(.3,Math.min(7,t.wr[i])-1.9))
+    }else if(venue==='monza' && s>=555 && s<=735){
+      L[i]=Math.min(L[i],Math.max(.3,t.wl[i]-1.38))
+      Rr[i]=Math.min(Rr[i],Math.max(.3,t.wr[i]-1.38))
+    }else if(venue==='barcelona' && s>=3420 && s<=3476){
+      // The outside narrows by several metres on the exit of La Caixa.
+      if(s>=3440)L[i]=Math.max(L[i],-1)
+      else L[i]=Math.min(L[i],-Math.min(Rr[i],3.65))
+      Rr[i]=Math.max(-L[i],Math.min(Rr[i],-2+.023*Math.max(0,3464-s)**2))
+    }else if(venue==='imola' && s>=2710 && s<=2840){
+      // The kerb ahead of Acque Minerali is narrower than its baked apron.
+      L[i]=Math.min(L[i],Math.max(.3,t.wl[i]-1.85))
+    }else if(venue==='redbull' && s>=1100 && s<=1215){
+      Rr[i]=Math.min(Rr[i],Math.max(.3,t.wr[i]-1.55))
+    }
+  }
   const e = new Float64Array(N)
   const rx = new Float64Array(N), rz = new Float64Array(N)
   for (let i = 0; i < N; i++) { rx[i] = -t.tz[i]; rz[i] = t.tx[i] }
@@ -89,7 +146,7 @@ export function buildRacingLine(t: TrackSurface, iters = 1600, mu = 0.92, edgeMa
       v[a] = Math.min(v[a], Math.sqrt(vb * vb + 2 * dec * ds))
     }
   }
-  return { x, z, e, k: ks, v, N, ds }
+  return { x, z, e, k: ks, v, N, ds, venue }
 }
 
 /** Lot 8 C — profil de vitesse générique (même méthode que ci-dessus) pour une voiture quelconque : adversaires IA
@@ -100,7 +157,16 @@ export function speedProfile(t: TrackSurface, Ln: RacingLine, P: ProfileCar, mu 
   const tf = P.tracFrac ?? 0.55, bk = P.brakeK ?? 0.93, cap = P.vCap ?? 100, ks = Ln.k
   const cd = (i: number) => drs && drs[i] ? P.CdA * drsCd : P.CdA
   const v = new Float64Array(N)
-  for (let i = 0; i < N; i++) { const kk = Math.abs(ks[i]), den = m * kk - mu * muA * 0.5 * rho * ClA; v[i] = den <= 0 ? cap : Math.min(cap, Math.sqrt(mu * muM * g * m / den)) }
+  const road=Ln.road
+  for (let i = 0; i < N; i++) {
+    const kk = Math.abs(ks[i]), den = m * kk - mu * muA * 0.5 * rho * ClA
+    const lateral = g*(mu*muM+(road?.roll[i]??0))
+    v[i] = den <= 0 ? cap : Math.min(cap, Math.sqrt(Math.max(0,lateral) * m / den))
+    // Measured corner envelope is a guardrail, not a prescribed lap time.
+    // Never force qualifying speed through traffic or in the rain.
+    if(road && road.pace[i]>0 && road.pedal[i]!==Pedal.flat && kk>.004)
+      v[i]=Math.min(v[i],road.pace[i]*1.09+2)
+  }
   const ds = t.ds
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < N * 1.2; i++) {
@@ -108,14 +174,15 @@ export function speedProfile(t: TrackSurface, Ln: RacingLine, P: ProfileCar, mu 
       const grip = kx * mu * (muM * m * g * tf + muA * q * ClA * 0.6)
       const latA = va * va * Math.abs(ks[a]), latMax = mu * (muM * g + muA * q * ClA / m)
       const ell = Math.sqrt(Math.max(0.05, 1 - (latA / latMax) ** 2))
-      const acc = (Math.min(P.power(va) / Math.max(va, 5), grip * ell) - q * cd(a)) / m
+      const acc = (Math.min(P.power(va) / Math.max(va, 5), grip * ell) - q * cd(a)) / m - g*(road?.grade[a]??0)
       v[b] = Math.min(v[b], Math.sqrt(Math.max(0, va * va + 2 * acc * ds)))
     }
     for (let i = Math.floor(N * 1.2); i > 0; i--) {
       const b = i % N, a = (i - 1) % N, vb = v[b], q = 0.5 * rho * vb * vb
       const latB = vb * vb * Math.abs(ks[b]), latMaxB = mu * (muM * g + muA * q * ClA / m)
       const ellB = Math.sqrt(Math.max(0.03, 1 - (latB / latMaxB) ** 2))
-      v[a] = Math.min(v[a], Math.sqrt(vb * vb + 2 * (kx * mu * bk * (muM * m * g + muA * q * ClA) * ellB + q * cd(b)) / m * ds))
+      const dec=(kx * mu * bk * (muM * m * g + muA * q * ClA) * ellB + q * cd(b)) / m + g*(road?.grade[b]??0)
+      v[a] = Math.min(v[a], Math.sqrt(Math.max(0,vb * vb + 2 * dec * ds)))
     }
   }
   return v

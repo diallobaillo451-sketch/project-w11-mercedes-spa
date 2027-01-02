@@ -2,14 +2,19 @@
 usage : blender -b --python t1_team_car.py -- <id> <src.glb> [--render] [--diag]
 Étapes : import (lecture seule de /workspace/w11-shared) → aplatissement → orientation W11 (avant +Y, haut +Z, sol z=0,
 origine = milieu des essieux) → roues W_xx (pivot braquage) / W_xx_spin (rotation) → volet DRS (DRS_pivot au bord de fuite)
-→ matériaux renommés (PAINT/CARBON/...) + vernis → volant d'origine retiré (le pilote W11 + son volant sont greffés au
-chargement à l'offset « seat ») → export GLB haute + LOD1 + LOD2 dans assets-work/cars/ + méta JSON."""
+→ matériaux renommés (PAINT/CARBON/...) + vernis → volant d'origine conservé sur un pivot séparé → export GLB haute + LOD1 + LOD2 dans assets-work/cars/ + méta JSON."""
 import bpy, bmesh, sys, json, math, os, re
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pbr_export import export_glb
 import numpy as np
 from mathutils import Vector, Matrix
 A = sys.argv[sys.argv.index('--') + 1:]
 CID, SRC = A[0], A[1]; RENDER = '--render' in A; DIAG = '--diag' in A
-OUT = '/workspace/w11/assets-work/cars'; OB = '/workspace/w11/out/cars'
+# --steering-only writes the native subassembly for already shipped body GLBs.
+ONLY = '--steering-only' in A
+OUT = A[A.index('--steering-only')+1] if ONLY else '/workspace/w11/assets-work/cars'
+OB = OUT if ONLY else '/workspace/w11/out/cars'
 os.makedirs(OUT, exist_ok=True); os.makedirs(OB, exist_ok=True)
 CFG = json.load(open(os.path.join(os.path.dirname(__file__), 't1_cars.json')))[CID]
 W11_SW = Vector((0.0, 0.7269, 0.6468))   # centre du volant W11 (repère voiture Blender, c4_car_drs)
@@ -36,11 +41,12 @@ for o in meshes:
 for o in list(bpy.data.objects):
     if o.type != 'MESH': bpy.data.objects.remove(o)
 for o in meshes: o.data.transform(o.matrix_world); o.matrix_world = Matrix.Identity(4)
-# suppressions demandées par la config (pièces indésirables : pilote/volant d'origine…)
+# Séparer le volant avant la fusion de la carrosserie. Conserver ses UV et matériaux.
 drop = re.compile(CFG.get('drop', r'^$'))
-sw_pts = []
+steering = []
 for o in list(meshes):
-    if CFG.get('steer') and re.search(CFG['steer'], o['src']) : sw_pts.append(vw(o)); bpy.data.objects.remove(o); meshes.remove(o); continue
+    if re.search(CFG.get('steer', r'(^|_)STEERING_WHEEL(_|$)'), o['src'], re.I):
+        steering.append(o); meshes.remove(o); continue
     if drop.search(o['src']) or drop.search(matname(o)): bpy.data.objects.remove(o); meshes.remove(o)
 # matériaux par nom d'objet (safety car : les matériaux du GLB sont tous gris et mal attribués ; le nom de nœud garde l'original)
 OM = {}
@@ -60,9 +66,9 @@ for pat, spec in CFG.get('objmats', []):
 if CFG.get('scale', 1) != 1:
     S = Matrix.Scale(CFG['scale'], 4)
     for o in meshes: o.data.transform(S)
-    sw_pts = [p * CFG['scale'] for p in sw_pts]
+    for o in steering: o.data.transform(S)
 
-if CFG.get('hi_decimate'):
+if CFG.get('hi_decimate') and not ONLY:
     for o in meshes:
         if len(o.data.polygons) > 300 and not re.search(CFG.get('tyre', r'tyre|tire'), matname(o) + o['src'], re.I):
             md = o.modifiers.new('d', 'DECIMATE'); md.ratio = CFG['hi_decimate']; md.use_collapse_triangulate = True
@@ -95,7 +101,14 @@ T = Matrix.Translation(Vector((-mid[0], -mid[1], -ground)))
 R = Matrix.Rotation(math.pi, 4, 'Z') if front_sy == -1 else Matrix.Identity(4)
 X = R @ T
 for o in meshes: o.data.transform(X)
-sw_pts = [(np.c_[p, np.ones(len(p))] @ np.array(X).T)[:, :3] for p in sw_pts]
+for o in list(steering):
+    o.data.transform(X)
+    # Some *_STEERING_WHEEL_mm_ext groups also label tiny stationary
+    # floor decals. Keep those on the floor, out of the column bounds.
+    bounds = vw(o)
+    if bounds[:,2].max() < .32:
+        steering.remove(o)
+        meshes.append(o)
 TP = (np.c_[TP, np.ones(len(TP))] @ np.array(X).T)[:, :3]
 W = {}
 for nm, (sx, sy) in {'FL': (-1, 1), 'FR': (1, 1), 'RL': (-1, -1), 'RR': (1, -1)}.items():
@@ -104,12 +117,36 @@ for nm, (sx, sy) in {'FL': (-1, 1), 'FR': (1, 1), 'RL': (-1, -1), 'RR': (1, -1)}
     W[nm] = dict(c=Vector(c), lo=lo, hi=hi, r=max(hi[1] - lo[1], hi[2] - lo[2]) / 2, w=hi[0] - lo[0])
 print('WHEELS', {k: (tuple(round(x, 3) for x in v['c']), round(v['r'], 3), round(v['w'], 3)) for k, v in W.items()})
 
-# volant d'origine (petit maillage centré dans l'habitacle) : retiré, son centre sert de référence au siège
+# volant d'origine (petit maillage centré dans l'habitacle) : son centre sert de référence au siège
 yF = W['FL']['c'][1]
 for o in (list(meshes) if CFG.get('seat', True) else []):
     P = vw(o); lo, hi = P.min(0), P.max(0); c = (lo + hi) / 2
     if (hi - lo).max() < 0.34 and abs(c[0]) < 0.05 and yF - 1.4 < c[1] < yF - 0.9 and 0.4 < c[2] < 0.8 and (hi[0] - lo[0]) > 0.15 and (hi[1] - lo[1]) < 0.16 and (hi[2] - lo[2]) > 0.09:
-        print('STEER_WHEEL', o.name, o['src'], np.round(lo, 3), np.round(hi, 3)); sw_pts.append(P); bpy.data.objects.remove(o); meshes.remove(o)
+        print('STEER_WHEEL', o.name, o['src'], np.round(lo, 3), np.round(hi, 3)); steering.append(o); meshes.remove(o)
+def native_wheel(parent=None):
+    if not steering:
+        raise RuntimeError(f'{CID}: missing original steering wheel, verify the input GLB and steer selector')
+    pts = np.vstack([vw(o) for o in steering])
+    swc = Vector((0, (pts[:, 1].min() + pts[:, 1].max()) / 2, (pts[:, 2].min() + pts[:, 2].max()) / 2))
+    pivot = bpy.data.objects.new('STEERING_WHEEL', None)
+    bpy.context.scene.collection.objects.link(pivot)
+    pivot.parent = parent
+    pivot.location = swc
+    for o in steering:
+        o.data.transform(Matrix.Translation(-swc))
+        o.parent = pivot
+    print('NATIVE', CID, len(steering), list(swc), np.ptp(pts,axis=0), len(pts))
+    return pivot
+
+if ONLY:
+    pivot = native_wheel()
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in [pivot]+steering: o.select_set(True)
+    bpy.context.view_layer.objects.active = pivot
+    export_glb(filepath=f'{OUT}/{CID}.glb', export_format='GLB', use_selection=True,
+        export_yup=True, export_animations=False, export_image_format='AUTO', export_extras=False)
+    sys.exit(0)
+
 # ---------- 3. séparation des pièces de roue (îlots dans le volume du pneu) ----------
 def split_loose(o):
     bpy.ops.object.select_all(action='DESELECT'); o.select_set(True); bpy.context.view_layer.objects.active = o
@@ -270,8 +307,8 @@ if flap:
     for mn, objs in by_mat(flap).items():
         j = join(objs, 'DRS_flap_' + mn); j.data.transform(Matrix.Translation(-pv)); j.parent = fo
 # siège : centre du volant d'origine si présent, sinon même distance à l'essieu AV que la W11
-if sw_pts:
-    S = np.vstack(sw_pts); swc = Vector((0, (S[:, 1].min() + S[:, 1].max()) / 2, (S[:, 2].min() + S[:, 2].max()) / 2))
+if steering or CFG.get('seat', True):
+    swc = native_wheel(root).location.copy()
 else:
     swc = Vector((0, W['FL']['c'][1] - (W11_FRONT_Y - W11_SW.y), W11_SW.z))
 swc += Vector(CFG.get('seat_adj', (0, 0, 0)))
@@ -281,7 +318,7 @@ B = np.vstack([vw(o) for o in bodies])
 m = (np.abs(B[:, 0]) < 0.14) & (B[:, 1] < swc.y - 0.55) & (B[:, 1] > swc.y - 1.25)
 tz = float(B[m, 2].max()) if m.any() else 1.1; ty = float(B[m][np.argmax(B[m, 2]), 1]) if m.any() else swc.y - 0.8
 lo_all, hi_all = B.min(0), B.max(0)
-meta = dict(id=CID, src=os.path.basename(SRC), seat_blender=[round(x, 4) for x in seat], sw=[round(x, 4) for x in swc],
+meta = dict(id=CID, nativeSteering=bool(steering), src=os.path.basename(SRC), seat_blender=[round(x, 4) for x in seat], sw=[round(x, 4) for x in swc],
             seat_gltf=[round(seat.x, 4), round(seat.z, 4), round(-seat.y, 4)], tcam_gltf=[0, round(tz + 0.06, 3), round(-ty, 3)],
             wheels={k: dict(c=[round(x, 4) for x in v['c']], r=round(v['r'], 4), w=round(v['w'], 4)) for k, v in W.items()},
             wheelbase=round(W['FL']['c'][1] - W['RL']['c'][1], 3), trackF=round(W['FR']['c'][0] - W['FL']['c'][0], 3), trackR=round(W['RR']['c'][0] - W['RL']['c'][0], 3),
@@ -293,7 +330,7 @@ bpy.ops.wm.save_as_mainfile(filepath=f'{OUT}/{CID}_rig.blend')
 def export(path, objs_root):
     bpy.ops.object.select_all(action='DESELECT')
     for o in objs_root.children_recursive + [objs_root]: o.select_set(True)
-    bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True, export_yup=True, export_apply=False,
+    export_glb(filepath=path, export_format='GLB', use_selection=True, export_yup=True, export_apply=False,
         export_image_format='AUTO', export_animations=False, export_extras=False, export_draco_mesh_compression_enable=False)
 export(f'{OUT}/{CID}_hi.glb', root)
 

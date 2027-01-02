@@ -2,6 +2,8 @@
 // doit tourner dans le sens du virage (sim : + = droite ; rotation.y : + = gauche).   node tests/wheel_rig.test.ts
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import * as THREE from 'three'
 import { collectWheels, wheelSteerAngle } from '../src/render/wheelRig.ts'
 import { W11 } from '../src/physics/params.ts'
@@ -27,13 +29,14 @@ assert.equal(THREE.PropertyBinding.sanitizeNodeName('W_FL.L1'), 'W_FLL1', 'three
 { const root = new THREE.Group(); node('FL_spin_wheel_hub.L1', root); node('W_FLOW', root); assert.equal(collectWheels(root).length, 0, 'aucun faux positif') }
 
 // ── 2. vrais fichiers de voitures (GLB base64 du dépôt) : 10 équipes, LOD proche
-const dir = new URL('../../../public/cars/', import.meta.url)
+const dir = resolve(process.env.W11_ASSETS ?? fileURLToPath(new URL('../public/', import.meta.url)), 'cars')
 const teams = ['alfaromeo', 'alphatauri', 'ferrari', 'haas', 'mclaren', 'mercedes', 'racingpoint', 'redbull', 'renault', 'williams']
 let checked = 0
 for (const t of teams) {
-  const f = new URL(t + '_lod1.glb', dir)
+  const f = resolve(dir,t+'_lod1.glb')
   if (!existsSync(f)) continue
-  const raw = readFileSync(f); let buf = Buffer.from(raw.toString('latin1'), 'base64'); if (buf.subarray(0, 4).toString() !== 'glTF') buf = raw
+  const raw = readFileSync(f)
+  const buf = raw.subarray(0,4).toString() === 'glTF' ? raw : Buffer.from(raw.toString('latin1'), 'base64')
   const js = JSON.parse(buf.subarray(20, 20 + buf.readUInt32LE(12)).toString('utf8')) as { nodes: { name?: string; children?: number[] }[]; scenes: { nodes: number[] }[] }
   const objs = js.nodes.map(n => { const o = new THREE.Group(); if (n.name) { o.name = THREE.PropertyBinding.sanitizeNodeName(n.name); o.userData.name = n.name } return o })
   js.nodes.forEach((n, i) => n.children?.forEach(c => objs[i].add(objs[c])))
@@ -43,6 +46,7 @@ for (const t of teams) {
   assert.equal(wh.filter(w => w.front && w.steer).length, 2, `${t} : 2 pivots de braquage avant`)
   checked++
 }
+if (process.env.W11_ASSETS) assert.equal(checked,teams.length,'Jeu de modèles incomplet')
 console.log(checked ? `GLB : ${checked}/10 équipes, 4 roues + 2 pivots de braquage chacune` : 'GLB absents (public/cars) : test des fichiers ignoré')
 
 // ── 3. sens du braquage visuel

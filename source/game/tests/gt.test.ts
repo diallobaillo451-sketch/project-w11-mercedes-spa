@@ -23,6 +23,31 @@ function f1Accel() { applyCarPhysics('w11'); const c = new Vehicle(new FlatSurfa
 const f1Before = f1Accel(), gearsF1 = GEAR_RATIOS.length, mu0F1 = W11.tyre.mu0
 
 applyCarPhysics('gt296')
+{
+  const c = new Vehicle(new FlatSurface())
+  c.placeAt(0)
+  c.gear = 3
+  const m = c.mechanics
+  const step = (pedal: number, cut = 1) => m.crank(c, DT, pedal, 0, 50, 5500, 5500, cut)
+  for (let i=0; i<23; i++) step(1)
+  const early = step(1)
+  for (let i=0; i<216; i++) step(1)
+  const full = step(1)
+  check('montée en pression à régime fixe', m.boost > .95 && early > 0 && full > early * 1.1,
+    `couple à 100 ms / 1 s = ${early.toFixed(0)} / ${full.toFixed(0)} Nm`)
+  check('coupure de boîte sans décharge', step(1,0) === 0 && m.bypass === 0 && m.boost > .9, 'pédale maintenue')
+  step(0)
+  const release = m.bypass
+  for (let i=0; i<30; i++) step(0)
+  check('lever de pied', release > .6 && m.bypass < .3 && m.boost < .05 && m.turboSpeed > .5,
+    'la pression retombe avant le ralentissement des turbines')
+  c.placeAt(0)
+  c.setup.autoGear = false
+  c.gear = 0
+  for (let i=0; i<120; i++) c.step(DT, { throttle: .7, brake: 0, steer: 0 })
+  check('point mort', c.rpmVis > W11.rpmIdle + 500 && Math.abs(c.forwardSpeed()) < .01 && m.clutch === 0,
+    `${Math.round(c.rpmVis)} tr/min, roues immobiles`)
+}
 check('classe GT active', isGT('gt296') && W11.isGT && W11.engine !== null, `isGT=${W11.isGT}, moteur à courbe de couple`)
 const REQUIRED = ['massMin', 'wheelbase', 'engine', 'rpmMax', 'rpmIdle', 'gearRefRpm', 'gearTopKmh', 'upshiftRpm', 'downshiftRpm', 'downshiftBrake', 'downshiftLimit', 'manualDownLimit', 'clutchRpm0', 'clutchRpmK', 'brakeTorqueF', 'brakeTorqueR', 'brakeFadeT', 'ClA', 'CdA', 'underbody', 'contour', 'isGT']
 const missing = REQUIRED.filter(k => !(k in GT3_PHYS)), missingT = ['mu0', 'muX', 'fz0', 'window', 'heatGain'].filter(k => !(k in GT3_TYRE))

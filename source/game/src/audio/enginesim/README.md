@@ -3,7 +3,7 @@
 Synthétiseur de moteur procédural (Web Audio + AudioWorklet), sans échantillon.
 Auteur : YigitSalihEmecen — https://github.com/YigitSalihEmecen/Engine_Sim — licence MIT (déclarée dans package.json et README du dépôt d'origine).
 
-Utilisé pour le V6 twin-turbo (`v6tt`) de la Ferrari 296 GT3 (voir ../gtEngine.ts).
+Ancienne synthèse du V6 twin-turbo. La Ferrari 296 GT3 utilise désormais le régime et la suralimentation du jeu dans ../gtEngine.ts.
 
 Adaptation faite ici (marquée « [adaptation jeu] » dans physics.js et engine-sim.js) :
 - `setExternalWheelSpeed(rad/s)` : la vitesse des roues motrices vient de la physique du jeu ; le groupe motopropulseur

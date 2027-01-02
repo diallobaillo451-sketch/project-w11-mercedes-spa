@@ -1,3 +1,4 @@
+import { nightFinish, type Finish } from './architecture.ts'
 /** Nuit (Marina Bay) : éclairage « projecteurs » cuit dans l'émission des matériaux, et vibreurs rayés.
  *
  *  Le vrai circuit est éclairé par ~1 500 projecteurs LED (≈ 3 000 lux sur la piste, 4× un stade) : la piste, les murs, l'herbe et les
@@ -29,7 +30,7 @@ const YAS_NIGHT_CLASS: Record<string, NightClassLook> = {
   // à k = 1 la piste saturait en blanc moucheté (« des trucs sur la piste »)
   road: { k: 0.34, lo: 0.42, hi: 2.3 }, kerb: { k: 0.6, lo: 0.6, hi: 1.75 }, paint: { k: 0.8, lo: 1.0, hi: 1.8 },
   barrier: { k: 1.0, lo: 1.0, hi: 1.8 }, banner: { k: 1.0, lo: 1.0, hi: 1.55 }, grass: { k: 1.0, lo: 1.0, hi: 1.5 }, gravel: { k: 1.0, lo: 1.0, hi: 1.5 },
-  building: { k: 1.0, lo: 1.0, hi: 1.5 }, cutout: { k: 1.0, lo: 1.0, hi: 1.5 }, stand: { k: 1.0, lo: 1.0, hi: 1.4 }, crowd: { k: 1.0, lo: 1.0, hi: 1.35 },
+  building: { k: 1.0, lo: 1.0, hi: 1.5 }, cutout: { k: 1.0, lo: 1.0, hi: 1.5 }, stand: { k: .73, lo: .74, hi: 1.33 }, crowd: { k: 1.0, lo: 1.0, hi: 1.35 },
   other: { k: 1.0, lo: 1.0, hi: 1.5 }, tree: { k: 1.0, lo: 1.0, hi: 1.35 }, bush: { k: 1.0, lo: 1.0, hi: 1.35 },
   carpet: { k: 0.6, lo: 1.0, hi: 1.7 }, fence: { k: 1.0, lo: 0.15, hi: 1.75 }, glass: { k: 1.0, lo: 0.25, hi: 1.6 },
   lamp: { k: 1.0, lo: 1.0, hi: 1.8 }, overlay: { k: 1.0, lo: 0.15, hi: 1.6 }, water: { k: 1.0, lo: 1.0, hi: 1.4 },
@@ -62,7 +63,9 @@ function prepareYasEmission(mt: THREE.MeshStandardMaterial) {
 /** surcouche nuit (ultra-réalisme) : façades / tribunes jamais noires (éclairage d'ambiance des projecteurs, relevé par la carte),
  *  asphalte plus lisse la nuit → les tribunes et façades éclairées se reflètent dans la piste (sondes de reflets) */
 const FACADE: Record<string, number> = { building: 0.2, stand: 0.16, other: 0.1, cutout: 0.12, barrier: 0.06, banner: 0.08, glass: 0.06 }
-function patch(mt: THREE.MeshStandardMaterial, lm: NightLM, L: NightClassLook, kerb: boolean, win = false, cls = '') {
+function patch(mt: THREE.MeshStandardMaterial, lm: NightLM, L: NightClassLook, kerb: boolean, yas: boolean, cls = '') {
+  const finish = mt.userData.finish52 as Finish | undefined
+  const pavement = cls === 'road' || cls === 'kerb' || cls === 'paint'
   const fac = P().get('facade') === '0' ? 0 : (FACADE[cls] ?? 0)
   if ((cls === 'road' || cls === 'paint' || cls === 'kerb') && !mt.userData.nlSheen) { mt.userData.nlSheen = true; mt.roughness = Math.min(mt.roughness, cls === 'road' ? 0.62 : 0.66); const ph = mt as THREE.MeshPhysicalMaterial; if ('specularIntensity' in ph) ph.specularIntensity = Math.max(ph.specularIntensity ?? 1, 0.85) }
   const gk = num('nlk', 1), lo = num('nllo', L.lo), hi = num('nlhi', L.hi)
@@ -76,48 +79,38 @@ function patch(mt: THREE.MeshStandardMaterial, lm: NightLM, L: NightClassLook, k
   mt.onBeforeCompile = (sh, r) => {
     prev.call(mt, sh, r)
     Object.assign(sh.uniforms, U)
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vNLW;${win ? ' varying vec3 vNLN;' : ''}${kerb ? '\nattribute float aKS; varying float vKS;' : ''}`)
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vNLW;${kerb ? '\nattribute float aKS; varying float vKS;' : ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>
       { vec4 nw = vec4(transformed, 1.0);
         #ifdef USE_INSTANCING
           nw = instanceMatrix * nw;
         #endif
-        vNLW = (modelMatrix * nw).xyz; ${kerb ? 'vKS = aKS;' : ''}${win ? ' vNLN = normalize(mat3(modelMatrix) * objectNormal);' : ''} }`)
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vNLW; uniform sampler2D uNL; uniform vec4 uNLB; uniform vec2 uNLG;${kerb ? '\nvarying float vKS; uniform float uKW;' : ''}${win ? '\nvarying vec3 vNLN; uniform float uWin;' : ''}`)
+        vNLW = (modelMatrix * nw).xyz; ${kerb ? 'vKS = aKS;' : ''} }`)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vNLW; uniform sampler2D uNL; uniform vec4 uNLB; uniform vec2 uNLG;${kerb ? '\nvarying float vKS; uniform float uKW;' : ''} uniform float uWin;`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       {
         // carte RVB par zones (tools/night_zones.py) : intensité × couleur de la lumière (piste 5 700 K neutre, ponts/tunnels/ville plus chauds,
         // dessous de l'hôtel W bleuté) ; une ancienne carte en niveaux de gris donne r = g = b : même rendu qu'avant
         vec3 nl = texture2D(uNL, (vNLW.xz - uNLB.xy) * uNLB.zw).rgb;
-        ${kerb ? `float kb = mod(floor(vKS / uKW), 2.0);
+        ${kerb ? `float stripeNL=vKS/uKW; float pxNL=max(.001,fwidth(stripeNL)); float kb=mix(.5,1.-smoothstep(-pxNL,pxNL,sin(stripeNL*3.141593)),1.-smoothstep(.38,1.1,pxNL));
         float el = dot(totalEmissiveRadiance, vec3(0.3, 0.55, 0.15));
         totalEmissiveRadiance = mix(totalEmissiveRadiance, vec3(el * 1.9), kb);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.62, 0.6), kb);` : ''}
         totalEmissiveRadiance *= mix(vec3(uNLG.x), vec3(uNLG.y), nl);
         ${fac > 0 ? `{ float nlum = dot(nl, vec3(0.33)); float hgt = clamp(1.0 - (vNLW.y - 2.0) / 60.0, 0.25, 1.0);
           totalEmissiveRadiance += diffuseColor.rgb * mix(vec3(0.55, 0.62, 0.85), vec3(1.0, 0.86, 0.66), nlum) * ${fac.toFixed(3)} * (0.45 + 1.6 * nlum) * hgt; }` : ''}
-        ${win ? `{
-          // phase 14 : fenêtres éclairées des façades (bureaux, hôtels, tours) : grille d'étages 3,4 m × baies 2,6 m sur les faces verticales
-          // au-dessus de 6 m, ~55 % allumées au hasard (graine = case), teintes 2 700 K / 4 000 K / 6 000 K, quelques étages entiers éteints ;
-          // loin (case < ~2 px) la grille est remplacée par sa moyenne (pas de scintillement). Désactivable : ?win=0, intensité ?win=1.5
-          float vert = 1.0 - abs(vNLN.y);
-          if (vert > 0.75 && vNLW.y > 6.0) {
-            vec2 hz = normalize(vec2(-vNLN.z, vNLN.x) + 1e-5);
-            vec2 tc = vec2(dot(vNLW.xz, hz), vNLW.y) / vec2(2.6, 3.4);
-            vec2 cl = floor(tc), fr = fract(tc);
-            float h = fract(sin(dot(cl, vec2(12.9898, 78.233))) * 43758.5453), hf = fract(sin(cl.y * 91.7 + floor(cl.x / 9.0) * 17.3) * 3758.5);
-            float lit = step(0.45, h) * step(0.12, hf);
-            float pane = step(0.16, fr.x) * step(fr.x, 0.84) * step(0.22, fr.y) * step(fr.y, 0.82);
-            float h2 = fract(h * 13.7);
-            vec3 wc = h2 < 0.55 ? vec3(1.0, 0.72, 0.42) : h2 < 0.88 ? vec3(1.0, 0.88, 0.7) : vec3(0.78, 0.88, 1.0);
-            float aa = clamp(1.6 - 1.2 * max(fwidth(tc.x), fwidth(tc.y)), 0.0, 1.0);
-            vec3 w = mix(vec3(1.0, 0.8, 0.55) * 0.2, wc * lit * pane * (0.55 + 0.45 * h2), aa);
-            totalEmissiveRadiance += w * uWin * smoothstep(0.75, 0.95, vert) * (0.35 + 0.65 * (1.0 - diffuseColor.g));
-          }
-        }` : ''}
+        ${pavement ? `
+        // Baked light must follow the actual top layer, including wet darkening
+        // and deposited rubber. Avoid division at black texels.
+        #ifdef USE_MAP
+          vec3 original52 = max(diffuse * sampledDiffuseColor.rgb,vec3(.012));
+          vec3 ratio52 = clamp(diffuseColor.rgb / original52,vec3(.26),vec3(1.22));
+          totalEmissiveRadiance *= mix(vec3(1.),ratio52,.68);
+        #endif` : ''}
+        ${nightFinish(finish, yas)}
       }`)
   }
-  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + (kerb ? '|nlk3' : '|nl3') + (win ? 'w' : '') + (fac > 0 ? 'f' + fac : '')
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + (kerb ? '|nlk3' : '|nl3') + (yas ? 'yas' : 'sg') + (finish ?? '') + (pavement ? '|pave' : '') + (fac > 0 ? 'f' + fac : '')
   mt.needsUpdate = true
 }
 
@@ -166,6 +159,7 @@ function annotateKerbS(m: THREE.Mesh, surf: TrackSurface) {
   let hint = -1, s0 = 0
   for (let i = 0; i < pos.count; i++) {
     v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld)
+    if(hint>=0 && Math.hypot(surf.cx[hint]-v.x,surf.cz[hint]-v.z)>18)hint=-1
     const sm = surf.sample(v.x, v.z, hint, tmp); hint = sm.i
     let s = sm.s
     if (i === 0) s0 = s; else { let ds = s - s0; ds -= Math.round(ds / L) * L; s = s0 + ds }
@@ -193,7 +187,7 @@ export function applyNightTile(root: THREE.Object3D, lm: NightLM, surf: TrackSur
       if (!L || !mt.isMeshStandardMaterial) continue
       const kerb = cls === 'kerb' && !yas
       if (kerb) { if (!surf) continue; annotateKerbS(m, surf) }
-      if (!mt.userData.nlU) { if (yas) prepareYasEmission(mt); patch(mt, lm, L, kerb, (cls === 'building' || (yas && cls === 'glass')) && P().get('win') !== '0', cls); n++ }   // Yas : les verrières de l'hôtel W (classe glass) reçoivent aussi les chambres éclairées
+      if (!mt.userData.nlU) { if (yas) prepareYasEmission(mt); patch(mt, lm, L, kerb, yas, cls); n++ }   // Yas : les verrières de l'hôtel W (classe glass) reçoivent aussi les chambres éclairées
     }
   })
   return n

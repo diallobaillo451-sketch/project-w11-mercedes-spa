@@ -1,6 +1,8 @@
 /** Boucle de simulation : pas fixe 240 Hz découplé de l'affichage, état précédent/courant pour interpolation,
  *  session (chrono, DRS, limites de piste), remise en piste, meilleur tour persistant (localStorage). */
 import { Vehicle, type Controls } from '../physics/vehicle.ts'
+import { W11 } from '../physics/params.ts'
+import { GridLaunch } from '../race/launch.ts'
 import { TrackEnv, type Weather } from '../physics/env.ts'
 import { TrackSurface } from '../track/surface.ts'
 import { buildRacingLine, type RacingLine } from '../track/racingLine.ts'
@@ -9,6 +11,7 @@ import { Session, type SessionKind, type Flag } from './session.ts'
 import { EventBus } from './events.ts'
 import { pitBoxP, type Pitlane, type PitAnchors } from '../track/pitlane.ts'
 import { RaceSim } from '../race/sim.ts'
+import { AutoRace } from '../race/autoRace.ts'
 import { CIRCUIT, CIRCUIT_GP_CODE, type Circuit } from './circuit.ts'
 import { WeatherDirector, type WxScenario } from '../physics/weatherDyn.ts'
 import { PIT_CREW } from '../race/data.ts'
@@ -26,9 +29,11 @@ export class Game {
   track: TrackSurface; line: RacingLine; car: Vehicle; session: Session
   readonly circuit: Circuit
   auto: Autopilot; autopilot = false
+  private racePilot=new AutoRace()
+  readonly launch = new GridLaunch()
   private lineMu = 1; private apPace = 1.06
   /** Recalcule la trajectoire et le pilote automatique pour la classe de voiture active (F1 ↔ GT). */
-  rebuildLine() { this.line = buildRacingLine(this.track, 1600, this.lineMu, this.circuit.id === 'yas' ? 2.0 : 0.95); this.auto = new Autopilot(this.line, this.apPace) }
+  rebuildLine() { this.line = buildRacingLine(this.track, 1600, this.lineMu, this.circuit.id === 'yas' ? 2.0 : 0.95,this.circuit.id); this.auto = new Autopilot(this.line, this.apPace) }
   prev: Pose = { pos: [0, 0, 0], q: [0, 0, 0, 1] }
   prevWheels: { c: number; angle: number; steer: number }[] = []
   acc = 0; time = 0; alpha = 0; paused = false
@@ -39,6 +44,9 @@ export class Game {
   storedBest: number | null = null
   private stuckT = 0
   shifts = 0; maxScrape = 0; maxImpact = 0
+  impactEvent = 0; impactKind = 0
+  private previousImpact = 0
+  private lastStrike = -1
   /** bus d'événements de course (radio, HUD, volant ; plus tard tout le plateau) */
   bus = new EventBus()
   /** voie des stands (limiteur automatique 80 km/h, pénalité d'excès de vitesse) */
@@ -174,7 +182,7 @@ export class Game {
     this.track = track
     const isBarcelona = track.length < 5000
     this.lineMu = isBarcelona ? 0.9 : 1.0; this.apPace = isBarcelona ? 1.10 : 1.06
-    this.line = buildRacingLine(track, 1600, this.lineMu, this.circuit.id === 'yas' ? 2.0 : 0.95)
+    this.line = buildRacingLine(track, 1600, this.lineMu, this.circuit.id === 'yas' ? 2.0 : 0.95,this.circuit.id)
     this.car = new Vehicle(track)
     this.env = new TrackEnv(track.length, s => this.lineOffset(s)); this.car.env = this.env
     this.auto = new Autopilot(this.line, this.apPace) // Barcelone ajusté après reset reproductible; Spa/Monza conservent 1,06.
@@ -185,12 +193,16 @@ export class Game {
   /** Départ lancé (contre-la-montre : tour de sortie court avant la ligne) ou arrêté aux stands. */
   sessionId = 0
   start(kind: SessionKind = this.session.kind) {
+    this.launch.reset()
+    this.racePilot.reset()
+    this.stuckT=0
     this.sessionId++; this.garageExit = null
-    this.time = 0; this.envAcc = 0
+    this.spectate = null; this.spectateT = 0; this.spectateHide = false
+    this.time = 0; this.envAcc = 0; this.previousImpact = 0; this.lastStrike = -1
     if (this.autopilot) {
       this.ctl.throttle = 0; this.ctl.brake = 0; this.ctl.steer = 0
       this.ctl.drs = false; this.ctl.das = false; this.ctl.pitLim = false; this.ctl.noReverse = false; this.ctl.shiftUp = false; this.ctl.shiftDown = false
-      this.stuckT = 0; this.weatherTarget = null; this.envAcc = 0
+      this.weatherTarget = null; this.envAcc = 0
       this.auto.reset(); this.env.resetWind()
     }
     this.session = new Session(this.track.length, kind, this.circuit)
@@ -199,9 +211,10 @@ export class Game {
     // course : pole position, sur la grille (E : ~25 m avant la ligne, côté gauche à Spa), à l'arrêt
     else if (kind === 'race') this.car.placeAt(L - 25, -2.2, 0)
     else this.car.placeAt(L - 120, this.lineOffset(L - 120), 0)
-    this.car.ers.soc = 4.0e6
+    // Hors course la charge choisie reste constante pour enchaîner les tours.
+    this.car.consumeFuel = kind === 'race'
     this.car.fuel = 12; this.car.repair(); this.car.fitTyres(); this.lastDmg = 0; this.debris = []
-    if (this.autopilot) this.car.resetSessionState()
+    this.car.resetSessionState()
     // piste de la session : contre-la-montre = piste déjà gommée (fin de qualif), essais = piste plus verte qui évolue
     this.env?.setEvolution(kind === 'timetrial' || kind === 'race' ? 0.75 : kind === 'qualifying' ? 0.6 : 0.35); this.env?.setWeather(this.env.weather)
     if (this.env) { this.car.wind = [...this.env.wind]; this.car.airT = this.env.airT; this.car.trackT = this.env.trackT }
@@ -210,6 +223,11 @@ export class Game {
   lineOffset(s: number) { const i = Math.floor(((s % this.track.length) + this.track.length) % this.track.length / this.line.ds) % this.line.N; return this.line.e[i] }
   /** Remise en piste à l'abscisse courante, sur la trajectoire, à vitesse réduite. */
   resetCar() {
+    // A respawn normally supplies 8 m/s. Do not let it bypass the start.
+    if (this.field?.ctrl.phase === 'lights' ||
+        (this.launch.state !== 'off' && this.launch.state !== 'driving')) return
+    this.launch.reset()
+    this.racePilot.reset()
     const s = this.car.s
     this.car.placeAt(s, this.lineOffset(s), 8)
     this.session.timing.invalidate(); this.events.reset = true; this.bus.emit({ t: 'reset', car: 0 })
@@ -219,13 +237,25 @@ export class Game {
     const c = this.car
     this.prev.pos[0] = c.pos[0]; this.prev.pos[1] = c.pos[1]; this.prev.pos[2] = c.pos[2]
     this.prev.q[0] = c.q[0]; this.prev.q[1] = c.q[1]; this.prev.q[2] = c.q[2]; this.prev.q[3] = c.q[3]
-    this.prevWheels = c.wheels.map(w => ({ c: w.c, angle: w.angle, steer: w.steer }))
+    for (let i=0; i<c.wheels.length; i++) {
+      const w = c.wheels[i], p = this.prevWheels[i] ??= { c: 0, angle: 0, steer: 0 }
+      p.c = w.c; p.angle = w.angle; p.steer = w.steer
+    }
   }
   /** En session, l'autopilote garde une marge au lieu de traverser le peloton sur la ligne idéale. */
   private followFieldTraffic(ctl: Controls) {
     const F = this.field
     if (!F) return
     const p = F.player, speed = Math.max(0, this.car.forwardSpeed())
+    // En démonstration le pilote doit aussi suivre le train sous SC. La
+    // consigne passe par les pédales, sans jamais modifier la vitesse réelle.
+    if ((F.ctrl.sc.active || F.ctrl.vsc) && !p.inPit && F.ctrl.phase === 'racing') {
+      const i = F.idxOf(p.s)
+      const cap = F.ctrl.speedCap(p, i, p.prof.v[i])
+      const excess = speed - cap
+      if (excess > -.5) ctl.throttle = 0
+      if (excess > .5) ctl.brake = Math.max(ctl.brake, Math.min(.82, excess * .11))
+    }
     let lead: { gap: number; v: number } | null = null
     for (const r of F.cars) {
       if (r === p || r.mode === 'garage' || r.mode === 'dnf' || r.mode === 'spun' || r.mode === 'grid' || r.mode === 'formation' || r.mode === 'redq' || r.mode === 'pit' || r.mode === 'in' || r.mode === 'out') continue
@@ -239,25 +269,44 @@ export class Game {
       ctl.brake = Math.max(ctl.brake, Math.min(1, 0.2 + (safe - lead.gap) * 0.08 + closing * 0.08))
     }
   }
+  private captureImpact() {
+    // hitKind is cleared on the very next physics step.
+    if (this.car.impact > this.maxImpact) {
+      this.maxImpact = this.car.impact
+      this.impactKind = this.car.hitKind
+    }
+  }
   /** Avance la simulation du temps réel écoulé (s). */
   advance(realDt: number) {
-    this.events = {}; this.shifts = 0; this.maxScrape = 0; this.maxImpact = 0
+    this.events = {}; this.shifts = 0; this.maxScrape = 0; this.maxImpact = 0; this.impactEvent = 0; this.impactKind = 0
     if (this.paused) { this.alpha = 1; return }
     this.acc += Math.min(realDt, 0.1)
     this.car.wearMul = this.field && this.field.kind === 'race' ? this.field.wearScale : 1
-    let n = 0
+    let n = 0, appliedThrottle=0
     while (this.acc >= DT && n < MAX_STEPS) {
       this.snapshot()
       if (this.garageExit) { this.stepGarageExit(); this.time += DT; this.acc -= DT; n++; continue }
-      const ctl = this.autopilot ? this.auto.control(this.car) : this.ctl
-      if (this.autopilot && this.field) this.followFieldTraffic(ctl)
+      const race=this.autopilot && this.field?.kind==='race' && !this.inPit &&
+        (this.field.ctrl.phase==='racing'||this.field.ctrl.phase==='chequered') ? this.field : null
+      let ctl = race ? this.racePilot.control(race,this.car,DT) : this.autopilot ? this.auto.control(this.car) : this.ctl
+      if (this.autopilot && this.field && !race) this.followFieldTraffic(ctl)
       if (this.inPit) ctl.pitLim = true
-      ctl.noReverse = false
+      ctl.noReverse = !!race
+      if (!this.autopilot && !W11.isGT && this.field?.kind === 'race' &&
+          (this.field.ctrl.phase === 'lights' || this.launch.state !== 'off')) {
+        ctl = this.launch.apply(ctl, this.field.ctrl.phase, this.car.forwardSpeed(), this.env.wetness, DT)
+      } else if (this.launch.state !== 'off') this.launch.reset()
       if (this.holdT > 0 && this.inPit && this.pitStopT > 0) { ctl.throttle = 0; ctl.brake = 1; ctl.noReverse = true }
-      if (this.field && (this.field.ctrl.phase === 'lights' || this.field.ctrl.phase === 'gridding') && this.car.speed < 3) { ctl.throttle = Math.min(ctl.throttle, 0.25); ctl.brake = Math.max(ctl.brake, this.field.ctrl.phase === 'lights' ? 1 : 0); ctl.noReverse = true }
+      if (this.field && (this.field.ctrl.phase === 'lights' || this.field.ctrl.phase === 'gridding') && this.car.speed < 3) {
+        if (this.field.ctrl.phase === 'lights') ctl.brake = 1
+        else ctl.throttle = Math.min(ctl.throttle, .25)
+        ctl.noReverse = true
+      }
+      appliedThrottle=ctl.throttle
       this.car.step(DT, ctl)
       if (this.car.shiftEvent) { this.shifts++; this.ctl.shiftUp = false; this.ctl.shiftDown = false }
-      this.maxScrape = Math.max(this.maxScrape, this.car.scrape); this.maxImpact = Math.max(this.maxImpact, this.car.impact)
+      this.maxScrape = Math.max(this.maxScrape, this.car.scrape)
+      this.captureImpact()
       this.time += DT
       this.session.update(this.car, this.time, DT)
       const ev = this.session.timing.events
@@ -271,10 +320,11 @@ export class Game {
       if (ev.includes('invalid')) this.events.invalid = true
       this.acc -= DT; n++
     }
-    if (n === MAX_STEPS) this.acc = 0
+    if (n === MAX_STEPS && this.acc >= DT) this.acc %= DT
     if (this.field && n > 0) {
       const F = this.field, C = F.ctrl
       F.update(n * DT)
+      this.captureImpact() // contacts entre voitures appliqués après les sous-pas
       // DRS : règle 2020 (course : < 1 s au point de détection, à partir du 3e tour ; jamais sous SC / VSC / drapeau rouge / pluie)
       if (this.car.drsAvailable) this.car.drsAvailable = C.drsGlobal() && (this.session.kind !== 'race' || (F.player.drs && C.phase === 'racing'))
       const f = C.playerFlag() as Flag | ''
@@ -296,7 +346,16 @@ export class Game {
     if (!this.garageExit) this.updatePit(realDt)
     const c0 = this.car, ses = this.session
     if (ses.flag !== this.lastFlag) { this.lastFlag = ses.flag; this.bus.emit({ t: 'flag', car: 0, flag: ses.flag }) }
-    if (this.maxImpact > 0.3) this.bus.emit({ t: 'impact', car: 0, k: this.maxImpact, kind: c0.hitKind })
+    if (n > 0) {
+      // The physics peak decays for ~250 ms. Only its leading edge is a hit.
+      const rise = this.maxImpact - this.previousImpact
+      if (this.maxImpact > .075 && rise > .015 && (this.time - this.lastStrike >= .09 || rise > .32)) {
+        this.lastStrike = this.time
+        this.impactEvent = this.maxImpact
+      }
+      this.previousImpact = this.maxImpact
+    }
+    if (this.impactEvent > 0.3) this.bus.emit({ t: 'impact', car: 0, k: this.impactEvent, kind: this.impactKind })
     if (c0.damage.total > this.lastDmg + 0.05) { this.lastDmg = c0.damage.total; this.bus.emit({ t: 'damage', car: 0, total: c0.damage.total }) }
     if (this.events.lap) this.bus.emit({ t: 'lap', car: 0, ...this.events.lap })
     if (this.events.sector) this.bus.emit({ t: 'sector', car: 0, n: this.events.sector })
@@ -307,9 +366,10 @@ export class Game {
     if (this.spectate) { this.spectateT += realDt; if (this.spectateT > 14) this.spectateHide = true; this.stuckT = 0 }
     else if (this.garageExit) this.stuckT = 0
     else if (this.raceOver()) this.enterSpectate()
-    else if (c.flipped > 1 || (c.offTrack && c.speed < 1 && this.ctl.throttle > 0.5)) this.stuckT += realDt
+    else if (c.flipped > 1 || (c.offTrack && c.speed < 1 &&
+      (this.autopilot ? appliedThrottle>.04 && c.wheelsOut===4 : this.ctl.throttle>.5))) this.stuckT += realDt
     else this.stuckT = 0
-    if (this.stuckT > 3 && !this.spectate) { this.stuckT = 0; this.resetCar() }
+    if (this.stuckT > 3 && !this.spectate && this.rejoinClear()) { this.stuckT = 0; this.resetCar() }
     this.steerVis += ((this.autopilot ? 0 : this.ctl.steer) - this.steerVis) * Math.min(1, realDt * 20)
   }
   /** Voie des stands : entrée/sortie, limiteur forcé dans la zone, pénalité si > 80 km/h plus de 0,5 s
@@ -374,6 +434,19 @@ export class Game {
     } else { this.pitShow.lift = 0; if (this.field && this.field.player.pitPhase) this.field.player.pitPhase = '' }
   }
   /** la voiture ne peut plus rentrer : la course du joueur s'arrête, sans respawn */
+  /** Avoid resetting an immobilised car into a pack. Use signed, wrapped
+   * track distance so the same protection applies across the timing line. */
+  private rejoinClear(){
+    const f=this.field
+    if(!f)return true
+    if(f.player.out || f.player.finished || this.inPit)return false
+    for(const r of f.cars){
+      if(r.player || r.out || !f.onTrack(r))continue
+      const gap=f.road(this.car.s,r.s)
+      if(gap<10 && gap>-(9+Math.max(0,r.v-8)*1.1))return false
+    }
+    return true
+  }
   private raceOver() {
     if (!this.field || this.session.kind !== 'race' || this.field.ctrl.phase === 'formation' || this.field.ctrl.phase === 'lights') return false
     const c = this.car

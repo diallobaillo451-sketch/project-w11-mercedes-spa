@@ -2,6 +2,9 @@
 dans un attribut de couleur par sommet « AO » (R=G=B=AO), puis export GLB avec COLOR_0. La source t2 n'est pas modifiée :
 sauvegarde dans stages/t3_track_ao.blend. Usage : blender -b --python r1_bake_ao_track.py -- [--limit N] [--samples S] [--dist D]"""
 import bpy, sys, time, json
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pbr_export import export_glb
 a=sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []
 opt=lambda k,d: type(d)(a[a.index(k)+1]) if k in a else d
 LIMIT=opt('--limit',0); SAMPLES=opt('--samples',32); DIST=opt('--dist',4.0)
@@ -37,7 +40,7 @@ print('STATS',log,flush=True)
 if not LIMIT:
     bpy.ops.wm.save_as_mainfile(filepath=R+'/blender/stages/t3_track_ao.blend',compress=False)
     bpy.ops.object.select_all(action='DESELECT')
-    bpy.ops.export_scene.gltf(filepath=R+'/assets-work/spa_assembled_ao.glb',export_format='GLB',export_extras=True,
+    export_glb(filepath=R+'/assets-work/spa_assembled_ao.glb',export_format='GLB',export_extras=True,
         export_yup=True,export_apply=True,export_cameras=False,export_lights=False,export_image_format='AUTO',
         export_vertex_color='NAME',export_vertex_color_name='AO')
     json.dump(log,open(R+'/reports/track_ao_bake.json','w'),indent=1)

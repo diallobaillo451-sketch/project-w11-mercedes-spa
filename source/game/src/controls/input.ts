@@ -46,22 +46,83 @@ export class Input {
     el.addEventListener('pointerup', off); el.addEventListener('pointercancel', off)
   }
   bindTap(el: HTMLElement, f: () => void) { el.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); f() }) }
-  /** iOS 13+ : DeviceOrientationEvent.requestPermission() DOIT être appelé dans un geste utilisateur. */
-  async enableGyro(): Promise<boolean> {
-    const DOE = (window as unknown as { DeviceOrientationEvent?: { requestPermission?: () => Promise<string> } }).DeviceOrientationEvent
-    try {
-      if (DOE && typeof DOE.requestPermission === 'function') { const r = await DOE.requestPermission(); if (r !== 'granted') { this.gyroDenied = true; return false } }
-    } catch { this.gyroDenied = true; return false }
-    addEventListener('deviceorientation', e => this.onOrient(e))
-    this.gyroOK = true
-    return true
+  private pending: Promise<boolean> | null = null
+  private complete?: (ok: boolean) => void
+  private generation = 0
+  private angle = 0
+  private lastSample = 0
+  private motionAfter = 0
+
+  /** iOS requires the permission call in the button gesture. Wait for a
+   * usable reading before hiding touch steering. Reuse an active stream. */
+  enableGyro(): Promise<boolean> {
+    if (this.gyroOK && performance.now() - this.lastSample < 1500) return Promise.resolve(true)
+    if (this.pending) return this.pending
+    this.disableGyro()
+    this.gyroDenied = false
+    const id = this.generation
+    type Sensor = { requestPermission?: () => Promise<string> }
+    const w = window as unknown as { DeviceOrientationEvent?: Sensor; DeviceMotionEvent?: Sensor }
+    const source = w.DeviceOrientationEvent?.requestPermission ? w.DeviceOrientationEvent : w.DeviceMotionEvent
+    const start = async () => {
+      try {
+        if (source?.requestPermission && await source.requestPermission() !== 'granted') {
+          if (id === this.generation) this.gyroDenied = true
+          return false
+        }
+      } catch {
+        if (id === this.generation) this.gyroDenied = true
+        return false
+      }
+      if (id !== this.generation) return false
+      return new Promise<boolean>(resolve => {
+        const timer = window.setTimeout(() => this.disableGyro(), 2500)
+        this.complete = ok => { clearTimeout(timer); this.complete = undefined; resolve(ok) }
+        this.motionAfter = performance.now() + (w.DeviceOrientationEvent ? 220 : 0)
+        addEventListener('deviceorientation', this.onOrient)
+        addEventListener('devicemotion', this.onMotion)
+      })
+    }
+    const pending = start().finally(() => { if (this.pending === pending) this.pending = null })
+    return this.pending = pending
   }
-  /** Volant = rotation de l'appareil dans le plan de l'écran, via la verticale (voir gyro.ts) ; paysage gauche/droite via screen.orientation. */
-  private onOrient(e: DeviceOrientationEvent) {
-    if (e.beta == null || e.gamma == null) return
-    this.gyroRaw = wheelAngleDeg(e.beta, e.gamma, currentScreenAngle())
+  disableGyro() {
+    this.generation++
+    this.complete?.(false)
+    this.pending = null
+    this.gyroOK = false
+    removeEventListener('deviceorientation', this.onOrient)
+    removeEventListener('devicemotion', this.onMotion)
   }
-  calibrate() { this.gyroZero = this.gyroRaw }
+  private readAngle(raw: number, angle: number) {
+    this.lastSample = performance.now()
+    this.gyroRaw = raw
+    if (!this.gyroOK || this.angle !== angle) {
+      this.angle = angle
+      this.gyroOK = true
+      this.calibrate()
+      this.complete?.(true)
+    }
+  }
+  private onOrient = (e: DeviceOrientationEvent) => {
+    const { beta, gamma } = e
+    if (beta == null || gamma == null || !Number.isFinite(beta) || !Number.isFinite(gamma)) return
+    if (beta === 0 && gamma === 0 && e.alpha == null) return
+    const angle = currentScreenAngle()
+    removeEventListener('devicemotion', this.onMotion)
+    this.readAngle(wheelAngleDeg(beta, gamma, angle), angle)
+  }
+  // Some iOS web views expose only gravity. The calibration cancels a
+  // constant 180° offset from devices reporting the opposite gravity sign.
+  private onMotion = (e: DeviceMotionEvent) => {
+    if (performance.now() < this.motionAfter) return
+    const g = e.accelerationIncludingGravity
+    if (!g || g.x == null || g.y == null || !Number.isFinite(g.x) || !Number.isFinite(g.y) || Math.hypot(g.x,g.y) < 1) return
+    const angle = currentScreenAngle()
+    removeEventListener('deviceorientation', this.onOrient)
+    this.readAngle(-Math.atan2(g.x, g.y) * 180 / Math.PI + angle, angle)
+  }
+  calibrate() { this.gyroZero = this.gyroRaw; this.steerOut = 0 }
   /** À appeler à chaque image. */
   poll(dt: number, autoShift: boolean): InputState {
     const k = this.keys, s = this.set

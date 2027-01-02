@@ -36,6 +36,11 @@ const ahead = (id: number, z: number, water = 1.5): [number, number, number, num
 
 // 3. le feu est directionnel : invisible de face, bien visible de derrière
 { const s = new CarSpray(800)
+  frame(s, [ahead(SPRAY_PLAYER, -6),ahead(1, -8)])
+  assert.equal(inner(s).lightI[SPRAY_PLAYER],0)
+  assert.equal(inner(s).lightI[1],0)
+  frame(s, [ahead(1, -10)])
+  assert.ok(inner(s).lightI[1]>0 && inner(s).lightI[1]<1)
   frame(s, [ahead(1, -20)], RAIN, 1 / 60, new THREE.Vector3(0, 1.5, -60)) // caméra DEVANT la voiture
   assert.ok(inner(s).lightI[1] < 0.05, `vue de face : le feu de pluie est caché (${inner(s).lightI[1].toFixed(2)})`)
   frame(s, [ahead(1, -20)], RAIN, 1 / 60, new THREE.Vector3(0, 1.5, 0)) // derrière

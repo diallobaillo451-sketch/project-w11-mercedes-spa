@@ -12,7 +12,7 @@ for (const spec of process.argv.slice(2)) {
   const errs = []; p.on('pageerror', e => errs.push(String(e))); p.on('console', m => { if (m.type() === 'error') errs.push(m.text()) })
   const t0 = Date.now(); await p.goto(base + '?' + qs.replaceAll(',', '&')); await p.waitForSelector('#bootGo:not([hidden])', { timeout: 300000 })
   const load = (Date.now() - t0) / 1000
-  await p.click('#bootGo'); await p.waitForTimeout(400); await p.click('[data-act=demo]'); await p.waitForTimeout(300)
+  await p.click('#bootGo'); await p.waitForTimeout(400); await p.click('#menu [data-act=mode]'); await p.click('[data-act=demo]'); await p.waitForTimeout(300)
   // avance déterministe de la simulation jusqu'à T s, puis pause
   await p.evaluate(T => { const w = window.__w11; w.game.paused = false; for (let i = 0; i < T * 50; i++) w.game.advance(0.02); w.game.paused = true }, T)
   rep[name] = { qs, load, errs, cams: {} }

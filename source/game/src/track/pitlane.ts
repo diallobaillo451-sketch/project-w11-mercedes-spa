@@ -96,11 +96,12 @@ export class Pitlane {
   }
   /** la voiture est-elle dans la zone limitée (à moins de 6 m du chemin, entre les lignes) ? */
   inLimitZone(x: number, z: number) { const r = this.nearest(x, z); return r.dist < 6 && r.i >= this.iIn && r.i <= this.iOut }
-  /** mât du feu de sortie : dernier point encore dans la voie (pas sur l'asphalte de course), décalé vers les garages */
+  /** Keep the exit lamp beside the fast lane, before the merge. At Yas
+   * the signed lateral offset flips under the overpass, so use the local
+   * pit tangent rather than the main circuit heading. */
   exitStand(): { x: number; z: number; yaw: number } {
-    let i = Math.min(this.iExit, this.n - 1)
-    const pitSide = Math.abs(this.d[i]) > 6
-    if (!pitSide) { let k = i; while (k > 1 && Math.abs(this.d[k]) < 8) k--; i = k }
+    let i = Math.max(1,Math.min(this.iOut,this.iExit,this.n - 1))
+    while(i>this.iIn+1 && Math.abs(this.d[i])<8)i--
     const i1 = Math.min(this.n - 1, i + 1)
     const tx = this.x[i1] - this.x[Math.max(0, i - 1)], tz = this.z[i1] - this.z[Math.max(0, i - 1)]
     const tn = Math.hypot(tx, tz) || 1

@@ -14,7 +14,9 @@
 (function () {
   'use strict';
   var Q = new URLSearchParams(location.search);
-  if (Q.get('look') === '0') return;
+  // Current releases resolve the look in the renderer using its explicit circuit ID.
+  // Keep the previous grade available for comparisons of the same replay.
+  if (!['legacy', 'force', 'lite'].includes(Q.get('look'))) return;
 
   // ───────────────────────────────── 1. étalonnage par défaut (lu par le jeu à sa construction) ─────────────────────────────────
   var UNTOUCHED = { spa: 1, barcelona: 1, monza: 1, marina: 1 };

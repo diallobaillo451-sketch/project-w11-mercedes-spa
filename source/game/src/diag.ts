@@ -1,6 +1,10 @@
 /** Journal de démarrage, écran d'erreur lisible, mode sans échec automatique (plantage / démarrage trop long). */
+import { recorder } from './quality/recorder.ts'
+import { fault } from './quality/monitor.ts'
+import { downloadTrace } from './ui/shareTrace.ts'
 const T0 = performance.now()
 export const diag = {
+  request: 'auto' as number | string, limit: 'profil',
   log: [] as string[], lastError: '', safe: false, pace: 60, hz: 60, safeReason: '', preset: '', fps: 0, bootMs: 0,
   drop: 0, ktx: false, texBytes: 0, mobile: false, lastProgress: T0, ready: false,
   gpu: null as null | { tex: number; geo: number; rt: number; sh: number; total: number },
@@ -11,6 +15,7 @@ export function dlog(msg: string) {
   console.info('[w11]', line)
 }
 export function derr(e: unknown, where = '') {
+  fault(e,where)
   const m = (where ? where + ' : ' : '') + (e instanceof Error ? e.message : String(e))
   diag.lastError = m; dlog('ERREUR ' + m)
 }
@@ -73,11 +78,12 @@ export function decideSafe(params: URLSearchParams) {
   { const pv = prevCrumbs(); if (pv.length && (diag.drop || crashedFlag)) dlog('étapes avant le plantage : ' + pv.slice(-8).join(' ▸ ')) }
   // plus de bascule automatique en mode sans échec (basse qualité, DPR 1) : les plantages répétés réduisent la mémoire, pas l'image
   if (diag.drop) dlog('économie mémoire ' + diag.drop + ' cran(s) après plantage (image inchangée) · ' + (ls.get(DROP + '.why') || ''))
+  let stableSince=Date.now()
   const boot = Date.now(); ls.set(ALIVE, String(boot)); ls.set(HB, String(boot)); ls.set(STAGE, 'load')
-  const off = () => ls.del(ALIVE), on = () => { ls.set(ALIVE, String(boot)); ls.set(HB, String(Date.now())) }
+  const off = () => ls.del(ALIVE), on = () => { stableSince=Date.now(); ls.set(ALIVE, String(boot)); ls.set(HB, String(Date.now())) }
   // battement de cœur + récupération : 2 min stables → la baisse mémorisée diminue d'un cran (retour à la qualité max)
   setInterval(() => { if (document.hidden) return; ls.set(HB, String(Date.now()))
-    if (Date.now() - boot > 120000 && Number(ls.get(DROP) || 0) > 0 && !diag.safe) { const n = Number(ls.get(DROP)) - 1; if (n > 0) ls.set(DROP, String(n)); else ls.del(DROP); dlog('session stable : baisse mémorisée → ' + n) } }, 5000)
+    if (Date.now() - stableSince > 120000 && Number(ls.get(DROP) || 0) > 0 && !diag.safe && ls.get(STAGE)==='run') { stableSince=Date.now(); const n = Number(ls.get(DROP)) - 1; if (n > 0) ls.set(DROP, String(n)); else ls.del(DROP); dlog('session stable : baisse mémorisée → ' + n) } }, 5000)
   addEventListener('pagehide', off)
   document.addEventListener('visibilitychange', () => document.hidden ? off() : on())
   addEventListener('error', e => derr(e.error ?? e.message, 'erreur'))
@@ -87,16 +93,33 @@ export function decideSafe(params: URLSearchParams) {
 export function setSafe(on: boolean) { if (on) ls.set(SAFE, '1'); else { ls.del(SAFE); ls.del(DROP) } }
 /** plantage GPU : on baisse d'UN cran seulement (haute → moyenne → basse → sans échec) */
 function bumpDrop(why: string) { if (isMobile()) { ls.set('w11.leger.auto', '1'); dlog('mode allégé activé automatiquement (téléphone après plantage)') }; const n = Math.min(3, (Number(ls.get(DROP) || 0) | 0) + 1); ls.set(DROP, String(n)); ls.set(DROP + '.why', why + ' · ' + new Date().toISOString()); dlog('plantage → qualité −1 cran (' + n + ') : ' + why) }
-/** contexte WebGL perdu : journal, −1 cran, rechargement automatique */
+/** En piste, conserver la séance en mémoire pendant la restauration WebGL. */
 let lostOnce = false
-export function gpuLost() {
+export function gpuLost(rebuild=false) {
   if (lostOnce) return   // v38 : l'événement arrive parfois 2× (journal iPhone v37) → une seule réaction, sinon 2 crans perdus d'un coup
   lostOnce = true
-  // 1re perte : rechargement à la MÊME qualité (souvent un pic passager) ; 2e perte en moins de 10 min : −1 cran
+  recorder.flush()
+  recorder.event('gpu-lost',{},true)
+  // Reduce the next peak on phones from the first confirmed context loss.
   const prev = Number(ls.get('w11.lost') || 0), now = Date.now(); ls.set('w11.lost', String(now))
-  if (now - prev < 600000) { dlog('contexte WebGL perdu (2e fois) → un cran de qualité en moins'); bumpDrop('contexte WebGL perdu · ' + diag.log.slice(-3).join(' | ')) }
-  else dlog('contexte WebGL perdu → rechargement à la même qualité')
-  ls.del(ALIVE); setTimeout(() => location.reload(), 600)
+  if (isMobile() || now - prev < 600000) { dlog('contexte WebGL perdu → protection mémoire'); bumpDrop('contexte WebGL perdu · ' + diag.log.slice(-3).join(' | ')) }
+  else if(!rebuild)dlog('contexte WebGL perdu → rechargement à la même qualité')
+  if(rebuild){
+    diag.drop=Math.min(3,Number(ls.get(DROP) || 0)|0)
+    dlog('Séance suspendue · restauration du rendu')
+    return
+  }
+  ls.del(ALIVE)
+  if (now-prev<600000 && (diag.drop>=2 || diag.safe)) {
+    fatal('Rendu interrompu', 'Le contexte graphique a été perdu plusieurs fois. Relance le jeu en mode sans échec.')
+    return
+  }
+  setTimeout(() => location.reload(), 600)
+}
+export function gpuRestored(){
+  lostOnce=false
+  recorder.event('gpu-restored',{drop:diag.drop},true)
+  markSession()
 }
 export function reloadSafe(on: boolean) {
   setSafe(on); ls.del(ALIVE)
@@ -106,6 +129,8 @@ export function reloadSafe(on: boolean) {
 const esc = (s: string) => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!))
 /** écran d'erreur plein écran, lisible, avec journal et boutons de relance */
 export function fatal(title: string, detail = '') {
+  recorder.flush()
+  recorder.event('fatal',{},true)
   derr(detail || title, 'fatal')
   let el = document.getElementById('fatal')
   if (!el) { el = document.createElement('div'); el.id = 'fatal'; document.body.appendChild(el) }
@@ -113,6 +138,12 @@ export function fatal(title: string, detail = '') {
 <div class="frow"><button class="btn primary" id="fSafe">Relancer en mode sans échec</button><button class="btn" id="fRe">Réessayer</button></div>
 <pre>${esc(diag.log.slice(-25).join('\n'))}</pre></div>`
   document.getElementById('fSafe')!.onclick = () => reloadSafe(true)
+  if(recorder.enabled){
+    const exportButton=document.createElement('button')
+    exportButton.className='btn';exportButton.textContent='Exporter le diagnostic'
+    exportButton.onclick=()=>downloadTrace(recorder.current)
+    el.querySelector('.frow')!.append(exportButton)
+  }
   document.getElementById('fRe')!.onclick = () => { ls.del(ALIVE); location.reload() }
 }
 /** chien de garde : aucun progrès pendant stallS secondes (ou plus de maxS au total) → relance automatique allégée,
@@ -124,6 +155,7 @@ export function watchdog(stallS = 30, maxS = 120) {
     if (now - diag.lastProgress > stallS * 1000 || now - T0 > maxS * 1000) {
       clearInterval(id)
       dlog('chien de garde : démarrage bloqué')
+      recorder.event('timeout',{progressAge:Math.round(now-diag.lastProgress)},true)
       // réseau lent ≠ plantage : on réessaie UNE fois à la même qualité (le cache garde ce qui est arrivé), puis écran d'erreur
       if (!sessionStorage.getItem('w11.wd')) { sessionStorage.setItem('w11.wd', '1'); ls.del(ALIVE); location.reload() }
       else fatal('Le démarrage est bloqué', 'Aucun progrès depuis ' + stallS + ' s. Vérifie la connexion puis réessaie.')
@@ -135,4 +167,4 @@ export function markRunning() { ls.set(STAGE, 'run') }
 /** v43 : début d'une séance (course, essais…) = nouvelle phase de chargement lourde ; 30 s sans mort → « run » */
 let sessTimer = 0
 export function markSession() { ls.set(SESS, String(Date.now())); ls.set(STAGE, 'sess'); clearTimeout(sessTimer); sessTimer = window.setTimeout(markRunning, 30000) }
-export function bootDone() { diag.ready = true; setTimeout(markRunning, 20000); try { sessionStorage.removeItem('w11.wd') } catch { /* */ } diag.bootMs = Math.round(performance.now() - T0); dlog('prêt en ' + (diag.bootMs / 1000).toFixed(1) + ' s') }
+export function bootDone() { diag.ready = true; sessTimer=window.setTimeout(markRunning, 20000); try { sessionStorage.removeItem('w11.wd') } catch { /* */ } diag.bootMs = Math.round(performance.now() - T0); dlog('prêt en ' + (diag.bootMs / 1000).toFixed(1) + ' s') }

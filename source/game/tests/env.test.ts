@@ -58,6 +58,21 @@ const g = { mu: 0, aqua: 0, water: 0, rubber: 0, marbles: 0 }
   for (let i = 0; i < 240 * 2; i++) { car.step(DT, { throttle: 0.3, brake: 0, steer: 0 }); sc = Math.max(sc, car.scrape) }
   check('roue AVD arrachée : la coque touche le sol', sc > 0.05 && car.pos[1] < 0.29, `frottement max ${sc.toFixed(2)}, CG ${car.pos[1].toFixed(3)} m`)
 }
+// A wet braking probe 200 m ahead can miss the low speed point at 100 m.
+{
+  const car = new Vehicle(new FlatSurface())
+  car.placeAt(0, 0, 70)
+  car.wetGrip = .67
+  const N = 400, zeros = () => new Float64Array(N)
+  const v = zeros().fill(100)
+  const ap = new Autopilot({ N, ds: 1, x: zeros(), z: zeros().map((_, i) => -i), k: zeros(), e: zeros(), v })
+  for (let i = 0; i < 800; i++) ap.control(car)
+  const straight = ap.control(car)
+  v.fill(30, 94, 111)
+  const bend = ap.control(car)
+  check('freinage pluie avant un virage court', straight.brake === 0 && bend.brake > .5,
+    `ligne droite ${straight.brake.toFixed(2)}, point de corde ${bend.brake.toFixed(2)}`)
+}
 // 6. tour de Spa : sec pneus C4, pluie pneus pluie
 {
   const meta = JSON.parse(readFileSync(new URL('../public/track/surface.json', import.meta.url), 'utf8'))

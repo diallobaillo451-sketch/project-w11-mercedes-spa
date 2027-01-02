@@ -1,52 +1,126 @@
-/** Sonde de réflexion dynamique pour la voiture (alternative bon marché au SSR / ray tracing) : cube-map HDR rendue à la
- *  position de la voiture, UNE face par image (6 images pour un cube complet), ombres non recalculées pendant ce rendu,
- *  puis préfiltrage PMREM par three.js (rugosité). La carrosserie reflète ainsi la piste, les rails et le ciel réels. */
 import * as THREE from 'three'
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
+
+/** One cube face per update. Keep the sky until the first complete, filtered
+ * capture has passed a small asynchronous finite/luminance check. */
 export class ReflectionProbe {
-  rt: THREE.WebGLCubeRenderTarget; cam: THREE.CubeCamera
-  private face = 0; private every: number; private tick = 0; private pos = new THREE.Vector3()
+  readonly rt: THREE.WebGLCubeRenderTarget
+  readonly cam: THREE.CubeCamera
+  private face = 0
+  private every: number
+  private tick = 0
+  private pm: THREE.PMREMGenerator | null = null
+  private filtered: ReturnType<THREE.PMREMGenerator["fromCubemap"]> | null = null
+  private verifying = false
+  private disposed = false
+  private visibility: boolean[] = []
+  ok: boolean | null = null
+  onReady?: () => void
+  onFail?: (reason: string) => void
+
   constructor(size: number, every = 1) {
     this.rt = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType, generateMipmaps: false })
-    this.cam = new THREE.CubeCamera(0.3, 9800, this.rt); this.every = Math.max(1, every)
+    this.cam = new THREE.CubeCamera(.3, 9800, this.rt)
+    this.every = Math.max(1, every)
   }
-  /** PMREM fait ici (et non par three.js à la volée) : on peut VÉRIFIER le résultat. Sur WebKit, la conversion
-   *  automatique d'une cube-map HalfFloat donnait une carrosserie noire ; si la sortie est noire/NaN → repli ciel. */
-  private pm: THREE.PMREMGenerator | null = null; pmrt: THREE.WebGLRenderTarget | null = null
-  ok: boolean | null = null; check: unknown = null; onFail: (() => void) | null = null
-  get texture() { return this.pmrt ? this.pmrt.texture : this.rt.texture }
-  private filter(r: THREE.WebGLRenderer) {
-    if (!this.pm) this.pm = new THREE.PMREMGenerator(r)
-    const prev = r.getRenderTarget()
-    this.pmrt = this.pm.fromCubemap(this.rt.texture as unknown as THREE.CubeTexture, this.pmrt as never)
-    r.setRenderTarget(prev)
-    if (this.ok === null) { // vérification une fois : quelques texels de la carte filtrée
-      const w = this.pmrt.width, h = this.pmrt.height, a = new Uint16Array(4 * w * h)
-      let sum = 0, bad = false
-      try { r.readRenderTargetPixels(this.pmrt, 0, 0, w, h, a) } catch { sum = 1 /* lecture impossible → on garde */ }
-      for (let i = 0; i < a.length; i += 4) for (let k = 0; k < 3; k++) { const v = THREE.DataUtils.fromHalfFloat(a[i + k]); if (!isFinite(v)) bad = true; else sum += v }
-      this.check = { w, h, sum: +sum.toFixed(2), bad }
-      this.ok = !bad && sum > 1e-4
-      if (!this.ok) this.onFail?.()
+  get texture() { return this.ok ? this.filtered?.texture ?? null : null }
+  get bytes() {
+    // RGBA16F + depth on six faces, plus two mipmapped RGBA16F cubes (PMREM and scratch).
+    return this.rt.width ** 2 * 6 * 12 + (this.filtered ? this.filtered.width * this.filtered.height * 128 : 0)
+  }
+  private fail(error: unknown) {
+    if (this.disposed) return
+    this.ok = false
+    this.onFail?.(String(error))
+  }
+  private async validate(r: THREE.WebGLRenderer, source: THREE.WebGLCubeRenderTarget) {
+    this.verifying = true
+    // RGBA8 is readable on WebGL2 even where reading HALF_FLOAT is unsupported.
+    const sample = new THREE.WebGLRenderTarget(24,16,{depthBuffer:false})
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { image: { value: source.texture } },
+      vertexShader: 'varying vec2 v; void main(){v=uv; gl_Position=vec4(position.xy,0.,1.);}',
+      fragmentShader: `varying vec2 v; uniform samplerCube image;
+        void main(){
+          // r187 stores PMREM as six faces. Sample an 8x8 grid per face.
+          vec2 uv = v * vec2(3.,2.);
+          vec2 p = fract(uv) * 2. - 1.;
+          float axis = floor(uv.x), signZ = uv.y < 1. ? -1. : 1.;
+          vec3 dir = axis < .5 ? vec3(signZ,p) : axis < 1.5 ? vec3(p.x,signZ,p.y) : vec3(p,signZ);
+          vec3 a = textureLod(image,dir,0.).rgb;
+          float bad = any(isnan(a)) || any(isinf(a)) ? 1. : 0.;
+          gl_FragColor = vec4(clamp(a * 32.,0.,1.),bad);
+        }`,
+      depthTest:false, depthWrite:false, toneMapped:false,
+    })
+    const quad = new FullScreenQuad(mat)
+    const previous = r.getRenderTarget()
+    try {
+      try { r.setRenderTarget(sample); quad.render(r) }
+      finally { r.setRenderTarget(previous) }
+      const bytes = new Uint8Array(sample.width * sample.height * 4)
+      await r.readRenderTargetPixelsAsync(sample,0,0,sample.width,sample.height,bytes)
+      if (this.disposed) return
+      let lit = 0
+      for (let i=0; i<bytes.length; i+=4) {
+        if (bytes[i+3]) throw new Error('PMREM non finie')
+        if (bytes[i] + bytes[i+1] + bytes[i+2] > 0) lit++
+      }
+      if (!lit) throw new Error('PMREM noire')
+      this.ok = true
+      this.onReady?.()
+    } catch (error) { this.fail(error) }
+    finally {
+      this.verifying = false
+      sample.dispose()
+      mat.dispose()
+      quad.dispose()
     }
   }
   setEvery(n: number) { this.every = Math.max(1, n | 0) }
-  /** à appeler une fois par image, avant le rendu principal. hide : objets à masquer (la voiture elle-même). */
-  update(r: THREE.WebGLRenderer, scene: THREE.Scene, at: THREE.Vector3, hide: THREE.Object3D[], force = false) {
-    if (!force && ++this.tick % this.every) return
-    if (this.face === 0) { this.pos.copy(at); this.pos.y += 0.55; this.cam.position.copy(this.pos); this.cam.updateMatrixWorld(true) }
-    if (this.cam.coordinateSystem !== r.coordinateSystem) { this.cam.coordinateSystem = r.coordinateSystem; this.cam.updateCoordinateSystem() }
-    const prevRT = r.getRenderTarget(), au = r.shadowMap.autoUpdate, vis = hide.map(o => o.visible)
-    // (forcé = 1er rendu : on laisse les ombres se calculer, sinon l'état d'ombre initial reste faux → image blanchie)
-    hide.forEach(o => { o.visible = false }); if (!force) r.shadowMap.autoUpdate = false
-    const faces = force ? [0, 1, 2, 3, 4, 5] : [this.face]
-    for (const f of faces) { r.setRenderTarget(this.rt, f); r.render(scene, this.cam.children[f] as THREE.Camera) }
-    r.setRenderTarget(prevRT); r.shadowMap.autoUpdate = au; hide.forEach((o, i) => { o.visible = vis[i] })
-    this.face = force ? 0 : (this.face + 1) % 6
-    if ((force || this.face === 0)) this.filter(r)
+  update(r: THREE.WebGLRenderer, scene: THREE.Scene, at: THREE.Vector3, hide: THREE.Object3D[]) {
+    if (this.disposed || this.verifying || this.ok === false) return
+    if (this.ok && ++this.tick % this.every) return
+    if (this.cam.coordinateSystem !== r.coordinateSystem) {
+      this.cam.coordinateSystem = r.coordinateSystem
+      this.cam.updateCoordinateSystem()
+    }
+    if (this.face === 0 || this.cam.position.distanceToSquared(at) > 80 ** 2) {
+      this.face = 0
+      this.cam.position.copy(at)
+      this.cam.position.y += .55
+      this.cam.updateMatrixWorld(true)
+    }
+    const previous = r.getRenderTarget(), shadow = r.shadowMap
+    const auto = shadow.autoUpdate, needed = shadow.needsUpdate
+    const face = r.getActiveCubeFace(), mip = r.getActiveMipmapLevel()
+    for (let i=0; i<hide.length; i++) {
+      this.visibility[i] = hide[i].visible
+      hide[i].visible = false
+    }
+    shadow.autoUpdate = shadow.needsUpdate = false
+    try {
+      r.setRenderTarget(this.rt,this.face)
+      r.render(scene,this.cam.children[this.face] as THREE.Camera)
+      this.face = (this.face + 1) % 6
+      if (this.face === 0) {
+        this.pm ??= new THREE.PMREMGenerator(r)
+        this.filtered = this.pm.fromCubemap(this.rt.texture as THREE.CubeTexture, this.filtered ?? undefined)
+      }
+    } catch (error) { this.fail(error) }
+    finally {
+      r.setRenderTarget(previous, face, mip)
+      shadow.autoUpdate = auto
+      shadow.needsUpdate = needed
+      for (let i=hide.length-1; i>=0; i--) hide[i].visible = this.visibility[i]
+    }
+    if (this.ok === null && this.filtered) void this.validate(r,this.filtered)
   }
   dispose() {
-    this.pm?.dispose(); this.pm = null
-    this.pmrt?.dispose(); this.pmrt = null
+    this.disposed = true
+    this.pm?.dispose()
+    this.filtered?.dispose()
     this.rt.dispose()
+    this.onReady = this.onFail = undefined
   }
 }
