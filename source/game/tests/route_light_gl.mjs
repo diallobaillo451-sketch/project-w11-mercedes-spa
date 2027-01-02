@@ -18,6 +18,13 @@ try {
   await page.addScriptTag({content:output.find(x=>x.type==='chunk').code})
   assert.deepEqual(errors,[])
   const data=await page.evaluate(()=>window.probeResult)
+  const panels=await page.evaluate(()=>window.panelSamples)
+  assert.equal(panels.length,2)
+  for(const s of panels){
+    assert.ok(s.green>Math.max(s.back,s.dry,s.fallback)+50,JSON.stringify(panels))
+    assert.equal(s.back,s.fallback)
+    assert.ok(s.wall>Math.max(s.lightMode,s.otherSide)+50,JSON.stringify(panels))
+  }
   assert.equal(data.mineral.length,2)
   for(const samples of data.mineral){
     const [pit,tip,wetPit,wetTip,deepPit,deepTip]=samples

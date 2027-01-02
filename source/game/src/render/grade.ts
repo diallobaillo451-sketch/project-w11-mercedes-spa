@@ -22,7 +22,7 @@ const sm = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max
 // and vary the midtones without clipping the graphite paint or white ink.
 type Grade = readonly [saturation: number, contrast: number, shadowR: number, shadowB: number, highR: number, highB: number]
 const grades: Record<keyof Mood, Grade> = {
-  sun: [1.046, .146, -.006, .012, .023, -.022],
+  sun: [1.035, .126, .007, -.006, .032, -.036],
   cloud: [.985, .006, -.002, .007, .005, .002],
   rain: [.945, -.015, -.007, .012, -.006, .015],
   night: [1.014, .062, -.007, .014, .021, -.012],

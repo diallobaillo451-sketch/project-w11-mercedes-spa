@@ -58,6 +58,6 @@ for(let i=0;i<18;i++){
   clone.onBeforeCompile=paint.onBeforeCompile
   const sunny=new DirectWeatherGrade(false)
   sunny.patch(clone)
-  assert(Math.abs(compile(clone).x-1.046)<.001)
+  assert(Math.abs(compile(clone).x-1.035)<.001)
 }
 console.log('OK · single weather declaration across renderer changes and material copies')

@@ -32,6 +32,10 @@ export function playerShadow(map: THREE.Texture) {
         // contact patches, letting the floor retain its wider penumbra.
         float ao86=texture2D(map,vMapUv).a;
         vec2 p86=(vMapUv-.5)*vec2(${CONTACT_WIDTH},-${CONTACT_LENGTH});
+        // Mip filtering can bring dark texels back onto the cut edge.
+        // Feather outside the tyre cores in vehicle metres, like gridShadow.
+        vec2 rim98=vec2(${CONTACT_WIDTH},${CONTACT_LENGTH})*.5-abs(p86);
+        ao86*=smoothstep(0.,.135,min(rim98.x,rim98.y));
         float front86=step(p86.y,0.);
         vec2 d86=(abs(p86)-vec2(mix(.776,.787,front86),1.821))
           /vec2(mix(.254,.211,front86),.32);

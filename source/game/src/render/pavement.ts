@@ -15,7 +15,7 @@ const recipes: Record<string,Recipe> = {
   marina: {tile:'fine',base:0.108,samples:{'11001Mtl_14':0.259}},
   bahrain: {tile:'fine',base:0.115,samples:{'Material_41.001_71':0.262,'Material_41.001_93':0.427}},
   hungaroring: {tile:'worn',base:0.093,samples:{'drs_floor_a_01.001_56':0.24,'drs_floor_a_01.001_76':0.259}},
-  interlagos: {tile:'worn',base:0.098,rubber:.41,samples:{'asph.001':0.281}},
+  interlagos: {tile:'worn',base:0.098,rubber:.41,samples:{'asph.001':0.281,'line.003':.16}},
   imola: {tile:'fine',base:0.079,samples:{'asphalt.001':0.08,'asphalt_dark.001':0.08}},
   albertpark: {tile:'fine',base:0.088,samples:{'PAT_rolex.004_65':0.127}},
   shanghai: {tile:'fine',base:0.092,samples:{'advert_side_a_22':0.128}},
@@ -107,11 +107,12 @@ export function preparePavement(m:T.MeshStandardMaterial,id:string) {
   m.roughness=id==='monza' ? .86 : .83
   m.metalness=0
   d.pavement67=recipe.base
+  if(id==='interlagos' && m.name==='line.003')d.grid98=true
 }
 
 // The same shoulder on both paths. Preserve local contrast around mid-grey,
 // roll off bright baked dust, and leave the downstream wear and water physical.
-export function binder67(base:number,col:string) {
+export function binder67(base:number,col:string,grid=false) {
   return /* glsl */`{
     const float ref67=${base.toFixed(4)};
     float l67=dot(${col},vec3(.2126,.7152,.0722));
@@ -120,6 +121,10 @@ export function binder67(base:number,col:string) {
     // and aggregate normals. The source's warm dust is not a coating.
     float tone67=ref67+.34*d67/(1.+abs(d67)*9.);
     vec3 neutral67=vec3(1.013,1.,.981)*tone67+(${col}-l67)*.18;
+    ${grid?`// White boxes and yellow stop marks are baked into the diffuse.
+    // Keep their original coverage, including the filtered edges.
+    float ink98=smoothstep(.121,.24,max(${col}.r,${col}.g));
+    neutral67=mix(neutral67,${col}*1.14,ink98);`:''}
     ${col}=mix(${col},max(neutral67,vec3(.006)),up);
   }`
 }

@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js'
 import type { CircuitId } from '../core/circuit.ts'
+import { GantryLight } from './gantryLight.ts'
 
 const path='./assets/boards96/'
 
@@ -29,6 +30,8 @@ async function download(file:string,signal:AbortSignal){
 }
 
 export class TrackBoards {
+  readonly lighting=new GantryLight()
+  get print(){return this.material?.map}
   private material?:T.MeshStandardMaterial
   private tiles=new Map<string,T.BufferGeometry>()
   private disposed=false
@@ -70,6 +73,7 @@ export class TrackBoards {
     // and one sRGB texture are shared for the lifetime of the circuit.
     const mesh=new T.Mesh(template.clone(),this.material)
     mesh.name='circuit_boards'
+    this.lighting.register(root,template)
     mesh.receiveShadow=true
     root.add(mesh)
   }

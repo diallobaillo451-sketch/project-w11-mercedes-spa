@@ -80,8 +80,10 @@ function shade(car:boolean,night:boolean,lightmap:boolean,ground:boolean) {
         vec3 light58 = fill58 * (.075 + .65*sky58 + .13*up58) + lamp58*source58;
         ` : `
         float cloud58 = smoothstep(.28,.99,uState58.y);
-        vec3 fill58 = energy58*vec3(.89,.94,1.)*(.14+.82*cloud58);
-        vec3 light58 = fill58*(.14+.59*sky58);
+        // Retain a sky return on the exposed shoulders even in the shade
+        // of a grandstand. A closed sky scatters it across a wider angle.
+        vec3 fill58 = energy58*vec3(.96,.975,1.)*(.32+.64*cloud58);
+        vec3 light58 = fill58*mix(.11+.91*sky58,.14+.59*sky58,cloud58);
         fill58=max(vec3(0.),fill58+bounce90);
         light58=max(vec3(0.),light58+bounce90*(1.-sky58)*.44);
         `}

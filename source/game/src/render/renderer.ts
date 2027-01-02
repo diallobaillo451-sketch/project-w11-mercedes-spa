@@ -14,6 +14,7 @@ import { gridPaint } from './gridPaint.ts'
 import { finishStructure } from './finish.ts'
 import { attachSteering, layouts } from './steering.ts'
 import { followSun } from './shadowGrid.ts'
+import { CarShadow } from './carShadow.ts'
 /** Rendu three.js : éclairage hybride (raster temps réel + éclairage précalculé), PAS de ray tracing temps réel.
  *  IBL ciel physique (Sky → PMREM), soleil directionnel à ombres douces qui suivent la voiture (texels stabilisés),
  *  sonde de réflexion cube dynamique pour la voiture (src/render/probe.ts), AO précalculée Cycles sur la piste
@@ -379,6 +380,7 @@ export class Renderer {
   reliefVertices=0
   footprintData:Uint8Array|null=null
   private contactPatch?:ReturnType<typeof playerShadow>
+  private readonly carShadow=urlQ().get('carsh')==='all'?null:new CarShadow()
   readonly reflections=new GridReflections()
   appleGPU=false
   lightRival(m:THREE.MeshStandardMaterial) {
@@ -1124,6 +1126,14 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
         // Compensate for that extra sky energy on the fallback material.
         if(!light && road==='track' && p.isMeshPhysicalMaterial && !p.specularIntensityMap)
           p.specularIntensity=Math.max(p.specularIntensity,.55)
+        // Keep texture headroom for lightmapped and multi-map GLTFs on
+        // 16-unit GPUs. Reuse the live print and let closer cars occlude it.
+        if(road==='track' && this.boards.print && !diag.safe && P.get('gantry')!=='0'){
+          const extra=Number(!!p.normalMap)+Number(!!p.roughnessMap)+Number(!!p.metalnessMap)+
+            Number(!!p.emissiveMap)+Number(!!p.aoMap)+Number(!!p.lightMap)+Number(!!p.userData.lm)
+          if(this.r.capabilities.maxTextures>=15+extra+Number(!p.userData.mobileGround))
+            this.boards.lighting.patch(p,this.boards.print,!!p.userData.mobileGround,!!this.circuit.night,cid==='interlagos')
+        }
         if(this.routeAllowed && P.get('carImages')!=='0'){
           if(road==='track' && (q.name==='low'||q.name==='medium'||(this.mobile && q.name==='high')))
             this.reflections.patchReceiver(p,p.userData.mobileGround?'compact':'road')
@@ -1883,6 +1893,10 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       U.cas.value=this.fxLevel<2?CAS*(this.q.name==='ultra' ? 1.16 : 1):0
     }
     this.routeLight?.update(this.car.position,game.env.cloud,this.fxLevel,game.env.wetness)
+    if(this.track && this.boards.print && this.routeLight){
+      const walls=game.env.wetness>.16 && this.fxLevel<2
+      this.boards.lighting.update(this.track,this.cams.cam.position,walls?this.routeLight.uniforms.uAnchor57.value:undefined)
+    }
     this.compactReflections?.update(this.car.position,game.env.cloud)
     this.irradiance?.update(game.env.cloud,this.fxLevel,this.show.active)
     this.car.userData.rain75=this.rig.root.userData.rain75
@@ -1918,6 +1932,8 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       focus77.addScaledVector(this.shadowAhead.set(-fw[8],-fw[9],-fw[10]).normalize(),.39*this.q.shadowRange)
     }
     followSun(this.sun,this.sunDir,focus77)
+    if(!this.show.active && (this.mobile || this.q.name==='low' || this.q.name==='medium'))
+      this.carShadow?.advance(this.rig.root,this.sun)
     // On the stationary grid the same depth map was drawn every frame.
     // Invalidate on any change of focus, map allocation or launch. Keep
     // refreshing steering and foliage at a lower rate while stopped.

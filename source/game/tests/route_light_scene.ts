@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { GridReflections } from '../src/render/gridReflections.ts'
+import { GantryLight } from '../src/render/gantryLight.ts'
 import { bindPitSignal,pitHeads } from '../src/render/pitSignals.ts'
 import { testOutput,testTemporal,testCarMotion,testDirect,testMovingDetail } from './hdr_scene.ts'
 import { RouteLighting,routeLayout } from '../src/render/routeLighting.ts'
@@ -161,6 +162,60 @@ for(const low of [true,false]){
   state.image.data[2]=0;state.needsUpdate=true
   scene.remove(obj);m.dispose();maps.dispose()
 }
+// Isolate the received HDR light on a horizontal road, without tone mapping.
+// The same distant panel must disappear on a dry road, behind its plane
+// and when the optional high-cost reflection path is suspended.
+const panelSamples=[]
+for(const low of [true,false]){
+  const lamp=new GantryLight()
+  const face=new T.DataTexture(new Uint8Array([0,255,0,255]),1,1)
+  face.needsUpdate=true
+  const m=new T.MeshPhysicalMaterial({name:'asph_new.001',map:grain})
+  if(low)applyMobileGround(m,'spa',grain)
+  else applyAsphalt(m,'spa')
+  field.patch(m,true)
+  field.setStudio(false)
+  lamp.patch(m,face,low,false,true)
+  const old=m.onBeforeCompile
+  m.onBeforeCompile=(sh,r)=>{
+    old.call(m,sh,r)
+    sh.fragmentShader=sh.fragmentShader.replace('#include <opaque_fragment>',
+      'gl_FragColor=vec4(radiance,1.);')
+  }
+  const obj=new T.Mesh(g,m)
+  const eye=new T.PerspectiveCamera(42,1,.1,15)
+  eye.position.set(0,1.4,3.8)
+  eye.lookAt(0,0,0)
+  scene.add(obj)
+  lamp.uniforms.uCenter98.value.set(0,1.85,-5,1)
+  lamp.uniforms.uSpan98.value.set(1,0,9,3)
+  lamp.uniforms.uPrint98.value.set(2,.9,.1)
+  const sample=(wet:boolean,level:number)=>{
+    field.uniforms.uQuality57.value=level
+    state.image.data[2]=wet?240:0
+    state.needsUpdate=true
+    renderer.render(scene,eye)
+    const pix=new Uint8Array(4)
+    renderer.readRenderTargetPixels(target,16,16,1,1,pix)
+    return pix[1]
+  }
+  const green=sample(true,0),fallback=sample(true,3),dry=sample(false,0)
+  lamp.uniforms.uSpan98.value.x=-1
+  const back=sample(true,0)
+  lamp.uniforms.uCenter98.value.w=0
+  const right=lamp.uniforms.uRight98.value
+  right.origin.set(0,1.85,-5,1)
+  right.axis.set(1,0,9,0)
+  right.ink.set(2,.9,.1,1.5)
+  field.uniforms.uAnchor57.value.z=-1
+  const wall=sample(true,0),lightMode=sample(true,2)
+  field.uniforms.uAnchor57.value.z=1
+  panelSamples.push({green,fallback,dry,back,wall,lightMode,otherSide:sample(true,0)})
+  field.uniforms.uAnchor57.value.z=0
+  state.image.data[2]=0;state.needsUpdate=true
+  scene.remove(obj);m.dispose();face.dispose()
+}
+Object.assign(window,{panelSamples})
 // Reflection of a rival on a smooth vertical panel. Changing its colour
 // must change the lobe, and an adaptive quality cut must clear the effect.
 const reflected=[],receivers=[]

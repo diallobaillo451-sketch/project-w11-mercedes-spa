@@ -1,6 +1,8 @@
 import { blobTex, CONTACT_LENGTH, CONTACT_WIDTH } from '../src/render/contactShadow.ts'
 import assert from 'node:assert/strict'
-import { DirectionalLight, MeshStandardMaterial, MeshPhysicalMaterial, Vector3, Texture } from 'three'
+import { DirectionalLight, MeshStandardMaterial, MeshPhysicalMaterial, Mesh, PlaneGeometry, ShaderLib, Vector3, Texture } from 'three'
+import { clipTall } from '../src/render/trackFixes.ts'
+import type { Surface } from '../src/track/surface.ts'
 import { asphaltKind, packGroove } from '../src/render/asphalt.ts'
 import { detailKind } from '../src/render/detail.ts'
 import { TRACK_GRID } from '../src/physics/env.ts'
@@ -94,3 +96,20 @@ paints.forEach((m, i) => {
 setCarWetness(0)
 assert.deepEqual(paints.map(m => [m.clearcoat, m.clearcoatRoughness, m.roughness]), coats)
 paints.forEach(m => { m.map?.dispose(); m.dispose() })
+
+// Interlagos shares the wall texture with the obsolete tall screen.
+// Solid concrete must not turn the screen or the fence opaque again.
+for(const mid of [68,82]){
+  const m=new MeshStandardMaterial({alphaTest:.5,map:new Texture()})
+  m.userData.w11_src='rmbla.004 M'+mid
+  const mesh=new Mesh(new PlaneGeometry(4,8),m)
+  const flat={sample(x,z,hint,to){to.h=0;to.i=0;return to}} as Surface
+  assert.equal(clipTall(mesh,'spa',flat),false)
+  assert.equal(clipTall(mesh,'interlagos',flat),mid===68)
+  assert.equal(m.alphaTest,mid===68?0:.5)
+  const program={...ShaderLib.standard}
+  m.onBeforeCompile(program as never,null as never)
+  assert.equal(program.fragmentShader.includes('vW11h > 2.00'),mid===68)
+  assert.equal(program.fragmentShader.includes('crust98'),mid===68)
+  m.map!.dispose();m.dispose();mesh.geometry.dispose()
+}

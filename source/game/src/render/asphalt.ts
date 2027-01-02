@@ -33,6 +33,8 @@ const KIND: [RegExp, AsphaltKind][] = [
 ]
 const NURBURGRING_TRACK = new Set(['asph', 'asph_mid', 'asph_old', 'asph_ext_new'])
 export function asphaltKind(name: string, circuitId?: string): AsphaltKind | null {
+  // The full 210 m starting grid is a single opaque road atlas.
+  if (circuitId === 'interlagos' && name === 'line.003') return 'track'
   if (circuitId === 'redbull' && /^Acuredbullring1051Mtl\.003_(29|37)$/.test(name)) return 'track'
   if (circuitId === 'sepang') {
     if (/^Sepang691Mtl_(20|85|86)$/.test(name)) return null
@@ -350,7 +352,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
         aPud = roadPool(aWmm, .5 + .83*(big-.5) + .36*(.5-aMic.a)) * aWetM;
         vec3 col = diffuseColor.rgb;
         col *= 0.86 + 0.28 * big;
-        ${base ? binder67(base,'col') : kind === 'track' ? `
+        ${base ? binder67(base,'col',mt.userData.grid98) : kind === 'track' ? `
         // Preserve painted artwork. Neutralise only grey, upward-facing road texels.
         float gray = dot(col, vec3(.2126,.7152,.0722));
         float chroma = max(max(col.r,col.g),col.b) - min(min(col.r,col.g),col.b);
@@ -453,7 +455,7 @@ function patchMaterial(mt: THREE.MeshStandardMaterial, kind: AsphaltKind, circui
       }`)
   }
   const circuitVariant = circuitId === 'nurburgring' && kind === 'track' ? '|nurburgring-natural' : ''
-  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|asph47' + kind + circuitVariant + (kind === 'track' ? '|' + circuitId : '') + (base?'|surface67':'')
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|asph47' + kind + circuitVariant + (kind === 'track' ? '|' + circuitId : '') + (base?'|surface67':'') + (mt.userData.grid98?'|grid98':'')
   mt.needsUpdate = true
 }
 

@@ -102,7 +102,7 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
         // groove through corners and retain the original patches and paint.
         float fragments52 = surface52.g * valid52;
         wear52 = valid52*surface52.r;
-        ${base ? binder67(base,'diffuseColor.rgb') : `
+        ${base ? binder67(base,'diffuseColor.rgb',m.userData.grid98) : `
         float grey52 = dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
         float chroma52 = max(max(diffuseColor.r,diffuseColor.g),diffuseColor.b) - min(min(diffuseColor.r,diffuseColor.g),diffuseColor.b);
         float binder52 = up*(1.-smoothstep(.02,.085,chroma52))*smoothstep(.008,.04,grey52)*(1.-smoothstep(.26,.46,grey52));
@@ -181,6 +181,6 @@ export function applyMobileGround(m: THREE.MeshStandardMaterial, id: string, tex
         vec3 grit = mat3(viewMatrix) * vec3(slope90.x,0.,slope90.y);
         normal = normalize(normal + (grit-normal*dot(normal,grit))*close47);`)
   }
-  m.customProgramCacheKey = () => key + '|mobile47-' + (silver?'gb':'') + kind + '-' + id + (packed?'|surface67':'') + (mineral?'|soil71':'')
+  m.customProgramCacheKey = () => key + '|mobile47-' + (silver?'gb':'') + kind + '-' + id + (packed?'|surface67':'') + (mineral?'|soil71':'') + (m.userData.grid98?'|grid98':'')
   m.needsUpdate = true
 }

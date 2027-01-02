@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { newSample, type TrackSurface } from '../track/surface.ts'
-import { pavement57, castWall57, aggregateNormal } from './routeSurface.ts'
+import { pavement57, castWall57, aggregateNormal, stoneLight } from './routeSurface.ts'
 import { reflectedRoad } from './roadReflection.ts'
 import { roadFinish } from './roadFinish.ts'
 import { matRole, probeGain } from './livery.ts'
@@ -68,7 +68,21 @@ vec3 local57(vec3 sky, vec3 n, vec3 v, float rough, float along, float power, fl
   // No second Fresnel term. Reduce directional contrast as the specular
   // footprint becomes hemispherical. Coverage remains continuous at lap zero.
   float a = strength*(1.-.55*smoothstep(.35,.91,rough))*uRoute57.w;
-  return sky*(1.-a*p.a) + a*uRoute57.z*power*p.rgb;
+  vec3 incident57=sky*(1.-a*p.a) + a*uRoute57.z*power*p.rgb;
+  #ifdef SHELL89
+    // A clear finish reflects the strip of bright sky between trackside
+    // structures. Preserve the measured silhouette of stands and trees,
+    // softening it as the cover becomes overcast or the lacquer roughens.
+    float spec98=(1.-smoothstep(.10,.39,rough))*uRoute57.w;
+    float sky98=smoothstep(-.065,.12,d.y)*(1.-p.a);
+    float band98=1.-smoothstep(.11,.68,abs(d.y));
+    float clear98=smoothstep(.52,.98,uRoute57.z);
+    float local98=dot(p.rgb,vec3(.2126,.7152,.0722));
+    vec3 fill98=vec3(.85,.93,1.)*sky98*(.23+.82*band98);
+    incident57+=spec98*uRoute57.z*(fill98*(.45+.55*clear98)
+      + p.rgb*power*(.16+.48*smoothstep(.18,.65,local98)));
+  #endif
+  return incident57;
 }
 `
 
@@ -122,6 +136,7 @@ function lighting(road:boolean, mobile:boolean, lm:boolean, gain:number, night:b
         #endif
       }
       ${track?reflectedRoad(mobile,night):''}
+      ${track?stoneLight:''}
     #endif
   }`
 }

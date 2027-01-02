@@ -156,15 +156,30 @@ export function clipTall(m: THREE.Mesh, circuitId: string, surf: Surface | null 
   m.castShadow = false
   if (!mt.userData.clipTall) {
     mt.userData.clipTall = true
-    const prev = mt.onBeforeCompile, prevKey = mt.customProgramCacheKey, maxH = cfg.maxH.toFixed(2)
+    // M68 uses an alpha cut for chipped edges. It has no backing surface,
+    // so the sky showed through the bottom of the solid pit wall.
+    const concrete=!!mt.map && mt.alphaTest>0 && !mt.transparent
+    if(concrete){
+      mt.alphaTest=0
+      mt.alphaToCoverage=false
+      mt.metalness=0
+      mt.roughness=.86
+    }
+    const prev = mt.onBeforeCompile, key = mt.customProgramCacheKey(), maxH = cfg.maxH.toFixed(2)
     mt.onBeforeCompile = (sh, r) => {
       prev.call(mt, sh, r)
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float w11h; varying float vW11h;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvW11h = w11h;')
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vW11h;')
         .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n  if (vW11h > ${maxH}) discard;`)
+      if(concrete)sh.fragmentShader=sh.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+        float base98=smoothstep(.01,.47,vW11h);
+        float crust98=smoothstep(.32,.92,diffuseColor.a);
+        diffuseColor.rgb=mix(vec3(.108,.102,.087),diffuseColor.rgb,crust98);
+        diffuseColor.rgb*=mix(vec3(.48,.44,.40),vec3(1.),base98);
+        diffuseColor.a=1.;`)
     }
-    mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|clipH'
+    mt.customProgramCacheKey = () => key + '|clipH' + maxH + (concrete?'|solid98':'')
     mt.needsUpdate = true
   }
   return tall > 0

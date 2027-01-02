@@ -4,6 +4,7 @@ export function pavement57(mobile:boolean,scanned=false) {
   return /* glsl */ `
   float relief58 = 0.;
   float diffuseSpread58 = 1.;
+  vec3 facets98=vec3(0.);
   {
     vec3 loc = ${mobile ? 'vRoad52' : 'vASD'};
     float wear = clamp(${mobile ? 'wear52' : 'aRub+.45*aPolish'},0.,1.);
@@ -32,6 +33,11 @@ export function pavement57(mobile:boolean,scanned=false) {
     float dust58 = smoothstep(2.1,4.6,swath58+.45*rock)*(1.-water)*amount;
     float polished = clamp(wear*(1.17-.84*binder),0.,1.);
     float dry = amount*(1.-water)*(1.-loose);
+    // Exposed faces on the aggregate are much smoother than the binder
+    // between them. Recover their area even where the normal mip is flat.
+    float chips98=clamp(.48+1.55*rock-.63*binder${scanned?'+.36*bed90.z-.45*bed90.y':''},0.,1.);
+    float compaction98=smoothstep(.04,.77,polished);
+    facets98=vec3(dry*(1.-.77*seal),chips98,compaction98);
     // Longitudinal joints between asphalt passes. Retain the track's
     // own patches, bend both edges with the existing coarse noise and fade
     // sub-pixel cracks before they can crawl across the road.
@@ -61,6 +67,7 @@ export function pavement57(mobile:boolean,scanned=false) {
        *(1.-.52*polished)*(1.-smoothstep(8.,34.,metres));
     ${scanned?`relief58+=bed90.x*amount*.00165*(1.-.56*polished);`:''}
     diffuseSpread58 = (1.-.84*water)*(.94-.57*polished);
+    value*=1.+dry*(.16*(chips98-.5)-.24*compaction98+.095*dust58);
     diffuseColor.rgb *= mix(1.,value,amount*(1.-.78*water));
     float dryR = mix(roughnessFactor,uFinishScale57.z,.44)+.21*rock+.15*binder;
     float laneGloss = smoothstep(.10,.74,polished);
@@ -79,6 +86,30 @@ export function pavement57(mobile:boolean,scanned=false) {
   }
   `
 }
+
+// A second, narrow, dielectric reflection from the worn stone tips. Use
+// the same filtered incoming light as the broad GGX lobe. Transfer only
+// its area fraction, leaving the full water BRDF in wet and flooded cells.
+export const stoneLight = /* glsl */ `
+{
+  vec3 n98=normalize(mix(nonPerturbedNormal,geometryNormal,.34));
+  float view98=clamp(dot(n98,geometryViewDir),0.,1.);
+  float k98=1.-view98;
+  float fresnel98=.04+.96*(k98*k98)*(k98*k98)*k98;
+  float wear98=facets98.z;
+  float area98=facets98.x*(.045+.185*facets98.y+.135*wear98);
+  float masking98=1./(1.+(1.-view98)*(.57-.31*wear98));
+  // Broad rough-surface IBL samples above the horizon. Keep structure
+  // colour where the road is sheltered and the bright sky where it opens.
+  float sky98=vis57.r*(.45+.55*vis57.g);
+  vec3 incident98=mix(radiance,iblIrradiance*.31831,.27*sky98);
+  vec3 mineral98=vec3(1.055,1.008,.94);
+  reflectedLight.directDiffuse*=1.-area98*.36;
+  iblIrradiance*=1.-area98*.42;
+  radiance*=1.-area98;
+  reflectedLight.indirectSpecular+=min(incident98,vec3(2.4))*mineral98*area98*fresnel98*masking98;
+}
+`
 
 // Differentiate a millimetre-scale height in metres. Clamp the slope in
 // screen-degenerate triangles, and let the existing GGX variance filter

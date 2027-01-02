@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import {MeshPhysicalMaterial,Texture,ShaderLib} from 'three'
+import {MeshPhysicalMaterial,Texture,ShaderLib,Mesh,PlaneGeometry} from 'three'
+import {classifyGround,groundRole,resetGround} from '../src/render/groundRoles.ts'
+import type {TrackSurface} from '../src/track/surface.ts'
 import sharp from 'sharp'
 import {preparePavement,loadPavement} from '../src/render/pavement.ts'
 import {applyMobileGround,mobileGrain} from '../src/render/mobileGround.ts'
@@ -19,7 +21,7 @@ for(const [id,names] of Object.entries({
   marina:['11001Mtl_14'],
   bahrain:['Material_41.001_71','Material_41.001_93'],
   hungaroring:['drs_floor_a_01.001_56','drs_floor_a_01.001_76'],
-  interlagos:['asph.001'],
+  interlagos:['asph.001','line.003'],
   imola:['asphalt.001','asphalt_dark.001'],
   albertpark:['PAT_rolex.004_65'],
   shanghai:['advert_side_a_22'],
@@ -49,6 +51,9 @@ for(const [id,names] of Object.entries({
     assert.equal(frag.match(/=filledBed90\(/g)?.length,1)
     assert(frag.includes('roadWaterRoughness('))
     assert(m.customProgramCacheKey().includes('surface67'))
+    const grid=id==='interlagos' && name==='line.003'
+    assert.equal(frag.includes('float ink98='),grid)
+    assert.equal(m.customProgramCacheKey().endsWith('|grid98'),grid)
     m.map!.dispose();m.dispose()
   }
 }
@@ -59,6 +64,24 @@ for(const [id,name] of [['monza','asph.003'],['barcelona','asph-grv.002'],['redb
   assert.equal(m.color.r,1)
   m.map!.dispose();m.dispose()
 }
+// Classified props at road height must not receive the pavement shader.
+const g=new PlaneGeometry(4,4,4,4).rotateX(-Math.PI/2)
+let samples=0
+const surface={D0:-8, ND:16, DS:1, wl:[6],wr:[6], sample(){
+  samples++
+  return {i:0,d:0,h:0,type:1}
+}} as unknown as TrackSurface
+for(const name of ['props.008','tarmac.001']){
+  const m=new MeshPhysicalMaterial({name})
+  const prop=name.startsWith('props')
+  m.userData.w11_class=prop?'props':'road'
+  classifyGround(new Mesh(g,m),surface,'test')
+  assert.equal(groundRole('test',name),prop?null:'track')
+  assert.equal(samples,prop?0:32)
+  m.dispose()
+}
+resetGround('test')
+g.dispose()
 const groove=new MeshPhysicalMaterial({name:'groove.001',transparent:true,opacity:.8})
 for(let i=0;i<2;i++)preparePavement(groove,'barcelona')
 assert.equal(groove.opacity,.8*.48)
