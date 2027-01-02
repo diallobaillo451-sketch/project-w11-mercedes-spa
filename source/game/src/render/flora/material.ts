@@ -5,7 +5,7 @@ import {venues} from './venues.ts'
 
 // One shared program per kind of projection. World Y is up, and the atlas
 // is top-down. Avoid derivatives of atlas offsets on tile boundaries.
-export function groveMaterials(atlas:T.Texture,surface:T.Texture|undefined,site:Habitat,msaa:boolean,night:boolean,animate=true){
+export function groveMaterials(atlas:T.Texture,surface:T.Texture|undefined,site:Habitat,msaa:boolean,night:boolean){
   const wind = new T.Vector4(0,0,0,0), sunlight = new T.Vector4()
   const tint=new T.Color(site.tint).lerp(new T.Color(1,1,1),.47)
   const lobes=night?light.shanghai_bund:site===venues.redbull?light.table_mountain_1:
@@ -17,7 +17,7 @@ export function groveMaterials(atlas:T.Texture,surface:T.Texture|undefined,site:
   const depth=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking,map:atlas,alphaTest:.39,side:T.DoubleSide})
   function patch(mat:T.MeshStandardMaterial|T.MeshDepthMaterial,billboard:boolean,shadow:boolean,distant=false){
     mat.userData.flora66=true
-    mat.customProgramCacheKey=()=>['grove66',billboard,shadow,msaa,!!surface,night,distant,animate].join('-')
+    mat.customProgramCacheKey=()=>['grove66',billboard,shadow,msaa,!!surface,night,distant].join('-')
     mat.onBeforeCompile=sh=>{
       Object.assign(sh.uniforms,uniforms)
       sh.uniforms.uUpper66={value:sky};sh.uniforms.uLower66={value:ground};sh.uniforms.uGrey66={value:grey}
@@ -50,13 +50,13 @@ export function groveMaterials(atlas:T.Texture,surface:T.Texture|undefined,site:
         float seed66=floor(aTrait66.z)/255.;
         float shelter89=2.*fract(aTrait66.z);
         transformed=orient66(transformed * vec3(aTrait66.x,aSite66.w,aTrait66.x));
-        float anchor66=max(0.,position.y);
-        ${animate?`float bend66 = 1.-smoothstep(42.,225.,distance(cameraPosition,aSite66.xyz));
+        float bend66 = 1.-smoothstep(42.,225.,distance(cameraPosition,aSite66.xyz));
         float phase66=dot(aSite66.xz,vec2(.043,.061))+seed66*3.1;
         float age66=uGust66.w;
+        float anchor66=max(0.,position.y);
         float mass66=canopy.y*anchor66*bend66;
         float pulse66=sin(phase66+age66*1.14)+.26*sin(4.35*age66+seed66*43.+position.x*5.);
-        transformed.xz+=uGust66.xy*mass66*pulse66*min(aSite66.w,26.);`:''}
+        transformed.xz+=uGust66.xy*mass66*pulse66*min(aSite66.w,26.);
         transformed+=aSite66.xyz;
         // The same root drives pigment through every LOD. Pines, eucalyptus
         // and palms keep more chlorophyll than deciduous crowns in late summer.
@@ -153,5 +153,5 @@ export function groveMaterials(atlas:T.Texture,surface:T.Texture|undefined,site:
   const far=near.clone(),mass=near.clone()
   patch(near,false,false);patch(far,true,false);patch(depth,false,true)
   patch(mass,true,false,true)
-  return {near,far,mass,depth,wind,sunlight,animate}
+  return {near,far,mass,depth,wind,sunlight}
 }

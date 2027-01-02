@@ -41,7 +41,7 @@ export function prepTreeGeometry(g: THREE.BufferGeometry, bush: boolean, boxesOn
   g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3))
   g.setAttribute('aTree', new THREE.BufferAttribute(at, 3))
 }
-export function prepTreeMaterial(mt: THREE.MeshStandardMaterial, a2c: boolean, animate = true) {
+export function prepTreeMaterial(mt: THREE.MeshStandardMaterial, a2c: boolean) {
   if (mt.userData.tree) return
   mt.userData.tree = true
   // l'atlas photo est DÉJÀ éclairé (pins sRGB ≈ 0,17–0,25) et le glTF le divise encore par 2 (baseColorFactor 0,5) : sous le soleil le feuillage
@@ -57,10 +57,10 @@ export function prepTreeMaterial(mt: THREE.MeshStandardMaterial, a2c: boolean, a
     Object.assign(sh.uniforms, treeUniforms, { uCut: { value: cut } })
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aTree; uniform float uTime; varying vec2 vTree;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-      { ${animate ? `vec4 wp = modelMatrix * vec4(transformed, 1.0);
+      { vec4 wp = modelMatrix * vec4(transformed, 1.0);
         float ph = aTree.y * 6.2831 + wp.x * 0.05 + wp.z * 0.04, h2 = aTree.x * aTree.x;
         transformed.x += (sin(uTime * 1.15 + ph) * 0.7 + sin(uTime * 2.7 + ph * 1.7) * 0.3) * aTree.z * h2;
-        transformed.z += cos(uTime * 0.95 + ph * 1.3) * 0.6 * aTree.z * h2;` : ''}
+        transformed.z += cos(uTime * 0.95 + ph * 1.3) * 0.6 * aTree.z * h2;
         vTree = aTree.xy; }`)
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uCut, uTrans, uFill, uSpec, uDbg; uniform vec3 uSunV; varying vec2 vTree;')
       .replace('#include <map_fragment>', `#include <map_fragment>
@@ -89,7 +89,7 @@ export function prepTreeMaterial(mt: THREE.MeshStandardMaterial, a2c: boolean, a
         if (uDbg > 0.5) outgoingLight = uDbg < 1.5 ? diffuseColor.rgb : uDbg < 2.5 ? reflectedLight.directDiffuse : uDbg < 3.5 ? reflectedLight.indirectDiffuse : reflectedLight.indirectSpecular + reflectedLight.directSpecular; }
       #include <opaque_fragment>`)
   }
-  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|tree' + (a2c ? 'A' : 'T') + (animate ? 'wind' : 'static')
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|tree' + (a2c ? 'A' : 'T')
   mt.needsUpdate = true
 }
 
@@ -111,7 +111,7 @@ function impostorGeo(i: number): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2))
   g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('aTree', new THREE.Float32BufferAttribute(A, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(new Array(P.length).fill(1), 3)); g.setIndex(I); return g
 }
-export async function loadTreeKit(url: string, a2c: boolean, load: (u: string) => Promise<{ scene: THREE.Object3D }>, animate = true): Promise<TreeKit> {
+export async function loadTreeKit(url: string, a2c: boolean, load: (u: string) => Promise<{ scene: THREE.Object3D }>): Promise<TreeKit> {
   const g = await load(url), geos: THREE.BufferGeometry[] = [], names: string[] = []
   let mat: THREE.MeshStandardMaterial | null = null
   g.scene.updateMatrixWorld(true)
@@ -133,12 +133,12 @@ export async function loadTreeKit(url: string, a2c: boolean, load: (u: string) =
       ao[i * 3] = ao[i * 3 + 1] = ao[i * 3 + 2] = Math.min(1, a) }
     geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3)); geo.setAttribute('aTree', new THREE.BufferAttribute(at, 3)); geo.setAttribute('color', new THREE.BufferAttribute(ao, 3))
     geos.push(geo); names.push(m.name)
-    if (!mat) { mat = (m.material as THREE.MeshStandardMaterial).clone(); mat.name = 'trees3d'; mat.userData.tree = false; mat.alphaTest = 0.5; prepTreeMaterial(mat, a2c, animate); { const k = TREE_K; mat.color.setRGB(k, k, k * 0.96) } mat.roughness = 0.9; mat.metalness = 0; mat.vertexColors = true }
+    if (!mat) { mat = (m.material as THREE.MeshStandardMaterial).clone(); mat.name = 'trees3d'; mat.userData.tree = false; mat.alphaTest = 0.5; prepTreeMaterial(mat, a2c); { const k = TREE_K; mat.color.setRGB(k, k, k * 0.96) } mat.roughness = 0.9; mat.metalness = 0; mat.vertexColors = true }
   })
   if (!mat || !geos.length) throw new Error('kit d’arbres vide')
   let impMat: THREE.MeshStandardMaterial | null = null
   try { const tex = await new THREE.TextureLoader().loadAsync(url.replace(/[^/]+$/, 'trees_imp.png')); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4
-    const base = mat as THREE.MeshStandardMaterial, im = base.clone(); im.name = 'trees3d_imp'; im.map = tex; im.userData.tree = false; prepTreeMaterial(im, a2c, animate); im.color.copy(base.color); impMat = im } catch { impMat = null }
+    const base = mat as THREE.MeshStandardMaterial, im = base.clone(); im.name = 'trees3d_imp'; im.map = tex; im.userData.tree = false; prepTreeMaterial(im, a2c); im.color.copy(base.color); impMat = im } catch { impMat = null }
   ;(mat as THREE.MeshStandardMaterial).userData.w11_class = 'tree'; if (impMat) impMat.userData.w11_class = 'tree'   // nuit : carte de lumière des projecteurs
   const imp = names.map(() => impostorGeo(0))   // case 0 ; décalage d'atlas par instance (aImp) → un seul lot d'imposteurs par tuile, toutes essences
   const impOff = names.map(n => { const i = Math.max(0, IMP_ORDER.indexOf(n)); return [(i % 4) / 4, -Math.floor(i / 4) * 0.5] })

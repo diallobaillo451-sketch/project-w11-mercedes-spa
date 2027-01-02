@@ -57,7 +57,7 @@ export function treeShadowMaterials() {
   }
   return { depth, distance }
 }
-export function prepTreeMaterial(mt: THREE.MeshStandardMaterial, a2c: boolean, animate = true) {
+export function prepTreeMaterial(mt: THREE.MeshStandardMaterial, a2c: boolean) {
   if (mt.userData.tree) return
   mt.userData.tree = true
   // l'atlas photo est DÉJÀ éclairé (pins sRGB ≈ 0,17–0,25) et le glTF le divise encore par 2 (baseColorFactor 0,5) : sous le soleil le feuillage
@@ -75,7 +75,7 @@ export function prepTreeMaterial(mt: THREE.MeshStandardMaterial, a2c: boolean, a
     Object.assign(sh.uniforms, treeUniforms, { uCut: { value: cut } })
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aTree; uniform float uTime; varying vec2 vTree;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-      { ${animate ? crownWind : ''}
+      { ${crownWind}
         vTree = aTree.xy; }`)
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uCut, uTrans, uFill; uniform vec3 uSunV; varying vec2 vTree;')
       .replace('#include <map_fragment>', `#include <map_fragment>
@@ -100,6 +100,6 @@ export function prepTreeMaterial(mt: THREE.MeshStandardMaterial, a2c: boolean, a
         outgoingLight += diffuseColor.rgb * uFill * mix(0.55, 1.25, upN); }
       #include <opaque_fragment>`)
   }
-  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|tree' + (a2c ? 'A' : 'T') + (animate ? 'wind' : 'static')
+  mt.customProgramCacheKey = () => (prevKey ? prevKey.call(mt) : '') + '|tree' + (a2c ? 'A' : 'T')
   mt.needsUpdate = true
 }
