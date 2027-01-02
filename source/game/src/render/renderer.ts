@@ -107,7 +107,12 @@ export type Progress = (label: string, frac: number) => void
 export function disposeTree(root: THREE.Object3D) {
   const tx = new Set<THREE.Texture>()
   root.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.geometry.dispose()
-    for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as unknown as Record<string, unknown>[]) { for (const v of Object.values(mt)) if ((v as THREE.Texture)?.isTexture) tx.add(v as THREE.Texture); (mt as unknown as THREE.Material).dispose() } })
+    for (const mt of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.Material[]) {
+      if (mt.userData.sharedCircuitPrint) continue
+      for (const v of Object.values(mt)) if ((v as THREE.Texture)?.isTexture) tx.add(v as THREE.Texture)
+      mt.dispose()
+    }
+  })
   for (const t of tx) t.dispose()
 }
 export async function loadGLB(url: string, onp: ((f: number) => void) | null, ktx: KTX2Loader | null = null, signal?:AbortSignal): Promise<GLTF> {
@@ -709,6 +714,9 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     setTyreFiltering(this.roadAn)
     const mode66=urlQ().get('flora')
     const low=q.name==='low'
+    const signage=P0.get('boards')==='0'?null:
+      this.boards.load(this.circuit.id,this.roadAn,this.mobile||low,!!this.circuit.night,signal)
+        .catch(e=>dlog('Panneaux du circuit indisponibles · '+String(e)))
     const paving=!diag.safe && urlQ().get('pave')!=='0' && urlQ().get(low?'grain':'asph')!=='0'
       ? loadPavement(this.circuit.id,low,this.roadAn) : null
     const use66=!urlQ().has('trees')&&!urlQ().has('trees3d')&&!diag.safe &&
@@ -729,7 +737,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
     // Fetch during sky preparation, but charge only time actually waiting
     // for the maps. A long first PMREM compilation can block bitmap callbacks.
     const deadline = setTimeout(()=>this.lightingRequest.abort(),6000)
-    const [volume,route,bodyData,maps,reliefData,contactData,,compactLight] = await Promise.all([bounce,baked,shell,paving,relief,formation,this.fieldBake,local])
+    const [volume,route,bodyData,maps,reliefData,contactData,,compactLight] = await Promise.all([bounce,baked,shell,paving,relief,formation,this.fieldBake,local,signage])
       .finally(()=>clearTimeout(deadline))
     if (this.disposed || this.contextLost) {
       compactLight?.dispose()
@@ -1140,7 +1148,7 @@ vec3 w11ACES_orig( vec3 color ) {` : filmic58,dlog) }
       }
     })
     if(!lod && !diag.safe)windowFrames(root,cid,tsh && (q.name==='high'||q.name==='ultra'))
-    if(P.get('boards')!=='0')this.boards.attach(root,cid,t.id,this.roadAn,!!this.circuit.night)
+    this.boards.attach(root,t.id)
     this.directWeather?.bind(root)
     root.name = 'tile_' + t.id + (lod ? '_lod' : '')
     root.updateMatrixWorld(true)

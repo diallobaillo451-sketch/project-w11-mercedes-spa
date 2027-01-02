@@ -1,114 +1,106 @@
-"""blender -b -t 2 -P tools/board_survey.py -- public src/render/boards.json
-Cast from the racing surface into bare barriers. Keep tile ownership, don't
-cover existing advertising, bridge gaps, gates, or draw on horizontal faces.
-The survey uses glTF metres / Y up throughout, including inside Blender.
+"""Survey the production meshes with Blender 4.3 before running boards/bake.py.
+blender -b --factory-startup --python-exit-code 1 -P tools/board_survey.py -- PUBLIC SURVEY_DIR [CIRCUIT ...]
 """
-import json
-import subprocess
-import sys
+import sys,json,subprocess
 from pathlib import Path
-import bpy
+import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
+UP=Vector((0,1,0))
+ROOT,WORK,*IDS=sys.argv[sys.argv.index('--')+1:]
+WORK=Path(WORK)
+def read_scene(circuit):
+    verts,tri,owner=[],[],[]
+    decoder=Path(__file__).with_name('board_meshes.mjs')
+    with subprocess.Popen(['node',decoder,ROOT,circuit],stdout=subprocess.PIPE) as pipe:
+        while line:=pipe.stdout.readline():
+            tile,mat,m,np_,ni=json.loads(line)
+            p=np.frombuffer(pipe.stdout.read(4*np_),dtype='<f4').reshape(-1,3)
+            t=np.frombuffer(pipe.stdout.read(4*ni),dtype='<u4').reshape(-1,3)
+            A=np.array(m).reshape(4,4).T
+            p=p@A[:3,:3].T+A[:3,3]
+            a,b,c=p[t[:,0]],p[t[:,1]],p[t[:,2]]
+            normal=np.cross(b-a,c-a)
+            # Omit horizontal caps, sub-centimetre slivers and ground.
+            t=t[(np.linalg.norm(normal,axis=1)>.016)&(abs(normal[:,1])<.52*np.linalg.norm(normal,axis=1))]
+            if not len(t):continue
+            u,ii=np.unique(t.ravel(),return_inverse=True)
+            tri.extend((ii.reshape(-1,3)+len(verts)).tolist())
+            verts.extend(p[u].tolist())
+            owner.extend([(tile,mat)]*len(t))
+        if pipe.wait():raise ValueError(circuit)
+    print(circuit,len(verts),len(tri),flush=True)
+    return BVHTree.FromPolygons(verts,tri,all_triangles=True),owner
 
+def frame(c):
+    name={'albertpark':'albert_park_2018','imola':'imola_2024'}.get(c,c)
+    m=json.loads((Path(ROOT)/('track' if c=='spa' else 'track_'+name)/'surface.json').read_text())
+    centres=list(map(Vector,zip(m['cx'],m['cy'],m['cz'])))
+    n=len(centres)
+    def at(i):
+        d=centres[(i+3)%n]-centres[(i-3)%n]
+        d.y=0
+        d.normalize()
+        return centres[i%n],d,Vector((-d.z,0,d.x))
+    return m,at
 
-def import_walls(root, circuit):
-    # Blender's bundled glTF importer doesn't support these Meshopt tiles.
-    decoder = Path(__file__).with_name('board_meshes.mjs')
-    meshes, ownership = [], []
-    with subprocess.Popen(['node', decoder, root, circuit], stdout=subprocess.PIPE) as pipe:
-        for line in pipe.stdout:
-            tile, mat, shift, xyz, idx = json.loads(line)
-            mesh = bpy.data.meshes.new(mat)
-            mesh.from_pydata(list(zip(*[iter(xyz)]*3)), [], list(zip(*[iter(idx)]*3)))
-            mesh.update()
-            obj = bpy.data.objects.new(tile, mesh)
-            bpy.context.scene.collection.objects.link(obj)
-            obj.location = shift
-            meshes.append(obj)
-            bare = mat.startswith('concrete-barrie-raw') or mat in ('Merged_materials', 'tentrail_15', 'fences.003')
-            ownership.extend([tile if bare else None]*len(mesh.polygons))
-        if pipe.wait():
-            raise RuntimeError(circuit)
-    bpy.context.view_layer.update()
-    vertices, triangles = [], []
-    for obj in meshes:
-        start = len(vertices)
-        world = obj.matrix_world
-        vertices.extend(world @ v.co for v in obj.data.vertices)
-        triangles.extend(tuple(i+start for i in p.vertices) for p in obj.data.polygons)
-        data = obj.data
-        bpy.data.objects.remove(obj, do_unlink=True)
-        bpy.data.meshes.remove(data)
-    return BVHTree.FromPolygons(vertices, triangles, all_triangles=True), ownership
-
-
-def simplify(run):
-    # Keep deviations below the decal standoff, including vertically on grades.
-    if len(run) <= 2:
-        return run
-    a, d = run[0], run[-1]-run[0]
-    err, k = max(((p-a).cross(d).length/max(.001,d.length),i)
-                 for i,p in enumerate(run[1:-1],1))
-    if err < .014:
-        return [a, run[-1]]
-    return simplify(run[:k+1])[:-1] + simplify(run[k:])
-
-
-def survey(root, circuit):
-    path = root / ('track' if circuit == 'spa' else 'track_'+circuit)
-    meta = json.loads((path/'surface.json').read_text())
-    centres = list(map(Vector, zip(meta['cx'], meta['cy'], meta['cz'])))
-    tree, owner = import_walls(root,circuit)
-    n = len(centres)
-    up = Vector((0,1,0))
-
-    def probe(i, side):
-        p = centres[i]
-        t = centres[(i+2)%n]-centres[i-2]
-        r = Vector((-t.z,0,t.x)).normalized()*side
-        hit, normal, face, dist = tree.ray_cast(p+up*.60,r,30)
-        if hit is None or not owner[face] or abs(normal.dot(r))<.79 or abs(normal.y)>.15 or dist<5:
+def survey(c):
+    meta,at=frame(c)
+    n=meta['N']
+    tree,owner=read_scene(c)
+    walls,gantries=[],[]
+    def wall(i,side):
+        p,t,r=at(i)
+        r*=side
+        hit,norm,face,d=tree.ray_cast(p+UP*.60,r,29)
+        if face is None or abs(norm.dot(r))<.8 or abs(norm.y)>.15 or d<max(4.5,meta['wl' if side<0 else 'wr'][i]-.25):
             return
-        # Fit around the nominal panel centre; allow for crossfall
-        # without following the top of a tall retaining wall.
         for dh in (.38,.28,.48,.18,.58,.08,.68,-.02,-.12,-.22):
-            top,_,f,D = tree.ray_cast(p+up*(.6+dh),r,30)
-            if top is None or owner[f]!=owner[face] or abs(D-dist)>.065:
-                continue
-            bottom,_,b,B = tree.ray_cast(p+up*(dh-.22),r,30)
-            if bottom is not None and owner[b]==owner[face] and abs(B-D)<.065:
-                return owner[face], (top+bottom)*.5-r*.055
-        return
-
-    result = []
+            top,_,f,D=tree.ray_cast(p+UP*(.6+dh),r,29)
+            if f is None or owner[f]!=owner[face] or abs(D-d)>.065:continue
+            bot,_,b,B=tree.ray_cast(p+UP*(dh-.22),r,29)
+            if b is not None and owner[b]==owner[face] and abs(B-D)<.065:
+                return owner[face],(top+bot)*.5-r*.052
     for side in (-1,1):
-        run, tile = [], None
+        run=[]
         for i in range(n+1):
-            sample = probe(i,side) if i<n else None
-            if run and (not sample or tile!=sample[0] or
-                        not .36 < (sample[1]-run[-1]).length < 1.8 or
-                        abs(sample[1].y-run[-1].y)>.19):
-                if len(run)>=14:
-                    # Smooth the quantised height along the supported strip.
-                    h = [p.y for p in run]
-                    for j,p in enumerate(run):
-                        window = h[max(0,j-3):j+4]
-                        p.y = max(p.y-.07,min(p.y+.025,sum(window)/len(window)))
-                    points = simplify(run)
-                    result.append([tile, round((i-len(run))*meta['ds']), side,
-                                   [round(v,3) for p in points for v in p]])
-                run = []
-            if sample:
-                tile, point = sample
-                run.append(point)
-    return result
+            sm=wall(i,side) if i<n else None
+            if run and (not sm or sm[0]!=key or not .36<(sm[1]-run[-1]).length<1.8 or abs(sm[1].y-run[-1].y)>.19):
+                if len(run)>=11:
+                    walls.append([*key,i-len(run),side,[[round(x,3) for x in v]for v in run]])
+                run=[]
+            if sm:
+                key,v=sm
+                run.append(v)
+    # Locate usable cross-track faces from the forward direction. A central
+    # hit alone is insufficient (start lights, timing gantries, wires).
+    for i in range(0,n,3):
+        p,t,r=at(i)
+        for h in (5.4,6.6,7.8,4.7,9.,10.4):
+            q,norm,f,d=tree.ray_cast(p+UP*h,t,3.8)
+            if f is None or abs(norm.dot(t))<.85 or abs(norm.y)>.22:continue
+            if norm.dot(t)>0:norm=-norm
+            normal=Vector((norm.x,0,norm.z)).normalized()
+            right=Vector((normal.z,0,-normal.x))
+            if any((v-q).length<3.0 for v,*_ in gantries):continue
+            def fits(x,y):
+                a,_,j,l=tree.ray_cast(q+right*x+UP*y+normal*.42,-normal,.55)
+                return j is not None and owner[j][1]==owner[f][1] and abs(l-.42)<.085
+            if not all(fits(x,0)for x in (-5,-3,3,5)):continue
+            def span(x,y,n):
+                for k in range(1,n+1):
+                    if not fits(k*x,k*y):return k-1
+                return n
+            left=span(-.25,0,76)*.25
+            rt=span(.25,0,76)*.25
+            top=min([next((k-1 for k in range(1,38) if not fits(x,.1*k)),37) for x in (-4,0,4)])*.1
+            base=min([next((k-1 for k in range(1,38) if not fits(x,-.1*k)),37) for x in (-4,0,4)])*.1
+            if top+base>=.8 and min(left,rt)>=4.75:
+                gantries.append([q,*owner[f],round(i+d),list(right),left,rt,top,base,h])
+    raw={'walls':walls,'over':[[list(q),*tail]for q,*tail in gantries]}
+    (WORK/(c+'.data')).write_text(json.dumps(raw,separators=(',',':')))
+    print(c,len(walls),len(gantries),flush=True)
 
-
-root, out = map(Path, sys.argv[sys.argv.index('--')+1:])
-data = {}
-for circuit in ['interlagos','marina','barcelona','monza','spa','yas']:
-    rows = survey(root,circuit)
-    print(circuit, len(rows), sum(len(row[3])//3 for row in rows), flush=True)
-    data[circuit] = rows
-out.write_text(json.dumps(data,separators=(',',':'))+'\n')
+WORK.mkdir(parents=True,exist_ok=True)
+for circuit in IDS or json.loads((Path(__file__).parent/'boards'/'venues.json').read_text()):
+    survey(circuit)

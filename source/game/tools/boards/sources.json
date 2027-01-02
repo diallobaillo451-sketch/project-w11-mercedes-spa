@@ -1,0 +1,137 @@
+{
+  "scope": "Event names are historical references. Additional partners and locations are art direction fitted to the game geometry, not an official advertising inventory.",
+  "rights": "Marks belong to their respective owners. These source references do not grant any trademark rights or imply endorsement.",
+  "editions": {
+    "spa": {
+      "event": "https://www.formula1.com/en/racing/2024/belgium",
+      "titlePartner": "Rolex"
+    },
+    "monza": {
+      "event": "https://www.formula1.com/en/racing/2024/italy",
+      "titlePartner": "Pirelli"
+    },
+    "barcelona": {
+      "event": "https://www.formula1.com/en/racing/2024/spain",
+      "titlePartner": "Aramco"
+    },
+    "silverstone": {
+      "event": "https://www.formula1.com/en/racing/2024/great-britain",
+      "titlePartner": "Qatar"
+    },
+    "marina": {
+      "event": "https://www.formula1.com/en/racing/2024/singapore",
+      "titlePartner": "Singapore"
+    },
+    "redbull": {
+      "event": "https://www.formula1.com/en/racing/2024/austria",
+      "titlePartner": "Qatar"
+    },
+    "bahrain": {
+      "event": "https://www.formula1.com/en/racing/2024/bahrain",
+      "titlePartner": "GulfAir"
+    },
+    "interlagos": {
+      "event": "https://www.formula1.com/en/racing/2024/brazil",
+      "titlePartner": "Lenovo"
+    },
+    "imola": {
+      "event": "https://www.formula1.com/en/racing/2024/emiliaromagna",
+      "titlePartner": "MSC"
+    },
+    "albertpark": {
+      "event": "https://www.formula1.com/en/racing/2024/australia",
+      "titlePartner": "Rolex"
+    },
+    "shanghai": {
+      "event": "https://www.formula1.com/en/racing/2024/china",
+      "titlePartner": "Lenovo"
+    },
+    "yas": {
+      "event": "https://www.formula1.com/en/racing/2024/united-arab-emirates",
+      "titlePartner": "Etihad"
+    },
+    "montreal": {
+      "event": "https://www.formula1.com/en/racing/2024/canada",
+      "titlePartner": "AWS"
+    },
+    "nurburgring": {
+      "event": "https://www.formula1.com/en/racing/2020/germany",
+      "titlePartner": "Aramco"
+    },
+    "hungaroring": {
+      "event": "https://www.formula1.com/en/racing/2020/hungary",
+      "titlePartner": "Aramco"
+    },
+    "sepang": {
+      "event": "https://www.formula1.com/en/results/2017/races/973/malaysia/race-result",
+      "titlePartner": "Petronas"
+    },
+    "magnycours": {
+      "event": "https://www.formula1.com/en/results/2008/races/832/france/race-result",
+      "titlePartner": null,
+      "tracksideReference": "https://commons.wikimedia.org/wiki/File:Magnycourt1new.jpg"
+    }
+  },
+  "logos": {
+    "Pirelli.svg": {
+      "url": "https://upload.wikimedia.org/wikipedia/commons/b/b9/Pirelli_-_logo_full_%28Italy%2C_1997%29.svg",
+      "sha256": "4195d47e4760836ef652de5fe4773d3289fe93e4d3c1b9b8e09acd210e611e0c"
+    },
+    "Rolex.png": {
+      "url": "https://upload.wikimedia.org/wikipedia/commons/f/f4/Logo_da_Rolex.png",
+      "sha256": "633fded65ed03fa2ea15299c00363db0b677a53682d35d50f392a254ea8a751c"
+    },
+    "Aramco.svg": {
+      "url": "https://upload.wikimedia.org/wikipedia/en/a/a7/Saudi_Aramco_logo.svg",
+      "sha256": "2ff5c958ee61dec11a5dba5739eb3ed937924b0e6ab6f629308f30871da70c3c"
+    },
+    "Singapore.svg": {
+      "url": "https://upload.wikimedia.org/wikipedia/en/6/6b/Singapore_Airlines_Logo_2.svg",
+      "sha256": "41311f8995f1f129a1e7ca83045ea1e5e973e46ceef151b3645f01733c32fbd6"
+    },
+    "Petronas.png": {
+      "url": "https://upload.wikimedia.org/wikipedia/commons/c/c6/PETRONAS_Logo_%282013%29.png",
+      "sha256": "73192e449c9f1778b91eaeee0a6b8d956111f22437241035bb2e345e36144535"
+    },
+    "GulfAir.svg": {
+      "url": "https://upload.wikimedia.org/wikipedia/en/9/90/Gulf_Air_Logo_2018.svg",
+      "sha256": "96ac02d9f8e4151dc678e01aeccc9a361cae29587a0fee54f6af9e6c68019b8a"
+    },
+    "Etihad.svg": {
+      "url": "https://upload.wikimedia.org/wikipedia/commons/0/0e/Etihad-airways-logo.svg",
+      "sha256": "cd7037313ebe53e14178ebd2607c4bbd259c762ecb6a9cc2710b7d5b5e3c518a"
+    },
+    "Lenovo.svg": {
+      "url": "https://upload.wikimedia.org/wikipedia/commons/c/c9/Lenovo_%282015%29.svg",
+      "sha256": "600a829da3366aa9d039b92faff2656228a36aaaf77a0600a5aab6bd8c6977e9"
+    },
+    "DHL.svg": {
+      "url": "https://upload.wikimedia.org/wikipedia/commons/a/ac/DHL_Logo.svg",
+      "sha256": "b98a5d7827cab09213394840fdabbabad8c2044cd1d686856f2455b2121b7102"
+    },
+    "MSC.png": {
+      "url": "https://upload.wikimedia.org/wikipedia/commons/8/83/MSC_Cruises_Logo.png",
+      "sha256": "a5b488445079fc5f84fa52ab4474ce793207a07f6ed1285809861b5e8a817442"
+    },
+    "Qatar.svg": {
+      "url": "https://upload.wikimedia.org/wikipedia/en/9/9b/Qatar_Airways_Logo.svg",
+      "sha256": "6ab161bee8680050cb6e2c1d44b37bd1687314deb21b4fc56a20d86c9fba7987"
+    },
+    "Allianz.svg": {
+      "url": "https://upload.wikimedia.org/wikipedia/commons/4/4b/Allianz.svg",
+      "sha256": "e4b3c599f88fd312008bbee02e74a5212242b205bc89c539167576182c14055a"
+    },
+    "ING.svg": {
+      "url": "https://upload.wikimedia.org/wikipedia/en/9/96/ING_Group_%28full_logo%29.svg",
+      "sha256": "0cc8ff869f2b13d70da4faada1be6548ccef57cd26be9cb7ec197ce35c37fcc8"
+    },
+    "AWS.svg": {
+      "url": "https://upload.wikimedia.org/wikipedia/commons/f/fc/Amazon_Web_Services_2025.svg",
+      "sha256": "8d5c1cff49a58a822848b9f82a7ce768f53211833fecef2a322de66762d7dbfe"
+    },
+    "Bridgestone.svg": {
+      "url": "https://upload.wikimedia.org/wikipedia/commons/6/6d/Bridgestone_logo.svg",
+      "sha256": "1bd9116999bee03a6b2b458b4c303d95ebd4274cf73210339422c10093139db3"
+    }
+  }
+}
